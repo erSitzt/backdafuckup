@@ -110,7 +110,7 @@ public sealed class HomeService(
 
         if (want.Contains(HomeCards.RestorePointAge))
         {
-            dto = dto with { RestorePointAge = RestorePointAge(context.Vms!, now) };
+            dto = dto with { RestorePointAge = RestorePointAge([.. context.Vms!.Where(v => v.PlatformId is null)], now) };
         }
 
         if (want.Contains(HomeCards.InstantRecoveries))
@@ -178,7 +178,7 @@ public sealed class HomeService(
         var protectedVms = (await db.RestorePoints.AsNoTracking().Where(r => r.State == RestorePointState.Available).Select(r => r.VmNativeId).Distinct()
             .ToListAsync(cancellationToken).ConfigureAwait(false)).ToHashSet(StringComparer.Ordinal);
 
-        var withPoint = context.Vms!.Where(v => v.Latest is not null).ToList();
+        var withPoint = context.Vms!.Where(v => v.PlatformId is null && v.Latest is not null).ToList(); // VMs; namespaces have their own clusters
         var oldest = withPoint.MinBy(v => v.Latest!.CreatedUtc);
         var repositories = context.Repositories!;
         var fullest = repositories.Where(r => r.TotalBytes > 0).MaxBy(r => 1 - ((double)r.FreeBytes / r.TotalBytes));
@@ -191,7 +191,7 @@ public sealed class HomeService(
             latest.Count(s => s is SessionState.Running or SessionState.Queued),
             vms.Count(protectedVms.Contains),
             vms.Count(v => !protectedVms.Contains(v)),
-            withPoint.Count(v => v.Latest!.CreatedUtc >= since),
+            withPoint.Count(v => v.Latest!.CreatedUtc >= since && protectedVms.Contains(v.VmNativeId)),
             oldest?.VmName,
             oldest?.Latest?.CreatedUtc,
             repositories.Sum(r => r.TotalBytes),
