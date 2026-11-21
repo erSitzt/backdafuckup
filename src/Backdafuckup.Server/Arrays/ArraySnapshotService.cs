@@ -20,6 +20,9 @@ public sealed class ArrayPathException(string message, string reason, Exception?
     public string Reason { get; } = reason;
 }
 
+/// <summary>Reading a VM from an array snapshot failed and its job does not fail over to its VM snapshot: the VM fails.</summary>
+public sealed class ArrayPathFailedException(string message, Exception? inner = null) : Exception(message, inner);
+
 /// <summary>
 /// Backup from storage snapshots. After a VM's snapshot is taken (the guest is thawed again), its disks are read from an
 /// array snapshot of the volumes they lie on, when every disk can be: one array snapshot per volume serves up to
@@ -46,6 +49,18 @@ public sealed class ArraySnapshotService(
     /// run did, an open batch waits for no more (one on another array or refused would never join it).
     /// </summary>
     private readonly Dictionary<(Guid Session, int Attempt), (int Count, DateTimeOffset Last)> _arrivals = [];
+
+    /// <summary>
+    /// The array path failed for a VM whose job has "Failover to standard backup" off: the VM fails instead of being read from
+    /// its VM snapshot (logged as an error).
+    /// </summary>
+    private static ArrayPathFailedException NoFailover(VmSnapshotContext context, IOperationLog log, string detail, Exception inner)
+    {
+        var message = $"Backup from storage snapshots failed for {context.Session.Vm.Name}: {detail.TrimEnd('.')}. " +
+                      "'Failover to standard backup' is off for this job, so the VM is not read from its VM snapshot instead.";
+        log.Error(message);
+        return new ArrayPathFailedException(message, inner);
+    }
 
     public async Task<ArrayReadLease?> OnVmSnapshotCreatedAsync(VmSnapshotContext context, IOperationLog log, CancellationToken cancellationToken)
     {
@@ -90,6 +105,11 @@ public sealed class ArraySnapshotService(
         {
             await LeaveAsync(batch).ConfigureAwait(false);
             metrics.RecordArrayFallback(plan.System.Name, ex.Reason);
+            if (!context.FailoverToStandard)
+            {
+                throw NoFailover(context, log, ex.Message, ex);
+            }
+
             log.Warning($"Backup from storage snapshots failed for {backup.Vm.Name}: {ex.Message} Its disks are read from the VM snapshot.");
             return null;
         }
@@ -137,6 +157,11 @@ public sealed class ArraySnapshotService(
                 _ => "lun_error",
             };
             metrics.RecordArrayFallback(plan.System.Name, reason);
+            if (!context.FailoverToStandard)
+            {
+                throw NoFailover(context, log, $"its disks cannot be read from array snapshot {state.Names} ({ex.Message})", ex);
+            }
+
             var message = $"Backup from storage snapshots: the disks of {backup.Vm.Name} are not read from array snapshot {state.Names} ({ex.Message}). They are read from the VM snapshot.";
             if (ex is VmfsRefusedException { Kind: VmfsRefusalKinds.InUse })
             {
@@ -204,6 +229,11 @@ public sealed class ArraySnapshotService(
                 await LeaveAsync(batch).ConfigureAwait(false);
                 var reason = ex is ArrayPathException path ? path.Reason : "verify_unavailable";
                 metrics.RecordArrayFallback(plan.System.Name, reason);
+                if (!context.FailoverToStandard)
+                {
+                    throw NoFailover(context, log, $"{ex.Message}{(ex is ArrayPathException ? string.Empty : " (verify mode could not compare)")}", ex);
+                }
+
                 var message = $"Backup from storage snapshots: {ex.Message}{(ex is ArrayPathException ? string.Empty : " (verify mode could not compare)")}. The disks of {backup.Vm.Name} are read from the VM snapshot.";
                 if (reason == "verify_mismatch")
                 {
@@ -233,6 +263,11 @@ public sealed class ArraySnapshotService(
             await CloseAsync(readers.Values).ConfigureAwait(false);
             await LeaveAsync(batch).ConfigureAwait(false);
             metrics.RecordArrayFallback(plan.System.Name, "release_failed");
+            if (!context.FailoverToStandard)
+            {
+                throw NoFailover(context, log, $"its VM snapshot could not be released early ({ex.Message})", ex);
+            }
+
             log.Warning($"Backup from storage snapshots: the VM snapshot of {backup.Vm.Name} could not be released early ({ex.Message}); its disks are read from it.");
             return null;
         }

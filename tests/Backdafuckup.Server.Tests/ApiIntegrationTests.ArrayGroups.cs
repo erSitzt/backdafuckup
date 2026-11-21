@@ -103,6 +103,70 @@ public sealed partial class ApiIntegrationTests
     }
 
     [Fact]
+    public async Task A_job_without_failover_to_standard_backup_fails_the_vm_whose_array_path_fails()
+    {
+        var client = await SignedInClientAsync();
+        var array = Alletra;
+        array.AddVolume("xcp-sr1", SrWwn, 256);
+        array.AddHost("proxy01", ProxyIqn);
+        array.AddIscsiPort("0:2:1", "10.26.101.10", "iqn.2000-05.com.3pardata:20210002ac000001");
+        var (srRef, srUuid) = _pool.AddLunSr("LUN SR", "3" + SrWwn.ToLowerInvariant());
+        var (vmUuid, disks) = _pool.AddVm("app01", 8L * 1024 * 1024);
+        _pool.MoveVdi(disks[0], srRef);
+        var connection = await Read<ConnectionDto>(client.PostAsJsonAsync("/api/connections", new CreateConnectionDto { DisplayName = "Lab pool", Address = "xcp1", UserName = "root", Password = "secret" }, Ct));
+        var repository = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "Local", Path = Path.Combine(_root, "repo") }, Ct));
+        var system = await Read<StorageSystemDto>(client.PostAsJsonAsync("/api/storage-systems", new CreateStorageSystemDto
+        {
+            Name = "Alletra", Address = "array01.corp.example", UserName = array.User, Password = array.Password,
+        }, Ct));
+        var volume = (await client.GetFromJsonAsync<List<StorageVolumeDto>>($"/api/storage-systems/{system.Id}/volumes", Ct))!.Single(v => v.VolumeName == "xcp-sr1");
+        await client.PutAsJsonAsync($"/api/storage-systems/{system.Id}/volumes/{volume.Id}", new SetStorageVolumeDto(true), Ct);
+        await Read<StorageSystemDto>(client.PutAsJsonAsync($"/api/storage-systems/{system.Id}/options",
+            system.Options with { ExperimentalReaders = true, BatchWindowSeconds = 0, ProbationRuns = 0, MinSecondsAfterVmSnapshot = 0 }, Ct));
+        SanProxies.LunBuilder = _ => LunOfSr(srRef, srUuid);
+        SanProxies.LoginFailure = new IOException("proxy01 (host proxy01): iscsi-login failed: none of the array's iSCSI addresses answers");
+
+        var job = new SaveJobDto
+        {
+            Name = "No failover",
+            ConnectionId = connection.Id,
+            RepositoryId = repository.Id,
+            RetentionPoints = 7,
+            Schedule = new ScheduleDto("None", "22:00", [], "Europe/Berlin"),
+            Objects = [new JobObjectDto(vmUuid, "app01")],
+            RetryCount = 0,
+            FromStorageSnapshots = true,
+            FailoverToStandardBackup = false,
+        };
+        var created = await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", job, Ct));
+        Assert.False((await client.GetFromJsonAsync<JobDto>($"/api/jobs/{created.Id}", Ct))!.FailoverToStandardBackup);
+
+        async Task<(SessionDetailDto Session, string Log)> RunAsync()
+        {
+            var started = await Read<StartedDto>(client.PostAsJsonAsync($"/api/jobs/{created.Id}/run", new RunJobDto(), Ct));
+            var session = await WaitForSessionAsync(client, started.SessionId);
+            var log = (await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{started.SessionId}/log", Ct))!;
+            return (session, string.Join("\n", log.Select(l => l.Message)));
+        }
+
+        // Off: the VM fails with the reason, and no VM snapshot is left behind.
+        var (failed, failedLog) = await RunAsync();
+        Assert.True(failed.Session.State == "Failed", failedLog);
+        var task = Assert.Single(failed.Tasks);
+        Assert.Equal("Failed", task.State);
+        Assert.Contains("'Failover to standard backup' is off for this job", failedLog, StringComparison.Ordinal);
+        Assert.DoesNotContain(_pool.Records("VM"), v => v["is_a_snapshot"]!.GetValue<bool>());
+
+        // On: the same failure falls back to the VM snapshot, as before.
+        await client.PutAsJsonAsync($"/api/jobs/{created.Id}", job with { FailoverToStandardBackup = true }, Ct);
+        var (succeeded, succeededLog) = await RunAsync();
+        Assert.True(succeeded.Session.State == "Succeeded", succeededLog);
+        Assert.NotEqual("array-lvhd", Assert.Single(Assert.Single(succeeded.Tasks).Metrics!.Disks!).Transport);
+        Assert.Contains("Its disks are read from the VM snapshot.", succeededLog, StringComparison.Ordinal);
+        await WaitUntilAsync(() => array.Vluns.Count == 0 && !array.Volumes.Values.Any(v => v["copyOfID"] is not null));
+    }
+
+    [Fact]
     public async Task A_group_does_not_wait_for_a_vm_that_dropped_out()
     {
         var (service, _, pool, srUuid, connectionId, systemId) = await ArraySetupAsync();

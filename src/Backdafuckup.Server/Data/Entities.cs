@@ -458,6 +458,12 @@ public sealed class BackupJob
     /// </summary>
     public int? MaxVmsPerArraySnapshot { get; set; }
 
+    /// <summary>
+    /// When reading a VM from an array snapshot fails, read it from its VM snapshot as usual (default); off: the VM fails, as
+    /// with the other backup product's "Failover to standard backup" unticked.
+    /// </summary>
+    public bool FailoverToStandardBackup { get; set; } = true;
+
     public GuestFailurePolicy GuestFailurePolicy { get; set; } = GuestFailurePolicy.CrashConsistentWithWarning;
 
     /// <summary>Windows credentials to install the agent automatically where it is missing (optional).</summary>

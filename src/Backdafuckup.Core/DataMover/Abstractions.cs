@@ -95,9 +95,13 @@ public interface ISnapshotLifecycleHook
 /// <param name="Attempt">The attempt of the job run (retries come later and are counted on their own).</param>
 /// <param name="GroupId">The planned group of VMs on the same volumes the VM belongs to (null: none; it joins whatever batch is open).</param>
 /// <param name="GroupSize">How many VMs the group has: its array snapshot is taken once all of them came or dropped out.</param>
+/// <param name="FailoverToStandard">
+/// When the array path fails for the VM (snapshot, presentation, the disks on the LUN, verify mode, the early release), read it
+/// from its VM snapshot as usual (true) or fail it (false: the job's "Failover to standard backup" is off).
+/// </param>
 public sealed record VmSnapshotContext(
     Guid SessionId, Guid JobId, Guid ConnectionId, IHypervisorSession Hypervisor, IVmBackupSession Session, IReadOnlyDictionary<string, ChangeToken?> Previous, int MaxPeers = 1,
-    int RunVms = 0, int Attempt = 1, Guid? GroupId = null, int GroupSize = 0);
+    int RunVms = 0, int Attempt = 1, Guid? GroupId = null, int GroupSize = 0, bool FailoverToStandard = true);
 
 /// <summary>
 /// The disks of one VM read from an array snapshot instead of from the VM snapshot: their changed extents (asked while the

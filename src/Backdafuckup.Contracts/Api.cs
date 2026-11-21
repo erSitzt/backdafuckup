@@ -249,7 +249,8 @@ public sealed record JobDto(
     bool KubernetesPodVolumes = false,
     DateTimeOffset? SqlNextRunUtc = null,
     bool FromStorageSnapshots = false,
-    int? MaxVmsPerArraySnapshot = null);
+    int? MaxVmsPerArraySnapshot = null,
+    bool FailoverToStandardBackup = true);
 
 /// <summary>
 /// SQL Server backups the agent runs in the job's VMs (the log chain): transaction log backups every
@@ -329,6 +330,9 @@ public sealed record SaveJobDto
 
     /// <summary>The most VMs per array snapshot (1–1000); null: all VMs of the job on a volume share one.</summary>
     public int? MaxVmsPerArraySnapshot { get; init; }
+
+    /// <summary>When the array path fails for a VM, read it from its VM snapshot (default); false: the VM fails.</summary>
+    public bool FailoverToStandardBackup { get; init; } = true;
 
     public int RetryCount { get; init; } = 2;
 

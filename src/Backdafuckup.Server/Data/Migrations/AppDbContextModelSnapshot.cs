@@ -307,6 +307,10 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("enabled");
 
+                    b.Property<bool>("FailoverToStandardBackup")
+                        .HasColumnType("boolean")
+                        .HasColumnName("failover_to_standard_backup");
+
                     b.Property<bool>("FromStorageSnapshots")
                         .HasColumnType("boolean")
                         .HasColumnName("from_storage_snapshots");

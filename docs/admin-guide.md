@@ -912,7 +912,7 @@ Turn on *Backup from storage snapshots* in the job (Transport). **Groups:** befo
 
 Every incremental backup also compares 32 regions that change tracking reports as unchanged with the previous restore point. **Any difference switches the reader off** for that storage system (the console shows why, the alert `BackdafuckupArrayReaderSwitchedOff` fires): a difference in verify mode sends that VM to its VM snapshot, which still exists; a difference in the unchanged regions fails the backup of that VM, since its VM snapshot is gone, and no restore point is kept. From then on VMs on that storage are read from their VM snapshots until *Turn back on* under *Storage systems*; verify mode then starts again. Report such a case with the session log.
 
-Every other VM, and every VM where a step fails before its VM snapshot is removed, is read from its VM snapshot; the log says why, and `bdfu_array_fallback_total` counts it.
+Every other VM, and every VM where a step fails before its VM snapshot is removed, is read from its VM snapshot; the log says why, and `bdfu_array_fallback_total` counts it. **Failover to standard backup** (job, on by default) decides what happens when the array path fails for a VM that was meant to use it (the array snapshot, the proxy's login, its disks on the LUN, verify mode, releasing the VM snapshot early): on, the VM is read from its VM snapshot as described; off, the VM fails with the reason and the job's retries try again, so a VM snapshot never stays for a whole backup. VMs not meant for the array path (not on a turned-on volume, or a disk's first backup through the VMFS reader) are read as usual either way.
 
 ### Leftovers
 

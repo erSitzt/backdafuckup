@@ -203,6 +203,42 @@ public sealed partial class ApiIntegrationTests
     }
 
     [Fact]
+    public async Task Without_failover_to_standard_backup_a_failed_array_path_fails_the_vm_instead_of_reading_its_vm_snapshot()
+    {
+        var (service, array, pool, srUuid, connectionId, systemId) = await ArraySetupAsync();
+        var (leaf, baseVdi, image, _) = LvhdImage(srUuid);
+        pool.Luns[SrWwn.ToLowerInvariant()] = image;
+
+        // The proxy cannot log in: the VM fails, its VM snapshot stays for the session to remove, the array snapshot goes.
+        pool.LoginFailure = new IOException("proxy01 (host proxy01): iscsi-login failed: none of the array's iSCSI addresses answers");
+        var backup = new ArrayFakeSession(srUuid, leaf, baseVdi, image);
+        var log = new RecordingLog();
+        var failed = await Assert.ThrowsAsync<ArrayPathFailedException>(() => service.OnVmSnapshotCreatedAsync(Context(connectionId, backup) with { FailoverToStandard = false }, log, Ct));
+        Assert.Contains("iscsi-login failed", failed.Message, StringComparison.Ordinal);
+        Assert.EndsWith("'Failover to standard backup' is off for this job, so the VM is not read from its VM snapshot instead.", failed.Message, StringComparison.Ordinal);
+        Assert.Contains(log.Entries, e => e.Severity == LogSeverity.Error && e.Message == failed.Message);
+        Assert.DoesNotContain(log.Entries, e => e.Message.Contains("read from the VM snapshot.", StringComparison.Ordinal));
+        Assert.False(backup.Released);
+        await WaitUntilAsync(() => array.Vluns.Count == 0 && !array.Volumes.Values.Any(v => v["copyOfID"] is not null));
+
+        // A chain that differs on the LUN fails it the same way.
+        pool.LoginFailure = null;
+        var differs = new ArrayFakeSession(srUuid, leaf, baseVdi with { PhysicalUtilisation = baseVdi.PhysicalUtilisation * 2 }, image);
+        var chain = await Assert.ThrowsAsync<ArrayPathFailedException>(() => service.OnVmSnapshotCreatedAsync(Context(connectionId, differs) with { FailoverToStandard = false }, new RecordingLog(), Ct));
+        Assert.Contains("its disks cannot be read from array snapshot bdfu-", chain.Message, StringComparison.Ordinal);
+        Assert.False(differs.Released);
+        await WaitUntilAsync(() => array.Vluns.Count == 0 && !array.Volumes.Values.Any(v => v["copyOfID"] is not null));
+
+        // A VM that is not meant for the array path (its volume is off) is read from its VM snapshot as usual, failover or not.
+        await using (var db = await _factory!.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync(Ct))
+        {
+            await db.StorageVolumes.Where(v => v.StorageSystemId == systemId).ExecuteUpdateAsync(u => u.SetProperty(v => v.Enabled, false), Ct);
+        }
+
+        Assert.Null(await service.OnVmSnapshotCreatedAsync(Context(connectionId, new ArrayFakeSession(srUuid, leaf, baseVdi, image)) with { FailoverToStandard = false }, new RecordingLog(), Ct));
+    }
+
+    [Fact]
     public async Task A_volume_not_turned_on_or_without_experimental_readers_is_not_used()
     {
         var (service, _, _, srUuid, connectionId, systemId) = await ArraySetupAsync(experimental: false);

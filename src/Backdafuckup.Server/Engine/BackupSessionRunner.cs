@@ -488,7 +488,8 @@ internal sealed class VmBackupTask(
                     StringComparer.Ordinal);
                 _phases.AtHook();
                 _arrayLease = await arrayHook.OnVmSnapshotCreatedAsync(
-                    new VmSnapshotContext(session.Id, job.Id, job.ConnectionId, hypervisor, backup, previous, maxPeers, runVms, attempt, _phases.GroupId, _phases.GroupSize),
+                    new VmSnapshotContext(
+                        session.Id, job.Id, job.ConnectionId, hypervisor, backup, previous, maxPeers, runVms, attempt, _phases.GroupId, _phases.GroupSize, job.FailoverToStandardBackup),
                     _log, cancellationToken).ConfigureAwait(false);
             }
 
