@@ -15,7 +15,8 @@ public sealed class SessionQueue(IDbContextFactory<AppDbContext> dbFactory, Runn
 
     public void Wake() => _signal.Writer.TryWrite(true);
 
-    public async Task<Guid> EnqueueBackupAsync(Guid jobId, SessionRunMode runMode, string triggeredBy, CancellationToken cancellationToken)
+    /// <param name="objects">Back up only these of the job's objects (native ids), e.g. to retry the VMs that failed; null: all.</param>
+    public async Task<Guid> EnqueueBackupAsync(Guid jobId, SessionRunMode runMode, string triggeredBy, CancellationToken cancellationToken, IReadOnlyCollection<string>? objects = null)
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         var job = await db.Jobs.FindAsync([jobId], cancellationToken).ConfigureAwait(false)
@@ -35,11 +36,12 @@ public sealed class SessionQueue(IDbContextFactory<AppDbContext> dbFactory, Runn
             ObjectKind = cluster ? RestorePointObjectKinds.KubernetesNamespace : RestorePointObjectKinds.Vm,
             JobId = jobId,
             RepositoryId = job.RepositoryId,
-            Name = job.Name,
+            Name = objects is { Count: > 0 } ? $"{job.Name} (retry of {objects.Count} {(cluster ? "namespace" : "VM")}{(objects.Count == 1 ? string.Empty : "s")})" : job.Name,
             TriggeredBy = triggeredBy,
             RunMode = runMode,
             State = SessionState.Queued,
             CreatedUtc = time.GetUtcNow(),
+            Parameters = objects is { Count: > 0 } ? JsonSerializer.Serialize(new BackupRunParameters([.. objects])) : null,
         };
         return await AddAsync(db, session, cancellationToken).ConfigureAwait(false);
     }
@@ -409,3 +411,6 @@ public sealed class SessionTracker(IDbContextFactory<AppDbContext> dbFactory, IL
         await notifier.SessionUpdatedAsync(session.ToDto()).ConfigureAwait(false);
     }
 }
+
+/// <summary>What a backup session backs up of its job, when not all of it (a retry of the VMs that failed).</summary>
+public sealed record BackupRunParameters(IReadOnlyList<string> Objects);

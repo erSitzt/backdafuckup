@@ -1,0 +1,145 @@
+@* The status wall: dark, large, no clicks needed; for a screen in the office (full screen at /wall) or as a home layout. *@
+<div class="@($"home-wall{(Full ? " full" : null)}")">
+    @if (Full)
+    {
+        <header style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px">
+            <span style="font-size: 22px; font-weight: 700">backdafuckup</span>
+            <span style="display: flex; align-items: baseline; gap: 14px">
+                <span style="font-size: 18px; color: #9aa8b1">@Data.NowUtc.ToLocalTime().ToString("dddd, d MMMM", System.Globalization.CultureInfo.InvariantCulture)</span>
+                <span style="font-size: 40px; font-weight: 800; font-variant-numeric: tabular-nums">@HomeUi.Clock(Data.NowUtc)</span>
+            </span>
+        </header>
+    }
+
+    @if (Show(HomeCards.Attention) && Data.Attention is { } attention)
+    {
+        var errors = attention.Where(a => a.Severity == HomeSeverities.Error).ToList();
+        var warnings = attention.Count(a => a.Severity == HomeSeverities.Warning);
+        <section role="status" class="@($"wall-banner {(errors.Count > 0 ? "bad" : "good")}")">
+            <MudIcon Icon="@(errors.Count > 0 ? Icons.Material.Outlined.Cancel : Icons.Material.Outlined.CheckCircle)" Style="@($"font-size: 34px; color: {(errors.Count > 0 ? "#ff6b6b" : "#3ddc97")}")" />
+            <div style="flex: 1; min-width: 240px">
+                <div class="title">@(errors.Count == 0 ? (warnings == 0 ? "All good" : $"{warnings} warning(s), nothing failed") : errors.Count == 1 ? errors[0].Title : $"{errors.Count} things need attention")</div>
+                @if (errors.Count > 0)
+                {
+                    <div class="detail">@(errors.Count == 1 ? errors[0].Detail : string.Join(" · ", errors.Take(3).Select(e => e.Title)))</div>
+                }
+            </div>
+            @if (errors.Count > 0 && warnings > 0) { <div class="detail">+ @warnings warning(s)</div> }
+        </section>
+    }
+
+    <section class="wall-tiles">
+        @if (Show(HomeCards.Running) && Data.Running is { } running)
+        {
+            var first = running.Sessions.FirstOrDefault(s => s.Session.State == "Running");
+            <div class="wall-tile">
+                <div class="wall-label">Running now</div>
+                @if (first is null)
+                {
+                    <div class="wall-big">idle</div>
+                    <div class="wall-sub">@(running.InstantRecoveries.Count > 0 ? $"{running.InstantRecoveries.Count} instant recovery" : "No backup runs.")</div>
+                }
+                else
+                {
+                    <div class="wall-big">@first.Session.Progress.ToString("0") %</div>
+                    <div class="wall-bar"><div class="seg-main" style="width: @HomeUi.Pct(first.Session.Progress)"></div></div>
+                    <div class="wall-sub">@first.Session.Name@(first.ObjectsTotal > 0 ? $" · {first.ObjectsDone} of {first.ObjectsTotal}" : null)@(running.Sessions.Count > 1 ? $" · +{running.Sessions.Count - 1} more" : null)</div>
+                }
+            </div>
+        }
+        @if (Show(HomeCards.Upcoming) && Data.Upcoming?.FirstOrDefault(p => p.StartUtc is not null && p.RepeatMinutes is null) is { } next)
+        {
+            <div class="wall-tile">
+                <div class="wall-label">Next</div>
+                <div class="wall-big">@HomeUi.Length(next.StartUtc!.Value - Data.NowUtc)</div>
+                <div class="wall-sub">@next.Name at @HomeUi.When(next.StartUtc!.Value, Data.NowUtc)</div>
+            </div>
+        }
+        @if (Show(HomeCards.Kpis) && Data.Kpis is { } k)
+        {
+            var total = Math.Max(1, k.VmsOk + k.VmsWarning + k.VmsFailed + k.VmsRunning);
+            <div class="wall-tile">
+                <div class="wall-label">Last 24 hours</div>
+                <div class="wall-big">@(k.VmsOk + k.VmsWarning) <span style="font-size: 28px; color: #9aa8b1; font-weight: 600">/ @(k.VmsOk + k.VmsWarning + k.VmsFailed + k.VmsRunning) VMs</span></div>
+                <div class="wall-bar"><div class="seg-ok" style="width: @HomeUi.Pct(100.0 * k.VmsOk / total)"></div><div class="seg-warn" style="width: @HomeUi.Pct(100.0 * k.VmsWarning / total)"></div><div class="seg-fail" style="width: @HomeUi.Pct(100.0 * k.VmsFailed / total)"></div><div class="seg-run" style="width: @HomeUi.Pct(100.0 * k.VmsRunning / total)"></div></div>
+                <div class="wall-sub">@k.VmsOk ok · @k.VmsWarning warning · @k.VmsFailed failed</div>
+            </div>
+        }
+        @if (Show(HomeCards.Repositories) && Data.Repositories is { Count: > 0 } repositories)
+        {
+            <div class="wall-tile">
+                <div class="wall-label">Repositories</div>
+                @foreach (var r in repositories.Take(3))
+                {
+                    var used = HomeUi.Used(r);
+                    var low = r.DaysLeft < 14 || used > 85;
+                    <div>
+                        <div style="display: flex; justify-content: space-between; font-size: 16px; margin-bottom: 6px"><span>@r.Name</span><span style="color: @(low ? "#ffb74d" : "#b6c1c8")">@used.ToString("0") %@(r.DaysLeft is { } d && d < 60 ? $" · {d:0} days" : null)</span></div>
+                        <div class="wall-bar"><div class="@(low ? "seg-warn" : "seg-main")" style="width: @HomeUi.Pct(used)"></div></div>
+                    </div>
+                }
+            </div>
+        }
+        @if (Show(HomeCards.Infrastructure) && Data.Infrastructure is { Count: > 0 } infra)
+        {
+            <div class="wall-tile">
+                <div class="wall-label">Infrastructure</div>
+                <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; font-size: 16px">
+                    @foreach (var row in infra)
+                    {
+                        <div style="display: flex; align-items: center; gap: 10px; @(row.State == "ok" ? null : "font-weight: 600")"><span class="@($"dot wall-dot-{row.State}")" style="width: 12px; height: 12px"></span>@(row.Kind == "connections" ? row.Name : $"{row.Name.Split(' ')[0]} {row.Ok}/{row.Total}")</div>
+                    }
+                </div>
+            </div>
+        }
+        @if ((Show(HomeCards.Kpis) || Show(HomeCards.RestorePointAge)) && Data.Kpis is { } p)
+        {
+            <div class="wall-tile">
+                <div class="wall-label">Restore point under 24 h</div>
+                <div class="wall-big">@(p.ProtectedVms > 0 ? (100.0 * p.VmsWithRecentPoint / p.ProtectedVms).ToString("0") : "–") %</div>
+                <div class="wall-sub">@p.ProtectedVms of @(p.ProtectedVms + p.UnprotectedVms) VMs protected</div>
+            </div>
+        }
+    </section>
+
+    @if (Show(HomeCards.Timeline) && Data.Timeline is { } timeline)
+    {
+        var from = WindowFrom;
+        var to = from.AddHours(14);
+        <section class="wall-tile" aria-label="Tonight">
+            <div style="display: flex; justify-content: space-between; align-items: baseline"><div class="wall-label">@(from.ToLocalTime().Hour == 18 ? "Tonight" : "Last night")</div><div style="font-size: 15px; color: #9aa8b1">@HomeUi.Clock(from) – @HomeUi.Clock(to)</div></div>
+            <div class="lane tall" style="height: 34px; border-radius: 8px">
+                @foreach (var span in timeline.Lanes.SelectMany(l => l.Spans))
+                {
+                    if (HomeUi.Place(span.StartUtc, span.EndUtc, from, to, Data.NowUtc) is { } at)
+                    {
+                        <div class="@span.Css()" style="left: @HomeUi.Pct(at.Left); width: @HomeUi.Pct(at.Width); top: 7px; height: 20px"></div>
+                    }
+                }
+                @if (Data.NowUtc > from && Data.NowUtc < to) { <div class="now-line" style="left: @HomeUi.Pct((Data.NowUtc - from).TotalMinutes / (to - from).TotalMinutes * 100); width: 3px"></div> }
+            </div>
+            <div style="display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); font-size: 14px; color: #9aa8b1">
+                @for (var i = 0; i < 7; i++) { <span>@HomeUi.Clock(from.AddHours(i * 2))</span> }
+            </div>
+        </section>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public HomeDto Data { get; set; } = null!;
+    [Parameter] public IReadOnlyCollection<string> Cards { get; set; } = HomeCards.DefaultVisible.ToList();
+    [Parameter] public bool Full { get; set; }
+
+    private bool Show(string card) => Cards.Contains(card);
+
+    /// <summary>18:00 of today, or of yesterday before 08:00.</summary>
+    private DateTimeOffset WindowFrom
+    {
+        get
+        {
+            var local = Data.NowUtc.ToLocalTime();
+            var midnight = new DateTimeOffset(local.Date, local.Offset);
+            return local.Hour < 8 ? midnight.AddHours(-6) : midnight.AddHours(18);
+        }
+    }
+}

@@ -1,0 +1,33 @@
+<section class="home-card" style="height: 100%" aria-label="SQL Server">
+    <div class="home-card-head">
+        <h2 class="home-card-title">SQL Server</h2>
+        <a class="home-card-link" href="/sql/databases">Databases</a>
+    </div>
+    @if ((Data.Sql ?? []).Count == 0)
+    {
+        <div class="home-empty">No job backs up SQL Server databases.</div>
+    }
+    else
+    {
+        <div style="overflow-x: auto">
+            <table style="width: 100%; border-collapse: collapse; font-size: 13px">
+                <thead><tr class="home-muted" style="text-align: left"><th style="font-weight: 500; padding: 4px 8px 6px 0">Server</th><th style="font-weight: 500; padding: 4px 8px 6px">Last run</th><th style="font-weight: 500; padding: 4px 8px 6px">Next log</th><th style="font-weight: 500; padding: 4px 0 6px 8px">Next full</th></tr></thead>
+                <tbody>
+                    @foreach (var server in Data.Sql!)
+                    {
+                        <tr style="border-top: 1px solid var(--mud-palette-lines-default)">
+                            <td style="padding: 7px 8px 7px 0"><span style="font-weight: 500">@server.VmName</span><span class="cell-sub">@server.Job</span></td>
+                            <td style="padding: 7px 8px" class="@(server.LastResult is "Failed" ? "text-fail" : server.LastResult is "Warning" ? "text-warn" : null)">@(server.LastRunUtc is { } at ? HomeUi.When(at, Data.NowUtc) : "–")@(server.LastResult is { } result ? $" · {result}" : null)</td>
+                            <td style="padding: 7px 8px" class="@(server.LogLate ? "text-warn" : null)">@(server.NextLogUtc is { } next ? HomeUi.When(next, Data.NowUtc) : "–")@(server.LogLate ? " · late" : null)</td>
+                            <td style="padding: 7px 0 7px 8px">@(server.NextFullUtc is { } full ? HomeUi.When(full, Data.NowUtc) : "–")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public HomeDto Data { get; set; } = null!;
+}

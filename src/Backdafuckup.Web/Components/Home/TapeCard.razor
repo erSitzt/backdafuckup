@@ -1,0 +1,42 @@
+<section class="home-card" style="height: 100%" aria-label="Tape">
+    <div class="home-card-head">
+        <h2 class="home-card-title">Tape</h2>
+        <a class="home-card-link" href="/infrastructure/tape">Tape</a>
+    </div>
+    @if (Data.Tape is { } tape)
+    {
+        @if (tape.Libraries.Count == 0)
+        {
+            <div class="home-empty">No tape library added.</div>
+        }
+        <div class="home-rows">
+            @foreach (var library in tape.Libraries)
+            {
+                <div class="home-row">
+                    <span class="dot @(library.LastError is null ? "dot-ok" : "dot-error")"></span>
+                    <span style="flex: 1">@library.Name</span>
+                    <span class="home-muted" style="font-size: 12px">@library.Drives.Count(d => d.Holder is not null) of @library.Drives.Count drives busy · @library.Media tapes</span>
+                </div>
+            }
+            @foreach (var pool in tape.Pools)
+            {
+                <div class="home-row" style="font-size: 13px">
+                    <span style="flex: 1">Pool @pool.Name</span>
+                    <span class="@(pool.Usable == 0 ? "text-warn" : "home-muted")" style="font-size: 12px">@pool.Usable usable</span>
+                </div>
+            }
+            @if (tape.PendingRequests > 0)
+            {
+                <div class="text-warn" style="font-size: 13px; font-weight: 500">@tape.PendingRequests request(s) wait for an operator</div>
+            }
+            @if (tape.Next is { } next)
+            {
+                <div class="home-muted" style="font-size: 13px">Next: @next.Name @(next.StartUtc is { } at ? HomeUi.When(at, Data.NowUtc) : $"after {next.After}")</div>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public HomeDto Data { get; set; } = null!;
+}

@@ -204,6 +204,7 @@ try
     app.MapStorageSystemEndpoints();
     app.MapInstantRecoveryEndpoints();
     app.MapTapeCatalogEndpoints();
+    app.MapHomeEndpoints();
     app.MapHub<LiveHub>("/hubs/live");
     app.MapFallbackToFile("index.html").AllowAnonymous();
 

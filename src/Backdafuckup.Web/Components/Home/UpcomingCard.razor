@@ -1,0 +1,36 @@
+@* Next 24 hours: backup and tape jobs, SQL Server backups and rebalance windows, with their estimated durations. *@
+<section class="home-card" style="height: 100%" aria-label="Next 24 hours">
+    <div class="home-card-head">
+        <h2 class="home-card-title">Next 24 hours</h2>
+        <a class="home-card-link" href="/jobs">Jobs</a>
+    </div>
+    @if ((Data.Upcoming ?? []).Count == 0)
+    {
+        <div class="home-empty">Nothing is planned in the next 24 hours.</div>
+    }
+    else
+    {
+        <div class="upcoming">
+            @foreach (var plan in Data.Upcoming!.Take(Max))
+            {
+                <div class="time">@(plan.RepeatMinutes is { } every ? $"{every} min" : plan.StartUtc is { } at ? HomeUi.When(at, Data.NowUtc) : "after")</div>
+                <div style="min-width: 0">
+                    <div style="font-weight: 500">@plan.Name</div>
+                    <div class="home-muted" style="font-size: 12px">
+                        @(plan.After is { } after ? $"after {after} · " : null)@(plan.RepeatMinutes is not null && plan.StartUtc is { } next ? $"next {HomeUi.Clock(next)} · " : null)@plan.Detail
+                    </div>
+                </div>
+                <div class="home-muted" style="font-size: 12px; white-space: nowrap">@(plan.RepeatMinutes is not null ? "seconds" : plan.EstimatedDuration is { } d ? $"~{HomeUi.Length(d)}" : "–")</div>
+            }
+        </div>
+        @if (Data.Upcoming!.Count > Max)
+        {
+            <div class="home-muted" style="font-size: 13px; margin-top: 10px">and @(Data.Upcoming!.Count - Max) more</div>
+        }
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public HomeDto Data { get; set; } = null!;
+    [Parameter] public int Max { get; set; } = 8;
+}

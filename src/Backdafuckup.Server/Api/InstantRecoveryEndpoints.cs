@@ -213,7 +213,7 @@ public static class InstantRecoveryEndpoints
             ? Results.Problem($"The instant recovery is {recovery.State}; only a running one can be {verb}.", statusCode: StatusCodes.Status409Conflict)
             : Results.Problem($"There is no instant recovery of session {sessionId}.", statusCode: StatusCodes.Status404NotFound);
 
-    private static async Task<List<InstantRecoveryDto>> ToDtosAsync(AppDbContext db, NfsServerHost nfs, IReadOnlyList<InstantRecoveryEntity> recoveries, CancellationToken ct)
+    internal static async Task<List<InstantRecoveryDto>> ToDtosAsync(AppDbContext db, NfsServerHost nfs, IReadOnlyList<InstantRecoveryEntity> recoveries, CancellationToken ct)
     {
         var connectionIds = recoveries.Select(r => r.ConnectionId).Distinct().ToList();
         var connections = await db.Connections.AsNoTracking().Where(c => connectionIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, c => c.DisplayName, ct);

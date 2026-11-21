@@ -24,6 +24,10 @@ else if (Auth.User is null)
 {
     <LoginForm />
 }
+else if (Bare)
+{
+    @Body
+}
 else
 {
     <MudLayout>
@@ -79,6 +83,7 @@ else
 
     protected override async Task OnInitializedAsync()
     {
+        Navigation.LocationChanged += OnLocationChanged;
         Auth.Changed += OnAuthChanged;
         await Auth.InitializeAsync();
     }
@@ -114,5 +119,14 @@ else
         Navigation.NavigateTo("/");
     }
 
-    public void Dispose() => Auth.Changed -= OnAuthChanged;
+    /// <summary>Pages shown without the app bar and the menu (the status wall, for a screen in the office).</summary>
+    private bool Bare => new Uri(Navigation.Uri).AbsolutePath.TrimEnd('/') == "/wall";
+
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Auth.Changed -= OnAuthChanged;
+        Navigation.LocationChanged -= OnLocationChanged;
+    }
 }

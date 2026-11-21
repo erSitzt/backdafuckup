@@ -1,0 +1,47 @@
+@* Running now: sessions with progress and what they work on, and instant recoveries. *@
+<section class="home-card" style="height: 100%" aria-label="Running now">
+    <div class="home-card-head">
+        <h2 class="home-card-title">Running now</h2>
+        <a class="home-card-link" href="/sessions">All sessions</a>
+    </div>
+    @if (Data.Running is { } running)
+    {
+        @if (running.Sessions.Count == 0 && running.InstantRecoveries.Count == 0)
+        {
+            <div class="home-empty">Nothing is running.</div>
+        }
+        <div style="display: flex; flex-direction: column; gap: 14px">
+            @foreach (var item in running.Sessions)
+            {
+                var s = item.Session;
+                var sql = s.Kind == "SqlBackup";
+                <div>
+                    <div class="home-row" style="justify-content: space-between">
+                        <a href="@($"/sessions/{s.Id}")" style="font-weight: 600; font-size: 14px; color: inherit; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">@s.Name</a>
+                        <span class="home-muted" style="font-size: 13px; white-space: nowrap">@(s.State == "Queued" ? "queued" : $"since {HomeUi.Clock(s.StartedUtc ?? s.CreatedUtc)}")</span>
+                    </div>
+                    <MudProgressLinear Color="Color.Primary" Value="@s.Progress" Indeterminate="@sql" Rounded="true" Size="Size.Medium" Class="my-1" />
+                    <div class="home-muted" style="font-size: 13px">
+                        @(item.ObjectsTotal > 0 ? $"{item.ObjectsDone} of {item.ObjectsTotal} {(s.ObjectKind == RestorePointObjectKinds.KubernetesNamespace ? "namespaces" : "VMs")} · " : null)@(sql ? "running" : $"{s.Progress:0} %")@(item.Current is { } now ? $" · now {now}" : null)
+                    </div>
+                </div>
+            }
+            @foreach (var ir in running.InstantRecoveries)
+            {
+                <div style="border-top: 1px solid var(--mud-palette-lines-default); padding-top: 12px">
+                    <div class="home-row" style="justify-content: space-between">
+                        <a href="/instant-recovery" style="font-weight: 600; font-size: 14px; color: inherit">Instant recovery · @(ir.Vms.Count == 1 ? ir.Vms[0].Name : $"{ir.Vms.Count} VMs")</a>
+                        <span class="home-muted" style="font-size: 13px">since @HomeUi.When(ir.CreatedUtc, Data.NowUtc)</span>
+                    </div>
+                    <div class="home-muted" style="font-size: 13px; margin-top: 4px">
+                        @ir.State@(ir.HostName is { } host ? $" on {host}" : null)@(ir.OverlayBytes is { } written ? $" · {Fmt.Bytes(written)} written since" : null)
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public HomeDto Data { get; set; } = null!;
+}

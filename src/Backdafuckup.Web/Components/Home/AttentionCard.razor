@@ -1,0 +1,70 @@
+@inject ApiClient Api
+@inject ISnackbar Snackbar
+@* Needs attention: failures and warnings first, each with where to look and, where possible, what to do. *@
+<section class="home-card" style="height: 100%" aria-label="Needs attention">
+    <div class="home-card-head">
+        <h2 class="home-card-title">Needs attention @if (Items.Count > 0) { <span class="home-count @(Items.Any(i => i.Severity == HomeSeverities.Error) ? null : "calm")">@Items.Count</span> }</h2>
+        <a class="home-card-link" href="/sessions">History</a>
+    </div>
+    @if (Items.Count == 0)
+    {
+        <div class="home-empty">Nothing needs attention.</div>
+    }
+    @foreach (var item in Items.Take(Max))
+    {
+        <div class="att-row">
+            <MudIcon Icon="@HomeUi.SeverityIcon(item.Severity)" Class="@($"sev-{item.Severity}")" Title="@HomeUi.SeverityLabel(item.Severity)" Size="Size.Small" Style="margin-top: 1px" />
+            <div style="flex: 1; min-width: 0">
+                @if (item.Link is { } link)
+                {
+                    <a class="att-title" href="@link" style="color: inherit">@item.Title</a>
+                }
+                else
+                {
+                    <span class="att-title">@item.Title</span>
+                }
+                @if (item.Detail is { } detail)
+                {
+                    <div class="att-detail">@detail</div>
+                }
+            </div>
+            @if (item.Action is { } action)
+            {
+                <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy == item)" OnClick="@(() => RunAsync(item, action))">@action.Label</MudButton>
+            }
+        </div>
+    }
+    @if (Items.Count > Max)
+    {
+        <div class="home-muted" style="font-size: 13px; padding-top: 8px">and @(Items.Count - Max) more</div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public HomeDto Data { get; set; } = null!;
+    [Parameter] public int Max { get; set; } = 8;
+    [Parameter] public EventCallback Changed { get; set; }
+
+    private HomeAttentionDto? _busy;
+
+    private IReadOnlyList<HomeAttentionDto> Items => Data.Attention ?? [];
+
+    private async Task RunAsync(HomeAttentionDto item, HomeActionDto action)
+    {
+        _busy = item;
+        try
+        {
+            await Api.PostAsync<StartedDto>(action.Path, action.Body is null ? null : System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(action.Body));
+            Snackbar.Add($"{action.Label}: started.", Severity.Success);
+            await Changed.InvokeAsync();
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = null;
+        }
+    }
+}

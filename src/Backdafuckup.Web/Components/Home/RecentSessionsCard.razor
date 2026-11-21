@@ -1,0 +1,11 @@
+<section class="home-card" style="height: 100%" aria-label="Recent sessions">
+    <div class="home-card-head">
+        <h2 class="home-card-title">Recent sessions</h2>
+        <a class="home-card-link" href="/sessions">History</a>
+    </div>
+    <SessionTable Sessions="@(Data.Sessions ?? [])" />
+</section>
+
+@code {
+    [Parameter, EditorRequired] public HomeDto Data { get; set; } = null!;
+}

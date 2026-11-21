@@ -265,6 +265,44 @@ Restore points show their consistency under *Backups & Restore*:
 
 **Endpoint protection:** a push installation looks like lateral movement to EDR products (file copied to an admin share, service created remotely). See [Microsoft Defender for Endpoint](defender.md).
 
+## Home
+
+The home screen shows what needs attention, what runs now and next, and how full the repositories are. It refreshes when a session changes and once a minute.
+
+**Cards** (each user picks them and their order under *Customize*):
+- **Key figures:** the VMs of the last 24 hours by their latest result, protected VMs, the share of VMs whose newest restore point is under 24 hours old, repository space with the fullest repository's days left, and the infrastructure that is online.
+- **Needs attention:** failures and warnings first, each linked to its page. It lists:
+  - VMs whose last backup failed (with **Retry**, which backs up only that VM);
+  - missed and unprotected VMs;
+  - repositories with less than 15 % free or less than 14 days left;
+  - offline proxies, guest agents and extents, and unreachable connections and storage systems;
+  - experimental readers that are switched off or in verify mode;
+  - tape requests and pools without a usable tape;
+  - instant recoveries whose space for changes is nearly full;
+  - SQL log backups that are late.
+- **Running now:** sessions with progress and the VM they work on; instant recoveries.
+- **Today and tonight:** a time line of the runs of the last day and the plans of the next, one lane per job, with a line at now.
+- **Next 24 hours:** backup and tape jobs, SQL Server full and system backups, log backups as one line, and scale-out rebalance windows. Each comes with an estimated duration: the median of the job's last five whole successful runs. Maintenance runs after events (retention, deletes), so it has no plan of its own.
+- **Repositories:** space and growth per week. The server records every repository's space once an hour and keeps 400 days. Growth compares today with a week ago (or with the oldest day while the history is shorter), and days left are shown while the repository grows. The card says when the history has just started.
+- **Infrastructure:** connections, backup proxies, storage systems, tape libraries and guest agents, each with what is down.
+- **Recent sessions** and **Quick actions**.
+- **Optional cards:** Restore point age (VMs by the age of their newest point, the oldest five), Instant recoveries, Storage snapshots (the storage systems and their readers), Tape and SQL Server.
+
+**Layouts:**
+- **Overview** (the default): the cards in a grid.
+- **Timeline:** tonight as a plan from 18:00 to 08:00, with tabs Today and Week. Each job's last run is drawn as a shadow under its next plan. Beside it: what is up next, when the planned work ends, and what needs attention.
+- **Status wall:** dark and large. **Full screen** opens `/wall`, the same board without the menu, for a screen in the office; it refreshes itself every 30 seconds.
+- **Compact list:** one line per card with its key figure; a click opens the card in place.
+
+Density (comfortable or compact) changes the spacing.
+
+**Customize** (button on the home screen, `/home/customize`):
+- Pick the layout, the density and which cards show in which order, with a preview.
+- **Only me** saves it for your user, on every device.
+- **Default for everyone** (administrators only) is the layout of every user who has none of their own. **Use the default** forgets your own layout.
+
+The API is `GET /api/home?cards=…` (the sections of those cards only), and `GET`, `PUT` and `DELETE /api/home/layout` plus `PUT /api/home/layout/default`.
+
 ## Repositories
 
 A repository is a directory on a volume mounted on the backup server. It describes itself (`repo.json`), so it can be added to another installation and its restore points are imported again.

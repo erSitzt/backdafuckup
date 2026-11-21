@@ -907,3 +907,29 @@ public sealed class AppSetting
 
     public required string Value { get; set; }
 }
+
+/// <summary>A setting of one user (the home screen layout, say): JSON under a key.</summary>
+public sealed class UserPreferenceEntity
+{
+    public Guid UserId { get; set; }
+
+    public required string Key { get; set; }
+
+    public required string Value { get; set; }
+
+    public DateTimeOffset UpdatedUtc { get; set; }
+}
+
+/// <summary>A repository's (or extent's) space on one day (UTC), the latest probe of that day: for its growth and days left.</summary>
+public sealed class RepositorySpaceSampleEntity
+{
+    public Guid RepositoryId { get; set; }
+
+    public DateOnly Day { get; set; }
+
+    public long TotalBytes { get; set; }
+
+    public long FreeBytes { get; set; }
+
+    public DateTimeOffset SampledUtc { get; set; }
+}

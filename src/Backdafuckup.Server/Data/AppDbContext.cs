@@ -53,6 +53,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
 
     public DbSet<AppSetting> Settings => Set<AppSetting>();
 
+    public DbSet<UserPreferenceEntity> UserPreferences => Set<UserPreferenceEntity>();
+
+    public DbSet<RepositorySpaceSampleEntity> RepositorySpaceSamples => Set<RepositorySpaceSampleEntity>();
+
     public DbSet<AgentEntity> Agents => Set<AgentEntity>();
 
     public DbSet<SshHostKeyEntity> SshHostKeys => Set<SshHostKeyEntity>();
@@ -543,6 +547,22 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
         });
 
         builder.Entity<AppSetting>(e => e.HasKey(x => x.Key));
+
+        builder.Entity<UserPreferenceEntity>(e =>
+        {
+            e.ToTable("user_preferences");
+            e.HasKey(x => new { x.UserId, x.Key });
+            e.Property(x => x.Key).HasMaxLength(64);
+            e.Property(x => x.Value).HasColumnType("jsonb");
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<RepositorySpaceSampleEntity>(e =>
+        {
+            e.ToTable("repository_space_samples");
+            e.HasKey(x => new { x.RepositoryId, x.Day });
+            e.HasOne<BackupRepositoryEntity>().WithMany().HasForeignKey(x => x.RepositoryId).OnDelete(DeleteBehavior.Cascade);
+        });
 
         builder.Entity<Credential>(e => e.Property(x => x.Kind).HasConversion<string>().HasMaxLength(16));
 

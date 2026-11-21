@@ -119,6 +119,37 @@ public static class RebalancePlanner
 public static class ScaleOutWindows
 {
     /// <summary>The end of the window <paramref name="now"/> is in, or null when it is outside.</summary>
+    /// <summary>
+    /// The window that runs now or starts next within a week: its start and end (UTC), or null when it has no day.
+    /// </summary>
+    public static (DateTimeOffset Start, DateTimeOffset End)? CurrentOrNext(ScaleOutWindow window, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(window.TimeZoneId);
+        var start = TimeOnly.ParseExact(window.Start, "HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        var end = TimeOnly.ParseExact(window.End, "HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        var today = TimeZoneInfo.ConvertTime(now, zone).Date;
+        for (var d = -1; d <= 7; d++)
+        {
+            var day = today.AddDays(d);
+            if (!window.Days.Contains(day.DayOfWeek))
+            {
+                continue;
+            }
+
+            var startLocal = day + start.ToTimeSpan();
+            var endLocal = (end > start ? day : day.AddDays(1)) + end.ToTimeSpan();
+            var startUtc = new DateTimeOffset(startLocal, zone.GetUtcOffset(startLocal));
+            var endUtc = new DateTimeOffset(endLocal, zone.GetUtcOffset(endLocal));
+            if (endUtc > now)
+            {
+                return (startUtc, endUtc);
+            }
+        }
+
+        return null;
+    }
+
     public static DateTimeOffset? EndIfInside(ScaleOutWindow window, DateTimeOffset now)
     {
         var zone = TimeZoneInfo.FindSystemTimeZoneById(window.TimeZoneId);

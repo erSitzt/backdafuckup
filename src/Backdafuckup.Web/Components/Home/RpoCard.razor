@@ -1,0 +1,36 @@
+<section class="home-card" style="height: 100%" aria-label="Restore point age">
+    <div class="home-card-head">
+        <h2 class="home-card-title">Restore point age</h2>
+        <a class="home-card-link" href="/backups">Backups</a>
+    </div>
+    @if (Data.RestorePointAge is { } age)
+    {
+        var total = age.Under24Hours + age.OneToThreeDays + age.ThreeToSevenDays + age.Older + age.NoPoint;
+        @if (total == 0)
+        {
+            <div class="home-empty">No VM in a job yet.</div>
+        }
+        else
+        {
+            <div class="home-bar thick" role="img" aria-label="VMs by the age of their newest restore point">
+                <div class="seg-ok" style="width: @HomeUi.Pct(100.0 * age.Under24Hours / total)"></div>
+                <div class="seg-run" style="width: @HomeUi.Pct(100.0 * age.OneToThreeDays / total)"></div>
+                <div class="seg-warn" style="width: @HomeUi.Pct(100.0 * (age.ThreeToSevenDays + age.Older) / total)"></div>
+                <div class="seg-fail" style="width: @HomeUi.Pct(100.0 * age.NoPoint / total)"></div>
+            </div>
+            <div class="home-muted" style="font-size: 12px; display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 0 12px">
+                <span>@age.Under24Hours under 24 h</span><span>@age.OneToThreeDays 1–3 days</span><span>@age.ThreeToSevenDays 3–7 days</span><span>@age.Older older</span><span class="@(age.NoPoint > 0 ? "text-fail" : null)">@age.NoPoint without</span>
+            </div>
+            @foreach (var vm in age.Oldest)
+            {
+                <div class="home-row" style="justify-content: space-between; font-size: 13px; margin-bottom: 4px">
+                    <span>@vm.VmName</span><span class="home-muted">@(vm.LatestUtc is { } at ? HomeUi.Length(Data.NowUtc - at) + " old" : "none")</span>
+                </div>
+            }
+        }
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public HomeDto Data { get; set; } = null!;
+}

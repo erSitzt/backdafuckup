@@ -1,0 +1,86 @@
+@page "/wall"
+@implements IAsyncDisposable
+@inject ApiClient Api
+@inject LiveConnection Live
+
+<PageTitle>Status – backdafuckup</PageTitle>
+@if (_data is null)
+{
+    <div class="home-wall full"><div class="wall-sub">@(_error ?? "Loading…")</div></div>
+}
+else
+{
+    <WallBoard Data="_data" Cards="Cards" Full="true" />
+    <a href="/" style="position: fixed; right: 16px; bottom: 12px; font-size: 13px; color: #9aa8b1">Back to Home</a>
+}
+
+@code {
+    /// <summary>What the wall shows, whatever the user's home layout is.</summary>
+    private static readonly IReadOnlyList<string> Cards =
+        [HomeCards.Kpis, HomeCards.Attention, HomeCards.Running, HomeCards.Timeline, HomeCards.Upcoming, HomeCards.Repositories, HomeCards.Infrastructure];
+
+    private HomeDto? _data;
+    private string? _error;
+    private DateTime _lastLoad;
+    private readonly CancellationTokenSource _stop = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        Live.SessionUpdated += OnSessionUpdated;
+        try
+        {
+            await Live.EnsureStartedAsync();
+        }
+        catch (Exception)
+        {
+            // It refreshes itself every 30 seconds too.
+        }
+
+        _ = RefreshAsync(_stop.Token);
+    }
+
+    private async Task LoadAsync()
+    {
+        _lastLoad = DateTime.UtcNow;
+        try
+        {
+            _data = await Api.GetAsync<HomeDto>($"api/home?cards={string.Join(",", Cards)}");
+            _error = null;
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private void OnSessionUpdated(SessionSummaryDto session)
+    {
+        if (DateTime.UtcNow - _lastLoad > TimeSpan.FromSeconds(5))
+        {
+            _ = InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); });
+        }
+    }
+
+    private async Task RefreshAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                await InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Live.SessionUpdated -= OnSessionUpdated;
+        await _stop.CancelAsync();
+        _stop.Dispose();
+    }
+}

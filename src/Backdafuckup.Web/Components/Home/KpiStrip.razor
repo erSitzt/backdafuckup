@@ -1,0 +1,44 @@
+@* Key figures: the last 24 hours, protected VMs, restore points under 24 h, space, infrastructure. *@
+@if (Data.Kpis is { } k)
+{
+    var total = k.VmsOk + k.VmsWarning + k.VmsFailed + k.VmsRunning;
+    <section class="home-kpis" aria-label="Key figures">
+        <div class="home-card">
+            <div class="kpi-label">Last 24 hours</div>
+            <div class="kpi-value">@(k.VmsOk + k.VmsWarning)<span class="kpi-unit"> / @total VMs</span></div>
+            @if (total > 0)
+            {
+                <div class="home-bar" style="margin: 8px 0 6px" role="img" aria-label="@($"{k.VmsOk} succeeded, {k.VmsWarning} with warnings, {k.VmsFailed} failed, {k.VmsRunning} running")">
+                    <div class="seg-ok" style="width: @HomeUi.Pct(100.0 * k.VmsOk / total)"></div><div class="seg-warn" style="width: @HomeUi.Pct(100.0 * k.VmsWarning / total)"></div><div class="seg-fail" style="width: @HomeUi.Pct(100.0 * k.VmsFailed / total)"></div><div class="seg-run" style="width: @HomeUi.Pct(100.0 * k.VmsRunning / total)"></div>
+                </div>
+            }
+            <div class="kpi-note" style="margin-top: 4px">@k.VmsOk ok · @k.VmsWarning warning · <span class="@(k.VmsFailed > 0 ? "text-fail" : null)">@k.VmsFailed failed</span>@(k.VmsRunning > 0 ? $" · {k.VmsRunning} running" : null)</div>
+        </div>
+        <div class="home-card">
+            <div class="kpi-label">Protected VMs</div>
+            <div class="kpi-value">@k.ProtectedVms<span class="kpi-unit"> / @(k.ProtectedVms + k.UnprotectedVms)</span></div>
+            <div class="kpi-note">@(k.UnprotectedVms == 0 ? "Every VM has a restore point." : $"{k.UnprotectedVms} without a restore point") @if (k.UnprotectedVms > 0) { <a href="/inventory">· show</a> }</div>
+        </div>
+        <div class="home-card">
+            <div class="kpi-label">Restore point under 24 h</div>
+            @{ var share = k.ProtectedVms > 0 ? (double)k.VmsWithRecentPoint / k.ProtectedVms : 0; }
+            <div class="kpi-value">@((share * 100).ToString("0"))<span class="kpi-unit"> %</span></div>
+            <div class="kpi-note">@(k.OldestPointVm is { } vm && k.OldestPointUtc is { } at ? $"Oldest: {vm}, {HomeUi.Length(Data.NowUtc - at)}" : "No restore point yet")</div>
+        </div>
+        <div class="home-card">
+            <div class="kpi-label">Repository space</div>
+            @{ var used = k.RepositoryTotalBytes > 0 ? 100.0 * (k.RepositoryTotalBytes - k.RepositoryFreeBytes) / k.RepositoryTotalBytes : 0; }
+            <div class="kpi-value">@used.ToString("0")<span class="kpi-unit"> % of @Fmt.Bytes(k.RepositoryTotalBytes)</span></div>
+            <div class="kpi-note">@(k.FullestRepository is { } name ? $"Fullest: {name}" + (k.FullestDaysLeft is { } days ? $", ~{days:0} days left" : string.Empty) : "No repository yet")</div>
+        </div>
+        <div class="home-card">
+            <div class="kpi-label">Infrastructure</div>
+            <div class="kpi-value">@k.InfrastructureOnline<span class="kpi-unit"> / @k.InfrastructureTotal online</span></div>
+            <div class="kpi-note @(k.InfrastructureDown is null ? null : "text-warn")">@(k.InfrastructureDown ?? "All online")</div>
+        </div>
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public HomeDto Data { get; set; } = null!;
+}

@@ -1,0 +1,35 @@
+<section class="home-card" style="height: 100%" aria-label="Storage snapshots">
+    <div class="home-card-head">
+        <h2 class="home-card-title">Storage snapshots</h2>
+        <a class="home-card-link" href="/infrastructure/storage-systems">Storage systems</a>
+    </div>
+    @if ((Data.StorageSnapshots ?? []).Count == 0)
+    {
+        <div class="home-empty">No storage system added.</div>
+    }
+    @foreach (var system in Data.StorageSnapshots ?? [])
+    {
+        var bad = system.Status == "Error";
+        <div style="margin-bottom: 12px">
+            <div class="home-row">
+                <span class="dot @(bad ? "dot-error" : "dot-ok")"></span>
+                <span style="font-weight: 600; font-size: 14px; flex: 1">@system.Name</span>
+                <span class="home-muted" style="font-size: 12px">@system.VolumesEnabled of @system.Volumes volumes on</span>
+            </div>
+            @if (bad && system.LastError is { } error)
+            {
+                <div class="text-fail" style="font-size: 12px; margin-left: 19px">@error</div>
+            }
+            @foreach (var reader in system.Readers ?? [])
+            {
+                <div class="home-muted" style="font-size: 12px; margin-left: 19px">
+                    @reader.Name: @(reader.TrippedUtc is not null ? "switched off" : reader.VerifiedRuns < reader.ProbationRuns ? $"verify mode, {reader.VerifiedRuns} of {reader.ProbationRuns}" : "verified")@(reader.WriterRuns is { Count: > 0 } runs ? " · " + string.Join(", ", runs.Select(w => w.Value < reader.ProbationRuns ? $"{w.Key} {w.Value} of {reader.ProbationRuns}" : $"{w.Key} verified")) : null)
+                </div>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public HomeDto Data { get; set; } = null!;
+}

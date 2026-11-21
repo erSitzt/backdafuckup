@@ -1,0 +1,247 @@
+@inject ApiClient Api
+@* The time line: runs and plans of each job on an axis. Overview: from 10 hours ago to 14 hours ahead. Timeline layout:
+   today, tonight (18:00–08:00, last runs as shadows, "Up next" beside it) or the week. *@
+<section class="home-card" style="height: 100%" aria-label="Time line">
+    <div class="home-card-head" style="flex-wrap: wrap">
+        @if (Night)
+        {
+            <h2 class="home-card-title">@(_range == "today" ? "Today" : _range == "week" ? "This week" : $"Tonight · {HomeUi.Clock(From)} – {HomeUi.Clock(To)}")</h2>
+            <MudButtonGroup Size="Size.Small" Variant="Variant.Outlined" OverrideStyles="false">
+                <MudButton Size="Size.Small" Variant="@(_range == "today" ? Variant.Filled : Variant.Outlined)" Color="Color.Primary" OnClick="@(() => SetRange("today"))">Today</MudButton>
+                <MudButton Size="Size.Small" Variant="@(_range == "tonight" ? Variant.Filled : Variant.Outlined)" Color="Color.Primary" OnClick="@(() => SetRange("tonight"))">Tonight</MudButton>
+                <MudButton Size="Size.Small" Variant="@(_range == "week" ? Variant.Filled : Variant.Outlined)" Color="Color.Primary" OnClick="@(() => SetRange("week"))">Week</MudButton>
+            </MudButtonGroup>
+        }
+        else
+        {
+            <h2 class="home-card-title">Today and tonight</h2>
+        }
+        @if (_range != "week")
+        {
+            <div class="legend">
+                <span><i class="span-succeeded"></i>done</span><span><i class="span-warning"></i>warning</span><span><i class="span-failed"></i>failed</span>
+                <span><i class="span-running"></i>running</span><span><i class="span-planned" style="border: 1.5px dashed #6b7780"></i>planned</span>
+                @if (Night) { <span><i style="height: 5px; width: 16px; background: #b8c2c8"></i>last run</span> }
+            </div>
+        }
+    </div>
+
+    @if (_range == "week")
+    {
+        <div class="week">
+            @foreach (var day in Week())
+            {
+                <div style="display: flex; flex-direction: column; gap: 6px; @(day.Today ? "padding: 6px 8px; margin: -6px -8px; border-radius: 8px; background: #e3f1eb" : null)">
+                    <div class="home-muted" style="font-size: 12px; @(day.Today ? "color: #00704a; font-weight: 600" : null)">@day.Label</div>
+                    <div style="font-weight: 600" class="@(day.Failed > 0 ? "text-fail" : null)">@day.Text</div>
+                    @if (day.Total > 0)
+                    {
+                        <div class="home-bar" style="height: 6px"><div class="seg-ok" style="width: @HomeUi.Pct(100.0 * day.Ok / day.Total)"></div><div class="seg-warn" style="width: @HomeUi.Pct(100.0 * day.Warning / day.Total)"></div><div class="seg-fail" style="width: @HomeUi.Pct(100.0 * day.Failed / day.Total)"></div></div>
+                    }
+                    else
+                    {
+                        <div style="height: 6px; border-radius: 3px; border: 1.5px dashed #6b7780; box-sizing: border-box"></div>
+                    }
+                </div>
+            }
+        </div>
+        <div class="home-muted" style="font-size: 12px; margin-top: 10px">Backup runs per day: succeeded, with warnings, failed.</div>
+    }
+    else
+    {
+        <div style="display: grid; grid-template-columns: @(Night ? "minmax(0, 1fr) 300px" : "minmax(0, 1fr)"); gap: 16px">
+            <div class="lane-scroll">
+                <div class="lane-grid">
+                    <div></div>
+                    <div class="lane-axis" style="grid-template-columns: repeat(@Labels.Count, minmax(0, 1fr))">
+                        @foreach (var label in Labels) { <span>@label</span> }
+                    </div>
+                    @foreach (var lane in Lanes)
+                    {
+                        <div class="lane-name" title="@lane.Name">@lane.Name</div>
+                        <div class="@($"lane{(Night ? " tall" : null)}{(lane.RepeatMinutes is not null ? " repeat" : null)}")" style="@Repeat(lane)">
+                            @foreach (var span in lane.Spans)
+                            {
+                                if (HomeUi.Place(span.StartUtc, span.EndUtc, From, To, Data.NowUtc) is { } at)
+                                {
+                                    <div class="@span.Css()" style="left: @HomeUi.Pct(at.Left); width: @HomeUi.Pct(at.Width)" title="@Tooltip(lane, span)"></div>
+                                }
+                            }
+                            @if (Night && Ghost(lane) is { } ghost)
+                            {
+                                <div class="span-ghost" style="left: @HomeUi.Pct(ghost.Left); width: @HomeUi.Pct(ghost.Width)" title="last run"></div>
+                            }
+                            @if (NowAt is { } now) { <div class="now-line" style="left: @HomeUi.Pct(now)"></div> }
+                        </div>
+                    }
+                    <div></div>
+                    <div style="position: relative; height: 16px; font-size: 11px">
+                        @if (NowAt is { } nowLabel) { <span style="position: absolute; left: @HomeUi.Pct(nowLabel); transform: translateX(-50%); color: #b71c1c; font-weight: 600">now @HomeUi.Clock(Data.NowUtc)</span> }
+                    </div>
+                </div>
+                @if (Lanes.Count == 0)
+                {
+                    <div class="home-empty" style="margin-top: 8px">Nothing ran or is planned in this span.</div>
+                }
+            </div>
+            @if (Night)
+            {
+                <aside style="display: flex; flex-direction: column; gap: 14px">
+                    @if (Data.Upcoming?.FirstOrDefault(p => p.StartUtc is not null && p.RepeatMinutes is null) is { } next)
+                    {
+                        <div>
+                            <div class="kpi-label">Up next</div>
+                            <div style="font-size: 20px; font-weight: 700; margin: 4px 0 2px">@next.Name in @HomeUi.Length(next.StartUtc!.Value - Data.NowUtc)</div>
+                            <div class="home-muted" style="font-size: 13px">@HomeUi.When(next.StartUtc!.Value, Data.NowUtc) · @next.Detail@(next.EstimatedDuration is { } d ? $" · last runs ~{HomeUi.Length(d)}" : null)</div>
+                        </div>
+                    }
+                    @if (PlannedEnd is { } end)
+                    {
+                        <div>
+                            <div class="kpi-label">Planned work ends</div>
+                            <div style="font-size: 20px; font-weight: 700; margin: 4px 0 2px">~@HomeUi.Clock(end)</div>
+                            <div class="home-muted" style="font-size: 13px">by the durations of the last runs</div>
+                        </div>
+                    }
+                    @if ((Data.Attention ?? []).Count > 0)
+                    {
+                        <div>
+                            <div class="kpi-label" style="margin-bottom: 6px">Needs attention</div>
+                            @foreach (var item in Data.Attention!.Take(3))
+                            {
+                                <div class="home-row" style="align-items: flex-start; font-size: 13px; margin-bottom: 6px">
+                                    <MudIcon Icon="@HomeUi.SeverityIcon(item.Severity)" Class="@($"sev-{item.Severity}")" Size="Size.Small" Title="@HomeUi.SeverityLabel(item.Severity)" />
+                                    <a href="@(item.Link ?? "/")" style="color: inherit">@item.Title</a>
+                                </div>
+                            }
+                        </div>
+                    }
+                </aside>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public HomeDto Data { get; set; } = null!;
+
+    /// <summary>The timeline layout's card: today, tonight or the week, with the last runs as shadows.</summary>
+    [Parameter] public bool Night { get; set; }
+
+    private string _range = "tonight";
+    private List<SessionSummaryDto>? _week;
+
+    protected override void OnInitialized()
+    {
+        if (Night)
+        {
+            var hour = Data.NowUtc.ToLocalTime().Hour;
+            _range = hour is >= 8 and < 14 ? "today" : "tonight";
+        }
+    }
+
+    private async Task SetRange(string range)
+    {
+        _range = range;
+        if (range == "week" && _week is null)
+        {
+            try
+            {
+                _week = await Api.GetAsync<List<SessionSummaryDto>>("api/sessions?kind=Backup&limit=500");
+            }
+            catch (ApiException)
+            {
+                _week = [];
+            }
+        }
+    }
+
+    private DateTimeOffset From
+    {
+        get
+        {
+            var local = Data.NowUtc.ToLocalTime();
+            var hour = new DateTimeOffset(local.Year, local.Month, local.Day, local.Hour, 0, 0, local.Offset);
+            if (!Night)
+            {
+                return hour.AddHours(-10);
+            }
+
+            var midnight = new DateTimeOffset(local.Date, local.Offset);
+            return _range == "today" ? midnight : local.Hour < 8 ? midnight.AddHours(-6) : midnight.AddHours(18);
+        }
+    }
+
+    private DateTimeOffset To => Night ? From.AddHours(_range == "today" ? 24 : 14) : From.AddHours(24);
+
+    private IReadOnlyList<string> Labels
+    {
+        get
+        {
+            var hours = (int)(To - From).TotalHours;
+            var step = hours > 14 ? 2 : 1;
+            return [.. Enumerable.Range(0, hours / step).Select(i => From.AddHours(i * step).ToLocalTime().ToString(step == 1 ? "HH" : "HH:mm", System.Globalization.CultureInfo.InvariantCulture))];
+        }
+    }
+
+    private double? NowAt => Data.NowUtc > From && Data.NowUtc < To ? (Data.NowUtc - From).TotalMinutes / (To - From).TotalMinutes * 100 : null;
+
+    private List<HomeLaneDto> Lanes => [.. (Data.Timeline?.Lanes ?? []).Where(l => l.RepeatMinutes is not null || l.Spans.Any(s => HomeUi.Place(s.StartUtc, s.EndUtc, From, To, Data.NowUtc) is not null))];
+
+    private DateTimeOffset? PlannedEnd => (Data.Timeline?.Lanes ?? []).SelectMany(l => l.Spans).Where(s => s.State == HomeSpanStates.Planned && s.EndUtc is not null && s.StartUtc < To).Select(s => s.EndUtc).Max();
+
+    private string? Repeat(HomeLaneDto lane)
+    {
+        if (lane.RepeatMinutes is not { } every)
+        {
+            return null;
+        }
+
+        var step = every / (To - From).TotalMinutes * 100;
+        return $"--step: {HomeUi.Pct(step)}; --gap: {HomeUi.Pct(step * 0.85)}";
+    }
+
+    /// <summary>The job's last run, moved by whole days next to its first plan in the span (or the middle of it).</summary>
+    private (double Left, double Width)? Ghost(HomeLaneDto lane)
+    {
+        if (lane.PreviousRun is not { EndUtc: { } end } previous)
+        {
+            return null;
+        }
+
+        var anchor = lane.Spans.FirstOrDefault(s => s.State == HomeSpanStates.Planned && s.StartUtc >= From && s.StartUtc < To)?.StartUtc ?? From + ((To - From) / 2);
+        var days = Math.Round((anchor - previous.StartUtc).TotalDays);
+        return HomeUi.Place(previous.StartUtc.AddDays(days), end.AddDays(days), From, To, Data.NowUtc);
+    }
+
+    private string Tooltip(HomeLaneDto lane, HomeSpanDto span) =>
+        $"{lane.Name}: {span.State} · {HomeUi.When(span.StartUtc, Data.NowUtc)}" + (span.EndUtc is { } end ? $" – {HomeUi.Clock(end)}" : span.State == HomeSpanStates.Planned ? " (duration unknown)" : string.Empty);
+
+    private sealed record Day(string Label, bool Today, int Ok, int Warning, int Failed, string Text)
+    {
+        public int Total => Ok + Warning + Failed;
+    }
+
+    private IEnumerable<Day> Week()
+    {
+        var today = Data.NowUtc.ToLocalTime().Date;
+        var sessions = _week ?? [];
+        for (var i = -6; i <= 1; i++)
+        {
+            var date = today.AddDays(i);
+            var label = date.ToString("ddd d", System.Globalization.CultureInfo.InvariantCulture) + (i == 0 ? " · today" : string.Empty);
+            if (i == 1)
+            {
+                var planned = (Data.Upcoming ?? []).Count(p => p.StartUtc is { } at && at.ToLocalTime().Date == date);
+                yield return new Day(label, false, 0, 0, 0, planned == 0 ? "nothing planned" : $"{planned} planned");
+                continue;
+            }
+
+            var runs = sessions.Where(s => (s.StartedUtc ?? s.CreatedUtc).ToLocalTime().Date == date && s.State is "Succeeded" or "Warning" or "Failed" or "Stopped").ToList();
+            var ok = runs.Count(s => s.State == "Succeeded");
+            var warning = runs.Count(s => s.State == "Warning");
+            var failed = runs.Count(s => s.State is "Failed" or "Stopped");
+            yield return new Day(label, i == 0, ok, warning, failed, runs.Count == 0 ? "no runs" : $"{ok + warning} of {runs.Count} runs");
+        }
+    }
+}

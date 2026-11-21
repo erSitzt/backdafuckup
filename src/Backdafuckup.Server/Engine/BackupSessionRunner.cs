@@ -102,6 +102,20 @@ public sealed class BackupSessionRunner(
             return (SessionState.Warning, "No namespace has the labels of the job now.");
         }
 
+        // A retry of some of the job's objects only.
+        if (session.Parameters is { Length: > 0 } parameters && JsonSerializer.Deserialize<BackupRunParameters>(parameters) is { Objects.Count: > 0 } only)
+        {
+            var wanted = only.Objects.ToHashSet(StringComparer.Ordinal);
+            members = [.. members.Where(m => wanted.Contains(m.NativeId))];
+            if (members.Count == 0)
+            {
+                log.Warning($"None of the {objects} to retry is in the job any more.");
+                return (SessionState.Warning, $"None of the {objects} to retry is in the job any more.");
+            }
+
+            log.Info($"Retry: only {string.Join(", ", members.Select(m => m.CachedName))} of the job.");
+        }
+
         var tasks = new List<(BackupJobObject Vm, SessionTaskEntity Task)>();
         foreach (var vm in members)
         {

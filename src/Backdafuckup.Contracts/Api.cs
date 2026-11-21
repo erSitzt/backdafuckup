@@ -347,7 +347,8 @@ public static class TransportModes
     public const string HttpExportOnly = "HttpExportOnly";
 }
 
-public sealed record RunJobDto(bool ActiveFull = false);
+/// <param name="Objects">Back up only these objects of the job (native ids), e.g. to retry the VMs that failed; null: all.</param>
+public sealed record RunJobDto(bool ActiveFull = false, IReadOnlyList<string>? Objects = null);
 
 // ---- Sessions ----
 public sealed record SessionDetailDto(SessionSummaryDto Session, IReadOnlyList<SessionTaskDto> Tasks);

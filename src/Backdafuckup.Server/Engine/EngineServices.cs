@@ -709,6 +709,10 @@ public static class EngineServiceCollectionExtensions
         services.AddSingleton<Core.Arrays.IStorageArrayProvider>(new Backdafuckup.Arrays.Alletra.AlletraProvider());
         services.AddSingleton<Arrays.StorageSystems>();
         services.AddSingleton<Arrays.ArrayGroupPlanner>();
+        services.AddSingleton<Home.HomeService>();
+        services.AddSingleton<Home.HomeLayouts>();
+        services.AddSingleton<Home.RepositorySpaceSampler>();
+        services.AddHostedService(sp => sp.GetRequiredService<Home.RepositorySpaceSampler>());
         services.AddSingleton<Backdafuckup.Core.Proxies.IProxyPool>(sp => sp.GetRequiredService<Proxies.ProxyAgents>());
         services.AddSingleton<Tape.TapeHosts>();
         services.AddSingleton<Tape.TapeLocks>();

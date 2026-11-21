@@ -1,0 +1,28 @@
+@* Infrastructure: connections, proxies, storage systems, tape libraries and guest agents, each with what is down. *@
+<section class="home-card" style="height: 100%" aria-label="Infrastructure">
+    <div class="home-card-head"><h2 class="home-card-title">Infrastructure</h2></div>
+    @if ((Data.Infrastructure ?? []).Count == 0)
+    {
+        <div class="home-empty">Nothing added yet. <a href="/infrastructure/pools">Add a connection</a>.</div>
+    }
+    <div class="home-rows">
+        @foreach (var row in Data.Infrastructure ?? [])
+        {
+            <div>
+                <div class="home-row">
+                    <span class="dot dot-@row.State" role="img" aria-label="@row.State"></span>
+                    <a href="@row.Link" style="flex: 1; min-width: 0; color: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">@row.Name</a>
+                    <span class="@(row.State == "ok" ? "home-muted" : row.State == "error" ? "text-fail" : "text-warn")" style="font-size: 12px; white-space: nowrap; font-weight: @(row.State == "ok" ? "400" : "500")">@(row.Total == 1 ? (row.State == "ok" ? "ok" : row.State) : $"{row.Ok} of {row.Total}")</span>
+                </div>
+                @if (row.Problem is { } problem)
+                {
+                    <div class="home-muted" style="font-size: 12px; margin-left: 19px; overflow-wrap: anywhere">@problem</div>
+                }
+            </div>
+        }
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public HomeDto Data { get; set; } = null!;
+}

@@ -1,0 +1,264 @@
+@page "/home/customize"
+@inject ApiClient Api
+@inject ISnackbar Snackbar
+
+<PageTitle>Customize home – backdafuckup</PageTitle>
+<PageHeader Title="Customize home" Back="/" Description="Pick the layout, the density and the cards in their order; save them for you or, as an administrator, for everyone." />
+
+@if (_state is null)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else
+{
+    <div class="customize">
+        <section class="@($"preview{(_style == HomeStyles.Wall ? " dark" : null)}")" aria-label="Preview">
+            <div class="home-row" style="justify-content: space-between; margin-bottom: 12px; font-size: 13px; @(_style == HomeStyles.Wall ? "color: #9aa8b1" : null)">
+                <span style="font-weight: 600">Preview · @Name(_style)</span>
+                <span>@Shown.Count of @_cards.Count cards</span>
+            </div>
+            @if (Shown.Count == 0)
+            {
+                <div class="home-empty" style="padding: 48px 0; text-align: center">No card is chosen. Pick at least one on the right.</div>
+            }
+            else
+            {
+                <div class="preview-grid" style="gap: @(_density == HomeDensities.Compact ? "8px" : "12px")">
+                    @foreach (var id in Shown)
+                    {
+                        <div class="preview-block" style="grid-column: span @PreviewSpan(id); height: @(PreviewHeight(id))px">
+                            <div class="home-row" style="min-width: 0">
+                                <span style="font-weight: 600; font-size: 14px; white-space: nowrap">@HomeCards.Title(id)</span>
+                                <span class="home-muted" style="font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; @(_style == HomeStyles.Wall ? "color: #9aa8b1" : null)">@HomeCards.Description(id)</span>
+                            </div>
+                            @if (_style != HomeStyles.Compact)
+                            {
+                                <div class="preview-line" style="width: 72%"></div><div class="preview-line" style="width: 54%"></div><div class="preview-line" style="width: 63%"></div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </section>
+
+        <aside style="display: flex; flex-direction: column; gap: 20px">
+            <MudPaper Outlined="true" Class="pa-4" Style="display: flex; flex-direction: column; gap: 20px">
+                <div>
+                    <h2 class="section-label">Layout</h2>
+                    <div class="layout-tiles">
+                        @foreach (var style in HomeStyles.All)
+                        {
+                            <button type="button" class="@($"layout-tile{(style == _style ? " on" : null)}")" aria-pressed="@(style == _style ? "true" : "false")" data-style="@style" @onclick="@(() => _style = style)">
+                                <div class="@($"layout-thumb{(style == HomeStyles.Wall ? " dark" : null)}")">
+                                    @foreach (var (span, height) in Thumb(style))
+                                    {
+                                        <div style="grid-column: span @span; height: @(height)px"></div>
+                                    }
+                                </div>
+                                <span style="font-weight: 600; font-size: 14px">@Name(style)</span>
+                                <span class="home-muted" style="font-size: 12px">@Hint(style)</span>
+                            </button>
+                        }
+                    </div>
+                </div>
+
+                <div>
+                    <h2 class="section-label">Density</h2>
+                    <MudRadioGroup T="string" @bind-Value="_density">
+                        <MudRadio T="string" Value="@HomeDensities.Comfortable" Color="Color.Primary" Dense="true">Comfortable</MudRadio>
+                        <MudRadio T="string" Value="@HomeDensities.Compact" Color="Color.Primary" Dense="true">Compact</MudRadio>
+                    </MudRadioGroup>
+                </div>
+
+                <div>
+                    <h2 class="section-label">Cards</h2>
+                    <div class="card-pick">
+                        @for (var i = 0; i < _cards.Count; i++)
+                        {
+                            var index = i;
+                            var card = _cards[i];
+                            <div class="@($"card-pick-row{(card.Visible ? null : " off")}")" data-card="@card.Id">
+                                <MudCheckBox T="bool" Value="@card.Visible" ValueChanged="@(v => _cards[index] = card with { Visible = v })" Color="Color.Primary" Dense="true" aria-label="@($"Show {HomeCards.Title(card.Id)}")" />
+                                <div style="flex: 1; min-width: 0">
+                                    <div style="font-size: 14px; font-weight: 500">@HomeCards.Title(card.Id)</div>
+                                    <div class="home-muted" style="font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">@HomeCards.Description(card.Id)</div>
+                                </div>
+                                <MudIconButton Icon="@Icons.Material.Filled.KeyboardArrowUp" Size="Size.Small" Disabled="@(index == 0)" aria-label="@($"Move {HomeCards.Title(card.Id)} up")" OnClick="@(() => Move(index, -1))" />
+                                <MudIconButton Icon="@Icons.Material.Filled.KeyboardArrowDown" Size="Size.Small" Disabled="@(index == _cards.Count - 1)" aria-label="@($"Move {HomeCards.Title(card.Id)} down")" OnClick="@(() => Move(index, 1))" />
+                            </div>
+                        }
+                    </div>
+                </div>
+
+                @if (_state.CanSaveDefault)
+                {
+                    <div>
+                        <h2 class="section-label">Save for</h2>
+                        <MudRadioGroup T="bool" @bind-Value="_forEveryone">
+                            <MudRadio T="bool" Value="false" Color="Color.Primary" Dense="true">Only me</MudRadio>
+                            <MudRadio T="bool" Value="true" Color="Color.Primary" Dense="true">Default for everyone (users who have no layout of their own)</MudRadio>
+                        </MudRadioGroup>
+                    </div>
+                }
+
+                <div class="home-row" style="flex-wrap: wrap">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy" Style="flex: 1">Save</MudButton>
+                    @if (_state.IsCustom)
+                    {
+                        <MudButton Variant="Variant.Outlined" OnClick="ResetAsync" Disabled="_busy">Use the default</MudButton>
+                    }
+                    else
+                    {
+                        <MudButton Variant="Variant.Outlined" OnClick="Restore" Disabled="_busy">Undo changes</MudButton>
+                    }
+                </div>
+                <div class="home-muted" style="font-size: 12px">@(_state.IsCustom ? "You use a layout of your own." : "You use the default layout.")</div>
+            </MudPaper>
+        </aside>
+    </div>
+}
+
+@code {
+    private HomeLayoutStateDto? _state;
+    private string _style = HomeStyles.Overview;
+    private string _density = HomeDensities.Comfortable;
+    private List<HomeCardDto> _cards = [];
+    private bool _forEveryone;
+    private bool _busy;
+
+    private List<string> Shown
+    {
+        get
+        {
+            var ids = _cards.Where(c => c.Visible).Select(c => c.Id).ToList();
+            if (_style == HomeStyles.Timeline && ids.Remove(HomeCards.Timeline))
+            {
+                ids.Insert(0, HomeCards.Timeline);
+            }
+
+            return ids;
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        _state = await Api.GetAsync<HomeLayoutStateDto>("api/home/layout");
+        Restore();
+    }
+
+    private void Restore()
+    {
+        _style = _state!.Layout.Style;
+        _density = _state.Layout.Density;
+        _cards = [.. _state.Layout.Cards];
+    }
+
+    private void Move(int index, int by)
+    {
+        var target = index + by;
+        if (target < 0 || target >= _cards.Count)
+        {
+            return;
+        }
+
+        (_cards[index], _cards[target]) = (_cards[target], _cards[index]);
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            var layout = new HomeLayoutDto(_style, _density, _cards);
+            if (_forEveryone)
+            {
+                await Api.PutAsync<HomeLayoutDto>("api/home/layout/default", layout);
+                Snackbar.Add("Saved as the default for everyone who has no layout of their own.", Severity.Success);
+            }
+            else
+            {
+                _state = await Api.PutAsync<HomeLayoutStateDto>("api/home/layout", layout);
+                Snackbar.Add("Saved for you.", Severity.Success);
+            }
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ResetAsync()
+    {
+        _busy = true;
+        try
+        {
+            await Api.DeleteAsync("api/home/layout");
+            _state = await Api.GetAsync<HomeLayoutStateDto>("api/home/layout");
+            Restore();
+            Snackbar.Add("Your own layout is gone; you use the default again.", Severity.Success);
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string Name(string style) => style switch
+    {
+        HomeStyles.Timeline => "Timeline",
+        HomeStyles.Wall => "Status wall",
+        HomeStyles.Compact => "Compact list",
+        _ => "Overview",
+    };
+
+    private static string Hint(string style) => style switch
+    {
+        HomeStyles.Timeline => "Tonight as a plan",
+        HomeStyles.Wall => "Dark and large, for a screen",
+        HomeStyles.Compact => "One line per card",
+        _ => "Everything at a glance",
+    };
+
+    private static IEnumerable<(int Span, int Height)> Thumb(string style) => style switch
+    {
+        HomeStyles.Timeline => [(6, 22), (3, 10), (3, 10)],
+        HomeStyles.Wall => [(2, 16), (2, 16), (2, 16), (6, 8)],
+        HomeStyles.Compact => [(6, 6), (6, 6), (6, 6), (6, 6), (6, 6)],
+        _ => [(6, 6), (6, 6), (4, 16), (2, 16), (6, 8)],
+    };
+
+    private int PreviewSpan(string id) => _style switch
+    {
+        HomeStyles.Compact => 12,
+        HomeStyles.Wall => id is HomeCards.Kpis or HomeCards.Timeline ? 12 : 4,
+        _ => HomeUi.Span(id, _style),
+    };
+
+    private int PreviewHeight(string id)
+    {
+        var height = _style switch
+        {
+            HomeStyles.Compact => 46,
+            HomeStyles.Wall => id == HomeCards.Kpis ? 84 : 150,
+            HomeStyles.Timeline when id == HomeCards.Timeline => 230,
+            _ => id switch
+            {
+                HomeCards.Kpis => 66,
+                HomeCards.Attention or HomeCards.Running => 186,
+                HomeCards.Timeline => 126,
+                HomeCards.Upcoming or HomeCards.Repositories or HomeCards.Infrastructure => 166,
+                HomeCards.Sessions or HomeCards.Actions => 146,
+                _ => 116,
+            },
+        };
+        return _density == HomeDensities.Compact ? (int)(height * 0.72) : height;
+    }
+}

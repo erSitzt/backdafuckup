@@ -1435,6 +1435,34 @@ namespace Backdafuckup.Server.Data.Migrations
                     b.ToTable("repository_move_items", (string)null);
                 });
 
+            modelBuilder.Entity("Backdafuckup.Server.Data.RepositorySpaceSampleEntity", b =>
+                {
+                    b.Property<Guid>("RepositoryId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("repository_id");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date")
+                        .HasColumnName("day");
+
+                    b.Property<long>("FreeBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("free_bytes");
+
+                    b.Property<DateTimeOffset>("SampledUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("sampled_utc");
+
+                    b.Property<long>("TotalBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("total_bytes");
+
+                    b.HasKey("RepositoryId", "Day")
+                        .HasName("pk_repository_space_samples");
+
+                    b.ToTable("repository_space_samples", (string)null);
+                });
+
             modelBuilder.Entity("Backdafuckup.Server.Data.RestorePointDisk", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3189,6 +3217,32 @@ namespace Backdafuckup.Server.Data.Migrations
                     b.ToTable("tape_operator_requests", (string)null);
                 });
 
+            modelBuilder.Entity("Backdafuckup.Server.Data.UserPreferenceEntity", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<string>("Key")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("key");
+
+                    b.Property<DateTimeOffset>("UpdatedUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_utc");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("value");
+
+                    b.HasKey("UserId", "Key")
+                        .HasName("pk_user_preferences");
+
+                    b.ToTable("user_preferences", (string)null);
+                });
+
             modelBuilder.Entity("Backdafuckup.Server.Data.VmReplacementEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3696,6 +3750,16 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasConstraintName("fk_media_sets_media_pools_pool_id");
                 });
 
+            modelBuilder.Entity("Backdafuckup.Server.Data.RepositorySpaceSampleEntity", b =>
+                {
+                    b.HasOne("Backdafuckup.Server.Data.BackupRepositoryEntity", null)
+                        .WithMany()
+                        .HasForeignKey("RepositoryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_repository_space_samples_repositories_repository_id");
+                });
+
             modelBuilder.Entity("Backdafuckup.Server.Data.RestorePointDisk", b =>
                 {
                     b.HasOne("Backdafuckup.Server.Data.RestorePointEntity", null)
@@ -3874,6 +3938,16 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasForeignKey("LibraryId")
                         .OnDelete(DeleteBehavior.SetNull)
                         .HasConstraintName("fk_tape_media_tape_libraries_library_id");
+                });
+
+            modelBuilder.Entity("Backdafuckup.Server.Data.UserPreferenceEntity", b =>
+                {
+                    b.HasOne("Backdafuckup.Server.Data.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_user_preferences_asp_net_users_user_id");
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<System.Guid>", b =>

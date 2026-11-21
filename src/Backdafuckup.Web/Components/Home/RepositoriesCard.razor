@@ -1,0 +1,41 @@
+@* Repositories: space, growth per week and days left (from the space history), extents under their scale-out repository. *@
+<section class="home-card" style="height: 100%" aria-label="Repositories">
+    <div class="home-card-head">
+        <h2 class="home-card-title">Repositories</h2>
+        <a class="home-card-link" href="/infrastructure/repositories">Manage</a>
+    </div>
+    @if ((Data.Repositories ?? []).Count == 0)
+    {
+        <div class="home-empty">No repository yet. <a href="/infrastructure/repositories">Add one</a>.</div>
+    }
+    <div style="display: flex; flex-direction: column; gap: 14px; font-size: 14px">
+        @foreach (var r in Data.Repositories ?? [])
+        {
+            var used = HomeUi.Used(r);
+            var low = r.TotalBytes > 0 && ((double)r.FreeBytes / r.TotalBytes < 0.15 || r.DaysLeft < 14 || r.Extents.Any(e => e.DaysLeft < 14));
+            <div>
+                <div class="home-row" style="justify-content: space-between">
+                    <span style="font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">@r.Name</span>
+                    <span class="home-muted" style="font-size: 13px; white-space: nowrap">@Fmt.Bytes(r.TotalBytes - r.FreeBytes) of @Fmt.Bytes(r.TotalBytes)</span>
+                </div>
+                <div class="home-bar" style="margin: 6px 0 4px" role="img" aria-label="@($"{used:0} percent used")"><div class="@(low ? "seg-warn" : "seg-main")" style="width: @HomeUi.Pct(used)"></div></div>
+                <div class="@(low ? "text-warn" : "home-muted")" style="font-size: 12px; @(low ? "font-weight: 500" : null)">
+                    @Growth(r)
+                </div>
+                @foreach (var e in r.Extents)
+                {
+                    <div class="home-muted" style="font-size: 12px; margin: 4px 0 0 10px">@e.Name: @HomeUi.Used(e).ToString("0") %@(e.DaysLeft is { } d ? $", ~{d:0} days left" : null)@(e.State is "Offline" or "Unavailable" ? $", {e.State.ToLowerInvariant()}" : null)</div>
+                }
+            </div>
+        }
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public HomeDto Data { get; set; } = null!;
+
+    private static string Growth(HomeRepositoryDto r) =>
+        r.GrowthPerWeekBytes is not { } growth ? (r.HistoryDays < 2 ? "Growth: the history starts today." : "–")
+        : growth <= 0 ? $"{(growth == 0 ? "No growth" : $"{Fmt.Bytes(-growth)} less")} per week"
+        : $"+{Fmt.Bytes(growth)} per week" + (r.DaysLeft is { } days ? days > 365 ? " · more than a year left" : $" · ~{days:0} days left" : string.Empty);
+}

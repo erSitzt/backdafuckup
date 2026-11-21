@@ -1,0 +1,25 @@
+@* One card of the home screen by its id. *@
+@switch (Id)
+{
+    case HomeCards.Kpis: <KpiStrip Data="Data" /> break;
+    case HomeCards.Attention: <AttentionCard Data="Data" Changed="Changed" /> break;
+    case HomeCards.Running: <RunningCard Data="Data" /> break;
+    case HomeCards.Timeline: <TimelineCard Data="Data" Night="@(Style == HomeStyles.Timeline)" /> break;
+    case HomeCards.Upcoming: <UpcomingCard Data="Data" /> break;
+    case HomeCards.Repositories: <RepositoriesCard Data="Data" /> break;
+    case HomeCards.Infrastructure: <InfrastructureCard Data="Data" /> break;
+    case HomeCards.Sessions: <RecentSessionsCard Data="Data" /> break;
+    case HomeCards.Actions: <QuickActionsCard /> break;
+    case HomeCards.RestorePointAge: <RpoCard Data="Data" /> break;
+    case HomeCards.InstantRecoveries: <InstantRecoveriesCard Data="Data" /> break;
+    case HomeCards.StorageSnapshots: <StorageSnapshotsCard Data="Data" /> break;
+    case HomeCards.Tape: <TapeCard Data="Data" /> break;
+    case HomeCards.Sql: <SqlCard Data="Data" /> break;
+}
+
+@code {
+    [Parameter, EditorRequired] public string Id { get; set; } = null!;
+    [Parameter, EditorRequired] public HomeDto Data { get; set; } = null!;
+    [Parameter] public string Style { get; set; } = HomeStyles.Overview;
+    [Parameter] public EventCallback Changed { get; set; }
+}

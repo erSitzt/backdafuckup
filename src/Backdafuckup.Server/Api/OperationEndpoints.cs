@@ -227,7 +227,8 @@ public static class OperationEndpoints
         {
             try
             {
-                var sessionId = await queue.EnqueueBackupAsync(id, request.ActiveFull ? SessionRunMode.ActiveFull : SessionRunMode.Incremental, http.User.Identity?.Name ?? "user", ct);
+                var sessionId = await queue.EnqueueBackupAsync(id, request.ActiveFull ? SessionRunMode.ActiveFull : SessionRunMode.Incremental, http.User.Identity?.Name ?? "user", ct,
+                    request.Objects is { Count: > 0 } only ? [.. only.Distinct(StringComparer.Ordinal)] : null);
                 return Results.Ok(new StartedDto(sessionId));
             }
             catch (InvalidOperationException ex)

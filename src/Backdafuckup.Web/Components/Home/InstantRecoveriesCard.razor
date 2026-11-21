@@ -1,0 +1,29 @@
+<section class="home-card" style="height: 100%" aria-label="Instant recoveries">
+    <div class="home-card-head">
+        <h2 class="home-card-title">Instant recoveries</h2>
+        <a class="home-card-link" href="/instant-recovery">Manage</a>
+    </div>
+    @if ((Data.InstantRecoveries ?? []).Count == 0)
+    {
+        <div class="home-empty">No VM runs from a backup now.</div>
+    }
+    @foreach (var ir in Data.InstantRecoveries ?? [])
+    {
+        var share = ir.OverlayBytes is { } used && ir.OverlayLimitBytes is > 0 and var limit ? (double)used / limit : (double?)null;
+        <div style="margin-bottom: 12px">
+            <div class="home-row" style="justify-content: space-between">
+                <span style="font-weight: 600; font-size: 14px">@(ir.Vms.Count == 1 ? ir.Vms[0].Name : $"{ir.Vms.Count} VMs")</span>
+                <span class="home-muted" style="font-size: 12px">@ir.State · since @HomeUi.When(ir.CreatedUtc, Data.NowUtc)</span>
+            </div>
+            <div class="home-muted" style="font-size: 12px; margin-top: 2px">@(ir.HostName ?? ir.HostId) · @ir.DatastoreName@(ir.OverlayBytes is { } written ? $" · {Fmt.Bytes(written)} changed" : null)</div>
+            @if (share is { } s)
+            {
+                <div class="home-bar" style="margin-top: 6px" role="img" aria-label="@($"space for changes {s:P0} used")"><div class="@(s > 0.8 ? "seg-warn" : "seg-main")" style="width: @HomeUi.Pct(s * 100)"></div></div>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public HomeDto Data { get; set; } = null!;
+}
