@@ -50,6 +50,13 @@ else
                         A physical computer comes back as a new VM in an XCP-ng pool or a vCenter (P2V): with its CPUs, memory and firmware unless you change them below,
                         a disk controller and network adapter Windows has drivers for, and its disks. The computer itself is not touched.
                     </MudText>
+                    @if (!FromTape)
+                    {
+                        <MudAlert Severity="Severity.Normal" Dense="true" Class="mb-3" Icon="@Icons.Material.Filled.Bolt">
+                            Needed right now? <MudLink Href="@($"/instant-recovery?point={Id}")">Instant recovery</MudLink> runs @_point.VmName as a VM on vSphere within minutes, from a
+                            datastore this backup server serves, and moves it to production storage later while it runs.
+                        </MudAlert>
+                    }
                     <MudText Typo="Typo.subtitle1" Class="mb-2">Hardware of the VM</MudText>
                     <div class="d-flex gap-3 flex-wrap">
                         <MudNumericField T="int" @bind-Value="_cpus" Label="CPUs" Min="1" Max="128" Variant="Variant.Outlined" Style="max-width: 140px" HelperText="@($"the computer has {_point.VCpus}")" />

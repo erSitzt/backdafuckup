@@ -90,13 +90,24 @@ internal sealed class VSphereInstantRecovery(VSphereHypervisorSession owner)
         return new InstantRecoveryHost(hostId, name, parent?.Type == "ClusterComputeResource" ? parent.Value : null, pool, addresses, mounts, limit, problems, swap);
     }
 
-    public InstantRecoveryVmLayout PlanVm(RestorePointManifest manifest, VmMetadataBlob metadata, bool keepDiskIdentity)
+    /// <summary>
+    /// The VM configuration to build the VM from: a computer's from its facts, a vSphere VM's as it was backed up; null when
+    /// the restore point holds neither.
+    /// </summary>
+    internal static VSphereConfig? Config(RestorePointManifest manifest, VmMetadataBlob metadata, MachineVmSpec? machine) =>
+        machine is not null ? VSphereMachineConfig.Create(machine, manifest.Vm.Name, manifest.Source.VmId)
+        : metadata.Format == VSphereArtifactKinds.MetadataFormat ? JsonSerializer.Deserialize<VSphereConfig>(metadata.Content)
+        : null;
+
+    public InstantRecoveryVmLayout PlanVm(RestorePointManifest manifest, VmMetadataBlob metadata, bool keepDiskIdentity, MachineVmSpec? machine = null)
     {
         ArgumentNullException.ThrowIfNull(manifest);
         ArgumentNullException.ThrowIfNull(metadata);
         var problems = new List<string>();
         var warnings = new List<string>();
-        if (metadata.Format != VSphereArtifactKinds.MetadataFormat || JsonSerializer.Deserialize<VSphereConfig>(metadata.Content) is not { } config)
+        // A computer's disks get new identities: their ids at the backup are not VMDK UUIDs.
+        keepDiskIdentity &= machine is null;
+        if (Config(manifest, metadata, machine) is not { } config)
         {
             problems.Add($"The restore point of {manifest.Vm.Name} holds a VM configuration in format {metadata.Format}; an instant recovery on vSphere needs {VSphereArtifactKinds.MetadataFormat}.");
             return new InstantRecoveryVmLayout([], problems, warnings);
@@ -190,9 +201,21 @@ internal sealed class VSphereInstantRecovery(VSphereHypervisorSession owner)
     public async Task<InstantRecoveryVm> CreateVmAsync(InstantRecoveryVmSpec spec, IArtifactLedger ledger, IOperationLog log, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(spec);
-        if (spec.Metadata.Format != VSphereArtifactKinds.MetadataFormat || JsonSerializer.Deserialize<VSphereConfig>(spec.Metadata.Content) is not { } config)
+        if (Config(spec.Manifest, spec.Metadata, spec.Machine) is not { } config)
         {
             throw new InvalidOperationException($"The restore point of {spec.Manifest.Vm.Name} holds a VM configuration in format {spec.Metadata.Format}, not {VSphereArtifactKinds.MetadataFormat}.");
+        }
+
+        // A computer's NICs are keyed "0", "1", … and have no network of their own: each needs one.
+        var networkMap = spec.NetworkMap;
+        if (spec.Machine is { } machine)
+        {
+            if (machine.Nics.FirstOrDefault(n => !networkMap.ContainsKey(n.Key)) is { } unmapped)
+            {
+                throw new InvalidOperationException($"Choose a network for the computer's NIC {unmapped.Name} ({unmapped.Key}).");
+            }
+
+            networkMap = networkMap.ToDictionary(p => VSphereMachineConfig.NicDeviceKey(p.Key), p => p.Value, StringComparer.Ordinal);
         }
 
         var host = new ManagedObjectReference("HostSystem", spec.HostId);
@@ -203,7 +226,7 @@ internal sealed class VSphereInstantRecovery(VSphereHypervisorSession owner)
 
         var builder = new VSphereVmSpecBuilder(Vim, config, log);
         var files = spec.Disks.ToDictionary(d => d.SourceDiskId, d => $"[{spec.DatastoreName}] {spec.Directory}/{d.Descriptor}", StringComparer.Ordinal);
-        var changes = await builder.DeviceChangesAsync(files, spec.NetworkMap, spec.ConnectNics, keepMacs: false, cancellationToken).ConfigureAwait(false);
+        var changes = await builder.DeviceChangesAsync(files, networkMap, spec.ConnectNics, keepMacs: false, cancellationToken).ConfigureAwait(false);
         var vmx = $"[{spec.DatastoreName}] {spec.Directory}/{VSphereRestoreSession.SafeName(spec.Name)}.vmx";
         var annotation = $"Instant recovery of {config.Name} from its restore point of {spec.Manifest.CreatedUtc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC, " +
                          $"running from datastore {spec.DatastoreName} that the backup server serves. Migrate it to production storage or stop it in the backup console.";
@@ -227,7 +250,7 @@ internal sealed class VSphereInstantRecovery(VSphereHypervisorSession owner)
         await ledger.UpdateAsync(artifact, ArtifactState.Active, vm.Value, cancellationToken).ConfigureAwait(false);
         var row = await PropertiesAsync(vm, ["config.instanceUuid"], cancellationToken).ConfigureAwait(false);
         var instanceUuid = row?.Str("config.instanceUuid") ?? throw new InvalidDataException($"vCenter {Vim.Endpoint}: the new VM {vm.Value} has no instance UUID.");
-        log.Info($"Created VM {spec.Name} ({vm.Value}) on ESXi host {hostName} from the backed-up configuration of {config.Name}: {spec.Disks.Count} disk(s) and its files in " +
+        log.Info($"Created VM {spec.Name} ({vm.Value}) on ESXi host {hostName} from {(spec.Machine is null ? "the backed-up configuration" : "the facts of the computer")} {config.Name}: {spec.Disks.Count} disk(s) and its files in " +
                  $"[{spec.DatastoreName}] {spec.Directory}; NICs start {(spec.ConnectNics ? "connected" : "disconnected")}, with new MAC addresses.");
         return new InstantRecoveryVm(vm.Value, instanceUuid, spec.Name);
     }

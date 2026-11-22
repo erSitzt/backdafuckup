@@ -34,6 +34,7 @@ public sealed class InstantRecoverySessionRunner(
     NfsServerHost nfs,
     RestorePointAccess restorePoints,
     AsyncChunkCache cache,
+    Backdafuckup.FileLevel.ChunkCache fileCache,
     SessionEventWriter events,
     ConnectionManager connections,
     InstantRecoveryControl control,
@@ -236,12 +237,24 @@ public sealed class InstantRecoverySessionRunner(
                 throw new InvalidOperationException(string.Join(" ", host.Problems));
             }
 
-            // Each VM's files, from its restore point's manifest and backed-up configuration.
-            var layouts = new Dictionary<Guid, (InstantRecoveryVmLayout Layout, RestorePointManifest Manifest, VmMetadataBlob Metadata)>();
+            // Each VM's files, from its restore point's manifest and backed-up configuration (a computer's: its facts, and the
+            // boot fixup for its Windows, written into the overlay before the VM starts).
+            var layouts = new Dictionary<Guid, (InstantRecoveryVmLayout Layout, RestorePointManifest Manifest, VmMetadataBlob Metadata, MachineVmSpec? Machine)>();
+            var fixups = new Dictionary<Guid, (string DiskKey, IReadOnlyList<(long Offset, byte[] Data)> Patches)>();
             foreach (var vm in recovery.Vms)
             {
-                var (manifest, metadata) = await ReadPointAsync(vm, cancellationToken).ConfigureAwait(false);
-                var layout = platform.PlanVm(manifest, metadata, recovery.KeepDiskIdentity);
+                var (manifest, metadata, machine, fixup) = await ReadPointAsync(vm, log, cancellationToken).ConfigureAwait(false);
+                if (machine?.Nics.FirstOrDefault(n => !(vm.NetworkMap ?? []).ContainsKey(n.Key)) is { } unmapped)
+                {
+                    throw new InvalidOperationException($"{vm.Name}: choose a network for the computer's NIC {unmapped.Name} ({unmapped.Key}).");
+                }
+
+                if (fixup is { } patches)
+                {
+                    fixups[vm.Id] = patches;
+                }
+
+                var layout = platform.PlanVm(manifest, metadata, recovery.KeepDiskIdentity, machine);
                 foreach (var warning in layout.Warnings)
                 {
                     log.Warning($"{vm.Name}: {warning}");
@@ -252,7 +265,7 @@ public sealed class InstantRecoverySessionRunner(
                     throw new InvalidOperationException($"{vm.Name} cannot run from its restore point: {string.Join(" ", layout.Problems)}");
                 }
 
-                layouts[vm.Id] = (layout, manifest, metadata);
+                layouts[vm.Id] = (layout, manifest, metadata, machine);
             }
 
             CheckSwapSpace(recovery, host, layouts.Values.Select(l => l.Layout.MemoryBytes).Sum());
@@ -281,6 +294,13 @@ public sealed class InstantRecoverySessionRunner(
                         fileSystem.CreateBaseFile($"{vm.Directory}/{disk.FlatFile}",
                             disk.Empty ? EmptyBasePrefix + disk.CapacityBytes.ToString(CultureInfo.InvariantCulture) : BaseKey(vm.RestorePointId, disk.DiskKey), disk.CapacityBytes);
                         fileSystem.CreateFile($"{vm.Directory}/{disk.Descriptor}", disk.DescriptorContent);
+                        if (fixups.TryGetValue(vm.Id, out var fixup) && fixup.DiskKey == disk.DiskKey)
+                        {
+                            foreach (var (offset, data) in fixup.Patches)
+                            {
+                                fileSystem.WriteFile($"{vm.Directory}/{disk.FlatFile}", offset, data);
+                            }
+                        }
                     }
                 }
             }, cancellationToken).ConfigureAwait(false);
@@ -301,7 +321,7 @@ public sealed class InstantRecoverySessionRunner(
             recovery = await UpdateAsync(sessionId, r => r.DatastoreId = datastoreId, cancellationToken).ConfigureAwait(false);
             foreach (var vm in recovery.Vms)
             {
-                var (layout, manifest, metadata) = layouts[vm.Id];
+                var (layout, manifest, metadata, machine) = layouts[vm.Id];
                 var created = await platform.CreateVmAsync(new InstantRecoveryVmSpec
                 {
                     Name = vm.Name,
@@ -316,6 +336,7 @@ public sealed class InstantRecoverySessionRunner(
                     ResourcePoolId = recovery.ResourcePoolId,
                     NetworkMap = vm.NetworkMap ?? [],
                     ConnectNics = recovery.ConnectNics,
+                    Machine = machine,
                 }, ledger, log, cancellationToken).ConfigureAwait(false);
                 recovery = await UpdateAsync(sessionId, r =>
                 {
@@ -424,7 +445,12 @@ public sealed class InstantRecoverySessionRunner(
     }
 
     /// <summary>The restore point's manifest and its VM configuration.</summary>
-    private async Task<(RestorePointManifest Manifest, VmMetadataBlob Metadata)> ReadPointAsync(InstantRecoveryVmEntity vm, CancellationToken cancellationToken)
+    /// <summary>
+    /// The restore point's manifest and VM configuration; for a computer also the VM built from its facts and the boot
+    /// fixup of its Windows (patches into the disk that holds it).
+    /// </summary>
+    private async Task<(RestorePointManifest Manifest, VmMetadataBlob Metadata, MachineVmSpec? Machine, (string DiskKey, IReadOnlyList<(long Offset, byte[] Data)> Patches)? Fixup)> ReadPointAsync(
+        InstantRecoveryVmEntity vm, IOperationLog log, CancellationToken cancellationToken)
     {
         RestorePointEntity point;
         await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
@@ -439,7 +465,18 @@ public sealed class InstantRecoverySessionRunner(
         await using var stream = await opened.Reader.OpenBlobAsync(blob, cancellationToken).ConfigureAwait(false);
         using var memory = new MemoryStream();
         await stream.CopyToAsync(memory, cancellationToken).ConfigureAwait(false);
-        return (manifest, new VmMetadataBlob(blob.Format, memory.ToArray()));
+        var metadata = new VmMetadataBlob(blob.Format, memory.ToArray());
+        if (manifest.Source.Provider != HypervisorKind.Computers)
+        {
+            return (manifest, metadata, null, null);
+        }
+
+        var descriptor = Computers.MachineRestore.Descriptor(metadata);
+        var machine = Computers.MachineRestore.Spec(manifest, descriptor, null);
+        log.Info($"{vm.Name}: the computer {manifest.Vm.Name} runs as a VM with {machine.Cpus} CPUs, {machine.MemoryBytes / (1L << 20)} MiB memory, " +
+                 $"{machine.Firmware.ToUpperInvariant()}, LSI Logic SAS and E1000E (Windows has their drivers).");
+        var fixup = await Computers.MachineRestore.BootFixupAsync(opened.Reader, fileCache, descriptor, targetIsXen: false, log, cancellationToken).ConfigureAwait(false);
+        return (manifest, metadata, machine, fixup);
     }
 
     /// <summary>What the NFS server saw of the host's addresses, for an error about a mount.</summary>

@@ -173,6 +173,35 @@ public sealed class InstantRecoveryFileSystem : INfsFileSystem, IDisposable
     public ReadOnlyMemory<byte> CreateBaseFile(string path, string baseKey, long size) =>
         Setup(() => Handle(Ensure(path, NfsFileType.Regular, baseKey, size, null).Id));
 
+    /// <summary>
+    /// Writes into a file the setup made, as the VM would (into the overlay; the restore point stays as it is): e.g. the
+    /// boot fixup of a computer into its flat disk.
+    /// </summary>
+    public void WriteFile(string path, long offset, ReadOnlySpan<byte> data)
+    {
+        var bytes = data.ToArray();
+        Setup(() =>
+        {
+            var node = Ensure(path, NfsFileType.Regular, null, 0, null);
+            var overlay = node.Data ?? throw new InvalidOperationException($"{path} has no data.");
+            long size;
+            lock (node)
+            {
+                size = node.Size;
+            }
+
+            if (offset < 0 || offset + bytes.Length > size)
+            {
+                throw new ArgumentOutOfRangeException(nameof(offset), $"Writing {bytes.Length} bytes at {offset} lies outside {path} ({size} bytes).");
+            }
+
+            var taken = overlay.WriteAsync(offset, bytes, size, CancellationToken.None).AsTask().GetAwaiter().GetResult();
+            overlay.Flush();
+            AddOverlay(taken);
+            return Handle(node.Id);
+        });
+    }
+
     private ReadOnlyMemory<byte> Setup(Func<ReadOnlyMemory<byte>> action)
     {
         _namespace.Wait();

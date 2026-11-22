@@ -138,10 +138,11 @@ public static class InstantRecoveryEndpoints
                     return Results.Problem($"The restore point of {point.VmName} from {point.CreatedUtc:yyyy-MM-dd HH:mm} UTC is {point.State}, not available.", statusCode: StatusCodes.Status409Conflict);
                 }
 
-                if (point.ObjectKind != RestorePointObjectKinds.Vm
-                    || (point.ConnectionId is { } source && await db.Connections.AsNoTracking().FirstOrDefaultAsync(c => c.Id == source, ct) is { Kind: not HypervisorKind.VSphere } from))
+                // vSphere VMs, and physical computers (as a VM built from their facts).
+                if (point.ObjectKind != RestorePointObjectKinds.Computer && (point.ObjectKind != RestorePointObjectKinds.Vm
+                    || (point.ConnectionId is { } source && await db.Connections.AsNoTracking().FirstOrDefaultAsync(c => c.Id == source, ct) is { Kind: not HypervisorKind.VSphere } from)))
                 {
-                    return Results.Problem($"{point.VmName} was not backed up from vSphere: instant recovery runs vSphere VMs only.", statusCode: StatusCodes.Status400BadRequest);
+                    return Results.Problem($"{point.VmName} was not backed up from vSphere: instant recovery runs vSphere VMs and computers only.", statusCode: StatusCodes.Status400BadRequest);
                 }
 
                 var name = string.IsNullOrWhiteSpace(vm.Name) ? $"{point.VmName} (instant)" : vm.Name.Trim();

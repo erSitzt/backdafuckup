@@ -4,6 +4,8 @@ using Backdafuckup.Agent.Protocol;
 using Backdafuckup.Contracts;
 using Backdafuckup.Server.Agents;
 using Backdafuckup.Server.Engine;
+using Backdafuckup.Server.Data;
+using Backdafuckup.Server.InstantRecovery;
 using Backdafuckup.Testing;
 using Backdafuckup.Xen.Xapi;
 using DiscUtils.Ntfs;
@@ -184,6 +186,90 @@ public sealed partial class ApiIntegrationTests
         Assert.Equal(("0", "disabled"), (XapiRecord.Str(vif, "device"), XapiRecord.Str(vif, "locking_mode")));
         var restoredDisk = _pool.VdiContentByRef(XapiRecord.Str(vbds.Single(v => XapiRecord.Str(v, "type") == "Disk"), "VDI"));
         Assert.Equal((0, 0), (Start(restoredDisk, offset, length, "storahci"), Start(restoredDisk, offset, length, "LSI_SAS")));
+    }
+
+    [Fact]
+    public async Task A_computer_runs_as_an_instant_recovery_vm_on_vsphere_with_the_boot_fixup_in_its_overlay()
+    {
+        var client = await SignedInClientAsync();
+        await _factory!.Services.GetRequiredService<AgentSettingsStore>().SetServerUrlAsync("https://localhost/", Ct);
+        var lab = Vsphere;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var (vcenter, repository, running) = await StartVsphereAsync(client, stop.Token);
+        try
+        {
+            var (disk, offset, length) = WindowsDisk(ahciStart: 3);
+            var agentHttp = _factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+            await using var agent = new FakeComputerAgent(_factory.Services, agentHttp, Path.Combine(_root, "ir-agent.log"));
+            agent.Disks[WindowsDiskKey] = disk;
+            agent.Partitions[WindowsDiskKey] =
+            [
+                new MachinePartition
+                {
+                    Number = 1, Offset = offset, Length = length, Type = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7",
+                    Volume = new MachineVolume { Path = @"\\?\Volume{00000000-0000-0000-0000-0000000000c3}\", MountPoints = [@"C:\"], FileSystem = "NTFS", IsSystem = true },
+                },
+            ];
+            await agent.StartAsync(Ct);
+            var computer = Assert.Single((await client.GetFromJsonAsync<List<ComputerDto>>("/api/computers", Ct))!);
+            var computers = await Read<ComputerConnectionDto>(client.GetAsync("/api/computers/connection", Ct));
+            var job = await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", new SaveJobDto
+            {
+                Name = "PC instant", ConnectionId = computers.ConnectionId, RepositoryId = repository.Id, Schedule = new ScheduleDto("None", "22:00", [], "Europe/Berlin"),
+                Objects = [new JobObjectDto(computer.NativeId, computer.Name)], RetryCount = 0,
+            }, Ct));
+            await RunVsphereJobAsync(client, job.Id);
+            var point = Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!);
+
+            // A computer's NIC has no network of its own: without one the start fails before anything is made.
+            var failed = (await Read<StartedDto>(client.PostAsJsonAsync("/api/instant-recoveries", new StartInstantRecoveryDto
+            {
+                ConnectionId = vcenter.Id, HostId = lab.Host.Value, Vms = [new InstantRecoveryVmRequestDto(point.Id)], FolderId = lab.TestFolder.Value,
+            }, Ct))).SessionId;
+            Assert.Equal("Failed", (await WaitForSessionAsync(client, failed)).Session.State);
+            Assert.Contains(await SessionLogAsync(client, failed), l => l.Contains("PC-07 (instant): choose a network for the computer's NIC Ethernet (0).", StringComparison.Ordinal));
+            Assert.Null(lab.FindVm("PC-07 (instant)"));
+
+            var sessionId = (await Read<StartedDto>(client.PostAsJsonAsync("/api/instant-recoveries", new StartInstantRecoveryDto
+            {
+                ConnectionId = vcenter.Id, HostId = lab.Host.Value, FolderId = lab.TestFolder.Value,
+                Vms = [new InstantRecoveryVmRequestDto(point.Id, NetworkMap: new Dictionary<string, string> { ["0"] = lab.Network.Value })],
+            }, Ct))).SessionId;
+            var recovery = await WaitForRecoveryAsync(sessionId, InstantRecoveryState.Running);
+            // The VM: built from the computer's facts, powered on, its NIC on the chosen network (disconnected), its disk the flat file.
+            var vm = lab.FindVm("PC-07 (instant)")!.Value;
+            Assert.Equal(("poweredOn", "efi", "8"), (lab.Vcenter.Get(vm, "runtime.powerState")!.Value, lab.Vcenter.Get(vm, "config.firmware")!.Value, lab.Vcenter.Get(vm, "config.hardware.numCPU")!.Value));
+            Assert.Equal(["VirtualLsiLogicSASController", "VirtualDisk", "VirtualE1000e"],
+                lab.CreatedConfigs["PC-07 (instant)"].Elements(FakeVcenterNs + "deviceChange").Select(c => c.Element(FakeVcenterNs + "device")!.Attribute(XsiNs + "type")!.Value));
+            var nic = Assert.Single(lab.VmNics(vm));
+            Assert.Equal(("VirtualE1000e", lab.Network.Value, false), (nic.Type, nic.Network, nic.StartConnected));
+            Assert.Equal([$"[{recovery.DatastoreName}] PC-07 (instant)/disk0.vmdk"], lab.VmDisks(vm).Select(d => d.FileName));
+
+            // Over NFS the disk reads with the fixup (in the overlay); the restore point is as it was.
+            var export = _factory.Services.GetRequiredService<NfsServerHost>().Exports.FindByPath(recovery.ExportPath)!;
+            var flat = await ReadFileAsync(export, "PC-07 (instant)", "disk0-flat.vmdk");
+            Assert.Equal((0, 0, 4), (Start(flat, offset, length, "storahci"), Start(flat, offset, length, "LSI_SAS"), Start(flat, offset, length, "xenfilt")));
+            Assert.InRange(Enumerable.Range(0, disk.Length).Count(i => disk[i] != flat[i]), 1, 64 * 1024);
+            var store = await _factory.Services.GetRequiredService<RepositoryManager>().GetAsync(repository.Id, Ct);
+            await using (var reader = await store.OpenRestorePointAsync(point.Id, Ct))
+            {
+                Assert.Equal(3, Start(await ReadDiskAsync(reader, "disk0"), offset, length, "storahci"));
+            }
+
+            Assert.Equal(HttpStatusCode.Accepted, (await client.PostAsync($"/api/instant-recoveries/{sessionId}/stop", null, Ct)).StatusCode);
+            Assert.Equal("Succeeded", (await WaitForSessionAsync(client, sessionId)).Session.State);
+            Assert.Null(lab.FindVm("PC-07 (instant)"));
+            var log = await SessionLogAsync(client, sessionId);
+            Assert.Contains(log, l => l.Contains("PC-07 (instant): the computer PC-07 runs as a VM with 8 CPUs, 16384 MiB memory, EFI, LSI Logic SAS and E1000E", StringComparison.Ordinal));
+            Assert.Contains(log, l => l.Contains(@"Windows on C:\ on disk #0 is adapted to boot as a VM (", StringComparison.Ordinal) && l.Contains("xenfilt: off (Xen PV driver)", StringComparison.Ordinal));
+            Assert.True(log.Any(l => l.Contains("from the facts of the computer PC-07", StringComparison.Ordinal)), string.Join("\n", log));
+
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await running;
+        }
     }
 
     private static readonly System.Xml.Linq.XNamespace FakeVcenterNs = "urn:vim25";

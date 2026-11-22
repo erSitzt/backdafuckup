@@ -6,7 +6,7 @@
 
 <PageTitle>Instant recovery – backdafuckup</PageTitle>
 <PageHeader Title="Instant Recovery"
-            Description="A vSphere VM runs straight from its restore point within minutes, from an NFS datastore this backup server serves. Move it to production storage while it runs (Migrate), or stop it." />
+            Description="A vSphere VM, or a physical computer as a VM, runs straight from its restore point within minutes, from an NFS datastore this backup server serves. Move it to production storage while it runs (Migrate), or stop it." />
 
 @if (_server is { Enabled: false })
 {
@@ -35,6 +35,13 @@ else if (_server is { Listening: false })
                 @_point.Disks.Count disk(s), @Fmt.Bytes(_point.Disks.Sum(d => d.CapacityBytes)). Nothing is copied first: the VM reads its disks from the backup and
                 writes into this server's overlay until it is migrated.
             </MudText>
+            @if (IsComputer)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+                    A physical computer: it runs as a VM built from its facts (its CPUs, memory and firmware, LSI Logic SAS and E1000E, which Windows has drivers for). Its Windows is
+                    adapted to boot on that controller in the overlay before the VM starts; the backup is not changed. Each of its network adapters needs a network here.
+                </MudAlert>
+            }
 
             <MudSelect T="Guid" Value="_connection" ValueChanged="OnConnectionChangedAsync" Label="vCenter" Variant="Variant.Outlined" Class="mb-3"
                        ToStringFunc="@(id => _connections.FirstOrDefault(c => c.Id == id)?.DisplayName ?? string.Empty)">
@@ -83,7 +90,7 @@ else if (_server is { Listening: false })
             @foreach (var nic in _point.Nics)
             {
                 <MudSelect T="string" Value="@_networks.GetValueOrDefault(nic.Device)" ValueChanged="@(value => _networks[nic.Device] = value)"
-                           Label="@($"NIC {nic.Device} (was {nic.NetworkName}, {nic.Mac})")" Variant="Variant.Outlined" Class="mb-3" ToStringFunc="InventoryName">
+                           Label="@(IsComputer ? $"NIC {nic.NetworkName} ({nic.Mac})" : $"NIC {nic.Device} (was {nic.NetworkName}, {nic.Mac})")" Variant="Variant.Outlined" Class="mb-3" ToStringFunc="InventoryName">
                     @foreach (var net in _inventory.Where(i => i.Kind == "Network").OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase))
                     {
                         <MudSelectItem T="string" Value="@net.NativeId">@net.Name</MudSelectItem>
@@ -308,6 +315,9 @@ else
     /// <summary>The restore point to start an instant recovery of.</summary>
     [SupplyParameterFromQuery(Name = "point")] public Guid? Point { get; set; }
 
+    /// <summary>The restore point is a physical computer's.</summary>
+    private bool IsComputer => _point?.ObjectKind == RestorePointObjectKinds.Computer;
+
     private string Name => string.IsNullOrWhiteSpace(_name) ? $"{_point?.VmName} (instant)" : _name.Trim();
 
     private string StopName => _stop?.Vms.FirstOrDefault()?.Name ?? string.Empty;
@@ -355,7 +365,9 @@ else
             {
                 if (_networks.GetValueOrDefault(nic.Device) is null)
                 {
-                    yield return $"Choose a network for NIC {nic.Device}: this vCenter has none named {nic.NetworkName}.";
+                    yield return IsComputer
+                        ? $"Choose a network for the computer's NIC {nic.NetworkName} ({nic.Device})."
+                        : $"Choose a network for NIC {nic.Device}: this vCenter has none named {nic.NetworkName}.";
                 }
             }
         }

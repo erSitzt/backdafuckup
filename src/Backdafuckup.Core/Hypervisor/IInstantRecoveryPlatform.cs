@@ -18,7 +18,8 @@ public interface IInstantRecoveryPlatform
     /// The files of the VM in its directory of the datastore: per disk a descriptor the host reads and the flat file that
     /// is the restore point's disk. Problems refuse the VM; warnings are logged.
     /// </summary>
-    InstantRecoveryVmLayout PlanVm(RestorePointManifest manifest, VmMetadataBlob metadata, bool keepDiskIdentity);
+    /// <param name="machine">A physical computer's restore point: the VM is built from this, not from <paramref name="metadata"/>.</param>
+    InstantRecoveryVmLayout PlanVm(RestorePointManifest manifest, VmMetadataBlob metadata, bool keepDiskIdentity, MachineVmSpec? machine = null);
 
     /// <summary>Mounts the export as an NFS datastore on the host (a ledger row first) and returns the datastore's id.</summary>
     Task<string> MountDatastoreAsync(string hostId, InstantRecoveryDatastore datastore, IArtifactLedger ledger, IOperationLog log, CancellationToken cancellationToken);
@@ -108,6 +109,9 @@ public sealed record InstantRecoveryVmSpec
 
     /// <summary>Whether the NICs start connected (off by default: the original may still run with the same addresses).</summary>
     public bool ConnectNics { get; init; }
+
+    /// <summary>A physical computer's restore point: the VM is built from this; <see cref="NetworkMap"/> is keyed by its NICs "0", "1", …</summary>
+    public MachineVmSpec? Machine { get; init; }
 }
 
 public sealed record InstantRecoveryVm(string Id, string InstanceUuid, string Name);
