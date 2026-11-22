@@ -44,7 +44,7 @@ public sealed class AgentDeployer(
         }
 
         var config = JsonSerializer.SerializeToUtf8Bytes(await settings.CreateAgentConfigAsync(cancellationToken).ConfigureAwait(false), AgentJson.Options);
-        await Task.Run(() => Deploy([host.Trim()], user, password, host.Trim(), builds, config, log, cancellationToken), cancellationToken).ConfigureAwait(false);
+        await Task.Run(() => Deploy([host.Trim()], user, password, $"the computer {host.Trim()}", builds, config, log, cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<(string User, string Password)> CredentialAsync(Guid credentialId, CancellationToken cancellationToken)
@@ -84,7 +84,7 @@ public sealed class AgentDeployer(
         {
             try
             {
-                await Task.Run(() => Deploy(addresses, user, password, vmName, builds, config, log, cancellationToken), cancellationToken).ConfigureAwait(false);
+                await Task.Run(() => Deploy(addresses, user, password, $"VM {vmName}", builds, config, log, cancellationToken), cancellationToken).ConfigureAwait(false);
                 return;
             }
             catch (SmbUnreachableException ex) when (guest is not null)
@@ -230,20 +230,53 @@ public sealed class AgentDeployer(
     /// <summary>No address of the guest accepts SMB: the installation may go through guest operations instead.</summary>
     private sealed class SmbUnreachableException(string message) : InvalidOperationException(message);
 
-    private void Deploy(IReadOnlyList<string> addresses, string user, string password, string vmName, List<AgentBuild> builds, byte[] config, IOperationLog log, CancellationToken cancellationToken)
+    /// <param name="place">"VM name" or "the computer host", for the log.</param>
+    private void Deploy(IReadOnlyList<string> addresses, string user, string password, string place, List<AgentBuild> builds, byte[] config, IOperationLog log, CancellationToken cancellationToken)
     {
         using var remote = Connect(addresses, user, password, log);
-        log.Info($"Agent installation in VM {vmName}: connected to {remote.Target}:445 as {user}.");
+        log.Info($"Agent installation on {place}: connected to {remote.Target}:445 as {user}.");
         var (share, folder, local) = remote.HasShare("C$")
             ? ("C$", @"Program Files\backdafuckup Agent", @"C:\Program Files\backdafuckup Agent")
             : ("ADMIN$", "backdafuckup Agent", @"%SystemRoot%\backdafuckup Agent");
         using var services = remote.Services();
-        if (services.Query(AgentProtocol.ServiceName) is { } existing)
+        if (services.Query(AgentProtocol.ServiceName) is not { } existing)
         {
-            log.Info($"Replacing the existing agent service on {remote.Target} ({existing.StateName}).");
-            Remove(services, cancellationToken);
+            DeployFiles(remote, services, place, share, folder, local, builds, config, log, cancellationToken);
+            return;
         }
 
+        log.Info($"Replacing the existing agent service on {remote.Target} ({existing.StateName}).");
+        Remove(services, cancellationToken);
+        try
+        {
+            DeployFiles(remote, services, place, share, folder, local, builds, config, log, cancellationToken);
+        }
+        catch (IOException)
+        {
+            // The copy failed with the old agent's service already removed: it comes back with the files that are there,
+            // so the computer is not left without an agent.
+            try
+            {
+                if (services.Query(AgentProtocol.ServiceName) is null)
+                {
+                    services.Create(AgentProtocol.ServiceName, AgentProtocol.ServiceDisplayName, $"\"{local}\\{AgentProtocol.ExecutableName}\" run");
+                }
+
+                services.Start(AgentProtocol.ServiceName);
+                log.Warning($"The agent service on {remote.Target} was created again with the files in {local} and started; it updates itself from this server.");
+            }
+            catch (Exception ex) when (ex is ScmException or IOException)
+            {
+                log.Warning($"The agent service on {remote.Target} could not be started again: {ex.Message}");
+            }
+
+            throw;
+        }
+    }
+
+    private void DeployFiles(IRemoteWindows remote, IRemoteServices services, string place, string share, string folder, string local, List<AgentBuild> builds, byte[] config,
+        IOperationLog log, CancellationToken cancellationToken)
+    {
         remote.CreateDirectory(share, folder);
         for (var i = 0; i < builds.Count; i++)
         {
@@ -273,7 +306,7 @@ public sealed class AgentDeployer(
         }
 
         throw new InvalidOperationException(
-            $"The agent does not start in VM {vmName} ({remote.Target}); see {local}\\{AgentProtocol.LogFile} and the Windows event log there.");
+            $"The agent does not start on {place} ({remote.Target}); see {local}\\{AgentProtocol.LogFile} and the Windows event log there.");
     }
 
     private IRemoteWindows Connect(IReadOnlyList<string> addresses, string user, string password, IOperationLog log)

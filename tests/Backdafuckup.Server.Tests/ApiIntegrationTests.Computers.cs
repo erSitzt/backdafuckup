@@ -4,6 +4,7 @@ using Backdafuckup.Agent.Protocol;
 using Backdafuckup.Contracts;
 using Backdafuckup.Core.Repository;
 using Backdafuckup.DataMover;
+using Backdafuckup.Server.Agents;
 using Backdafuckup.Server.Engine;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -151,6 +152,49 @@ public sealed partial class ApiIntegrationTests
         Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!);
         await scheduler.TickAsync(Ct);
         Assert.Equal(2, (await client.GetFromJsonAsync<List<SessionSummaryDto>>($"/api/sessions?jobId={job.Id}", Ct))!.Count);
+    }
+
+    [Fact]
+    public async Task A_computer_switched_off_right_before_the_run_ends_with_a_warning_and_is_caught_up_when_it_is_back()
+    {
+        // Short windows: "online" means a poll within 3 seconds, and the agent has 4 seconds to take a backup.
+        var agentOptions = _factory!.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<AgentOptions>>().Value;
+        agentOptions.OnlineWindow = TimeSpan.FromSeconds(3);
+        agentOptions.MachineAcceptTimeout = TimeSpan.FromSeconds(4);
+        var client = await SignedInClientAsync();
+        var repository = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "Switched off", Path = Path.Combine(_root, "switched-off") }, Ct));
+        var agentHttp = _factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        await using var agent = new FakeComputerAgent(_factory.Services, agentHttp, Path.Combine(_root, "switched-off-agent.log"), "PC-12");
+        var disk = new byte[4L << 20];
+        RandomNumberGenerator.Fill(disk.AsSpan(0, 1 << 20));
+        agent.Disks["gpt-6f1d2c3b-0000-4000-8000-000000000012"] = disk;
+        await agent.StartAsync(Ct);
+        var computer = Assert.Single((await client.GetFromJsonAsync<List<ComputerDto>>("/api/computers", Ct))!);
+        var connection = await Read<ComputerConnectionDto>(client.GetAsync("/api/computers/connection", Ct));
+        var at = DateTimeOffset.UtcNow.AddMinutes(-1).ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        var job = await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", new SaveJobDto
+        {
+            Name = "Laptops", ConnectionId = connection.ConnectionId, RepositoryId = repository.Id, Schedule = new ScheduleDto("Daily", at, [], "UTC"),
+            Objects = [new JobObjectDto(computer.NativeId, computer.Name)], RetryCount = 0, Computer = new ComputerBackupSettingsDto(WaitOnlineMinutes: 0),
+        }, Ct));
+
+        // It reported a moment ago, so the run sends it the backup, but it was switched off and never takes it.
+        await agent.StopPollingAsync();
+        var started = await Read<StartedDto>(client.PostAsJsonAsync($"/api/jobs/{job.Id}/run", new RunJobDto(), Ct));
+        var run = await WaitForSessionAsync(client, started.SessionId);
+        var log = string.Join("\n", (await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{started.SessionId}/log", Ct))!.Select(l => l.Message));
+        Assert.True(run.Session.State == "Warning", log);
+        Assert.Contains("PC-12 went offline: its agent on PC-12 (10.0.0.77) did not take the backup within 4 seconds and has not reported since; it is backed up when it is online again", log, StringComparison.Ordinal);
+        Assert.Empty((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!);
+
+        // Switched on again: the stale command of the run finds its operation gone, and the catch-up backs the computer up.
+        agent.ResumePolling();
+        await WaitAsync(async () => (await client.GetFromJsonAsync<List<ComputerDto>>("/api/computers", Ct))!.SingleOrDefault(c => c.Online));
+        await _factory.Services.GetRequiredService<JobScheduler>().TickAsync(Ct);
+        var catchUp = (await client.GetFromJsonAsync<List<SessionSummaryDto>>($"/api/sessions?jobId={job.Id}", Ct))!.Single(s => s.Id != started.SessionId);
+        Assert.Equal("Laptops (catch-up of 1 computer)", catchUp.Name);
+        Assert.Equal("Succeeded", (await WaitForSessionAsync(client, catchUp.Id)).Session.State);
+        Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!);
     }
 
     private static int Chunks(byte[] disk)

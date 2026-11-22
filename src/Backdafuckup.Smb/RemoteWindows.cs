@@ -98,8 +98,21 @@ public sealed class SmbRemoteWindowsConnector : IRemoteWindowsConnector
         public void WriteFile(string share, string path, Stream content)
         {
             var store = Share(share);
-            var status = store.CreateFile(out var handle, out _, path, AccessMask.GENERIC_WRITE | AccessMask.SYNCHRONIZE, FileAttributes.Normal,
-                ShareAccess.None, CreateDisposition.FILE_OVERWRITE_IF, CreateOptions.FILE_NON_DIRECTORY_FILE | CreateOptions.FILE_SYNCHRONOUS_IO_NONALERT, null);
+            var status = Overwrite(store, path, out var handle);
+            if (status == NTStatus.STATUS_SHARING_VIOLATION && content.CanSeek)
+            {
+                // A loaded image (e.g. our VSS provider DLL, which the COM surrogate dllhost.exe keeps loaded for a while after
+                // a backup) cannot be overwritten, but it can be renamed. The same content stays; other content moves aside as
+                // *.old, which the agent deletes at its start (as after a self-update).
+                if (SameContent(store, path, content))
+                {
+                    return;
+                }
+
+                MoveAside(store, share, path);
+                status = Overwrite(store, path, out handle);
+            }
+
             if (status != NTStatus.STATUS_SUCCESS)
             {
                 var hint = status == NTStatus.STATUS_SHARING_VIOLATION ? " (the file is in use)" : string.Empty;
@@ -122,6 +135,80 @@ public sealed class SmbRemoteWindowsConnector : IRemoteWindowsConnector
 
                     offset += read;
                 }
+            }
+            finally
+            {
+                store.CloseFile(handle);
+            }
+        }
+
+        private static NTStatus Overwrite(ISMBFileStore store, string path, out object handle) =>
+            store.CreateFile(out handle, out _, path, AccessMask.GENERIC_WRITE | AccessMask.SYNCHRONIZE, FileAttributes.Normal,
+                ShareAccess.None, CreateDisposition.FILE_OVERWRITE_IF, CreateOptions.FILE_NON_DIRECTORY_FILE | CreateOptions.FILE_SYNCHRONOUS_IO_NONALERT, null);
+
+        /// <summary>Whether the file there holds exactly <paramref name="content"/> (rewound afterwards).</summary>
+        private bool SameContent(ISMBFileStore store, string path, Stream content)
+        {
+            var status = store.CreateFile(out var handle, out _, path, AccessMask.GENERIC_READ | AccessMask.SYNCHRONIZE, FileAttributes.Normal,
+                ShareAccess.Read | ShareAccess.Write | ShareAccess.Delete, CreateDisposition.FILE_OPEN, CreateOptions.FILE_NON_DIRECTORY_FILE | CreateOptions.FILE_SYNCHRONOUS_IO_NONALERT, null);
+            if (status != NTStatus.STATUS_SUCCESS)
+            {
+                return false;
+            }
+
+            try
+            {
+                content.Position = 0;
+                var expected = new byte[(int)Math.Min(client.MaxReadSize, 1024 * 1024)];
+                long offset = 0;
+                while (true)
+                {
+                    var want = content.Read(expected, 0, expected.Length);
+                    status = store.ReadFile(out var data, handle, offset, Math.Max(want, 1));
+                    var got = status == NTStatus.STATUS_SUCCESS ? data ?? [] : [];
+                    if (status is not (NTStatus.STATUS_SUCCESS or NTStatus.STATUS_END_OF_FILE) || got.Length != want || !got.AsSpan().SequenceEqual(expected.AsSpan(0, want)))
+                    {
+                        return false;
+                    }
+
+                    if (want == 0)
+                    {
+                        return true;
+                    }
+
+                    offset += want;
+                }
+            }
+            finally
+            {
+                content.Position = 0;
+                store.CloseFile(handle);
+            }
+        }
+
+        /// <summary>Renames the file to <c>name.old</c> (or <c>name.N.old</c> when an older one is still in use too).</summary>
+        private void MoveAside(ISMBFileStore store, string share, string path)
+        {
+            var status = store.CreateFile(out var handle, out _, path, AccessMask.DELETE | AccessMask.SYNCHRONIZE, FileAttributes.Normal,
+                ShareAccess.Read | ShareAccess.Write | ShareAccess.Delete, CreateDisposition.FILE_OPEN, CreateOptions.FILE_NON_DIRECTORY_FILE | CreateOptions.FILE_SYNCHRONOUS_IO_NONALERT, null);
+            if (status != NTStatus.STATUS_SUCCESS)
+            {
+                throw new IOException($"\\\\{address}\\{share}\\{path} is in use and cannot be renamed to replace it: {status}.");
+            }
+
+            try
+            {
+                for (var n = 0; n < 10; n++)
+                {
+                    var aside = n == 0 ? path + ".old" : $"{path}.{n}.old";
+                    status = store.SetFileInformation(handle, new FileRenameInformationType2 { FileName = aside, ReplaceIfExists = true });
+                    if (status == NTStatus.STATUS_SUCCESS)
+                    {
+                        return;
+                    }
+                }
+
+                throw new IOException($"\\\\{address}\\{share}\\{path} is in use and cannot be renamed to replace it: {status}.");
             }
             finally
             {

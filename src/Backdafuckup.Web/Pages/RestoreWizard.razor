@@ -2,8 +2,8 @@
 @inject ApiClient Api
 @inject NavigationManager Navigation
 
-<PageTitle>Restore VM – backdafuckup</PageTitle>
-<PageHeader Title="@(FromTape ? "Restore Entire VM from Tape" : "Restore Entire VM")" Back="@(FromTape ? "/infrastructure/tape" : "/backups")" />
+<PageTitle>@(IsComputer ? "Restore computer as VM" : "Restore VM") – backdafuckup</PageTitle>
+<PageHeader Title="@(IsComputer ? "Restore Computer as VM" : FromTape ? "Restore Entire VM from Tape" : "Restore Entire VM")" Back="@(FromTape ? "/infrastructure/tape" : "/backups")" />
 
 @if (_point is null || _pools is null)
 {
@@ -43,6 +43,43 @@ else
                         The restore point is on tape. The server reads it into a cache on its own disk (up to @Fmt.Bytes(_point.NewStoredBytes)), frees the drive, restores the VM
                         from there, and deletes the cache. A tape that is not in the library is asked for.
                     </MudAlert>
+                }
+                @if (IsComputer)
+                {
+                    <MudText Typo="Typo.body2" Class="mb-3">
+                        A physical computer comes back as a new VM in an XCP-ng pool or a vCenter (P2V): with its CPUs, memory and firmware unless you change them below,
+                        a disk controller and network adapter Windows has drivers for, and its disks. The computer itself is not touched.
+                    </MudText>
+                    <MudText Typo="Typo.subtitle1" Class="mb-2">Hardware of the VM</MudText>
+                    <div class="d-flex gap-3 flex-wrap">
+                        <MudNumericField T="int" @bind-Value="_cpus" Label="CPUs" Min="1" Max="128" Variant="Variant.Outlined" Style="max-width: 140px" HelperText="@($"the computer has {_point.VCpus}")" />
+                        <MudNumericField T="int" @bind-Value="_memoryGiB" Label="Memory (GiB)" Min="1" Max="2048" Variant="Variant.Outlined" Style="max-width: 160px" HelperText="@($"the computer has {Fmt.Bytes(_point.MemoryBytes)}")" />
+                    </div>
+                    <MudSelect T="string" @bind-Value="_controller" Label="Disk controller (vSphere)" Variant="Variant.Outlined" Class="mt-3">
+                        <MudSelectItem T="string" Value="@("auto")">Automatic: LSI Logic SAS (Windows has the driver)</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("sata")">SATA (AHCI)</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("pvscsi")">VMware Paravirtual (needs VMware Tools on the computer)</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("ide")">IDE (at most 4 disks)</MudSelectItem>
+                    </MudSelect>
+                    <MudSelect T="string" @bind-Value="_nicModel" Label="Network adapter (vSphere)" Variant="Variant.Outlined" Class="mt-3">
+                        <MudSelectItem T="string" Value="@("auto")">Automatic: E1000E (Windows has the driver)</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("e1000")">E1000</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("vmxnet3")">VMXNET3 (needs VMware Tools in the VM)</MudSelectItem>
+                    </MudSelect>
+                    <MudText Typo="Typo.caption">On XCP-ng the VM is made from the pool's template for its Windows; Windows sees emulated IDE disks until the XCP-ng guest tools are installed.</MudText>
+                    <MudCheckBox @bind-Value="_bootFixups" Label="Adapt Windows to boot on the VM's disk controller (recommended)" Class="mt-2" />
+                    <MudText Typo="Typo.caption">
+                        The restored disk's SYSTEM hive starts the inbox drivers of virtual controllers at boot; the backup itself is not changed. Without it, Windows that only
+                        knew its own controller (NVMe, RAID) stops with INACCESSIBLE_BOOT_DEVICE.
+                    </MudText>
+                    @if (_point.DomainController)
+                    {
+                        <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">
+                            The computer was a domain controller: the restored Windows is marked to restore Active Directory non-authoritatively at its first start and takes the newer
+                            changes from the other domain controllers.
+                        </MudAlert>
+                    }
+                    break;
                 }
                 <MudRadioGroup T="RestoreModeDto" Value="_mode" ValueChanged="OnModeChangedAsync">
                     <MudRadio T="RestoreModeDto" Value="RestoreModeDto.OriginalLocation" Disabled="@(SourceKind is null)">Restore to the original location</MudRadio>
@@ -151,7 +188,7 @@ else
                             No @(SourceIsVsphere ? "vCenter" : SourceKind is null ? "pool or vCenter" : "XCP-ng pool") is connected to restore this VM to. Add one under Backup Infrastructure → Virtualization.
                         </MudAlert>
                     }
-                    <MudSelect T="Guid" Value="_targetPool" ValueChanged="OnPoolChangedAsync" Label="@(SourceIsVsphere ? "Target vCenter" : "Target pool")" Variant="Variant.Outlined" Class="mb-3" Disabled="_resume"
+                    <MudSelect T="Guid" Value="_targetPool" ValueChanged="OnPoolChangedAsync" Label="@(SourceIsVsphere ? "Target vCenter" : IsComputer ? "Target pool or vCenter" : "Target pool")" Variant="Variant.Outlined" Class="mb-3" Disabled="_resume"
                                ToStringFunc="@(id => _pools.FirstOrDefault(p => p.Id == id)?.DisplayName ?? string.Empty)"
                                HelperText="@(_resume ? "A VM with memory resumes only in the pool it was backed up in." : SourceKind is null ? null : $"Only {(SourceIsVsphere ? "vCenters" : "XCP-ng pools")}: a VM goes back to the kind of platform it was backed up from.")">
                         @foreach (var pool in _pools)
@@ -191,7 +228,7 @@ else
                 @foreach (var disk in _point.Disks)
                 {
                     <MudSelect T="string" Value="@_storage.GetValueOrDefault(disk.Key)" ValueChanged="@(v => _storage[disk.Key] = v)" Label="@($"{disk.Name} ({Fmt.Bytes(disk.CapacityBytes)})")" Variant="Variant.Outlined" Class="mb-3" Disabled="@(_mode == RestoreModeDto.OriginalLocation)"
-                               ToStringFunc="InventoryName" HelperText="@($"Was on {disk.StorageName ?? disk.StorageId ?? "unknown"}")">
+                               ToStringFunc="InventoryName" HelperText="@(IsComputer ? "a disk of the computer" : $"Was on {disk.StorageName ?? disk.StorageId ?? "unknown"}")">
                         @foreach (var sr in _inventory.Where(i => i.Kind == "Storage"))
                         {
                             <MudSelectItem T="string" Value="sr.NativeId">@sr.Name (@sr.Properties.GetValueOrDefault("type"))</MudSelectItem>
@@ -217,8 +254,19 @@ else
                             }
                         </MudSelect>
                     }
+                    @if (IsComputer)
+                    {
+                        <MudCheckBox @bind-Value="_connectComputer" Label="Connect the network at the first start" />
+                        <MudText Typo="Typo.caption">
+                            Off by default: the VM comes up with the computer's name and addresses, so keep it off the network while the computer runs
+                            (@(TargetIsVsphere ? "connect the NICs in vCenter later" : "the NICs pass no traffic until set to 'network default' in Xen Orchestra")). The VM gets new MAC addresses.
+                        </MudText>
+                    }
+                    else
+                    {
                     <MudCheckBox @bind-Value="_regenerateMacs" Label="Generate new MAC addresses (recommended when the original VM still exists)" />
-                    @if (TargetIsVsphere)
+                    }
+                    @if (TargetIsVsphere && !IsComputer)
                     {
                         <MudSelect T="string" @bind-Value="_connectNics" Label="Network connection at the first start" Variant="Variant.Outlined" Class="mt-3">
                             <MudSelectItem T="string" Value="@("auto")">Automatic: disconnected while the original VM exists, else connected</MudSelectItem>
@@ -255,10 +303,19 @@ else
                         {
                             <tr><td>Disks</td><td>@string.Join(", ", _point.Disks.Select(d => $"{d.Name} → {StorageName(_storage.GetValueOrDefault(d.Key))}"))</td></tr>
                         }
+                        @if (IsComputer)
+                        {
+                            <tr><td>Hardware</td><td>@_cpus CPUs · @_memoryGiB GiB · @_point.Firmware@(TargetIsVsphere ? $" · controller {_controller}, NIC {_nicModel}" : " · from the pool's template")</td></tr>
+                            <tr><td>Boot fixup</td><td>@(_bootFixups ? "Windows starts the drivers of virtual disk controllers" : "no: the disks come back exactly as backed up")</td></tr>
+                            <tr><td>Network at the first start</td><td>@(_connectComputer ? "connected" : "disconnected")</td></tr>
+                        }
                         @if (TargetIsVsphere && _mode == RestoreModeDto.AlternateLocation)
                         {
                             <tr><td>Folder, resource pool</td><td>@(Path(_inventory.FirstOrDefault(i => i.NativeId == _folder)) ?? "as the original") · @(Path(_inventory.FirstOrDefault(i => i.NativeId == _resourcePool)) ?? "as the original")</td></tr>
-                            <tr><td>Network at the first start</td><td>@(_connectNics switch { "on" => "connected", "off" => "disconnected", _ => "disconnected while the original exists" })</td></tr>
+                            @if (!IsComputer)
+                            {
+                                <tr><td>Network at the first start</td><td>@(_connectNics switch { "on" => "connected", "off" => "disconnected", _ => "disconnected while the original exists" })</td></tr>
+                            }
                         }
                         @if (_point.MemoryImageBytes is > 0)
                         {
@@ -305,7 +362,7 @@ else
 }
 
 @code {
-    private static readonly string[] Steps = ["Mode", "Target", "Network", "Summary"];
+    private string[] Steps => IsComputer ? ["Hardware", "Target", "Network", "Summary"] : ["Mode", "Target", "Network", "Summary"];
 
     [Parameter] public Guid Id { get; set; }
 
@@ -332,6 +389,15 @@ else
     private string? _folder;
     private string? _resourcePool;
     private string _connectNics = "auto";
+    private int _cpus = 2;
+    private int _memoryGiB = 4;
+    private string _controller = "auto";
+    private string _nicModel = "auto";
+    private bool _bootFixups = true;
+    private bool _connectComputer;
+
+    /// <summary>A physical computer's restore point: it comes back as a new VM (P2V).</summary>
+    private bool IsComputer => _point?.ObjectKind == RestorePointObjectKinds.Computer;
 
     /// <summary>The kind of the pool or vCenter the VM was backed up from; null when that connection is gone.</summary>
     private string? SourceKind => _allPools?.FirstOrDefault(p => p.Id == _point?.ConnectionId)?.Kind;
@@ -428,6 +494,13 @@ else
         }
 
         _vmName = $"{_point.VmName}_restored";
+        if (IsComputer)
+        {
+            _cpus = Math.Clamp(_point.VCpus, 1, 128);
+            _memoryGiB = (int)Math.Clamp((_point.MemoryBytes + (1L << 30) - 1) >> 30, 1, 2048);
+            _vmName = $"{_point.VmName}-vm";
+        }
+
         _targetPool = _point.ConnectionId is { } source && _pools.Any(p => p.Id == source) ? source : _pools.FirstOrDefault()?.Id ?? Guid.Empty;
         foreach (var disk in _point.Disks)
         {
@@ -545,7 +618,10 @@ else
                 KeepSafetySnapshot = QuickRollback && _keepSafetySnapshot,
                 TargetFolderId = alternate && TargetIsVsphere ? _folder : null,
                 TargetResourcePoolId = alternate && TargetIsVsphere ? _resourcePool : null,
-                ConnectNics = !alternate || !TargetIsVsphere ? null : _connectNics switch { "on" => true, "off" => false, _ => null },
+                ConnectNics = IsComputer ? _connectComputer : !alternate || !TargetIsVsphere ? null : _connectNics switch { "on" => true, "off" => false, _ => null },
+                Machine = IsComputer
+                    ? new MachineRestoreDto { Cpus = _cpus, MemoryBytes = (long)_memoryGiB << 30, Controller = _controller, NicModel = _nicModel, ApplyBootFixups = _bootFixups }
+                    : null,
             });
             Navigation.NavigateTo($"/sessions/{started.SessionId}");
         }

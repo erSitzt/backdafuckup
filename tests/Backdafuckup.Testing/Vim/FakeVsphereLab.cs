@@ -570,6 +570,7 @@ public sealed partial class FakeVsphereLab
         lock (_lock)
         {
             _devices[vm.Value] = devices;
+            CreatedConfigs[Text("name")] = new XElement(config);
             Events.Add($"createvm {Text("name")}");
         }
 
@@ -580,6 +581,9 @@ public sealed partial class FakeVsphereLab
 
     /// <summary>VMware Tools fail to quiesce (a quiesced snapshot ends in an error).</summary>
     public bool QuiesceFails { get; set; }
+
+    /// <summary>The config spec of each VM CreateVM_Task made, by the VM's name.</summary>
+    public Dictionary<string, XElement> CreatedConfigs { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Snapshots taken and removed, and HotAdd attaches and detaches, in order (for assertions).</summary>
     public List<string> Events { get; } = [];

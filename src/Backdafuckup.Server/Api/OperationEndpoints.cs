@@ -40,8 +40,25 @@ public static class OperationEndpoints
                 return Results.Problem("Restoring to the original location requires the connection it was backed up from (its pool or vCenter).", statusCode: StatusCodes.Status400BadRequest);
             }
 
+            // A computer comes back as a new VM on XCP-ng or vSphere (or as files, or to bare metal).
+            if (point.ObjectKind == RestorePointObjectKinds.Computer)
+            {
+                if (request.Mode != RestoreModeDto.AlternateLocation || request.TargetConnectionId is not { } vmTarget
+                    || await db.Connections.FindAsync([vmTarget], ct) is not { Kind: Core.Hypervisor.HypervisorKind.XenServer or Core.Hypervisor.HypervisorKind.VSphere })
+                {
+                    return Results.Problem($"{point.VmName} is a physical computer: it is restored as a new VM into an XCP-ng pool or a vCenter (choose it as the target), as files, or to bare metal.",
+                        statusCode: StatusCodes.Status400BadRequest);
+                }
+
+                if (request.Machine is { } machine && (!Core.Hypervisor.MachineDiskControllers.All.Contains(machine.Controller) || !Core.Hypervisor.MachineNicModels.All.Contains(machine.NicModel)
+                    || machine.Cpus is < 1 or > 768 || machine.MemoryBytes is < 256L << 20))
+                {
+                    return Results.Problem($"Controller {machine.Controller} (one of {string.Join(", ", Core.Hypervisor.MachineDiskControllers.All)}), NIC model {machine.NicModel} " +
+                                           $"(one of {string.Join(", ", Core.Hypervisor.MachineNicModels.All)}), 1 to 768 CPUs and at least 256 MiB of memory.", statusCode: StatusCodes.Status400BadRequest);
+                }
+            }
             // A VM goes back to the kind of platform it came from (the runner checks the manifest too, also for deleted connections).
-            if (request.TargetConnectionId is { } chosen && chosen != point.ConnectionId && point.ConnectionId is { } source
+            else if (request.TargetConnectionId is { } chosen && chosen != point.ConnectionId && point.ConnectionId is { } source
                 && await db.Connections.FindAsync([source], ct) is { } from && await db.Connections.FindAsync([chosen], ct) is { } to && from.Kind != to.Kind)
             {
                 return Results.Problem($"{point.VmName} was backed up from {Engine.ConnectionKinds.Platform(from.Kind)} ('{from.DisplayName}'): it cannot be restored to '{to.DisplayName}', a {Engine.ConnectionKinds.Platform(to.Kind)} {Engine.ConnectionKinds.Noun(to.Kind)}.",

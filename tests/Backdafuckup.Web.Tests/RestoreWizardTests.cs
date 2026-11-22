@@ -109,6 +109,61 @@ public sealed class RestoreWizardTests : BunitContext
         Assert.NotNull(wizard);
     }
 
+    [Fact]
+    public async Task A_computer_comes_back_as_a_new_vm_with_its_hardware_and_without_network_by_default()
+    {
+        _api.Point = new RestorePointDto(
+            PointId, Guid.NewGuid(), Guid.NewGuid(), "Office PCs", Guid.NewGuid(), "computer-0193aa", "PC-07", DateTimeOffset.Parse("2026-11-22T08:53:00Z"), "Full", "Available",
+            100L << 30, 70L << 30,
+            [new RestorePointDiskDto("disk0", "#0 NVMe Samsung 980", 512L << 30, null, null, "Full", null, 0, 0)],
+            [new RestorePointNicDto("0", "00:11:22:33:44:55", string.Empty, "Ethernet")],
+            8, 16L << 30, "uefi") { ObjectKind = RestorePointObjectKinds.Computer };
+        var cut = Render(builder =>
+        {
+            builder.OpenComponent<MudPopoverProvider>(0);
+            builder.CloseComponent();
+            builder.OpenComponent<RestoreWizard>(1);
+            builder.AddAttribute(2, nameof(RestoreWizard.Id), PointId);
+            builder.CloseComponent();
+        });
+
+        // The hardware: the computer's CPUs and memory, a controller Windows has drivers for, the boot fixup on.
+        cut.WaitForAssertion(() => Assert.Contains("Restore Computer as VM", cut.Markup, StringComparison.Ordinal));
+        Assert.Contains("A physical computer comes back as a new VM in an XCP-ng pool or a vCenter (P2V)", cut.Markup, StringComparison.Ordinal);
+        Assert.DoesNotContain("Restore to the original location", cut.Markup, StringComparison.Ordinal);
+        var values = cut.FindAll("input").Select(i => i.GetAttribute("value")).ToList();
+        Assert.Contains("8", values);
+        Assert.Contains("16", values);
+        Assert.Contains("Adapt Windows to boot on the VM's disk controller (recommended)", cut.Markup, StringComparison.Ordinal);
+
+        // Pools and vCenters are both targets; the disk and the NIC need a place there.
+        NextButton(cut).Click();
+        cut.WaitForAssertion(() => Assert.Contains("Target pool or vCenter", cut.Markup, StringComparison.Ordinal));
+        Assert.Contains("PC-07-vm", cut.FindAll("input").Select(i => i.GetAttribute("value")));
+        Assert.Contains("a disk of the computer", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("Lab vCenter", cut.FindAll("input").Select(i => i.GetAttribute("value")));
+        cut.WaitForAssertion(() => Assert.Contains("Choose a datastore for #0 NVMe Samsung 980.", cut.Markup, StringComparison.Ordinal));
+        var disk = cut.FindComponents<MudSelect<string>>().Single(s => s.Instance.Label!.StartsWith("#0 NVMe", StringComparison.Ordinal));
+        await cut.InvokeAsync(() => disk.Instance.ValueChanged.InvokeAsync("datastore-12"));
+        cut.WaitForAssertion(() => Assert.False(NextButton(cut).HasAttribute("disabled")));
+        NextButton(cut).Click();
+        cut.WaitForAssertion(() => Assert.Contains("Connect the network at the first start", cut.Markup, StringComparison.Ordinal));
+        Assert.DoesNotContain("Generate new MAC addresses", cut.Markup, StringComparison.Ordinal);
+        var nic = cut.FindComponents<MudSelect<string>>().Single(s => s.Instance.Label!.StartsWith("NIC 0", StringComparison.Ordinal));
+        await cut.InvokeAsync(() => nic.Instance.ValueChanged.InvokeAsync("network-101"));
+        cut.WaitForAssertion(() => Assert.False(NextButton(cut).HasAttribute("disabled")));
+        NextButton(cut).Click();
+
+        cut.WaitForAssertion(() => Assert.Contains("8 CPUs · 16 GiB · uefi · controller auto, NIC auto", cut.Markup, StringComparison.Ordinal));
+        Assert.Contains("Windows starts the drivers of virtual disk controllers", cut.Markup, StringComparison.Ordinal);
+        cut.FindAll("button").Single(b => b.TextContent.Trim() == "Restore").Click();
+        cut.WaitForAssertion(() => Assert.NotNull(_api.Posted));
+        var posted = _api.Posted!;
+        Assert.Equal((RestoreModeDto.AlternateLocation, VcenterId, "PC-07-vm", false), (posted.Mode, posted.TargetConnectionId, posted.VmName, posted.ConnectNics));
+        Assert.Equal(("datastore-12", "network-101"), (posted.DiskStorage["disk0"], posted.NetworkMap["0"]));
+        Assert.Equal((8, 16L << 30, "auto", "auto", true), (posted.Machine!.Cpus, posted.Machine.MemoryBytes, posted.Machine.Controller, posted.Machine.NicModel, posted.Machine.ApplyBootFixups));
+    }
+
     private IRenderedComponent<IComponent> RenderWizard()
     {
         _api.Point = new RestorePointDto(
@@ -145,9 +200,17 @@ public sealed class RestoreWizardTests : BunitContext
 
         public Dictionary<Guid, List<InventoryItemDto>> Inventory { get; } = [];
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        public RestoreRequestDto? Posted { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath.TrimStart('/');
+            if (request.Method == HttpMethod.Post && path == "api/restores")
+            {
+                Posted = await request.Content!.ReadFromJsonAsync<RestoreRequestDto>(cancellationToken);
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new StartedDto(Guid.NewGuid())) };
+            }
+
             object? body = path switch
             {
                 _ when path == $"api/restore-points/{PointId}" => Point,
@@ -156,9 +219,9 @@ public sealed class RestoreWizardTests : BunitContext
                     Inventory.GetValueOrDefault(Guid.Parse(path.Split('/')[2])) ?? [],
                 _ => null,
             };
-            return Task.FromResult(body is null
+            return body is null
                 ? new HttpResponseMessage(HttpStatusCode.NotFound)
-                : new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(body, body.GetType()) });
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(body, body.GetType()) };
         }
     }
 }

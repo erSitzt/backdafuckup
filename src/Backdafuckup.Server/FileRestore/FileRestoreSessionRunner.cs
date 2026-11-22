@@ -212,8 +212,9 @@ public sealed class FileRestoreSessionRunner(
         FileRestoreRequestDto request, RestorePointEntity point, List<GuestDiskSource> disks, List<GuestPath> paths, IOperationLog log, RestoreProgress progress, CancellationToken cancellationToken)
     {
         var vmId = request.Target.VmNativeId ?? point.VmNativeId;
-        var agent = await agents.FindForVmAsync(vmId, cancellationToken).ConfigureAwait(false)
-            ?? throw new InvalidOperationException($"No backdafuckup agent is installed in the VM {(vmId == point.VmNativeId ? point.VmName : vmId)}. Install it under Guest Agents, or restore to a share.");
+        // A VM's agent by the VM it runs in, a computer's through the computer.
+        var agent = await agents.FindForObjectAsync(vmId, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"No backdafuckup agent is installed in {(vmId == point.VmNativeId ? point.VmName : vmId)}. Install it under Guest Agents (or Computers), or restore to a share.");
         var host = $"{agent.HostName} ({agent.IpAddresses ?? agent.RemoteAddress ?? "address unknown"})";
         if (!agents.IsOnline(agent.Id))
         {

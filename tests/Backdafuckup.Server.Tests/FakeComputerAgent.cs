@@ -20,6 +20,7 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
     private readonly string _logPath;
     private readonly CancellationTokenSource _stop = new();
     private readonly List<Task> _work = [];
+    private CancellationTokenSource? _poll;
     private Task? _loop;
 
     public FakeComputerAgent(IServiceProvider services, HttpClient http, string logPath, string hostName = "PC-07")
@@ -44,6 +45,9 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
 
     /// <summary>Free clusters per disk (offset, length; 4 KiB aligned, inside the volume): their content is not backed up.</summary>
     public Dictionary<string, List<(long Offset, long Length)>> FreeRanges { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The partitions (with their volumes) the descriptor lists per disk; none when not set.</summary>
+    public Dictionary<string, List<MachinePartition>> Partitions { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Chunks the server asked for per run (index 0: the first backup), and how many of them only for an audit.</summary>
     public List<(int Requested, int Audits)> Requests { get; } = [];
@@ -88,16 +92,31 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
             cancellationToken) ?? throw new InvalidOperationException("Enrollment failed.");
         AgentId = enrolled.AgentId;
         _http.DefaultRequestHeaders.Add(AgentProtocol.KeyHeader, enrolled.AgentKey);
+        _services.GetRequiredService<AgentRegistry>().SetCapabilities(AgentId, [MachineProtocol.Capability]);
+        ResumePolling();
+    }
+
+    /// <summary>The computer is switched off right after it reported: it stays "online" for the online window, but takes no command.</summary>
+    public async Task StopPollingAsync()
+    {
+        await _poll!.CancelAsync();
+        await _loop!;
+    }
+
+    /// <summary>The computer is on: the agent polls for commands.</summary>
+    public void ResumePolling()
+    {
         var registry = _services.GetRequiredService<AgentRegistry>();
-        registry.SetCapabilities(AgentId, [MachineProtocol.Capability]);
+        _poll = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+        var poll = _poll.Token;
         _loop = Task.Run(async () =>
         {
-            while (!_stop.IsCancellationRequested)
+            while (!poll.IsCancellationRequested)
             {
                 AgentCommand? command;
                 try
                 {
-                    command = await registry.NextCommandAsync(AgentId, TimeSpan.FromSeconds(1), _stop.Token);
+                    command = await registry.NextCommandAsync(AgentId, TimeSpan.FromSeconds(1), poll);
                 }
                 catch (OperationCanceledException)
                 {
@@ -233,6 +252,7 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
                         PartitionStyle = "gpt",
                         IsBoot = i == 0,
                         IsSystem = i == 0,
+                        Partitions = agent.Partitions.GetValueOrDefault(d.Key) ?? [],
                     }), new MachineDisk { Key = "serial-usb", Number = 9, Model = "USB stick", BusType = "USB", SizeBytes = 1L << 30, Skipped = "a USB disk" }],
                 },
             };

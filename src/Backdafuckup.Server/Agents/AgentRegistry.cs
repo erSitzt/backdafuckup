@@ -27,6 +27,9 @@ public sealed class AgentOptions
 
     public TimeSpan ThawTimeout { get; set; } = TimeSpan.FromMinutes(2);
 
+    /// <summary>How long a computer's agent may take to accept a backup; one that does not was just switched off.</summary>
+    public TimeSpan MachineAcceptTimeout { get; set; } = TimeSpan.FromMinutes(2);
+
     /// <summary>
     /// SQL Server snapshot: the longest time the agent keeps the databases' writes suspended. After it the agent resumes
     /// them (the databases are then crash-consistent); the server takes no snapshot later than this.

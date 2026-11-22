@@ -319,6 +319,12 @@ public sealed record VmRestorePlan
     /// </summary>
     public bool Resume { get; init; }
 
+    /// <summary>
+    /// A physical computer restored as a new VM: the hypervisor creates the VM from this, not from <see cref="Metadata"/>
+    /// (which then holds the computer's descriptor).
+    /// </summary>
+    public MachineVmSpec? Machine { get; init; }
+
     public Guid SessionId { get; init; }
 }
 

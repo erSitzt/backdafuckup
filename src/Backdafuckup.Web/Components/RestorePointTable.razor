@@ -19,7 +19,7 @@
         }
         else if (_point is { } point)
         {
-            <MudMenuItem Icon="@AppIcons.Vm" Href="@($"/restore/{point.Id}")">Entire VM</MudMenuItem>
+            <MudMenuItem Icon="@AppIcons.Vm" Href="@($"/restore/{point.Id}")">@(point.ObjectKind == RestorePointObjectKinds.Computer ? "As a VM (XCP-ng or vSphere)" : "Entire VM")</MudMenuItem>
             <MudMenuItem Icon="@AppIcons.Files" Href="@($"/files/{point.Id}")">Files and folders</MudMenuItem>
             @if (point.SqlDatabaseCount > 0)
             {

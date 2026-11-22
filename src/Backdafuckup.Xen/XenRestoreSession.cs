@@ -39,6 +39,20 @@ internal sealed class XenRestoreSession(XenHypervisorSession owner, XapiSession 
     {
         var errors = new List<string>();
         var warnings = new List<string>();
+        if (plan.Machine is { } machine)
+        {
+            if (plan.Mode == RestoreMode.OriginalLocation || plan.Resume)
+            {
+                errors.Add($"{plan.Manifest.Vm.Name} is a physical computer: it is restored as a new VM only.");
+                return new RestoreValidation(errors, warnings);
+            }
+
+            var pool = (await xapi.GetAllRecordsAsync("pool", cancellationToken).ConfigureAwait(false)).Values.FirstOrDefault();
+            var (machineErrors, machineWarnings) = XenMachineVm.Check(machine, plan.NetworkMap, await xapi.GetAllRecordsAsync("VM", cancellationToken).ConfigureAwait(false), pool);
+            errors.AddRange(machineErrors);
+            warnings.AddRange(machineWarnings);
+        }
+
         var srs = await xapi.GetAllRecordsAsync("SR", cancellationToken).ConfigureAwait(false);
         var networks = await xapi.GetAllRecordsAsync("network", cancellationToken).ConfigureAwait(false);
 
@@ -183,6 +197,15 @@ internal sealed class XenRestoreSession(XenHypervisorSession owner, XapiSession 
 
     public async Task<RestoredVm> CreateVmAsync(IReadOnlyDictionary<string, string> sourceToNewDiskId, CancellationToken cancellationToken)
     {
+        if (plan.Machine is { } machine)
+        {
+            _vmRef = await XenMachineVm.CreateAsync(xapi, plan, machine, sourceToNewDiskId, log,
+                async (vmRef, uuid) => _vmArtifact = await ledger.RecordAsync(XenArtifactKinds.RestoredVm, uuid, vmRef, null, cancellationToken).ConfigureAwait(false),
+                cancellationToken).ConfigureAwait(false);
+            var created = await xapi.GetRecordAsync("VM", _vmRef, cancellationToken).ConfigureAwait(false);
+            return new RestoredVm(created.Str("uuid"), plan.VmName, created.Str("generation_id"));
+        }
+
         var keepIdentity = plan.Mode == RestoreMode.OriginalLocation;
         if (plan.Mode == RestoreMode.OriginalLocation && plan.ReplaceExisting && await FindOriginalAsync(cancellationToken).ConfigureAwait(false) is { } original)
         {
@@ -290,7 +313,7 @@ internal sealed class XenRestoreSession(XenHypervisorSession owner, XapiSession 
         {
             await RemoveNicsAsync(cancellationToken).ConfigureAwait(false);
         }
-        else
+        else if (plan.Machine is null)
         {
             await ReconfigureNicsAsync(cancellationToken).ConfigureAwait(false);
         }

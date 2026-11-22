@@ -27,6 +27,9 @@ internal sealed class FakeRemoteWindowsConnector : IRemoteWindowsConnector
     /// <summary>Called when a service reaches the running state.</summary>
     public Action? OnStarted { get; set; }
 
+    /// <summary>Writes to paths it matches fail as Windows reports them (e.g. a file in use).</summary>
+    public Func<string, bool> FailWrite { get; set; } = _ => false;
+
     public IRemoteWindows Connect(string address, string userName, string password, TimeSpan timeout)
     {
         lock (Calls)
@@ -57,6 +60,11 @@ internal sealed class FakeRemoteWindowsConnector : IRemoteWindowsConnector
 
         public void WriteFile(string share, string path, Stream content)
         {
+            if (owner.FailWrite(path))
+            {
+                throw new IOException($"Writing \\\\{address}\\{share}\\{path} failed: STATUS_ACCESS_DENIED.");
+            }
+
             using var memory = new MemoryStream();
             content.CopyTo(memory);
             owner.Files[$"{share}\\{path}"] = memory.ToArray();

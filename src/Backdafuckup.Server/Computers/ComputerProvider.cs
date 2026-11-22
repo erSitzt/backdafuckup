@@ -30,9 +30,6 @@ public sealed class ComputerProvider(IDbContextFactory<AppDbContext> dbFactory, 
 
 public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFactory<AppDbContext> dbFactory, AgentService agents, MachineBackups backups, TimeProvider time) : IHypervisorSession
 {
-    /// <summary>How long the agent may take to accept the command.</summary>
-    public static readonly TimeSpan AcceptTimeout = TimeSpan.FromMinutes(2);
-
     /// <summary>How long taking the shadow copies may take (VSS with every writer; a domain controller takes longer).</summary>
     public static readonly TimeSpan SnapshotTimeout = TimeSpan.FromMinutes(15);
 
@@ -73,20 +70,37 @@ public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFacto
         }
 
         var agent = await WaitOnlineAsync(computer, settings, log, cancellationToken).ConfigureAwait(false);
-        var operation = await backups.StartAsync(
-            agent.Id,
-            new MachineBackupRequest
+        MachineOperation operation;
+        try
+        {
+            operation = await backups.StartAsync(
+                agent.Id,
+                new MachineBackupRequest
+                {
+                    OperationId = request.RestorePointId,
+                    ComputerId = computer.NativeId,
+                    CompressionLevel = 3,
+                    CopyOnly = settings.CopyOnly,
+                    ExcludeUsbDisks = settings.ExcludeUsbDisks,
+                    LowPriority = settings.LowPriority,
+                    MaxBytesPerSecond = settings.MaxMbps * 125_000L,
+                },
+                agents.MachineAcceptTimeout,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // Online a moment ago (it reported within the online window), but it never fetched the command: switched off or
+            // asleep since. Then it is due for the catch-up like any computer that was off.
+            var where = $"{agent.HostName} ({agent.IpAddresses ?? agent.RemoteAddress ?? "address unknown"})";
+            var waited = $"{agents.MachineAcceptTimeout.TotalSeconds:0} seconds";
+            if (!agents.IsOnline(agent.Id))
             {
-                OperationId = request.RestorePointId,
-                ComputerId = computer.NativeId,
-                CompressionLevel = 3,
-                CopyOnly = settings.CopyOnly,
-                ExcludeUsbDisks = settings.ExcludeUsbDisks,
-                LowPriority = settings.LowPriority,
-                MaxBytesPerSecond = settings.MaxMbps * 125_000L,
-            },
-            AcceptTimeout,
-            cancellationToken).ConfigureAwait(false);
+                throw new ComputerOfflineException($"{computer.Name} went offline: its agent on {where} did not take the backup within {waited} and has not reported since" + OfflineTail(settings));
+            }
+
+            throw new InvalidOperationException($"The agent on {computer.Name} ({where}) reports, but did not take the backup within {waited}; see the agent's log on the computer.");
+        }
         try
         {
             log.Info($"The agent takes the shadow copies of the computer's volumes (VSS, {(settings.CopyOnly ? "copy-only" : "full")}).");
@@ -122,6 +136,9 @@ public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFacto
         }
     }
 
+    private static string OfflineTail(ComputerBackupSettings settings) =>
+        settings.CatchUp ? "; it is backed up when it is online again, until the next scheduled run." : "; the job does not catch up, so it is backed up at the next run.";
+
     /// <summary>The computer's agent once it is online; a computer that stays off for the job's wait fails the task.</summary>
     private async Task<AgentEntity> WaitOnlineAsync(ComputerEntity computer, ComputerBackupSettings settings, IOperationLog log, CancellationToken cancellationToken)
     {
@@ -138,8 +155,7 @@ public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFacto
 
             if (time.GetUtcNow() >= deadline)
             {
-                throw new ComputerOfflineException($"{computer.Name} is offline (its agent was last seen {agent.LastContactUtc.ToLocalTime():yyyy-MM-dd HH:mm})" +
-                    (settings.CatchUp ? "; it is backed up when it is online again, until the next scheduled run." : "; the job does not catch up, so it is backed up at the next run."));
+                throw new ComputerOfflineException($"{computer.Name} is offline (its agent was last seen {agent.LastContactUtc.ToLocalTime():yyyy-MM-dd HH:mm})" + OfflineTail(settings));
             }
 
             if (!announced)

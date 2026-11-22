@@ -1,0 +1,217 @@
+using System.Net;
+using System.Net.Http.Json;
+using Backdafuckup.Agent.Protocol;
+using Backdafuckup.Contracts;
+using Backdafuckup.Server.Agents;
+using Backdafuckup.Server.Engine;
+using Backdafuckup.Testing;
+using Backdafuckup.Xen.Xapi;
+using DiscUtils.Ntfs;
+using DiscUtils.Registry;
+using DiscUtils.Streams;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Backdafuckup.Server.Tests;
+
+/// <summary>A physical computer restored as a new VM (P2V): the VM from its facts, its Windows adapted to the VM's controller.</summary>
+public sealed partial class ApiIntegrationTests
+{
+    private const string WindowsDiskKey = "gpt-6f1d2c3b-0000-4000-8000-0000000000c1";
+
+    [Fact]
+    public async Task A_computer_comes_back_as_a_vsphere_vm_whose_windows_starts_the_drivers_of_its_controller()
+    {
+        var client = await SignedInClientAsync();
+        await _factory!.Services.GetRequiredService<AgentSettingsStore>().SetServerUrlAsync("https://localhost/", Ct);
+        var lab = Vsphere;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var (vcenter, repository, running) = await StartVsphereAsync(client, stop.Token);
+        try
+        {
+            // A Windows PC whose SYSTEM hive starts no driver of a virtual controller at boot (it had NVMe).
+            var (disk, offset, length) = WindowsDisk(ahciStart: 3);
+            var agentHttp = _factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+            await using var agent = new FakeComputerAgent(_factory.Services, agentHttp, Path.Combine(_root, "p2v-agent.log"));
+            agent.Disks[WindowsDiskKey] = disk;
+            agent.Partitions[WindowsDiskKey] =
+            [
+                new MachinePartition
+                {
+                    Number = 1, Offset = offset, Length = length, Type = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7",
+                    Volume = new MachineVolume { Path = @"\\?\Volume{00000000-0000-0000-0000-0000000000c1}\", MountPoints = [@"C:\"], FileSystem = "NTFS", IsSystem = true },
+                },
+            ];
+            await agent.StartAsync(Ct);
+            var computer = Assert.Single((await client.GetFromJsonAsync<List<ComputerDto>>("/api/computers", Ct))!);
+            var connection = await Read<ComputerConnectionDto>(client.GetAsync("/api/computers/connection", Ct));
+            var job = await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", new SaveJobDto
+            {
+                Name = "PC to VM", ConnectionId = connection.ConnectionId, RepositoryId = repository.Id, Schedule = new ScheduleDto("None", "22:00", [], "Europe/Berlin"),
+                Objects = [new JobObjectDto(computer.NativeId, computer.Name)], RetryCount = 0,
+            }, Ct));
+            await RunVsphereJobAsync(client, job.Id);
+            var point = Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!);
+
+            // Only as a new VM into XCP-ng or vSphere.
+            using (var back = await client.PostAsJsonAsync("/api/restores", new RestoreRequestDto { RestorePointId = point.Id, Mode = RestoreModeDto.OriginalLocation }, Ct))
+            {
+                Assert.Equal(HttpStatusCode.BadRequest, back.StatusCode);
+                Assert.Contains("is a physical computer", await back.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+            }
+
+            var restored = await RestoreVsphereAsync(client, new RestoreRequestDto
+            {
+                RestorePointId = point.Id, Mode = RestoreModeDto.AlternateLocation, TargetConnectionId = vcenter.Id, VmName = "pc-07-vm",
+                TargetFolderId = lab.TestFolder.Value, TargetResourcePoolId = lab.ResourcePool.Value,
+                DiskStorage = new() { ["disk0"] = lab.Datastore.Value }, NetworkMap = new() { ["0"] = lab.Network.Value },
+            });
+            var restoredLog = string.Join("\n", restored.Log);
+            Assert.True(restored.Log.Any(l => l.Contains("Restoring the computer PC-07", StringComparison.Ordinal) && l.Contains("as the new VM 'pc-07-vm' (8 CPUs, 16.0 GB memory, EFI with Secure Boot, 1 disk(s), 1 NIC(s))", StringComparison.Ordinal)), restoredLog);
+            Assert.Contains(restored.Log, l => l.Contains(@"Windows on C:\ on disk #0 is adapted to boot as a VM (storahci: start at boot; storahci: StartOverride removed; LSI_SAS: start at boot)", StringComparison.Ordinal));
+            Assert.Contains(restored.Log, l => l.Contains("The NICs of pc-07-vm start disconnected: the computer PC-07 may still be on the network", StringComparison.Ordinal));
+
+            // The VM: one socket with the computer's CPUs, its memory, EFI with Secure Boot, LSI Logic SAS, E1000E without the computer's MAC.
+            var vm = lab.FindVm("pc-07-vm")!.Value;
+            Assert.Equal(("windows9_64Guest", "efi", "8", "16384"),
+                (lab.Vcenter.Get(vm, "config.guestId")!.Value, lab.Vcenter.Get(vm, "config.firmware")!.Value, lab.Vcenter.Get(vm, "config.hardware.numCPU")!.Value, lab.Vcenter.Get(vm, "config.hardware.memoryMB")!.Value));
+            var spec = lab.CreatedConfigs["pc-07-vm"];
+            var devices = spec.Elements(FakeVcenterNs + "deviceChange").Select(c => c.Element(FakeVcenterNs + "device")!).ToList();
+            Assert.Equal(["VirtualLsiLogicSASController", "VirtualDisk", "VirtualE1000e"], devices.Select(d => d.Attribute(XsiNs + "type")!.Value));
+            Assert.Equal(("8", "true"), (spec.Element(FakeVcenterNs + "numCoresPerSocket")!.Value, spec.Element(FakeVcenterNs + "bootOptions")!.Element(FakeVcenterNs + "efiSecureBootEnabled")!.Value));
+            var nic = Assert.Single(lab.VmNics(vm));
+            Assert.Equal(("VirtualE1000e", lab.Network.Value, false), (nic.Type, nic.Network, nic.StartConnected));
+            Assert.NotEqual("00:11:22:33:44:55", nic.Mac);
+
+            // Its disk: the backup with the boot drivers started; nothing else differs, and the restore point is as it was.
+            var restoredDisk = lab.Content(Assert.Single(lab.VmDisks(vm)).Uuid);
+            Assert.Equal((0, 0), (Start(restoredDisk, offset, length, "storahci"), Start(restoredDisk, offset, length, "LSI_SAS")));
+            var changed = Enumerable.Range(0, disk.Length).Count(i => disk[i] != restoredDisk[i]);
+            Assert.InRange(changed, 1, 64 * 1024);
+            var store = await _factory.Services.GetRequiredService<RepositoryManager>().GetAsync(repository.Id, Ct);
+            await using (var reader = await store.OpenRestorePointAsync(point.Id, Ct))
+            {
+                Assert.Equal(3, Start(await ReadDiskAsync(reader, "disk0"), offset, length, "storahci"));
+            }
+
+            // Without the fixup the disk comes back exactly as backed up.
+            var plain = await RestoreVsphereAsync(client, new RestoreRequestDto
+            {
+                RestorePointId = point.Id, Mode = RestoreModeDto.AlternateLocation, TargetConnectionId = vcenter.Id, VmName = "pc-07-plain",
+                TargetFolderId = lab.TestFolder.Value, TargetResourcePoolId = lab.ResourcePool.Value,
+                DiskStorage = new() { ["disk0"] = lab.Datastore.Value }, NetworkMap = new() { ["0"] = lab.Network.Value },
+                Machine = new MachineRestoreDto { Controller = "sata", Cpus = 2, MemoryBytes = 4L << 30, ApplyBootFixups = false },
+            });
+            Assert.DoesNotContain(plain.Log, l => l.Contains("adapted to boot", StringComparison.Ordinal));
+            var plainVm = lab.FindVm("pc-07-plain")!.Value;
+            Assert.Equal(("2", "4096"), (lab.Vcenter.Get(plainVm, "config.hardware.numCPU")!.Value, lab.Vcenter.Get(plainVm, "config.hardware.memoryMB")!.Value));
+            Assert.Equal("VirtualAHCIController", lab.CreatedConfigs["pc-07-plain"].Elements(FakeVcenterNs + "deviceChange").First().Element(FakeVcenterNs + "device")!.Attribute(XsiNs + "type")!.Value);
+            Assert.True(lab.Content(Assert.Single(lab.VmDisks(plainVm)).Uuid).AsSpan().SequenceEqual(disk), "the plain restore differs from the backup");
+
+            // A network for every NIC of the computer.
+            var noNetwork = await RestoreVsphereAsync(client, new RestoreRequestDto
+            {
+                RestorePointId = point.Id, Mode = RestoreModeDto.AlternateLocation, TargetConnectionId = vcenter.Id, VmName = "pc-07-nonet",
+                TargetFolderId = lab.TestFolder.Value, TargetResourcePoolId = lab.ResourcePool.Value, DiskStorage = new() { ["disk0"] = lab.Datastore.Value },
+            }, "Failed");
+            Assert.Contains(noNetwork.Log, l => l.Contains("Choose a network for the computer's NIC Ethernet (0).", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await running;
+        }
+    }
+
+    [Fact]
+    public async Task A_computer_comes_back_as_an_xcpng_vm_from_the_template_of_its_windows()
+    {
+        var client = await SignedInClientAsync();
+        _pool.AddTemplate("Windows 10 (64-bit)");
+        _pool.AddTemplate("Windows 11", vcpus: 2, memory: 4L << 30);
+        _pool.AddTemplate("Other install media");
+        var connection = await Read<ConnectionDto>(client.PostAsJsonAsync("/api/connections", new CreateConnectionDto { DisplayName = "Lab pool", Address = "xcp1", UserName = "root", Password = "secret" }, Ct));
+        var repository = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "P2V", Path = Path.Combine(_root, "p2v-xen") }, Ct));
+
+        var (disk, offset, length) = WindowsDisk(ahciStart: 0);
+        var agentHttp = _factory!.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        await using var agent = new FakeComputerAgent(_factory.Services, agentHttp, Path.Combine(_root, "p2v-xen-agent.log"));
+        agent.Disks[WindowsDiskKey] = disk;
+        agent.Partitions[WindowsDiskKey] =
+        [
+            new MachinePartition
+            {
+                Number = 1, Offset = offset, Length = length, Type = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7",
+                Volume = new MachineVolume { Path = @"\\?\Volume{00000000-0000-0000-0000-0000000000c2}\", MountPoints = [@"C:\"], FileSystem = "NTFS", IsSystem = true },
+            },
+        ];
+        await agent.StartAsync(Ct);
+        var computer = Assert.Single((await client.GetFromJsonAsync<List<ComputerDto>>("/api/computers", Ct))!);
+        var computers = await Read<ComputerConnectionDto>(client.GetAsync("/api/computers/connection", Ct));
+        var job = await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", new SaveJobDto
+        {
+            Name = "PC to XCP-ng", ConnectionId = computers.ConnectionId, RepositoryId = repository.Id, Schedule = new ScheduleDto("None", "22:00", [], "Europe/Berlin"),
+            Objects = [new JobObjectDto(computer.NativeId, computer.Name)], RetryCount = 0,
+        }, Ct));
+        var run = await WaitForSessionAsync(client, (await Read<StartedDto>(client.PostAsJsonAsync($"/api/jobs/{job.Id}/run", new RunJobDto(), Ct))).SessionId);
+        Assert.Equal("Succeeded", run.Session.State);
+        var point = Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!);
+
+        var sr = XapiRecord.Str(_pool.Records("SR").First(), "uuid");
+        var network = XapiRecord.Str(_pool.Records("network").First(), "uuid");
+        var restored = await RestoreVsphereAsync(client, new RestoreRequestDto
+        {
+            RestorePointId = point.Id, Mode = RestoreModeDto.AlternateLocation, TargetConnectionId = connection.Id, VmName = "pc-07-xen",
+            DiskStorage = new() { ["disk0"] = sr }, NetworkMap = new() { ["0"] = network }, PowerOn = true,
+            Machine = new MachineRestoreDto { Cpus = 4, MemoryBytes = 8L << 30 },
+        }, "Warning");
+        var log = string.Join("\n", restored.Log);
+        Assert.Contains("from the template 'Windows 11' with the facts of the computer PC-07: 4 CPUs, 8192 MiB memory, UEFI, 1 disk(s), an empty CD drive for the guest tools.", log, StringComparison.Ordinal);
+        Assert.Contains("The computer booted with Secure Boot, but the pool has no UEFI certificates", log, StringComparison.Ordinal);
+        Assert.Contains("The NICs of pc-07-xen pass no traffic (locking mode 'disabled')", log, StringComparison.Ordinal);
+        Assert.Contains("is adapted to boot as a VM (storahci: StartOverride removed; LSI_SAS: start at boot)", log, StringComparison.Ordinal);
+
+        var (vm, vbds, vifs) = _pool.VmByName("pc-07-xen");
+        Assert.False(XapiRecord.Bool(vm, "is_a_template"));
+        Assert.Equal("Running", XapiRecord.Str(vm, "power_state"));
+        Assert.Equal((4L, 4L, 8L << 30, 8L << 30), (XapiRecord.Long(vm, "VCPUs_max"), XapiRecord.Long(vm, "VCPUs_at_startup"), XapiRecord.Long(vm, "memory_static_max"), XapiRecord.Long(vm, "memory_dynamic_min")));
+        Assert.Equal(("uefi", "cd"), (XapiRecord.Map(vm, "HVM_boot_params")["firmware"], XapiRecord.Map(vm, "HVM_boot_params")["order"]));
+        Assert.Equal(("4", "false", "true"), (XapiRecord.Map(vm, "platform")["cores-per-socket"], XapiRecord.Map(vm, "platform")["secureboot"], XapiRecord.Map(vm, "platform")["viridian"]));
+        Assert.False(XapiRecord.Map(vm, "other_config").ContainsKey("disks"));
+        Assert.Equal([("0", "Disk", true), ("3", "CD", false)], vbds.Select(v => (XapiRecord.Str(v, "userdevice"), XapiRecord.Str(v, "type"), XapiRecord.Bool(v, "bootable"))).Order());
+        var vif = Assert.Single(vifs);
+        Assert.Equal(("0", "disabled"), (XapiRecord.Str(vif, "device"), XapiRecord.Str(vif, "locking_mode")));
+        var restoredDisk = _pool.VdiContentByRef(XapiRecord.Str(vbds.Single(v => XapiRecord.Str(v, "type") == "Disk"), "VDI"));
+        Assert.Equal((0, 0), (Start(restoredDisk, offset, length, "storahci"), Start(restoredDisk, offset, length, "LSI_SAS")));
+    }
+
+    private static readonly System.Xml.Linq.XNamespace FakeVcenterNs = "urn:vim25";
+    private static readonly System.Xml.Linq.XNamespace XsiNs = "http://www.w3.org/2001/XMLSchema-instance";
+
+    /// <summary>A GPT disk with C: holding a SYSTEM hive (storahci with a StartOverride, LSI_SAS off), and C:'s place on it.</summary>
+    private static (byte[] Disk, long Offset, long Length) WindowsDisk(int ahciStart)
+    {
+        var disk = WindowsTestDisk.Create([new WindowsTestDisk.Volume('C', 40, new Dictionary<string, byte[]> { ["Users/Public/hello.txt"] = "hello"u8.ToArray() })], system: root =>
+        {
+            var services = root.CreateSubKey(@"ControlSet001\Services");
+            var ahci = services.CreateSubKey("storahci");
+            ahci.SetValue("Start", ahciStart, RegistryValueType.Dword);
+            ahci.CreateSubKey("StartOverride").SetValue("0", 3, RegistryValueType.Dword);
+            services.CreateSubKey("LSI_SAS").SetValue("Start", 3, RegistryValueType.Dword);
+            services.CreateSubKey("stornvme").SetValue("Start", 0, RegistryValueType.Dword);
+        });
+        using var raw = new DiscUtils.Raw.Disk(new MemoryStream(disk, writable: false), Ownership.Dispose);
+        var partition = raw.Partitions!.Partitions[0];
+        return (disk, partition.FirstSector * 512, partition.SectorCount * 512);
+    }
+
+    /// <summary>The Start value of a service in the SYSTEM hive of the NTFS volume at <paramref name="offset"/>.</summary>
+    private static int? Start(byte[] disk, long offset, long length, string service)
+    {
+        using var volume = new SubStream(new MemoryStream(disk, writable: false), offset, length);
+        using var ntfs = new NtfsFileSystem(volume);
+        using var file = ntfs.OpenFile(@"Windows\System32\config\SYSTEM", FileMode.Open, FileAccess.Read);
+        using var hive = new RegistryHive(file, Ownership.None);
+        return hive.Root.OpenSubKey($@"ControlSet001\Services\{service}")?.GetValue("Start") as int?;
+    }
+}

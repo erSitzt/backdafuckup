@@ -207,8 +207,8 @@ public static class FileRestoreEndpoints
         }
 
         var vmId = request.Target.VmNativeId ?? point.VmNativeId;
-        var agent = await agents.FindForVmAsync(vmId, ct)
-            ?? throw new InvalidOperationException($"No backdafuckup agent is installed in {(vmId == point.VmNativeId ? point.VmName : "that VM")}. Install it under Guest Agents, or restore to a share.");
+        var agent = await agents.FindForObjectAsync(vmId, ct)
+            ?? throw new InvalidOperationException($"No backdafuckup agent is installed in {(vmId == point.VmNativeId ? point.VmName : "that VM")}. Install it under Guest Agents (or Computers), or restore to a share.");
         var host = $"{agent.HostName} ({agent.IpAddresses ?? agent.RemoteAddress ?? "address unknown"})";
         if (!agents.IsOnline(agent.Id))
         {

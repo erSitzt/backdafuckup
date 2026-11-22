@@ -607,6 +607,29 @@ public sealed partial class EngineIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_replacing_installation_that_cannot_copy_brings_the_old_agent_service_back()
+    {
+        _remote.Reachable.Add("pc-31.corp.example");
+        const string folder = @"C$\Program Files\backdafuckup Agent\";
+        _remote.Files[folder + "backdafuckup-agent.exe"] = "agent old"u8.ToArray();
+        _remote.Services["BackdafuckupAgent"] = (@"""C:\Program Files\backdafuckup Agent\backdafuckup-agent.exe"" run", Backdafuckup.Smb.ServiceStatus.Running);
+        _remote.FailWrite = path => path.EndsWith("bdfu-vss.dll", StringComparison.OrdinalIgnoreCase) || path.EndsWith("agent.json", StringComparison.OrdinalIgnoreCase);
+        var credentialId = await AddWindowsCredentialAsync(@"CORP\backup-admin", "secret");
+
+        var session = await RunAsync(Services.GetRequiredService<SessionQueue>().EnqueueAgentDeploymentAsync(
+            new InstallAgentsDto(Guid.Empty, [], credentialId, ["pc-31.corp.example"]), "test", Ct));
+
+        Assert.Equal(SessionState.Failed, session.State);
+        Assert.Equal(Backdafuckup.Smb.ServiceStatus.Running, _remote.Services["BackdafuckupAgent"].State);
+        Assert.Equal(["stop BackdafuckupAgent", "delete BackdafuckupAgent", "start BackdafuckupAgent: running"],
+            _remote.Calls.Where(c => c.StartsWith("stop", StringComparison.Ordinal) || c.StartsWith("delete", StringComparison.Ordinal) || c.StartsWith("start", StringComparison.Ordinal)));
+        await using var db = await DbAsync();
+        var log = await db.SessionLog.Where(l => l.SessionId == session.Id).Select(l => l.Message).ToListAsync(Ct);
+        Assert.Contains(log, m => m.Contains("Agent installation on the computer pc-31.corp.example: connected to pc-31.corp.example:445", StringComparison.Ordinal));
+        Assert.Contains(log, m => m.Contains(@"The agent service on pc-31.corp.example was created again with the files in C:\Program Files\backdafuckup Agent and started", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_wrong_windows_password_fails_the_installation_with_the_address()
     {
         var (vmUuid, _) = _pool.AddVm("sql04", DiskSize);

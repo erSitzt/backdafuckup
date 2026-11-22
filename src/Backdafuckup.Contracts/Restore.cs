@@ -65,6 +65,13 @@ public sealed record RestoreRequestDto
     public KubernetesRestoreDto? Kubernetes { get; init; }
 
     /// <summary>
+    /// A restore point of a physical computer, restored as a new VM on <see cref="TargetConnectionId"/> (XCP-ng or vSphere):
+    /// the VM's hardware. Null: chosen for the computer (its CPUs and memory, a disk controller and NIC Windows has drivers for).
+    /// <see cref="NetworkMap"/> is keyed by the computer's NICs, "0", "1", …
+    /// </summary>
+    public MachineRestoreDto? Machine { get; init; }
+
+    /// <summary>
     /// A whole-cluster restore: <see cref="RestorePointId"/> is the restore point of a run's cluster-scoped objects; they
     /// come back first, then the chosen namespaces of the same run, each as its own task.
     /// </summary>
@@ -217,3 +224,22 @@ public sealed record KubernetesObjectStateDto(string ApiVersion, string Kind, st
 
 /// <summary>An object as the restore point has it and as the cluster has it now (Secrets without their values).</summary>
 public sealed record KubernetesObjectDetailDto(string Kind, string Name, string? Backup, string? Live);
+
+/// <summary>The VM a physical computer is restored as (see <see cref="RestoreRequestDto.Machine"/>).</summary>
+public sealed record MachineRestoreDto
+{
+    /// <summary>"auto", "lsisas", "sata", "ide" or "pvscsi" (vSphere; XCP-ng always emulates IDE until its PV drivers are in).</summary>
+    public string Controller { get; init; } = "auto";
+
+    /// <summary>"auto", "e1000e", "e1000" or "vmxnet3" (vSphere).</summary>
+    public string NicModel { get; init; } = "auto";
+
+    /// <summary>Null: as many as the computer has logical processors.</summary>
+    public int? Cpus { get; init; }
+
+    /// <summary>Null: the computer's memory.</summary>
+    public long? MemoryBytes { get; init; }
+
+    /// <summary>Make the restored Windows boot on the VM's disk controller (its SYSTEM hive in the restored disk is adapted; the backup is not changed).</summary>
+    public bool ApplyBootFixups { get; init; } = true;
+}

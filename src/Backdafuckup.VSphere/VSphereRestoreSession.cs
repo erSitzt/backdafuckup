@@ -42,8 +42,15 @@ internal sealed partial class VSphereRestoreSession : IVmRestoreSession
         _plan = plan;
         _log = log;
         _ledger = ledger;
-        _config = plan.Metadata.Format == VSphereArtifactKinds.MetadataFormat ? JsonSerializer.Deserialize<VSphereConfig>(plan.Metadata.Content) : null;
+        _config = plan.Machine is { } machine
+            ? VSphereMachineConfig.Create(machine, plan.Manifest.Vm.Name, plan.Manifest.Source.VmId)
+            : plan.Metadata.Format == VSphereArtifactKinds.MetadataFormat ? JsonSerializer.Deserialize<VSphereConfig>(plan.Metadata.Content) : null;
     }
+
+    /// <summary>The target network per NIC device key (a computer's NICs are keyed "0", "1", … in the plan).</summary>
+    private IReadOnlyDictionary<string, string> NetworkMap => _plan.Machine is null
+        ? _plan.NetworkMap
+        : _plan.NetworkMap.ToDictionary(p => VSphereMachineConfig.NicDeviceKey(p.Key), p => p.Value, StringComparer.Ordinal);
 
     private VimSession Vim => _owner.Vim;
 
@@ -59,6 +66,19 @@ internal sealed partial class VSphereRestoreSession : IVmRestoreSession
         {
             errors.Add($"The restore point holds a VM configuration in format {_plan.Metadata.Format}; a vSphere restore needs {VSphereArtifactKinds.MetadataFormat}.");
             return new RestoreValidation(errors, warnings);
+        }
+
+        if (_plan.Machine is { } machine)
+        {
+            if (_plan.Mode == RestoreMode.OriginalLocation || _plan.QuickRollback || _plan.Resume)
+            {
+                errors.Add($"{_plan.Manifest.Vm.Name} is a physical computer: it is restored as a new VM only.");
+                return new RestoreValidation(errors, warnings);
+            }
+
+            var (machineErrors, machineWarnings) = VSphereMachineConfig.Check(machine, _plan.NetworkMap);
+            errors.AddRange(machineErrors);
+            warnings.AddRange(machineWarnings);
         }
 
         if (_plan.QuickRollback)
@@ -103,7 +123,7 @@ internal sealed partial class VSphereRestoreSession : IVmRestoreSession
         }
 
         var networks = (await Vim.RetrieveAllAsync("Network", ["name"], cancellationToken).ConfigureAwait(false)).Select(n => n.Obj.Value).ToHashSet(StringComparer.Ordinal);
-        foreach (var network in _plan.NetworkMap.Values.Distinct(StringComparer.Ordinal))
+        foreach (var network in NetworkMap.Values.Distinct(StringComparer.Ordinal))
         {
             if (!networks.Contains(network))
             {
@@ -233,7 +253,7 @@ internal sealed partial class VSphereRestoreSession : IVmRestoreSession
         var vmx = first.FileName[..(first.FileName.LastIndexOf('/') + 1)] + SafeName(_plan.VmName) + ".vmx";
         var builder = new VSphereVmSpecBuilder(Vim, config, _log);
         var connect = await ConnectNicsAsync(cancellationToken).ConfigureAwait(false);
-        var changes = await builder.DeviceChangesAsync(sourceToNewDiskId, _plan.NetworkMap, connect, keepMacs: !_plan.RegenerateMacs, cancellationToken).ConfigureAwait(false);
+        var changes = await builder.DeviceChangesAsync(sourceToNewDiskId, NetworkMap, connect, keepMacs: !_plan.RegenerateMacs, cancellationToken).ConfigureAwait(false);
         var spec = builder.ConfigSpec(_plan.VmName, vmx, changes, _plan.Mode == RestoreMode.OriginalLocation ? config.BiosUuid : null);
 
         _vmArtifact = await _ledger.RecordAsync(VSphereArtifactKinds.RestoredVm, string.Empty, _plan.VmName, null, cancellationToken).ConfigureAwait(false);
@@ -246,7 +266,7 @@ internal sealed partial class VSphereRestoreSession : IVmRestoreSession
         _vmInstanceUuid = row?.Str("config.instanceUuid") ?? throw new InvalidDataException($"vCenter {Vim.Endpoint}: the new VM {_vm.Value} has no instance UUID.");
         var names = await NamesAsync([folder!, pool!], cancellationToken).ConfigureAwait(false);
         _log.Info($"Created VM '{_plan.VmName}' ({_vmInstanceUuid}, BIOS UUID {row.Str("config.uuid")}) in folder '{names[0]}' and resource pool '{names[1]}' " +
-                  $"from the backed-up configuration of {config.Name}; its files are in {vmx[..(vmx.LastIndexOf('/') + 1)]}.");
+                  $"from {(_plan.Machine is null ? "the backed-up configuration" : "the facts of the computer")} {config.Name}; its files are in {vmx[..(vmx.LastIndexOf('/') + 1)]}.");
         return new RestoredVm(_vmInstanceUuid, _plan.VmName, VSphereDevices.GenerationId(row["config.extraConfig"]));
     }
 
@@ -466,6 +486,13 @@ internal sealed partial class VSphereRestoreSession : IVmRestoreSession
             }
 
             return asked;
+        }
+
+        if (_plan.Machine is not null)
+        {
+            _log.Info($"The NICs of {_plan.VmName} start disconnected: the computer {_plan.Manifest.Vm.Name} may still be on the network with the same name and addresses. " +
+                      "Connect them in vCenter once that is sorted out.");
+            return false;
         }
 
         if (_plan.Mode != RestoreMode.AlternateLocation || await FindOriginalAsync(cancellationToken).ConfigureAwait(false) is not { } original)

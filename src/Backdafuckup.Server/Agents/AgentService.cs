@@ -56,6 +56,9 @@ public sealed class AgentService(
 
     public bool IsOnline(Guid agentId) => registry.IsOnline(agentId, options.Value.OnlineWindow);
 
+    /// <summary>How long a computer's agent may take to accept a backup (<see cref="AgentOptions.MachineAcceptTimeout"/>).</summary>
+    public TimeSpan MachineAcceptTimeout => options.Value.MachineAcceptTimeout;
+
     /// <summary>Exchanges the enrollment secret for a new agent key. Returns null if the secret is wrong.</summary>
     public async Task<AgentEnrollResponse?> EnrollAsync(AgentEnrollRequest request, string? remoteAddress, CancellationToken cancellationToken)
     {

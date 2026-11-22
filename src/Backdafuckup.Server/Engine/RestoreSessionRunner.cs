@@ -79,7 +79,10 @@ public sealed partial class RestoreSessionRunner(
                 metadata = memory.ToArray();
             }
 
-            var originalLocation = request.Mode == RestoreModeDto.OriginalLocation;
+            // A physical computer comes back as a new VM built from its facts.
+            var computer = manifest.Source.Provider == HypervisorKind.Computers;
+            var descriptor = computer ? Computers.MachineRestore.Descriptor(new VmMetadataBlob(metadataBlob.Format, metadata)) : null;
+            var originalLocation = request.Mode == RestoreModeDto.OriginalLocation && !computer;
             // A namespace's volumes go to the StorageClasses the restore maps them to; only a class chosen for a disk is fixed here.
             var storage = manifest.Kubernetes is not null
                 ? manifest.Disks.Select(d => d.Key).Concat(manifest.FileTrees.Select(t => t.Key)).Distinct(StringComparer.Ordinal)
@@ -94,7 +97,7 @@ public sealed partial class RestoreSessionRunner(
 
             var plan = new VmRestorePlan
             {
-                Mode = request.Mode == RestoreModeDto.OriginalLocation ? RestoreMode.OriginalLocation : RestoreMode.AlternateLocation,
+                Mode = originalLocation ? RestoreMode.OriginalLocation : RestoreMode.AlternateLocation,
                 Manifest = manifest,
                 Metadata = new VmMetadataBlob(metadataBlob.Format, metadata),
                 VmName = string.IsNullOrWhiteSpace(request.VmName) ? manifest.Vm.Name : request.VmName,
@@ -109,6 +112,7 @@ public sealed partial class RestoreSessionRunner(
                 NetworkMap = request.NetworkMap,
                 RegenerateMacs = request.Mode == RestoreModeDto.AlternateLocation && request.RegenerateMacs,
                 PowerOn = request.PowerOn,
+                Machine = descriptor is null ? null : Computers.MachineRestore.Spec(manifest, descriptor, request.Machine),
                 ReplaceExisting = request.ReplaceExisting,
                 DeleteReplaced = request.DeleteReplaced,
                 OriginalVmIds = originalLocation && manifest.Kubernetes is null ? await OriginalVmIdsAsync(targetConnection, point.VmNativeId, cancellationToken).ConfigureAwait(false) : [],
@@ -129,7 +133,13 @@ public sealed partial class RestoreSessionRunner(
                     : null,
             };
 
-            if (plan.Kubernetes is null)
+            if (plan.Machine is { } machine)
+            {
+                log.Info($"Restoring the computer {manifest.Vm.Name} from {manifest.CreatedUtc.ToLocalTime():g} as the new VM '{plan.VmName}' ({machine.Cpus} CPUs, " +
+                         $"{BackupFormat(machine.MemoryBytes)} memory, {machine.Firmware.ToUpperInvariant()}{(machine.SecureBoot ? " with Secure Boot" : string.Empty)}, " +
+                         $"{machine.Disks.Count} disk(s), {machine.Nics.Count} NIC(s)).");
+            }
+            else if (plan.Kubernetes is null)
             {
                 log.Info($"Restoring {manifest.Vm.Name} from {manifest.CreatedUtc.ToLocalTime():g} to {(plan.Mode == RestoreMode.OriginalLocation ? "the original location" : "an alternate location")} as '{plan.VmName}'" +
                          (resume ? ", with its memory: it resumes where it was at the backup." : "."));
@@ -157,6 +167,14 @@ public sealed partial class RestoreSessionRunner(
             }
 
             var warnings = validation.Warnings.Count > 0;
+            // Patches over the restored disk that hold Windows (the boot fixup of a computer).
+            var patches = new Dictionary<string, IReadOnlyList<(long Offset, byte[] Data)>>(StringComparer.Ordinal);
+            if (descriptor is not null && request.Machine?.ApplyBootFixups != false
+                && await Computers.MachineRestore.BootFixupAsync(reader, cache, descriptor, log, cancellationToken).ConfigureAwait(false) is { } fixup)
+            {
+                patches[fixup.DiskKey] = fixup.Patches;
+            }
+
             if (manifest.DomainController == true)
             {
                 warnings |= DomainControllerNotes(manifest, plan, log);
@@ -222,7 +240,12 @@ public sealed partial class RestoreSessionRunner(
                 }
                 else
                 {
-                    var image = await RestorePointDiskImage.OpenAsync(reader, target.DiskKey, cancellationToken).ConfigureAwait(false);
+                    IDiskImageSource image = await RestorePointDiskImage.OpenAsync(reader, target.DiskKey, cancellationToken).ConfigureAwait(false);
+                    if (patches.TryGetValue(target.DiskKey, out var diskPatches))
+                    {
+                        image = new PatchedDiskImage(image, diskPatches);
+                    }
+
                     await writer.WriteAsync(image, progress, cancellationToken).ConfigureAwait(false);
                 }
 
@@ -312,7 +335,8 @@ public sealed partial class RestoreSessionRunner(
         var target = await db.Connections.AsNoTracking().Where(c => c.Id == targetConnection).Select(c => new { c.Kind, c.DisplayName })
             .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"The target connection {targetConnection} no longer exists.");
-        if (target.Kind != manifest.Source.Provider)
+        // A computer comes back as a VM on XCP-ng or vSphere.
+        if (target.Kind != manifest.Source.Provider && !(manifest.Source.Provider == HypervisorKind.Computers && target.Kind is HypervisorKind.XenServer or HypervisorKind.VSphere))
         {
             throw new InvalidOperationException(
                 $"The restore point of {point.VmName} from {manifest.CreatedUtc.ToLocalTime():g} was backed up from {ConnectionKinds.Platform(manifest.Source.Provider)}; " +

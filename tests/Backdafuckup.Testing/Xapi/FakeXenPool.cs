@@ -382,6 +382,136 @@ public sealed class FakeXenPool : IAsyncDisposable
         return reference;
     }
 
+    /// <summary>A default template of the pool (as XCP-ng ships them: no disks, a provisioning spec in other_config).</summary>
+    public string AddTemplate(string name, int vcpus = 2, long memory = 2L << 30)
+    {
+        lock (_lock)
+        {
+            var reference = Add("VM", new JsonObject
+            {
+                ["name_label"] = name,
+                ["name_description"] = "a template",
+                ["is_a_template"] = true,
+                ["is_control_domain"] = false,
+                ["is_a_snapshot"] = false,
+                ["snapshot_of"] = "OpaqueRef:NULL",
+                ["power_state"] = "Halted",
+                ["VCPUs_max"] = vcpus,
+                ["VCPUs_at_startup"] = vcpus,
+                ["memory_static_min"] = 1L << 30,
+                ["memory_static_max"] = memory,
+                ["memory_dynamic_min"] = memory,
+                ["memory_dynamic_max"] = memory,
+                ["suspend_VDI"] = "OpaqueRef:NULL",
+                ["suspend_SR"] = "OpaqueRef:NULL",
+                ["resident_on"] = "OpaqueRef:NULL",
+                ["VBDs"] = new JsonArray(),
+                ["VIFs"] = new JsonArray(),
+                ["other_config"] = new JsonObject { ["default_template"] = "true", ["disks"] = "<provision><disk device=\"0\" size=\"34359738368\" sr=\"\" bootable=\"true\" type=\"system\"/></provision>" },
+                ["HVM_boot_params"] = new JsonObject { ["order"] = "cdn", ["firmware"] = "bios" },
+                ["platform"] = new JsonObject { ["viridian"] = "true", ["device_id"] = "0002", ["secureboot"] = "false" },
+                ["VTPMs"] = new JsonArray(),
+                ["generation_id"] = string.Empty,
+            });
+            return Get("VM", reference)["uuid"]!.GetValue<string>();
+        }
+    }
+
+    /// <summary>The pool's UEFI certificates (secureboot-certs install); empty: none.</summary>
+    public void SetUefiCertificates(string value)
+    {
+        lock (_lock)
+        {
+            _tables["pool"].Values.First()["uefi_certificates"] = value;
+        }
+    }
+
+    /// <summary>A VM record with its VBDs and VIFs, for assertions.</summary>
+    public (JsonObject Vm, List<JsonObject> Vbds, List<JsonObject> Vifs) VmByName(string name)
+    {
+        lock (_lock)
+        {
+            var vm = _tables["VM"].Values.Single(v => v["name_label"]!.GetValue<string>() == name && v["is_a_template"]?.GetValue<bool>() != true);
+            return ((JsonObject)vm.DeepClone(),
+                [.. ((JsonArray)vm["VBDs"]!).Select(r => (JsonObject)Get("VBD", r!.GetValue<string>()).DeepClone())],
+                [.. ((JsonArray)vm["VIFs"]!).Select(r => (JsonObject)Get("VIF", r!.GetValue<string>()).DeepClone())]);
+        }
+    }
+
+    /// <summary>The content of the VDI a VBD of a VM points at.</summary>
+    public byte[] VdiContentByRef(string vdiRef)
+    {
+        lock (_lock)
+        {
+            return (byte[])_data[vdiRef].Clone();
+        }
+    }
+
+    private JsonNode CloneTemplate(string templateRef, string name)
+    {
+        var clone = (JsonObject)Get("VM", templateRef).DeepClone();
+        clone.Remove("uuid");
+        clone["name_label"] = name;
+        clone["VBDs"] = new JsonArray();
+        clone["VIFs"] = new JsonArray();
+        clone["other_config"] = Get("VM", templateRef)["other_config"]!.DeepClone();
+        clone["generation_id"] = FreshGenerationId();
+        return Add("VM", clone);
+    }
+
+    private JsonNode? SetVcpus(string vmRef, string field, string value)
+    {
+        var vm = Get("VM", vmRef);
+        var count = long.Parse(value, CultureInfo.InvariantCulture);
+        var max = field == "VCPUs_max" ? count : long.Parse(vm["VCPUs_max"]!.ToJsonString().Trim('"'), CultureInfo.InvariantCulture);
+        var startup = field == "VCPUs_at_startup" ? count : vm["VCPUs_at_startup"] is { } at ? long.Parse(at.ToJsonString().Trim('"'), CultureInfo.InvariantCulture) : max;
+        if (startup > max)
+        {
+            throw new FakeXapiError("VALUE_NOT_SUPPORTED", field, value, "VCPUs_at_startup must be at most VCPUs_max");
+        }
+
+        vm[field] = count;
+        return null;
+    }
+
+    private JsonNode? SetMemory(string vmRef, string staticMin, string staticMax, string dynamicMin, string dynamicMax)
+    {
+        var vm = Get("VM", vmRef);
+        long L(string text) => long.Parse(text, CultureInfo.InvariantCulture);
+        if (!(L(staticMin) <= L(dynamicMin) && L(dynamicMin) <= L(dynamicMax) && L(dynamicMax) <= L(staticMax)))
+        {
+            throw new FakeXapiError("MEMORY_CONSTRAINT_VIOLATION", "static_min <= dynamic_min <= dynamic_max <= static_max");
+        }
+
+        vm["memory_static_min"] = L(staticMin);
+        vm["memory_static_max"] = L(staticMax);
+        vm["memory_dynamic_min"] = L(dynamicMin);
+        vm["memory_dynamic_max"] = L(dynamicMax);
+        return null;
+    }
+
+    private JsonNode CreateVbd(JsonObject record)
+    {
+        foreach (var field in new[] { "VM", "VDI", "userdevice", "bootable", "mode", "type", "unpluggable", "empty", "other_config", "qos_algorithm_type", "qos_algorithm_params" })
+        {
+            if (record[field] is null)
+            {
+                throw new FakeXapiError("FIELD_MISSING", field);
+            }
+        }
+
+        var vmRef = record["VM"]!.GetValue<string>();
+        var vm = Get("VM", vmRef);
+        if (((JsonArray)vm["VBDs"]!).Any(r => Get("VBD", r!.GetValue<string>())["userdevice"]!.GetValue<string>() == record["userdevice"]!.GetValue<string>()))
+        {
+            throw new FakeXapiError("DEVICE_ALREADY_EXISTS", record["userdevice"]!.GetValue<string>());
+        }
+
+        var vbdRef = Add("VBD", (JsonObject)record.DeepClone());
+        ((JsonArray)vm["VBDs"]!).Add(vbdRef);
+        return vbdRef;
+    }
+
     private string AddVbd(string vmRef, string vdiRef, string device, bool bootable)
     {
         var vbdRef = Add("VBD", new JsonObject { ["VM"] = vmRef, ["VDI"] = vdiRef, ["type"] = "Disk", ["userdevice"] = device, ["bootable"] = bootable });
@@ -457,6 +587,15 @@ public sealed class FakeXenPool : IAsyncDisposable
             ("VDI", "create") => CreateVdi((JsonObject)p[1]!),
             ("VIF", "destroy") => DestroyVif(S(1)),
             ("VIF", "create") => CreateVif((JsonObject)p[1]!),
+            ("VM", "clone") => CloneTemplate(S(1), S(2)),
+            ("VM", "set_name_description") => Set(Get("VM", S(1)), "name_description", S(2)),
+            ("VM", "set_VCPUs_max") => SetVcpus(S(1), "VCPUs_max", S(2)),
+            ("VM", "set_VCPUs_at_startup") => SetVcpus(S(1), "VCPUs_at_startup", S(2)),
+            ("VM", "set_memory_limits") => SetMemory(S(1), S(2), S(3), S(4), S(5)),
+            ("VM", "set_HVM_boot_params") => Set(Get("VM", S(1)), "HVM_boot_params", p[2]!.DeepClone()),
+            ("VM", "add_to_platform") => SetMap(Get("VM", S(1)), "platform", S(2), S(3)),
+            ("VM", "remove_from_platform") => SetMap(Get("VM", S(1)), "platform", S(2), null),
+            ("VBD", "create") => CreateVbd((JsonObject)p[1]!),
             ("task", "create") => Add("task", new JsonObject { ["name_label"] = S(1), ["status"] = "pending", ["progress"] = 0.0, ["result"] = string.Empty }),
             ("task", "destroy") => Remove("task", S(1)),
             ("task", "cancel") => Set(Get("task", S(1)), "status", "cancelled"),
@@ -979,6 +1118,7 @@ public sealed class FakeXenPool : IAsyncDisposable
             ["VM"] = record["VM"]!.DeepClone(),
             ["MAC"] = mac,
             ["MTU"] = long.Parse(record["MTU"]!.ToString(), CultureInfo.InvariantCulture),
+            ["locking_mode"] = record["locking_mode"]?.DeepClone() ?? "network_default",
         });
         ((JsonArray)Get("VM", record["VM"]!.GetValue<string>())["VIFs"]!).Add(vifRef);
         return vifRef;
