@@ -51,6 +51,9 @@ public sealed class ClusterAgents : IAsyncDisposable
 
     /// <summary>How long an agent update waits for sessions of clusters to end before it looks again.</summary>
     internal TimeSpan UpdateRetry { get; set; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>How long a read waits for the new pod of an agent whose Deployment got the new image; then it reads through the old one.</summary>
+    internal TimeSpan ReplacementGrace { get; set; } = TimeSpan.FromMinutes(2);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
 
     private readonly ConcurrentDictionary<Guid, Endpoint> _endpoints = new();
@@ -169,8 +172,7 @@ public sealed class ClusterAgents : IAsyncDisposable
         logger.LogInformation(
             "The agent of cluster {Cluster} connected from {Remote}: pod {Pod} on node {Node}, version {Version}, API server {ApiServer}; tunnel port {Port}.",
             connection.DisplayName, remote, session.Pod, session.Node, session.Version, session.ApiServer, endpoint.Port);
-        _ = RefreshAsync(connection.Id, connection.DisplayName);
-        _ = KeepCurrentAsync(connection, endpoint, session);
+        _ = ConnectedAsync(connection, endpoint, session);
         try
         {
             while (await ReceiveAsync(socket, linked.Token).ConfigureAwait(false) is { } message)
@@ -235,17 +237,68 @@ public sealed class ClusterAgents : IAsyncDisposable
         _stopping.Dispose();
     }
 
-    /// <summary>Reads the cluster (platform and inventory) once its agent is there.</summary>
-    private async Task RefreshAsync(Guid connectionId, string name)
+    /// <summary>
+    /// A newly connected agent: first brought to this server's image if it runs an older one; only an agent that stays is
+    /// read through. An agent whose Deployment gets the new image is replaced within seconds, and its pod's ServiceAccount
+    /// token dies with the pod: a read through it would end with 401 (after a deploy, 2026-11-22), so the new agent reads.
+    /// </summary>
+    private async Task ConnectedAsync(HypervisorConnection connection, Endpoint endpoint, AgentSession session)
+    {
+        try
+        {
+            await ReadWhenCurrentAsync(connection, endpoint, session).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Stopping.
+        }
+    }
+
+    private async Task ReadWhenCurrentAsync(HypervisorConnection connection, Endpoint endpoint, AgentSession session)
+    {
+        var replaced = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var current = KeepCurrentAsync(connection, endpoint, session, replaced);
+        if (await replaced.Task.ConfigureAwait(false))
+        {
+            // The new pod connects within seconds and reads; if it does not (a rollout that hangs), read through this one.
+            var deadline = time.GetUtcNow() + ReplacementGrace;
+            while (endpoint.Session == session && time.GetUtcNow() < deadline && !_stopping.IsCancellationRequested)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1), time, _stopping.Token).ConfigureAwait(false);
+            }
+        }
+
+        if (endpoint.Session == session)
+        {
+            await RefreshAsync(connection.Id, connection.DisplayName, endpoint, session).ConfigureAwait(false);
+        }
+
+        await current.ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Reads the cluster (platform and inventory) through the agent. A read that fails because its agent was replaced
+    /// meanwhile (its token no longer valid) is done again through the new one, so that its error does not stand.
+    /// </summary>
+    private async Task RefreshAsync(Guid connectionId, string name, Endpoint endpoint, AgentSession session)
     {
         try
         {
             var manager = services.GetRequiredService<ConnectionManager>();
             await using var db = await dbFactory.CreateDbContextAsync(_stopping.Token).ConfigureAwait(false);
-            if (await Api.InfrastructureEndpoints.TryRefreshInventoryAsync(connectionId, db, manager, time, _stopping.Token).ConfigureAwait(false) is { } error)
+            if (await Api.InfrastructureEndpoints.TryRefreshInventoryAsync(connectionId, db, manager, time, _stopping.Token).ConfigureAwait(false) is not { } error)
             {
-                logger.LogWarning("Cluster {Cluster} through its agent: {Error}", name, error);
+                return;
             }
+
+            if (endpoint.Session is { } now && now != session)
+            {
+                logger.LogInformation("Cluster {Cluster}: a read through the agent's previous pod failed ({Error}); reading again through its new pod {Pod}.", name, error, now.Pod);
+                await RefreshAsync(connectionId, name, endpoint, now).ConfigureAwait(false);
+                return;
+            }
+
+            logger.LogWarning("Cluster {Cluster} through its agent: {Error}", name, error);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -256,8 +309,9 @@ public sealed class ClusterAgents : IAsyncDisposable
     /// <summary>
     /// Brings the agent's Deployment to this server's mover image (the agent then restarts with it and connects again).
     /// Not while sessions of clusters run: the tunnel is down for the restart. Waits for them as long as the agent stays connected.
+    /// <paramref name="replaced"/> tells after the first look whether this agent is being replaced.
     /// </summary>
-    private async Task KeepCurrentAsync(HypervisorConnection connection, Endpoint endpoint, AgentSession session)
+    private async Task KeepCurrentAsync(HypervisorConnection connection, Endpoint endpoint, AgentSession session, TaskCompletionSource<bool> replaced)
     {
         try
         {
@@ -270,7 +324,10 @@ public sealed class ClusterAgents : IAsyncDisposable
                     if (cluster is IKubernetesAgentUpdater updater && await updater.UpdateAgentImageAsync(mover.Image, _stopping.Token).ConfigureAwait(false) is { } previous)
                     {
                         logger.LogInformation("The agent of cluster {Cluster} ran {Previous}; its Deployment now runs {Image}, and the agent reconnects with it.", connection.DisplayName, previous, mover.Image);
+                        replaced.TrySetResult(true);
                     }
+
+                    replaced.TrySetResult(false);
 
                     if (cluster is IKubernetesAgentUpdater nodes && await nodes.UpdateNodeAgentImageAsync(mover.Image, _stopping.Token).ConfigureAwait(false) is { } before)
                     {
@@ -280,6 +337,8 @@ public sealed class ClusterAgents : IAsyncDisposable
                     return;
                 }
 
+                // It stays for now: read through it meanwhile.
+                replaced.TrySetResult(false);
                 logger.LogInformation("The agent of cluster {Cluster} is checked for a newer image once no session of a cluster runs.", connection.DisplayName);
                 await Task.Delay(UpdateRetry, _stopping.Token).ConfigureAwait(false);
             }
@@ -291,6 +350,11 @@ public sealed class ClusterAgents : IAsyncDisposable
         catch (Exception ex)
         {
             logger.LogWarning("The agent of cluster {Cluster} could not be brought to this server's version: {Error}", connection.DisplayName, ex.Message);
+        }
+        finally
+        {
+            // Not replaced (the update failed, or this agent went before the first look): read through what is there.
+            replaced.TrySetResult(false);
         }
     }
 

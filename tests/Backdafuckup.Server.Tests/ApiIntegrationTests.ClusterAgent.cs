@@ -109,6 +109,9 @@ public sealed partial class ApiIntegrationTests
                 return new TcpStream(tcp);
             },
             TextWriter.Synchronized(log)) { TokenCheck = TimeSpan.FromMilliseconds(200) };
+        // The fake cluster rolls no new pod when the server updates the Deployment: the server reads through this agent
+        // after the grace for a replacement.
+        _factory.Services.GetRequiredService<Backdafuckup.Server.Clusters.ClusterAgents>().ReplacementGrace = TimeSpan.FromSeconds(1);
         var running = agent.RunAsync(stopAgent.Token);
 
         // Connected: the server reads the cluster through the tunnel (platform and inventory) with the agent's token.
