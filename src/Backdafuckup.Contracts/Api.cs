@@ -250,7 +250,8 @@ public sealed record JobDto(
     DateTimeOffset? SqlNextRunUtc = null,
     bool FromStorageSnapshots = false,
     int? MaxVmsPerArraySnapshot = null,
-    bool FailoverToStandardBackup = true);
+    bool FailoverToStandardBackup = true,
+    ComputerBackupSettingsDto? Computer = null);
 
 /// <summary>
 /// SQL Server backups the agent runs in the job's VMs (the log chain): transaction log backups every
@@ -333,6 +334,9 @@ public sealed record SaveJobDto
 
     /// <summary>When the array path fails for a VM, read it from its VM snapshot (default); false: the VM fails.</summary>
     public bool FailoverToStandardBackup { get; init; } = true;
+
+    /// <summary>A job of the computers' connection: how its computers are backed up (null: the defaults).</summary>
+    public ComputerBackupSettingsDto? Computer { get; init; }
 
     public int RetryCount { get; init; } = 2;
 

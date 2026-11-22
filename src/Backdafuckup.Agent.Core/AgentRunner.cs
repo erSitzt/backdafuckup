@@ -28,6 +28,8 @@ public sealed class AgentRunner
     private readonly ISqlEnvironment? _sql;
     private readonly IPublishHost? _publish;
     private readonly AdMounts? _ad;
+    private readonly Machine.IMachinePlatform? _machine;
+    private volatile Machine.MachineBackupRunner? _machineBackup;
     private volatile object? _runningPublishBox;
 
     /// <summary>The publish running in the work slot, whose database is not "left over".</summary>
@@ -75,8 +77,10 @@ public sealed class AgentRunner
     /// <param name="ad">The domain controller's AD tools (dsamain, LDAP); null: not a domain controller.</param>
     public AgentRunner(
         AgentPaths paths, IHostInfoSource host, IVssBridge vss, AgentLog log, Func<AgentConfig, HttpMessageHandler>? handlerFactory = null, TimeSpan? retryDelay = null,
-        IRestoreFileSystem? restoreFiles = null, ISqlEnvironment? sql = null, IPublishHost? publish = null, IAdEnvironment? ad = null)
+        IRestoreFileSystem? restoreFiles = null, ISqlEnvironment? sql = null, IPublishHost? publish = null, IAdEnvironment? ad = null,
+        Machine.IMachinePlatform? machine = null)
     {
+        _machine = machine;
         _ad = ad is null ? null : new AdMounts(ad, log, paths.BaseDirectory);
         _restoreFiles = restoreFiles;
         _sql = sql;
@@ -114,7 +118,8 @@ public sealed class AgentRunner
 
     /// <summary>A running log or full backup, or null. It does not block other work, but a self-update waits for it.</summary>
     public string? BackupLane =>
-        _sqlJobs.Values.Where(j => IsLane(j.Kind)).Select(j => $"SQL Server {(j.Kind == SqlJobKinds.LogBackup ? "log" : "full")} backup").FirstOrDefault();
+        _sqlJobs.Values.Where(j => IsLane(j.Kind)).Select(j => $"SQL Server {(j.Kind == SqlJobKinds.LogBackup ? "log" : "full")} backup").FirstOrDefault()
+        ?? (_machineBackup is { Running: true } ? "computer backup" : null);
 
     private static bool IsLane(string? kind) => kind == SqlJobKinds.LogBackup || kind == SqlJobKinds.FullBackup;
 
@@ -342,6 +347,7 @@ public sealed class AgentRunner
             AgentCommandKinds.RestoreFiles => await StartTransferAsync(http, command, stop).ConfigureAwait(false),
             AgentCommandKinds.SqlJob => StartSqlJob(http, command, stop),
             AgentCommandKinds.AdJob => StartAdJob(http, command, stop),
+            AgentCommandKinds.MachineBackup => StartMachineBackup(http, command, stop),
             AgentCommandKinds.Publish => await StartPublishAsync(http, command, stop).ConfigureAwait(false),
             _ => _executor.Execute(command),
         };
@@ -466,6 +472,37 @@ public sealed class AgentRunner
             using (client)
             {
                 await job.RunAsync(stop).ConfigureAwait(false);
+            }
+        });
+        result.Success = true;
+        return result;
+    }
+
+    /// <summary>Starts a backup of this computer (it runs beside other work; only one at a time).</summary>
+    private AgentCommandResult StartMachineBackup(HttpClient http, AgentCommand command, CancellationToken stop)
+    {
+        var result = new AgentCommandResult { CommandId = command.Id };
+        if (_machine is null || _config is null)
+        {
+            result.Error = "This agent cannot back up its computer (no platform support).";
+            return result;
+        }
+
+        if (_machineBackup is { Running: true })
+        {
+            result.Error = "A backup of this computer runs already.";
+            return result;
+        }
+
+        var client = new HttpClient(_handlerFactory(_config)) { BaseAddress = http.BaseAddress, Timeout = TimeSpan.FromMinutes(10) };
+        client.DefaultRequestHeaders.Add(AgentProtocol.KeyHeader, http.DefaultRequestHeaders.GetValues(AgentProtocol.KeyHeader));
+        var runner = new Machine.MachineBackupRunner(client, command.OperationId, _machine, _log);
+        _machineBackup = runner;
+        _ = Task.Run(async () =>
+        {
+            using (client)
+            {
+                await runner.RunAsync(stop).ConfigureAwait(false);
             }
         });
         result.Success = true;
@@ -623,6 +660,11 @@ public sealed class AgentRunner
         if (force || _hostInfo is null || DateTime.UtcNow - _hostInfoAt > TimeSpan.FromMinutes(10))
         {
             _hostInfo = _host.Collect();
+            if (_machine is not null && !_hostInfo.Capabilities.Contains(MachineProtocol.Capability))
+            {
+                _hostInfo.Capabilities.Add(MachineProtocol.Capability);
+            }
+
             if (_ad is not null && !_hostInfo.Capabilities.Contains(AgentProtocol.CapabilityAdExplore))
             {
                 _hostInfo.Capabilities.Add(AgentProtocol.CapabilityAdExplore);

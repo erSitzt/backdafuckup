@@ -1,0 +1,119 @@
+@page "/infrastructure/computers"
+@inject ApiClient Api
+@inject ISnackbar Snackbar
+
+<PageTitle>Computers – backdafuckup</PageTitle>
+<PageHeader Title="Computers"
+            Description="Physical computers backed up by the backdafuckup agent on them: every fixed disk as an image through a VSS shadow copy, so a computer comes back as files, as a VM on XCP-ng or vSphere, or to bare metal. An agent outside the connected hypervisors is listed here by itself; an agent in a VM can be added by hand. Install the agent as for guests (Guest Agents: push over SMB, or the setup package).">
+    <Actions>
+        <MudButton Variant="Variant.Outlined" StartIcon="@AppIcons.Agent" Href="/infrastructure/agents">Guest agents and setup</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Href="/jobs/new">New computer job</MudButton>
+    </Actions>
+</PageHeader>
+
+@if (_computers is null)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else
+{
+    <MudPaper Elevation="1" Class="pa-3 mb-4">
+        @if (_computers.Count == 0)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary">
+                No computer yet. Install the agent on a physical computer; it appears here at its first contact. An agent in a VM of a hypervisor that is not connected
+                (or one for tests) can be added below.
+            </MudText>
+        }
+        else
+        {
+            <MudSimpleTable Dense="true" Hover="true" Elevation="0">
+                <thead><tr><th>Computer</th><th>Operating system</th><th>Hardware</th><th>Agent</th><th>Last backup</th><th>Added</th></tr></thead>
+                <tbody>
+                    @foreach (var computer in _computers)
+                    {
+                        <tr data-computer="@computer.NativeId">
+                            <td>
+                                <span class="d-flex align-center gap-2"><MudIcon Icon="@AppIcons.PhysicalComputer" Size="Size.Small" />@computer.Name</span>
+                                <div class="cell-sub">@(computer.ProductType switch { "domain-controller" => "domain controller", null => null, var type => type })</div>
+                            </td>
+                            <td>@computer.OsName</td>
+                            <td>@string.Join(" ", new[] { computer.Manufacturer, computer.Model }.Where(t => !string.IsNullOrWhiteSpace(t)))</td>
+                            <td>
+                                @if (computer.AgentId is null)
+                                {
+                                    <span class="mini-chip warning">no agent</span>
+                                }
+                                else if (!computer.CanBackUp && computer.Online)
+                                {
+                                    <span class="mini-chip warning" title="The agent updates itself from this server; until then it cannot back up its computer.">@computer.AgentVersion: updating</span>
+                                }
+                                else
+                                {
+                                    <span class="mini-chip @(computer.Online ? "success" : null)">@(computer.Online ? "online" : "offline")</span>
+                                    @if (!computer.Online && computer.LastContactUtc is { } seen)
+                                    {
+                                        <div class="cell-sub">last seen @seen.ToLocalTime().ToString("g")</div>
+                                    }
+                                }
+                            </td>
+                            <td>@(computer.LastBackupUtc?.ToLocalTime().ToString("g") ?? "–")</td>
+                            <td>@computer.AddedUtc.ToLocalTime().ToString("d")<div class="cell-sub">@(computer.Origin == "manual" ? "added by hand" : "discovered")</div></td>
+                        </tr>
+                    }
+                </tbody>
+            </MudSimpleTable>
+        }
+    </MudPaper>
+
+    @if (Candidates.Any())
+    {
+        <MudPaper Elevation="1" Class="pa-3">
+            <MudText Typo="Typo.subtitle2" Class="mb-2">Add an agent's machine as a computer</MudText>
+            <div class="d-flex align-center gap-3 flex-wrap">
+                <MudSelect T="Guid" @bind-Value="_candidate" Label="Agent" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width: 320px"
+                           ToStringFunc="@(id => Candidates.FirstOrDefault(a => a.Id == id) is { } a ? $"{a.HostName} ({a.VmName ?? "no VM"})" : string.Empty)">
+                    @foreach (var agent in Candidates)
+                    {
+                        <MudSelectItem T="Guid" Value="agent.Id">@agent.HostName (@(agent.VmName ?? "no VM"))</MudSelectItem>
+                    }
+                </MudSelect>
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" Disabled="@(_candidate == Guid.Empty)" OnClick="AddAsync">Add</MudButton>
+            </div>
+            <MudText Typo="Typo.caption" Class="help-text">
+                For a VM on a hypervisor this server does not back up (Hyper-V, Proxmox …), or to test computer backups with a VM. A VM of a connected pool is still backed up as a VM by its VM jobs.
+            </MudText>
+        </MudPaper>
+    }
+}
+
+@code {
+    private List<ComputerDto>? _computers;
+    private List<AgentDto> _agents = [];
+    private Guid _candidate;
+
+    private IEnumerable<AgentDto> Candidates => _agents.Where(a => _computers?.All(c => c.AgentId != a.Id) ?? false).OrderBy(a => a.HostName, StringComparer.OrdinalIgnoreCase);
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _computers = await Api.GetAsync<List<ComputerDto>>("api/computers");
+        _agents = await Api.GetAsync<List<AgentDto>>("api/agents");
+    }
+
+    private async Task AddAsync()
+    {
+        try
+        {
+            await Api.PostAsync("api/computers", new AddComputerDto(_candidate));
+            Snackbar.Add("Added as a computer.", Severity.Success);
+            _candidate = Guid.Empty;
+            await LoadAsync();
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Warning);
+        }
+    }
+}

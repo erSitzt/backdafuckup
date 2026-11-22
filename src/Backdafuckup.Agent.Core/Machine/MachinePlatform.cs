@@ -85,12 +85,14 @@ public enum DiskRegionKind
 /// <summary>
 /// A part of a disk. <see cref="DeviceOffset"/> is where <see cref="Offset"/> lies on <see cref="Device"/> (the disk itself
 /// for live regions; 0 for a volume, which starts at its partition). <see cref="UsedClusters"/> has one bit per cluster of
-/// the region (least significant bit first); null: every cluster is read.
+/// the region (least significant bit first) for its first <see cref="BitmapClusters"/> clusters; clusters after them (the
+/// end of a partition behind the file system, e.g. NTFS's backup boot sector) are read. Null: every cluster is read.
 /// </summary>
 public sealed class DiskRegion
 {
-    public DiskRegion(long offset, long length, DiskRegionKind kind, string? device = null, long deviceOffset = 0, int clusterSize = 0, byte[]? usedClusters = null)
+    public DiskRegion(long offset, long length, DiskRegionKind kind, string? device = null, long deviceOffset = 0, int clusterSize = 0, byte[]? usedClusters = null, long? bitmapClusters = null)
     {
+        BitmapClusters = bitmapClusters ?? (usedClusters is null ? 0 : usedClusters.LongLength * 8);
         Offset = offset;
         Length = length;
         Kind = kind;
@@ -116,6 +118,8 @@ public sealed class DiskRegion
 
     public byte[]? UsedClusters { get; }
 
+    public long BitmapClusters { get; }
+
     public bool IsUsed(long cluster) =>
-        UsedClusters is null || ((cluster >> 3) < UsedClusters.Length && (UsedClusters[cluster >> 3] & (1 << (int)(cluster & 7))) != 0);
+        UsedClusters is null || cluster >= BitmapClusters || (cluster >> 3) >= UsedClusters.Length || (UsedClusters[cluster >> 3] & (1 << (int)(cluster & 7))) != 0;
 }

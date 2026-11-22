@@ -38,14 +38,51 @@ else
                             <MudToggleItem T="string" Value="@KindNamespaces">
                                 <span class="d-flex align-center gap-2"><MudIcon Icon="@AppIcons.Kubernetes" Size="Size.Small" />Kubernetes namespaces</span>
                             </MudToggleItem>
+                            <MudToggleItem T="string" Value="@KindComputers">
+                                <span class="d-flex align-center gap-2"><MudIcon Icon="@AppIcons.PhysicalComputer" Size="Size.Small" />Computers</span>
+                            </MudToggleItem>
                         </MudToggleGroup>
                         <MudText Typo="Typo.caption" Class="help-text">
                             @(Id is not null
                                 ? "A saved job keeps what it backs up; create a new job for the other kind."
                                 : IsCluster
                                     ? "Namespaces of a Kubernetes cluster: their objects, and the data of their volumes (through a CSI snapshot, or file by file for NFS, hostPath and local volumes)."
-                                    : "VMs of a pool: their disks, with change tracking, and optionally application-consistent through the agent.")
+                                    : IsComputers
+                                        ? "Physical computers (and agents added by hand): every fixed disk as an image, through a VSS shadow copy their agent takes; each run sends only the chunks the repository lacks."
+                                        : "VMs of a pool: their disks, with change tracking, and optionally application-consistent through the agent.")
                         </MudText>
+                    </div>
+                    break;
+
+                case 1 when IsComputers:
+                    <div class="field-toolbar">
+                        <MudTextField @bind-Value="_vmFilter" Placeholder="Filter computers" Variant="Variant.Outlined" Margin="Margin.Dense" Adornment="Adornment.Start"
+                                      AdornmentIcon="@Icons.Material.Filled.Search" Immediate="true" Clearable="true" />
+                        <div class="field-toolbar-end">
+                            <span class="mini-chip @(_selected.Count > 0 ? "success" : null)">@_selected.Count selected</span>
+                        </div>
+                    </div>
+                    @if (_vms.Count == 0)
+                    {
+                        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+                            No computer yet. Install the agent on a computer (<MudLink Href="/infrastructure/computers">Computers</MudLink>); it is listed here once it is enrolled.
+                        </MudAlert>
+                    }
+                    <div class="table-box">
+                        <MudSimpleTable Dense="true" Hover="true" Elevation="0" FixedHeader="true">
+                            <thead><tr><th style="width:48px"></th><th>Computer</th><th>Operating system</th><th>Agent</th></tr></thead>
+                            <tbody>
+                                @foreach (var computer in _vms.Where(v => string.IsNullOrWhiteSpace(_vmFilter) || v.Name.Contains(_vmFilter, StringComparison.OrdinalIgnoreCase)))
+                                {
+                                    <tr class="@(_selected.ContainsKey(computer.NativeId) ? "row-selected" : null)">
+                                        <td><MudCheckBox T="bool" Value="@_selected.ContainsKey(computer.NativeId)" ValueChanged="@(on => Toggle(computer, on))" Dense="true" Color="Color.Primary" /></td>
+                                        <td>@computer.Name<div class="cell-sub">@computer.Properties.GetValueOrDefault("model")</div></td>
+                                        <td>@computer.Properties.GetValueOrDefault("os")</td>
+                                        <td>@computer.Properties.GetValueOrDefault("agent")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </MudSimpleTable>
                     </div>
                     break;
 
@@ -226,6 +263,27 @@ else
                         <MudNumericField @bind-Value="_retention" Label="Restore points to keep" Min="1" Max="10000" Variant="Variant.Outlined"
                                          HelperText="Older ones are deleted after each run." />
                     </div>
+
+                    @if (IsComputers)
+                    {
+                        <div class="form-wide">
+                            <div class="form-subhead">On the computers</div>
+                            <div class="field-grid cols-2">
+                                <MudSwitch T="bool" @bind-Value="_computerCopyOnly" Color="Color.Primary" Label="VSS copy-only (other backup tools and SQL Server log chains stay as they are)" />
+                                <MudSwitch T="bool" @bind-Value="_computerNoUsb" Color="Color.Primary" Label="Leave out USB disks" />
+                                <MudSwitch T="bool" @bind-Value="_computerLowPriority" Color="Color.Primary" Label="Read at background priority (the user keeps working undisturbed)" />
+                                <MudSwitch T="bool" @bind-Value="_computerCatchUp" Color="Color.Primary" Label="Back up a computer that was off when it is online again (until the next run)" />
+                                <MudNumericField @bind-Value="_computerMaxMbps" Label="Upload limit per computer (Mbit/s, 0: none)" Min="0" Max="100000" Variant="Variant.Outlined" />
+                                <MudNumericField @bind-Value="_computerWaitMinutes" Label="Wait for a computer that is off (minutes)" Min="0" Max="720" Variant="Variant.Outlined" />
+                                <MudNumericField @bind-Value="_parallelVms" Label="Computers in parallel" Min="1" Max="32" Variant="Variant.Outlined" />
+                                <MudNumericField @bind-Value="_retries" Label="Retries" Min="0" Max="5" Variant="Variant.Outlined" />
+                            </div>
+                            <MudText Typo="Typo.caption" Class="help-text">
+                                Every run reads the data in use on each disk and compares it by hash with the repository: only new chunks travel. Page, swap and hibernation files are left out.
+                            </MudText>
+                        </div>
+                        break;
+                    }
 
                     <MudExpansionPanels MultiExpansion="true" Elevation="0" Class="form-sections">
                         <MudExpansionPanel>
@@ -587,9 +645,12 @@ else
                             </dl>
                         </section>
                         <section class="summary-card">
-                            <div class="summary-card-head"><MudIcon Icon="@(IsCluster ? AppIcons.Kubernetes : AppIcons.Vm)" Size="Size.Small" /> @(IsCluster ? "Namespaces" : "Virtual machines")</div>
+                            <div class="summary-card-head"><MudIcon Icon="@(IsCluster ? AppIcons.Kubernetes : IsComputers ? AppIcons.PhysicalComputer : AppIcons.Vm)" Size="Size.Small" /> @(IsCluster ? "Namespaces" : IsComputers ? "Computers" : "Virtual machines")</div>
                             <dl class="summary-list">
-                                <dt>@(IsCluster ? "Cluster" : "Pool")</dt><dd>@_pools.FirstOrDefault(p => p.Id == _connectionId)?.DisplayName</dd>
+                                @if (!IsComputers)
+                                {
+                                    <dt>@(IsCluster ? "Cluster" : "Pool")</dt><dd>@_pools.FirstOrDefault(p => p.Id == _connectionId)?.DisplayName</dd>
+                                }
                                 @if (IsCluster && _wholeCluster)
                                 {
                                     <dt>Namespaces</dt>
@@ -597,7 +658,7 @@ else
                                 }
                                 else
                                 {
-                                    <dt>@(IsCluster ? "Namespaces" : "VMs") (@_selected.Count)</dt>
+                                    <dt>@(IsCluster ? "Namespaces" : IsComputers ? "Computers" : "VMs") (@_selected.Count)</dt>
                                     <dd>
                                         @foreach (var (nativeId, vmName) in _selected.OrderBy(kv => kv.Value, StringComparer.OrdinalIgnoreCase))
                                         {
@@ -692,9 +753,9 @@ else
 }
 
 @code {
-    private string[] Steps => ["Name", IsCluster ? "Namespaces" : "Virtual machines", "Storage", "Schedule", "Summary"];
+    private string[] Steps => ["Name", IsCluster ? "Namespaces" : IsComputers ? "Computers" : "Virtual machines", "Storage", "Schedule", "Summary"];
 
-    private string[] StepTitles => ["Name", IsCluster ? "Namespaces" : "Virtual machines", "Storage and processing", "Schedule", "Summary"];
+    private string[] StepTitles => ["Name", IsCluster ? "Namespaces" : IsComputers ? "Computers" : "Virtual machines", "Storage and processing", "Schedule", "Summary"];
 
     private string[] StepIntros =>
     [
@@ -717,6 +778,19 @@ else
 
     private bool IsCluster => _kind == KindNamespaces;
 
+    private const string KindComputers = "Computers";
+
+    /// <summary>A job of the computers' built-in connection.</summary>
+    private bool IsComputers => _kind == KindComputers;
+
+    private Guid _computersConnection;
+    private bool _computerCopyOnly = true;
+    private bool _computerNoUsb = true;
+    private bool _computerLowPriority = true;
+    private bool _computerCatchUp = true;
+    private int _computerMaxMbps;
+    private int _computerWaitMinutes = 10;
+
     /// <summary>The pools, or the clusters, the job can use.</summary>
     private IEnumerable<ConnectionDto> Connections => (_pools ?? []).Where(c => (c.Kind == KindNamespaces) == IsCluster);
 
@@ -725,7 +799,7 @@ else
         _kind = kind;
         _selected.Clear();
         _withMemory.Clear();
-        _connectionId = Connections.FirstOrDefault()?.Id ?? Guid.Empty;
+        _connectionId = IsComputers ? _computersConnection : Connections.FirstOrDefault()?.Id ?? Guid.Empty;
         await LoadVmsAsync();
     }
 
@@ -734,7 +808,7 @@ else
     [
         string.IsNullOrWhiteSpace(_name) ? null : _name.Trim(),
         _selected.Count == 0 && string.IsNullOrWhiteSpace(_labelSelector) ? null
-            : IsCluster ? $"{_selected.Count} namespace(s){(string.IsNullOrWhiteSpace(_labelSelector) ? string.Empty : " + by labels")}" : _withMemory.Count > 0 ? $"{_selected.Count} VM(s), {_withMemory.Count} with memory" : $"{_selected.Count} VM(s)",
+            : IsCluster ? $"{_selected.Count} namespace(s){(string.IsNullOrWhiteSpace(_labelSelector) ? string.Empty : " + by labels")}" : IsComputers ? $"{_selected.Count} computer(s)" : _withMemory.Count > 0 ? $"{_selected.Count} VM(s), {_withMemory.Count} with memory" : $"{_selected.Count} VM(s)",
         _repositories?.FirstOrDefault(r => r.Id == _repositoryId) is { } repository ? $"{repository.Name} · {_retention} points" : null,
         Jobs.Describe(Schedule()),
         null,
@@ -881,6 +955,7 @@ else
         _repositories = [.. (await Api.GetAsync<List<RepositoryDto>>("api/repositories")).Where(r => r.ScaleOutId is null)];
         _credentials = await Api.GetAsync<List<WindowsCredentialDto>>("api/credentials");
         var logins = await Api.GetAsync<List<SqlCredentialDto>>("api/credentials/sql");
+        _computersConnection = (await Api.GetAsync<ComputerConnectionDto>("api/computers/connection")).ConnectionId;
         _sqlAccounts = [.. _credentials.Select(c => (c.Id, $"{c.UserName} (Windows)")), .. logins.Select(c => (c.Id, $"{c.UserName} (SQL login)"))];
         if (Id is { } id)
         {
@@ -888,7 +963,12 @@ else
             _name = job.Name;
             _description = job.Description;
             _connectionId = job.ConnectionId;
-            _kind = _pools.FirstOrDefault(p => p.Id == job.ConnectionId)?.Kind == KindNamespaces ? KindNamespaces : KindVms;
+            _kind = job.ConnectionId == _computersConnection ? KindComputers : _pools.FirstOrDefault(p => p.Id == job.ConnectionId)?.Kind == KindNamespaces ? KindNamespaces : KindVms;
+            if (job.Computer is { } computer)
+            {
+                (_computerCopyOnly, _computerNoUsb, _computerLowPriority, _computerCatchUp, _computerMaxMbps, _computerWaitMinutes) =
+                    (computer.CopyOnly, computer.ExcludeUsbDisks, computer.LowPriority, computer.CatchUp, computer.MaxMbps, computer.WaitOnlineMinutes);
+            }
             _repositoryId = job.RepositoryId;
             _retention = job.RetentionPoints;
             _parallelVms = job.MaxParallelVms;
@@ -977,8 +1057,15 @@ else
     }
 
     private async Task LoadVmsAsync() =>
-        _vms = _connectionId == Guid.Empty ? [] : (await Api.GetAsync<List<InventoryItemDto>>($"api/connections/{_connectionId}/inventory"))
-            .Where(i => i.Kind == (IsCluster ? "Namespace" : "Vm")).OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        _vms = IsComputers
+            ? [.. (await Api.GetAsync<List<ComputerDto>>("api/computers")).Select(c => new InventoryItemDto("Computer", c.NativeId, c.Name, null, new Dictionary<string, string>
+            {
+                ["os"] = c.OsName ?? string.Empty,
+                ["model"] = string.Join(" ", new[] { c.Manufacturer, c.Model }.Where(t => !string.IsNullOrWhiteSpace(t))),
+                ["agent"] = c.AgentId is null ? "no agent" : !c.CanBackUp ? $"{c.AgentVersion}: update the agent" : c.Online ? "online" : $"offline since {c.LastContactUtc?.ToLocalTime():g}",
+            }))]
+            : _connectionId == Guid.Empty ? [] : (await Api.GetAsync<List<InventoryItemDto>>($"api/connections/{_connectionId}/inventory"))
+                .Where(i => i.Kind == (IsCluster ? "Namespace" : "Vm")).OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ToList();
 
     private void Toggle(InventoryItemDto vm, bool on)
     {
@@ -1068,9 +1155,9 @@ else
             MaxParallelVms = _parallelVms,
             NbdConnectionsPerDisk = _nbdConnections,
             MaxParallelDisks = _parallelDisks,
-            GuestProcessing = _guest && !IsCluster,
+            GuestProcessing = _guest && !IsCluster && !IsComputers,
             KubernetesPodVolumes = IsCluster && _podVolumes,
-            FromStorageSnapshots = !IsCluster && _fromStorageSnapshots,
+            FromStorageSnapshots = !IsCluster && !IsComputers && _fromStorageSnapshots,
             MaxVmsPerArraySnapshot = !IsCluster && _fromStorageSnapshots && _limitArraySnapshot ? _maxVmsPerArraySnapshot : null,
             FailoverToStandardBackup = _failoverToStandard,
             GuestFailurePolicy = _guestPolicy,
@@ -1079,7 +1166,7 @@ else
             SqlCredentialId = (_guest && _guestMode == GuestProcessingModes.SqlSnapshot) || _sqlBackup ? _sqlCredentialId : null,
             SqlSnapshotCopyOnly = _sqlCopyOnly,
             SqlBackup = new SqlBackupSettingsDto(
-                _sqlBackup && !IsCluster,
+                _sqlBackup && !IsCluster && !IsComputers,
                 LogInterval(),
                 SqlSchedule(_fullKind, _fullTime, _fullDays),
                 SqlSchedule(_systemKind, _systemTime, _systemDays),
@@ -1089,6 +1176,7 @@ else
                 string.IsNullOrWhiteSpace(_sqlStaging) ? null : _sqlStaging.Trim()),
             RetryCount = _retries,
             TransportMode = _transport,
+            Computer = IsComputers ? new ComputerBackupSettingsDto(_computerNoUsb, _computerCopyOnly, _computerLowPriority, _computerMaxMbps, _computerWaitMinutes, _computerCatchUp) : null,
         };
         try
         {

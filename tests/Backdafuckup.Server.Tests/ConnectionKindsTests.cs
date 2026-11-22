@@ -43,8 +43,8 @@ public sealed class ConnectionKindsTests
     [Fact]
     public void Each_kind_has_a_noun_and_a_platform_name()
     {
-        Assert.Equal(["pool", "cluster", "vCenter"], Enum.GetValues<HypervisorKind>().Select(ConnectionKinds.Noun));
-        Assert.Equal(["XCP-ng", "Kubernetes", "vSphere"], Enum.GetValues<HypervisorKind>().Select(ConnectionKinds.Platform));
+        Assert.Equal(["pool", "cluster", "vCenter", "computers' connection"], Enum.GetValues<HypervisorKind>().Select(ConnectionKinds.Noun));
+        Assert.Equal(["XCP-ng", "Kubernetes", "vSphere", "Computers"], Enum.GetValues<HypervisorKind>().Select(ConnectionKinds.Platform));
         Assert.Equal([HypervisorKind.XenServer, HypervisorKind.VSphere], ConnectionKinds.VmPlatforms.Order());
     }
 

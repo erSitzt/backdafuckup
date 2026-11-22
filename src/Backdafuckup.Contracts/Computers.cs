@@ -27,3 +27,17 @@ public sealed record AddComputerDto(Guid AgentId);
 
 /// <summary>The built-in connection computer jobs use.</summary>
 public sealed record ComputerConnectionDto(Guid ConnectionId);
+
+/// <summary>How a computer job backs up (whole computers through VSS).</summary>
+/// <param name="CopyOnly">VSS copy-only: other backup tools and SQL Server log chains are not disturbed.</param>
+/// <param name="LowPriority">Read and hash at background priority on the computer.</param>
+/// <param name="MaxMbps">Upload limit per computer in Mbit/s (0: none).</param>
+/// <param name="WaitOnlineMinutes">How long a run waits for a computer that is off.</param>
+/// <param name="CatchUp">A computer that was off is backed up when it comes online, until the next scheduled run.</param>
+public sealed record ComputerBackupSettingsDto(
+    bool ExcludeUsbDisks = true,
+    bool CopyOnly = true,
+    bool LowPriority = true,
+    int MaxMbps = 0,
+    int WaitOnlineMinutes = 10,
+    bool CatchUp = true);

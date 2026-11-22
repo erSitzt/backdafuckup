@@ -763,6 +763,15 @@ public static class OperationEndpoints
         job.FromStorageSnapshots = request.FromStorageSnapshots;
         job.MaxVmsPerArraySnapshot = request.MaxVmsPerArraySnapshot is { } limit ? Math.Clamp(limit, 1, 1000) : null;
         job.FailoverToStandardBackup = request.FailoverToStandardBackup;
+        if (request.Computer is { } computer)
+        {
+            job.Computer.ExcludeUsbDisks = computer.ExcludeUsbDisks;
+            job.Computer.CopyOnly = computer.CopyOnly;
+            job.Computer.LowPriority = computer.LowPriority;
+            job.Computer.MaxMbps = Math.Clamp(computer.MaxMbps, 0, 100_000);
+            job.Computer.WaitOnlineMinutes = Math.Clamp(computer.WaitOnlineMinutes, 0, 720);
+            job.Computer.CatchUp = computer.CatchUp;
+        }
         job.GuestFailurePolicy = Enum.TryParse<GuestFailurePolicy>(request.GuestFailurePolicy, true, out var policy) ? policy : GuestFailurePolicy.CrashConsistentWithWarning;
         job.GuestCredentialId = request.GuestCredentialId;
         job.GuestProcessingMode = Enum.TryParse<GuestProcessingMode>(request.GuestProcessingMode, true, out var mode) && !int.TryParse(request.GuestProcessingMode, out _) ? mode : GuestProcessingMode.Vss;

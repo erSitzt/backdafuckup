@@ -51,8 +51,12 @@ internal sealed class WindowsHostInfo : IHostInfoSource
             DomainRole = WmiInt("SELECT DomainRole FROM Win32_ComputerSystem", "DomainRole"),
             Domain = Wmi("SELECT Domain FROM Win32_ComputerSystem", "Domain"),
             Capabilities = new List<string> { AgentProtocol.CapabilityAdBackup, AgentProtocol.CapabilityAdIfm },
+            MachineGuid = Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Cryptography", "MachineGuid", null) as string,
         };
     }
+
+    /// <summary>A text WMI property, or null.</summary>
+    internal static string? WmiText(string query, string property) => Wmi(query, property);
 
     /// <summary>A numeric WMI property (e.g. <c>DomainRole</c>, a uint16), or null.</summary>
     internal static int? WmiInt(string query, string property)

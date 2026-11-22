@@ -10,6 +10,7 @@ public static class ObjectKindUi
 {
     public const string VmCss = "kind-vm";
     public const string KubernetesCss = "kind-k8s";
+    public const string ComputerCss = "kind-computer";
 
     /// <summary>Of a Kubernetes cluster: a namespace, or a whole-cluster run's cluster-scoped objects.</summary>
     public static bool IsNamespace(string? objectKind) => objectKind is RestorePointObjectKinds.KubernetesNamespace or RestorePointObjectKinds.KubernetesCluster;
@@ -17,14 +18,15 @@ public static class ObjectKindUi
     /// <summary>The cluster-scoped objects of a whole-cluster run (restored with the cluster restore, not as a namespace).</summary>
     public static bool IsClusterScope(string? objectKind) => objectKind == RestorePointObjectKinds.KubernetesCluster;
 
-    public static string Icon(string? objectKind) => IsNamespace(objectKind) ? AppIcons.Kubernetes : AppIcons.Vm;
+    public static string Icon(string? objectKind) => IsNamespace(objectKind) ? AppIcons.Kubernetes : objectKind == RestorePointObjectKinds.Computer ? AppIcons.PhysicalComputer : AppIcons.Vm;
 
-    public static string Css(string? objectKind) => IsNamespace(objectKind) ? KubernetesCss : VmCss;
+    public static string Css(string? objectKind) => IsNamespace(objectKind) ? KubernetesCss : objectKind == RestorePointObjectKinds.Computer ? ComputerCss : VmCss;
 
     public static string Noun(string? objectKind) => objectKind switch
     {
         RestorePointObjectKinds.KubernetesNamespace => "Kubernetes namespace",
         RestorePointObjectKinds.KubernetesCluster => "Kubernetes cluster-scoped objects",
+        RestorePointObjectKinds.Computer => "computer",
         _ => "VM",
     };
 
@@ -37,6 +39,7 @@ public static class ObjectKindUi
             RestorePointObjectKinds.KubernetesNamespace => (AppIcons.Kubernetes, KubernetesCss, "Kubernetes namespace"),
             RestorePointObjectKinds.KubernetesCluster => (AppIcons.Kubernetes, KubernetesCss, "Kubernetes cluster"),
             RestorePointObjectKinds.Vm => (AppIcons.Vm, VmCss, "VM"),
+            RestorePointObjectKinds.Computer => (AppIcons.PhysicalComputer, ComputerCss, "Computer"),
             _ => session.Kind switch
             {
                 "SqlBackup" or "SqlPublish" or "SqlRestore" or "SqlExport" => (AppIcons.Database, "kind-other", "SQL Server"),
