@@ -1,9 +1,10 @@
 // bdfu-vss.dll – VSS for the backdafuckup agent (AGPL-3.0, part of backdafuckup).
 //
 // Two roles in one DLL:
-//  1. A VSS *requester* used by the agent through C exports (bdfu_vss_*): prepares a copy-only backup with the writers,
-//     starts DoSnapshotSet and reports "frozen" as soon as our provider holds the writes, then thaws and reports the
-//     writer states.
+//  1. A VSS *requester* used by the agent through C exports (bdfu_vss_*). For a VM backup it prepares a copy-only
+//     backup with the writers, starts DoSnapshotSet and reports "frozen" as soon as our provider holds the writes, then
+//     thaws and reports the writer states. For a computer backup (bdfu_vss_snapshot_*) it takes real, non-persistent
+//     shadow copies with the Microsoft software provider, which the agent reads, and completes the backup afterwards.
 //  2. A VSS *software provider* (COM class, loaded by VSS in a COM+ application): in CommitSnapshots – inside the VSS
 //     flush-and-hold window – it signals "frozen" and blocks until the agent signals "thaw" (after the hypervisor took the
 //     VM snapshot). It creates no shadow copy of its own; the VM snapshot is the snapshot.
@@ -39,6 +40,8 @@ const GUID kProviderId = {0xcabef6cc, 0xdbb3, 0x4c01, {0x93, 0x32, 0x81, 0xa3, 0
 const CLSID kProviderClsid = {0x07710e11, 0x10ab, 0x43b1, {0xb5, 0x68, 0xcf, 0x05, 0xc7, 0x19, 0xeb, 0x7b}};
 // {dd48c4f9-57fd-4cfe-a6d2-43cddf026f59}
 const GUID kProviderVersionId = {0xdd48c4f9, 0x57fd, 0x4cfe, {0xa6, 0xd2, 0x43, 0xcd, 0xdf, 0x02, 0x6f, 0x59}};
+// The Microsoft Software Shadow Copy provider: {b5946137-7b9f-4925-af80-51abd60b20d5}.
+const GUID kSystemProviderId = {0xb5946137, 0x7b9f, 0x4925, {0xaf, 0x80, 0x51, 0xab, 0xd6, 0x0b, 0x20, 0xd5}};
 // VSS coordinator (IVssAdmin) and the COM+ catalog.
 const CLSID kVssCoordinator = {0xe579ab5f, 0x1cc4, 0x44b4, {0xbe, 0xd9, 0xde, 0x09, 0x91, 0xff, 0x06, 0x23}};
 const CLSID kComAdminCatalog = {0xf618c514, 0xdfb8, 0x11d1, {0xa2, 0xcf, 0x00, 0x80, 0x5f, 0xc7, 0x92, 0x35}};
@@ -287,6 +290,8 @@ struct RequesterState
     VSS_ID setId = GUID_NULL;
     ULONGLONG frozenAt = 0;
     bool isFrozen = false;
+    // A computer backup: shadow copies of the system provider that live until bdfu_vss_snapshot_finish.
+    bool systemSnapshot = false;
     std::vector<Component> components;
 };
 
@@ -341,6 +346,7 @@ void Cleanup(bool abort)
     g_state.components.clear();
     g_state.setId = GUID_NULL;
     g_state.isFrozen = false;
+    g_state.systemSnapshot = false;
     g_state.frozenAt = 0;
 }
 
@@ -523,6 +529,69 @@ HRESULT DescribeWriters(std::wstring& json)
     return S_OK;
 }
 
+// The writers' states after the backup, as JSON array items.
+std::wstring WriterStatusJson()
+{
+    std::wstring writers;
+    IVssAsync* async = nullptr;
+    if (SUCCEEDED(g_state.backup->GatherWriterStatus(&async)) && SUCCEEDED(WaitAsync(async, kAsyncTimeoutMs, nullptr)))
+    {
+        UINT count = 0;
+        g_state.backup->GetWriterStatusCount(&count);
+        for (UINT i = 0; i < count; i++)
+        {
+            VSS_ID instance = GUID_NULL;
+            VSS_ID writer = GUID_NULL;
+            BSTR name = nullptr;
+            VSS_WRITER_STATE state = VSS_WS_UNKNOWN;
+            HRESULT failure = S_OK;
+            if (FAILED(g_state.backup->GetWriterStatus(i, &instance, &writer, &name, &state, &failure)))
+            {
+                continue;
+            }
+
+            if (!writers.empty())
+            {
+                writers += L',';
+            }
+
+            writers += L"{\"name\":" + JsonString(Bstr(name)) + L",\"writerId\":" + JsonString(GuidText(writer)) + L",\"state\":" + JsonString(WriterState(state)) +
+                       L",\"failure\":" + (failure == S_OK ? std::wstring(L"null") : JsonString(VssErrorName(failure))) + L"}";
+            SysFreeString(name);
+        }
+
+        g_state.backup->FreeWriterStatus();
+    }
+
+    return writers;
+}
+
+// Marks the selected components backed up, completes the backup and returns the Backup Components Document.
+std::wstring CompleteBackup()
+{
+    for (const Component& component : g_state.components)
+    {
+        g_state.backup->SetBackupSucceeded(component.instance, component.writer, component.type,
+                                            component.logicalPath.empty() ? nullptr : component.logicalPath.c_str(), component.name.c_str(), true);
+    }
+
+    IVssAsync* async = nullptr;
+    if (SUCCEEDED(g_state.backup->BackupComplete(&async)))
+    {
+        WaitAsync(async, kAsyncTimeoutMs, nullptr);
+    }
+
+    std::wstring components;
+    BSTR xml = nullptr;
+    if (SUCCEEDED(g_state.backup->SaveAsXML(&xml)) && xml != nullptr)
+    {
+        components = Bstr(xml);
+        SysFreeString(xml);
+    }
+
+    return components;
+}
+
 // Adds every fixed volume with a file system to the snapshot set, with our provider.
 HRESULT AddVolumes(std::wstring& error)
 {
@@ -577,6 +646,12 @@ extern "C" __declspec(dllexport) int bdfu_vss_prepare(int copyOnly, wchar_t** js
     ComScope com;
     InitializeComSecurityOnce();
     AcquireSRWLockExclusive(&g_lock);
+    if (g_state.systemSnapshot)
+    {
+        ReleaseSRWLockExclusive(&g_lock);
+        return Fail(json, VSS_E_SNAPSHOT_SET_IN_PROGRESS, L"A computer backup of this agent holds shadow copies");
+    }
+
     Cleanup(true);
     InterlockedExchange(&g_abortRequested, 0);
     HRESULT hr = S_OK;
@@ -761,60 +836,14 @@ extern "C" __declspec(dllexport) int bdfu_vss_thaw(wchar_t** json)
 
     if (SUCCEEDED(status))
     {
-        for (const Component& component : g_state.components)
-        {
-            g_state.backup->SetBackupSucceeded(component.instance, component.writer, component.type,
-                                                component.logicalPath.empty() ? nullptr : component.logicalPath.c_str(), component.name.c_str(), true);
-        }
-
-        IVssAsync* async = nullptr;
-        if (SUCCEEDED(g_state.backup->BackupComplete(&async)))
-        {
-            WaitAsync(async, kAsyncTimeoutMs, nullptr);
-        }
-
-        BSTR xml = nullptr;
-        if (SUCCEEDED(g_state.backup->SaveAsXML(&xml)) && xml != nullptr)
-        {
-            components = Bstr(xml);
-            SysFreeString(xml);
-        }
+        components = CompleteBackup();
     }
     else
     {
         g_state.backup->AbortBackup();
     }
 
-    std::wstring writers;
-    IVssAsync* async = nullptr;
-    if (SUCCEEDED(g_state.backup->GatherWriterStatus(&async)) && SUCCEEDED(WaitAsync(async, kAsyncTimeoutMs, nullptr)))
-    {
-        UINT count = 0;
-        g_state.backup->GetWriterStatusCount(&count);
-        for (UINT i = 0; i < count; i++)
-        {
-            VSS_ID instance = GUID_NULL;
-            VSS_ID writer = GUID_NULL;
-            BSTR name = nullptr;
-            VSS_WRITER_STATE state = VSS_WS_UNKNOWN;
-            HRESULT failure = S_OK;
-            if (FAILED(g_state.backup->GetWriterStatus(i, &instance, &writer, &name, &state, &failure)))
-            {
-                continue;
-            }
-
-            if (!writers.empty())
-            {
-                writers += L',';
-            }
-
-            writers += L"{\"name\":" + JsonString(Bstr(name)) + L",\"writerId\":" + JsonString(GuidText(writer)) + L",\"state\":" + JsonString(WriterState(state)) +
-                       L",\"failure\":" + (failure == S_OK ? std::wstring(L"null") : JsonString(VssErrorName(failure))) + L"}";
-            SysFreeString(name);
-        }
-
-        g_state.backup->FreeWriterStatus();
-    }
+    std::wstring writers = WriterStatusJson();
 
     if (SUCCEEDED(status))
     {
@@ -856,6 +885,252 @@ extern "C" __declspec(dllexport) int bdfu_vss_abort()
         ReleaseSRWLockExclusive(&g_lock);
     }
 
+    return S_OK;
+}
+
+// ------------------------------------------------------------------------------------ computer backup (system provider)
+
+namespace {
+
+// The volumes to snapshot: the given names ("\\?\Volume{…}\" or "C:\", one per line), else every fixed volume with a
+// file system.
+std::vector<std::wstring> SnapshotVolumes(const wchar_t* list)
+{
+    std::vector<std::wstring> volumes;
+    if (list != nullptr && *list != L'\0')
+    {
+        std::wstring text(list);
+        size_t start = 0;
+        while (start <= text.size())
+        {
+            size_t end = text.find(L'\n', start);
+            std::wstring name = text.substr(start, end == std::wstring::npos ? std::wstring::npos : end - start);
+            while (!name.empty() && (name.back() == L'\r' || name.back() == L' '))
+            {
+                name.pop_back();
+            }
+
+            if (!name.empty())
+            {
+                if (name.back() != L'\\')
+                {
+                    name += L'\\';
+                }
+
+                volumes.push_back(name);
+            }
+
+            if (end == std::wstring::npos)
+            {
+                break;
+            }
+
+            start = end + 1;
+        }
+
+        return volumes;
+    }
+
+    wchar_t volume[MAX_PATH + 1];
+    HANDLE find = FindFirstVolumeW(volume, MAX_PATH);
+    if (find == INVALID_HANDLE_VALUE)
+    {
+        return volumes;
+    }
+
+    do
+    {
+        wchar_t fileSystem[MAX_PATH + 1] = L"";
+        if (GetDriveTypeW(volume) == DRIVE_FIXED && GetVolumeInformationW(volume, nullptr, 0, nullptr, nullptr, nullptr, fileSystem, MAX_PATH))
+        {
+            volumes.push_back(volume);
+        }
+    } while (FindNextVolumeW(find, volume, MAX_PATH));
+
+    FindVolumeClose(find);
+    return volumes;
+}
+
+}  // namespace
+
+// Takes non-persistent shadow copies of the volumes with the Microsoft software provider, with the writers (a full or
+// copy-only backup). Returns JSON: setId, volumes [{volume, snapshotId, device}], skipped [{volume, error}], writers.
+// The shadow copies exist until bdfu_vss_snapshot_finish or bdfu_vss_snapshot_abort.
+extern "C" __declspec(dllexport) int bdfu_vss_snapshot_create(int copyOnly, const wchar_t* volumeList, wchar_t** json)
+{
+    ComScope com;
+    InitializeComSecurityOnce();
+    AcquireSRWLockExclusive(&g_lock);
+    if (g_state.backup != nullptr)
+    {
+        ReleaseSRWLockExclusive(&g_lock);
+        return Fail(json, VSS_E_SNAPSHOT_SET_IN_PROGRESS, g_state.systemSnapshot ? L"A computer backup of this agent holds shadow copies already"
+                                                                                  : L"A VM backup of this agent is preparing or holding a freeze");
+    }
+
+    HRESULT hr = S_OK;
+    std::wstring error;
+    std::wstring writers;
+    std::wstring volumesJson;
+    std::wstring skipped;
+    std::vector<std::pair<std::wstring, VSS_ID>> snapshots;
+    do
+    {
+        if (FAILED(hr = CreateVssBackupComponents(&g_state.backup)))
+        {
+            error = L"CreateVssBackupComponents failed (needs administrator rights)";
+            break;
+        }
+
+        g_state.systemSnapshot = true;
+        if (FAILED(hr = g_state.backup->InitializeForBackup(nullptr)))
+        {
+            error = L"InitializeForBackup failed";
+            break;
+        }
+
+        if (FAILED(hr = g_state.backup->SetContext(VSS_CTX_BACKUP)))
+        {
+            error = L"SetContext(VSS_CTX_BACKUP) failed";
+            break;
+        }
+
+        // Components selected, with the bootable system state: a whole computer can be restored from these copies.
+        if (FAILED(hr = g_state.backup->SetBackupState(true, true, copyOnly ? VSS_BT_COPY : VSS_BT_FULL, false)))
+        {
+            error = L"SetBackupState failed";
+            break;
+        }
+
+        IVssAsync* async = nullptr;
+        if (FAILED(hr = g_state.backup->GatherWriterMetadata(&async)) || FAILED(hr = WaitAsync(async, kAsyncTimeoutMs, nullptr)))
+        {
+            error = L"Gathering the VSS writer metadata failed";
+            break;
+        }
+
+        if (FAILED(hr = DescribeWriters(writers)))
+        {
+            error = L"Reading the VSS writer metadata failed";
+            break;
+        }
+
+        if (FAILED(hr = g_state.backup->StartSnapshotSet(&g_state.setId)))
+        {
+            error = L"StartSnapshotSet failed";
+            break;
+        }
+
+        for (const std::wstring& volume : SnapshotVolumes(volumeList))
+        {
+            VSS_ID snapshot = GUID_NULL;
+            HRESULT added = g_state.backup->AddToSnapshotSet(const_cast<wchar_t*>(volume.c_str()), kSystemProviderId, &snapshot);
+            if (SUCCEEDED(added))
+            {
+                snapshots.emplace_back(volume, snapshot);
+            }
+            else
+            {
+                skipped += std::wstring(skipped.empty() ? L"" : L",") + L"{\"volume\":" + JsonString(volume) + L",\"error\":" + JsonString(VssErrorName(added)) + L"}";
+            }
+        }
+
+        if (snapshots.empty())
+        {
+            hr = VSS_E_VOLUME_NOT_SUPPORTED;
+            error = L"No volume can be snapshotted";
+            break;
+        }
+
+        if (FAILED(hr = g_state.backup->PrepareForBackup(&async)) || FAILED(hr = WaitAsync(async, kAsyncTimeoutMs, nullptr)))
+        {
+            error = L"PrepareForBackup failed (" + VssErrorName(hr) + L")";
+            break;
+        }
+
+        if (FAILED(hr = g_state.backup->DoSnapshotSet(&async)) || FAILED(hr = WaitAsync(async, kAsyncTimeoutMs, nullptr)))
+        {
+            error = L"DoSnapshotSet failed (" + VssErrorName(hr) + L")";
+            break;
+        }
+
+        for (const auto& [volume, id] : snapshots)
+        {
+            VSS_SNAPSHOT_PROP properties = {};
+            if (FAILED(hr = g_state.backup->GetSnapshotProperties(id, &properties)))
+            {
+                error = L"GetSnapshotProperties failed for " + volume;
+                break;
+            }
+
+            volumesJson += std::wstring(volumesJson.empty() ? L"" : L",") + L"{\"volume\":" + JsonString(volume) +
+                           L",\"snapshotId\":" + JsonString(GuidText(id)) +
+                           L",\"device\":" + JsonString(properties.m_pwszSnapshotDeviceObject != nullptr ? properties.m_pwszSnapshotDeviceObject : L"") + L"}";
+            VssFreeSnapshotProperties(&properties);
+        }
+    } while (false);
+
+    if (FAILED(hr))
+    {
+        Cleanup(true);
+        ReleaseSRWLockExclusive(&g_lock);
+        return Fail(json, hr, error);
+    }
+
+    // DescribeWriters returns {"writers":[…]}: keep the array's items.
+    const std::wstring prefix = L"{\"writers\":[";
+    std::wstring writerList = writers.size() >= prefix.size() + 2 ? writers.substr(prefix.size(), writers.size() - prefix.size() - 2) : std::wstring();
+    std::wstring result = L"{\"setId\":" + JsonString(GuidText(g_state.setId)) + L",\"volumes\":[" + volumesJson + L"],\"skipped\":[" + skipped +
+                          L"],\"writers\":[" + writerList + L"]}";
+    ReleaseSRWLockExclusive(&g_lock);
+    return Out(json, result);
+}
+
+// Ends a computer backup: on success the writers are told the backup completed (BackupComplete; a full backup lets them
+// truncate logs), else it is aborted. The shadow copies are deleted. Returns JSON: vssResult, writers, backupComponentsXml.
+extern "C" __declspec(dllexport) int bdfu_vss_snapshot_finish(int succeeded, wchar_t** json)
+{
+    ComScope com;
+    AcquireSRWLockExclusive(&g_lock);
+    if (g_state.backup == nullptr || !g_state.systemSnapshot)
+    {
+        ReleaseSRWLockExclusive(&g_lock);
+        return Fail(json, VSS_E_BAD_STATE, L"No computer backup holds shadow copies");
+    }
+
+    std::wstring components = succeeded ? CompleteBackup() : std::wstring();
+    if (!succeeded)
+    {
+        g_state.backup->AbortBackup();
+    }
+
+    std::wstring writers = WriterStatusJson();
+    LONG deleted = 0;
+    VSS_ID nondeleted = GUID_NULL;
+    g_state.backup->DeleteSnapshots(g_state.setId, VSS_OBJECT_SNAPSHOT_SET, TRUE, &deleted, &nondeleted);
+    std::wstring result = std::wstring(L"{\"vssResult\":") + (succeeded ? L"0" : L"-1") + L",\"writers\":[" + writers + L"]";
+    if (!components.empty())
+    {
+        result += L",\"backupComponentsXml\":" + JsonString(components);
+    }
+
+    result += L"}";
+    Cleanup(false);
+    ReleaseSRWLockExclusive(&g_lock);
+    return Out(json, result);
+}
+
+// Drops a computer backup's shadow copies without completing it (the agent stops or crashed mid-read).
+extern "C" __declspec(dllexport) int bdfu_vss_snapshot_abort()
+{
+    ComScope com;
+    AcquireSRWLockExclusive(&g_lock);
+    if (g_state.systemSnapshot)
+    {
+        Cleanup(true);
+    }
+
+    ReleaseSRWLockExclusive(&g_lock);
     return S_OK;
 }
 

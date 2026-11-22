@@ -11,3 +11,6 @@ EXPORTS
     bdfu_vss_provider_state
     bdfu_vss_register
     bdfu_vss_unregister
+    bdfu_vss_snapshot_create
+    bdfu_vss_snapshot_finish
+    bdfu_vss_snapshot_abort
