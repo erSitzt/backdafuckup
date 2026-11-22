@@ -135,8 +135,15 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
             var volume = volumes.FirstOrDefault(v => v.Extents.Count == 1 && v.Extents[0].Disk == disk.Number && v.Extents[0].Offset == partition.Offset);
             if (volume is not null && shadows.TryGetValue(Normalize(volume.Path), out var device))
             {
-                var (bitmap, clusters, clusterSize) = UsedClusters(device, volume, warnings);
-                regions.Add(new DiskRegion(partition.Offset, partition.Length, DiskRegionKind.Snapshot, device, 0, clusterSize, bitmap, clusters));
+                // The shadow copy ends with the volume, which can be a few sectors shorter than its partition: the rest is read live.
+                var (bitmap, clusters, clusterSize, deviceLength) = UsedClusters(device, volume, warnings);
+                var inShadow = deviceLength > 0 ? Math.Min(partition.Length, deviceLength) : partition.Length;
+                regions.Add(new DiskRegion(partition.Offset, inShadow, DiskRegionKind.Snapshot, device, 0, clusterSize, bitmap, clusters));
+                if (inShadow < partition.Length)
+                {
+                    regions.Add(new DiskRegion(partition.Offset + inShadow, partition.Length - inShadow, DiskRegionKind.Live, physical, partition.Offset + inShadow));
+                }
+
                 Mark(descriptor, key, partition.Offset, MachineProtocol.VolumeReads.Snapshot, bitmap is null ? "read in full (no volume bitmap)" : null);
             }
             else
@@ -166,17 +173,22 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
         }
     }
 
-    /// <summary>The clusters in use of a shadow copy, without those of the page, swap and hibernation files.</summary>
-    private (byte[]? Bitmap, long Clusters, int ClusterSize) UsedClusters(string device, WindowsDisks.Volume volume, List<string> warnings)
+    /// <summary>
+    /// The clusters in use of a shadow copy, without those of the page, swap and hibernation files, and the shadow copy's
+    /// length (0: unknown).
+    /// </summary>
+    private (byte[]? Bitmap, long Clusters, int ClusterSize, long Length) UsedClusters(string device, WindowsDisks.Volume volume, List<string> warnings)
     {
         var clusterSize = volume.ClusterSize;
+        long length = 0;
         try
         {
             using var handle = WindowsDisks.OpenUnbuffered(device);
+            length = WindowsDisks.LengthOf(handle);
             var (bitmap, clusters) = WindowsDisks.VolumeBitmap(handle);
             if (clusterSize <= 0)
             {
-                return (null, 0, 0);
+                return (null, 0, 0, length);
             }
 
             foreach (var name in SkippedFiles)
@@ -190,12 +202,12 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
                 }
             }
 
-            return (bitmap, clusters, clusterSize);
+            return (bitmap, clusters, clusterSize, length);
         }
         catch (Win32Exception ex)
         {
             warnings.Add($"volume {volume.Label ?? volume.Path}: its bitmap of clusters in use cannot be read ({ex.Message}); it is read in full.");
-            return (null, 0, clusterSize);
+            return (null, 0, clusterSize, length);
         }
     }
 

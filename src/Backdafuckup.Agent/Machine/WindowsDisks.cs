@@ -314,7 +314,7 @@ internal static class WindowsDisks
 
     public static SafeFileHandle OpenUnbuffered(string path) => Open(path, GenericRead, NoBuffering);
 
-    private static long LengthOf(SafeFileHandle handle)
+    public static long LengthOf(SafeFileHandle handle)
     {
         var output = Marshal.AllocHGlobal(8);
         try

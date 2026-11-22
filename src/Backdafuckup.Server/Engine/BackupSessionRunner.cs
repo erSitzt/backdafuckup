@@ -43,7 +43,7 @@ public sealed class BackupSessionRunner(
                 ?? throw new InvalidOperationException("The job of this session no longer exists.");
         }
 
-        var objects = job.Connection.Kind == HypervisorKind.Kubernetes ? "namespace(s)" : "VM(s)";
+        var objects = job.Connection.Kind switch { HypervisorKind.Kubernetes => "namespace(s)", HypervisorKind.Computers => "computer(s)", _ => "VM(s)" };
         if (job.Objects.Count == 0)
         {
             log.Warning($"The job contains no {objects.Replace("(s)", "s", StringComparison.Ordinal)}.");

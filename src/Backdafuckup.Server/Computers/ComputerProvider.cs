@@ -89,7 +89,7 @@ public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFacto
             cancellationToken).ConfigureAwait(false);
         try
         {
-            log.Info($"{computer.Name}: the agent takes the shadow copies of its volumes (VSS, {(settings.CopyOnly ? "copy-only" : "full")}).");
+            log.Info($"The agent takes the shadow copies of the computer's volumes (VSS, {(settings.CopyOnly ? "copy-only" : "full")}).");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(SnapshotTimeout);
             var report = await operation.SnapshotAsync(timeout.Token).ConfigureAwait(false);
@@ -100,7 +100,7 @@ public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFacto
 
             foreach (var warning in report.Warnings)
             {
-                log.Warning($"{computer.Name}: {warning}");
+                log.Warning(char.ToUpperInvariant(warning[0]) + warning[1..]);
             }
 
             await using (var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false))
@@ -203,7 +203,7 @@ public sealed class ComputerBackupSession : IVmBackupSession
             $"disk{i}",
             d.Key,
             d.Key,
-            $"Disk {d.Number} · {d.Model ?? d.BusType ?? "disk"}",
+            $"#{d.Number} {d.Model ?? d.BusType ?? string.Empty}".Trim(),
             d.SizeBytes,
             d.IsBoot || d.IsSystem,
             string.Empty,
@@ -211,7 +211,7 @@ public sealed class ComputerBackupSession : IVmBackupSession
             new Dictionary<string, string>()))];
         foreach (var skipped in descriptor.Disks.Where(d => d.Skipped is not null))
         {
-            log.Info($"{computer.Name}: disk {skipped.Number} ({skipped.Model}) is not backed up: {skipped.Skipped}.");
+            log.Info($"Disk #{skipped.Number} ({skipped.Model}) is not backed up: {skipped.Skipped}.");
         }
 
         Metadata = new VmMetadataBlob(MachineProtocol.DescriptorFormat, JsonSerializer.SerializeToUtf8Bytes(descriptor, AgentJson.Options));
