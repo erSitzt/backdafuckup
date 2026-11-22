@@ -1,23 +1,66 @@
+@implements IDisposable
+@inject NavigationManager Navigation
+
+@* Grouped by task: what runs and ran, restoring, what is backed up, our own resources, the hardware we drive, administration. *@
 <MudNavMenu Class="pt-2">
     <MudNavLink Href="/" Match="NavLinkMatch.All" Icon="@AppIcons.Home">Home</MudNavLink>
     <MudNavLink Href="/jobs" Icon="@AppIcons.Job">Backup Jobs</MudNavLink>
-    <MudNavLink Href="/backups" Icon="@AppIcons.Backups">Backups &amp; Restore</MudNavLink>
-    <MudNavLink Href="/instant-recovery" Icon="@Icons.Material.Filled.Bolt">Instant Recovery</MudNavLink>
-    <MudNavLink Href="/sql/databases" Icon="@AppIcons.Database">SQL Server</MudNavLink>
     <MudNavLink Href="/sessions" Icon="@AppIcons.History">History</MudNavLink>
-    <MudNavGroup Title="Backup Infrastructure" Icon="@AppIcons.Infrastructure" Expanded="true">
-        <MudNavLink Href="/infrastructure/pools" Icon="@AppIcons.Pool">Virtualization</MudNavLink>
-        <MudNavLink Href="/infrastructure/proxies" Icon="@AppIcons.Proxy">Backup Proxies</MudNavLink>
-        <MudNavLink Href="/infrastructure/storage-systems" Icon="@AppIcons.StorageSystem">Storage Systems</MudNavLink>
-        <MudNavLink Href="/infrastructure/kubernetes" Icon="@AppIcons.Kubernetes">Kubernetes Clusters</MudNavLink>
-        <MudNavLink Href="/infrastructure/repositories" Icon="@AppIcons.Repository">Repositories</MudNavLink>
-        <MudNavLink Href="/infrastructure/tape" Icon="@AppIcons.Tape">Tape</MudNavLink>
-        <MudNavLink Href="/infrastructure/computers" Icon="@AppIcons.PhysicalComputer">Computers</MudNavLink>
-        <MudNavLink Href="/infrastructure/agents" Icon="@AppIcons.Agent">Guest Agents</MudNavLink>
-        <MudNavLink Href="/infrastructure/credentials" Icon="@AppIcons.Credential">Credentials</MudNavLink>
+    <MudNavGroup Title="Restore" Icon="@AppIcons.Restore" Expanded="true">
+        <MudNavLink Href="/backups" Icon="@AppIcons.Backups">Backups &amp; Restore</MudNavLink>
+        <MudNavLink Href="/instant-recovery" Icon="@Icons.Material.Filled.Bolt">Instant Recovery</MudNavLink>
+        <MudNavLink Href="/sql/databases" Icon="@AppIcons.Database">SQL Server</MudNavLink>
     </MudNavGroup>
-    <MudNavLink Href="/inventory" Icon="@AppIcons.Inventory">Inventory</MudNavLink>
-    <MudNavLink Href="/api-docs" Target="_blank" Icon="@AppIcons.ApiReference">API reference</MudNavLink>
-    <MudNavLink Href="/api-tokens" Icon="@AppIcons.ApiToken">API tokens</MudNavLink>
-    <MudNavLink Href="/about" Icon="@AppIcons.About">About</MudNavLink>
+    <MudNavGroup Title="Sources" Icon="@AppIcons.Sources" Expanded="true">
+        <MudNavLink Href="/infrastructure/pools" Icon="@AppIcons.Pool">Virtualization</MudNavLink>
+        <MudNavLink Href="/infrastructure/kubernetes" Icon="@AppIcons.Kubernetes">Kubernetes Clusters</MudNavLink>
+        <MudNavLink Href="/infrastructure/computers" Icon="@AppIcons.PhysicalComputer">Computers</MudNavLink>
+        <MudNavLink Href="/inventory" Icon="@AppIcons.Inventory">Inventory</MudNavLink>
+    </MudNavGroup>
+    <MudNavGroup Title="Backup Infrastructure" Icon="@AppIcons.Infrastructure" Expanded="true">
+        <MudNavLink Href="/infrastructure/repositories" Icon="@AppIcons.Repository">Repositories</MudNavLink>
+        <MudNavLink Href="/infrastructure/proxies" Icon="@AppIcons.Proxy">Backup Proxies</MudNavLink>
+        <MudNavLink Href="/infrastructure/agents" Icon="@AppIcons.Agent">Guest Agents</MudNavLink>
+    </MudNavGroup>
+    <MudNavGroup Title="Storage Hardware" Icon="@AppIcons.StorageHardware" Expanded="true">
+        <MudNavLink Href="/infrastructure/storage-systems" Icon="@AppIcons.StorageSystem">Storage Systems</MudNavLink>
+        <MudNavLink Href="/infrastructure/tape" Icon="@AppIcons.Tape">Tape</MudNavLink>
+    </MudNavGroup>
+    @* Folded away unless one of its pages is open. *@
+    <MudNavGroup Title="Administration" Icon="@AppIcons.Administration" @bind-Expanded="_administration">
+        <MudNavLink Href="/infrastructure/credentials" Icon="@AppIcons.Credential">Credentials</MudNavLink>
+        <MudNavLink Href="/api-tokens" Icon="@AppIcons.ApiToken">API Tokens</MudNavLink>
+        <MudNavLink Href="/api-docs" Target="_blank" Icon="@AppIcons.ApiReference">API Reference</MudNavLink>
+        <MudNavLink Href="/about" Icon="@AppIcons.About">About</MudNavLink>
+    </MudNavGroup>
 </MudNavMenu>
+
+@code {
+    /// <summary>The pages of the Administration group (the API reference opens in a new tab).</summary>
+    private static readonly string[] AdministrationPages = ["/infrastructure/credentials", "/api-tokens", "/about"];
+
+    private bool _administration;
+
+    protected override void OnInitialized()
+    {
+        _administration = OnAdministrationPage(Navigation.Uri);
+        Navigation.LocationChanged += OnLocationChanged;
+    }
+
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
+    {
+        if (OnAdministrationPage(e.Location) && !_administration)
+        {
+            _administration = true;
+            InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private bool OnAdministrationPage(string uri)
+    {
+        var path = "/" + Navigation.ToBaseRelativePath(uri).Split('?', '#')[0].TrimEnd('/');
+        return AdministrationPages.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public void Dispose() => Navigation.LocationChanged -= OnLocationChanged;
+}

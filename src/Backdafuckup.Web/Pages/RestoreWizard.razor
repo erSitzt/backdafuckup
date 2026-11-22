@@ -192,7 +192,7 @@ else
                     @if (_pools.Count == 0)
                     {
                         <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
-                            No @(SourceIsVsphere ? "vCenter" : SourceKind is null ? "pool or vCenter" : "XCP-ng pool") is connected to restore this VM to. Add one under Backup Infrastructure → Virtualization.
+                            No @(SourceIsVsphere ? "vCenter" : SourceKind is null ? "pool or vCenter" : "XCP-ng pool") is connected to restore this VM to. Add one under Sources → Virtualization.
                         </MudAlert>
                     }
                     <MudSelect T="Guid" Value="_targetPool" ValueChanged="OnPoolChangedAsync" Label="@(SourceIsVsphere ? "Target vCenter" : IsComputer ? "Target pool or vCenter" : "Target pool")" Variant="Variant.Outlined" Class="mb-3" Disabled="_resume"

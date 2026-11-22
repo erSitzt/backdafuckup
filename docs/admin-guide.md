@@ -270,7 +270,7 @@ Restore points show their consistency under *Backups & Restore*:
 
 The agent also backs up the computer it runs on: physical Windows workstations and servers, or a VM on a hypervisor this server does not back up directly. Every fixed disk is stored as an image, so the restore point is a whole computer (spec `agent-os/specs/2026-11-22-1608-computer-backup`).
 
-- **Install** the agent under *Backup Infrastructure → Computers → Install the agent on computers*: host names or addresses and a Windows administrator; it is copied over SMB (port 445, the admin share `ADMIN$`; for a local administrator account Windows needs `LocalAccountTokenFilterPolicy`), and the session waits until the agent reports. Or use the setup package (*Guest Agents → Download setup*) by group policy or software distribution. An agent that runs in no VM of a connected pool is listed under *Computers* at its first contact ("discovered"). An agent in a VM can be added there by hand (*Add an agent's machine as a computer*), e.g. to test with a VM; its VM jobs are not affected.
+- **Install** the agent under *Sources → Computers → Install the agent on computers*: host names or addresses and a Windows administrator; it is copied over SMB (port 445, the admin share `ADMIN$`; for a local administrator account Windows needs `LocalAccountTokenFilterPolicy`), and the session waits until the agent reports. Or use the setup package (*Guest Agents → Download setup*) by group policy or software distribution. An agent that runs in no VM of a connected pool is listed under *Computers* at its first contact ("discovered"). An agent in a VM can be added there by hand (*Add an agent's machine as a computer*), e.g. to test with a VM; its VM jobs are not affected.
 - **The computer stays the same** when the agent is installed again or the computer is renamed: it is recognised by the Windows installation's `MachineGuid`, so its restore points stay one chain.
 - **Jobs:** *Computers → New computer job* (or *New job for it* beside a computer without a backup), or *Backup Jobs → New job → Computers*. Computer jobs use a built-in connection that is not listed under *Virtualization*. Per job:
   - *VSS copy-only* (default on): other backup tools and SQL Server log chains are not disturbed. Off makes it a full VSS backup, so writers such as SQL Server and Exchange record it.
@@ -789,7 +789,7 @@ backdafuckup backs up VMs of a vCenter Server and restores them, with only publi
 
 ### Add a vCenter
 
-*Backup Infrastructure → Virtualization → Add pool or vCenter*, choose *VMware vCenter*. Enter the vCenter's address, check its certificate and trust it. The ESXi hosts' certificates are taken from vCenter (they are only used for file copies into guests). Then the SSO user and password.
+*Sources → Virtualization → Add pool or vCenter*, choose *VMware vCenter*. Enter the vCenter's address, check its certificate and trust it. The ESXi hosts' certificates are taken from vCenter (they are only used for file copies into guests). Then the SSO user and password.
 
 ### Backup proxies
 
@@ -948,7 +948,7 @@ For VMs on an **HPE Alletra MP** (B10000), the disks can be read from a snapshot
 
 ### Requirements
 
-- **The array:** a WSAPI user with the role *edit* in a domain that holds the volumes (no other rights are needed), and the Virtual Copy licence. Add the array under *Backup Infrastructure → Storage systems* (its certificate is pinned when added). The server finds which volume holds which SR by the LUN's WWN; only SRs on exactly one LUN can be used. Turn on each volume that may be used, one at a time. While the array answers that it is busy (HTTP 503 or 429, "busy", too many sessions), a call is tried again for about 90 s. A refusal for lack of rights names what was being done, the role it needs (edit in the volume's domain) and the roles the account has. *Edit* (pencil) changes the name, the account (an empty password keeps the stored one) or the address: saving signs in with the new settings first and changes nothing if that fails; a new address needs its certificate confirmed and must lead to the same array (serial number), since another array is a storage system of its own. Turned-on volumes, options and the server's objects on the array stay.
+- **The array:** a WSAPI user with the role *edit* in a domain that holds the volumes (no other rights are needed), and the Virtual Copy licence. Add the array under *Storage Hardware → Storage Systems* (its certificate is pinned when added). The server finds which volume holds which SR by the LUN's WWN; only SRs on exactly one LUN can be used. Turn on each volume that may be used, one at a time. While the array answers that it is busy (HTTP 503 or 429, "busy", too many sessions), a call is tried again for about 90 s. A refusal for lack of rights names what was being done, the role it needs (edit in the volume's domain) and the roles the account has. *Edit* (pencil) changes the name, the account (an empty password keeps the stored one) or the address: saving signs in with the new settings first and changes nothing if that fails; a new address needs its certificate confirmed and must lead to the same array (serial number), since another array is a storage system of its own. Turned-on volumes, options and the server's objects on the array stay.
 - **A backup proxy with SAN access** (Linux, see Backup proxies): `open-iscsi` installed (its initiator name, `/etc/iscsi/initiatorname.iscsi`, is shown on the proxy's page) and a network path to the array's iSCSI ports. On the array, a host object that lists this initiator name; the snapshots are presented to this host object only, never to a host set. The host object must be in the volumes' domain (or in a domain set that holds it): otherwise the presentation is refused before anything is made, and the message names both domains.
 
   *Storage Systems → Proxy access (iSCSI)* shows per proxy the host object that lists its initiator, or that none does, and the array's iSCSI addresses the proxy has to reach (TCP 3260). Create the host object on the array yourself, or with *Create host object…*: the dialog first reads the array (no host object lists the initiator yet, the name is free, the domain of the turned-on volumes) and shows the change, both as the REST call backdafuckup would send and as the line for the array's CLI, for example
@@ -1013,7 +1013,7 @@ It was built for RKE2 on vSphere with the vSphere CSI driver. Any CSI driver wit
 
 ### Connect a cluster
 
-1. Open *Backup Infrastructure → Kubernetes Clusters → Setup manifest* (for a cluster that is connected already: *Setup manifest* in its row). Copy or download `backdafuckup-setup.yaml`.
+1. Open *Sources → Kubernetes Clusters → Setup manifest* (for a cluster that is connected already: *Setup manifest* in its row). Copy or download `backdafuckup-setup.yaml`.
    - Turn *With the restore role* off for an account that only backs up.
    - Turn *With the node agent* on to read pod volumes and CSI volumes without snapshots (see [The node agent](#the-node-agent)).
 2. Apply it with `kubectl apply -f backdafuckup-setup.yaml`, or as a Fleet bundle. It creates:

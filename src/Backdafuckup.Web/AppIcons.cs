@@ -27,8 +27,17 @@ public static class AppIcons
     /// <summary>Sessions (History).</summary>
     public const string History = Icons.Material.Filled.History;
 
-    /// <summary>The group of pools, repositories, agents and credentials.</summary>
+    /// <summary>The group of backdafuckup's own resources: repositories, proxies, guest agents.</summary>
     public const string Infrastructure = Icons.Material.Filled.Lan;
+
+    /// <summary>The group of what is backed up: hypervisors, clusters, computers.</summary>
+    public const string Sources = Icons.Material.Filled.Hub;
+
+    /// <summary>The group of storage hardware the server drives: arrays and tape libraries.</summary>
+    public const string StorageHardware = Icons.Material.Filled.SdStorage;
+
+    /// <summary>The group of administration: credentials, users, tokens, about.</summary>
+    public const string Administration = Icons.Material.Filled.AdminPanelSettings;
 
     public const string Inventory = Icons.Material.Filled.AccountTree;
 
