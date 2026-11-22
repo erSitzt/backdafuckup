@@ -216,6 +216,12 @@ public sealed class AgentHostInfo
 
     /// <summary>The DNS name of the computer's domain (<c>Win32_ComputerSystem.Domain</c>), or its workgroup.</summary>
     public string? Domain { get; set; }
+
+    /// <summary>
+    /// <c>HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid</c>: the Windows installation, so that a re-installed agent stays
+    /// the same computer. Null from older agents.
+    /// </summary>
+    public string? MachineGuid { get; set; }
 }
 
 public sealed class AgentPollRequest
@@ -296,6 +302,12 @@ public static class AgentCommandKinds
     /// the result through <see cref="AgentProtocol.SqlJobsPath"/>.
     /// </summary>
     public const string SqlJob = "SqlJob";
+
+    /// <summary>
+    /// Back up the whole computer: operation <see cref="AgentCommand.OperationId"/>. Answered at once; the agent then fetches
+    /// the request and works through <see cref="MachineProtocol.Path"/>.
+    /// </summary>
+    public const string MachineBackup = "MachineBackup";
 
     /// <summary>
     /// Run Active Directory job <see cref="AgentCommand.JobId"/>. Answered at once; the agent then fetches the request and

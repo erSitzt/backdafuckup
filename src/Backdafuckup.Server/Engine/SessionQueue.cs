@@ -30,14 +30,16 @@ public sealed class SessionQueue(IDbContextFactory<AppDbContext> dbFactory, Runn
             throw new InvalidOperationException($"Job '{job.Name}' is already queued or running.");
         }
 
-        var cluster = await db.Connections.AnyAsync(c => c.Id == job.ConnectionId && c.Kind == Core.Hypervisor.HypervisorKind.Kubernetes, cancellationToken).ConfigureAwait(false);
+        var connectionKind = await db.Connections.Where(c => c.Id == job.ConnectionId).Select(c => (Core.Hypervisor.HypervisorKind?)c.Kind).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        var cluster = connectionKind == Core.Hypervisor.HypervisorKind.Kubernetes;
+        var computers = connectionKind == Core.Hypervisor.HypervisorKind.Computers;
         var session = new SessionEntity
         {
             Kind = SessionKind.Backup,
-            ObjectKind = cluster ? RestorePointObjectKinds.KubernetesNamespace : RestorePointObjectKinds.Vm,
+            ObjectKind = cluster ? RestorePointObjectKinds.KubernetesNamespace : computers ? RestorePointObjectKinds.Computer : RestorePointObjectKinds.Vm,
             JobId = jobId,
             RepositoryId = job.RepositoryId,
-            Name = objects is { Count: > 0 } ? $"{job.Name} (retry of {objects.Count} {(cluster ? "namespace" : "VM")}{(objects.Count == 1 ? string.Empty : "s")})" : job.Name,
+            Name = objects is { Count: > 0 } ? $"{job.Name} (retry of {objects.Count} {(cluster ? "namespace" : computers ? "computer" : "VM")}{(objects.Count == 1 ? string.Empty : "s")})" : job.Name,
             TriggeredBy = triggeredBy,
             RunMode = runMode,
             State = SessionState.Queued,

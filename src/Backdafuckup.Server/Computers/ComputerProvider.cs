@@ -1,0 +1,278 @@
+using System.Globalization;
+using System.Text.Json;
+using Backdafuckup.Agent.Protocol;
+using Backdafuckup.Core.DataMover;
+using Backdafuckup.Core.Hypervisor;
+using Backdafuckup.Core.Operations;
+using Backdafuckup.Server.Agents;
+using Backdafuckup.Server.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace Backdafuckup.Server.Computers;
+
+/// <summary>
+/// The built-in "hypervisor" of the computers: its objects are computers, their "snapshots" the shadow copies their agents
+/// take, and their disks are read by the agents themselves ("hash first").
+/// </summary>
+public sealed class ComputerProvider(IDbContextFactory<AppDbContext> dbFactory, AgentService agents, MachineBackups backups, TimeProvider time) : IHypervisorProvider
+{
+    public HypervisorKind Kind => HypervisorKind.Computers;
+
+    public Task<CertificateProbe> ProbeCertificateAsync(string address, int port, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("The computers' connection is built in; it has no address to trust.");
+
+    public Task<ConnectResult> TestConnectionAsync(ConnectionSettings settings, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("The computers' connection is built in; it cannot be added or tested.");
+
+    public Task<IHypervisorSession> OpenAsync(ConnectionSettings settings, CancellationToken cancellationToken) =>
+        Task.FromResult<IHypervisorSession>(new ComputerHypervisorSession(settings.ConnectionId, dbFactory, agents, backups, time));
+}
+
+public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFactory<AppDbContext> dbFactory, AgentService agents, MachineBackups backups, TimeProvider time) : IHypervisorSession
+{
+    /// <summary>How long the agent may take to accept the command.</summary>
+    public static readonly TimeSpan AcceptTimeout = TimeSpan.FromMinutes(2);
+
+    /// <summary>How long taking the shadow copies may take (VSS with every writer; a domain controller takes longer).</summary>
+    public static readonly TimeSpan SnapshotTimeout = TimeSpan.FromMinutes(15);
+
+    public PlatformInfo Platform { get; } = new(connectionId.ToString("D", CultureInfo.InvariantCulture), "Computers", "agents", "backdafuckup agents", "1");
+
+    public async Task<Inventory> GetInventoryAsync(CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var computers = await db.Computers.AsNoTracking().OrderBy(c => c.Name).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return new Inventory(Platform, [.. computers.Select(c => new InventoryItem(InventoryKind.Computer, c.NativeId, c.Name, null, new Dictionary<string, string>
+        {
+            ["os"] = c.OsName ?? string.Empty,
+            ["productType"] = c.ProductType ?? string.Empty,
+            ["agentId"] = c.AgentId?.ToString() ?? string.Empty,
+        }))]);
+    }
+
+    public Task<StorageState> GetStorageStateAsync(CancellationToken cancellationToken) => Task.FromResult(new StorageState([], [], 0, 0));
+
+    public async Task<IReadOnlyList<string>> GetGuestAddressesAsync(string vmId, CancellationToken cancellationToken)
+    {
+        var agent = await agents.FindForObjectAsync(vmId, cancellationToken).ConfigureAwait(false);
+        return agent?.IpAddresses?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
+    }
+
+    public async Task<IVmBackupSession> BeginBackupAsync(VmBackupRequest request, IOperationLog log, IArtifactLedger ledger, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(log);
+        ComputerEntity computer;
+        ComputerBackupSettings settings;
+        await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
+        {
+            computer = await db.Computers.AsNoTracking().FirstOrDefaultAsync(c => c.NativeId == request.VmId, cancellationToken).ConfigureAwait(false)
+                ?? throw new InvalidOperationException($"Computer {request.VmId} is not known (removed from Computers?).");
+            settings = await db.Jobs.AsNoTracking().Where(j => j.Id == request.JobId).Select(j => j.Computer).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false)
+                ?? new ComputerBackupSettings();
+        }
+
+        var agent = await WaitOnlineAsync(computer, settings, log, cancellationToken).ConfigureAwait(false);
+        var operation = await backups.StartAsync(
+            agent.Id,
+            new MachineBackupRequest
+            {
+                OperationId = request.RestorePointId,
+                ComputerId = computer.NativeId,
+                CompressionLevel = 3,
+                CopyOnly = settings.CopyOnly,
+                ExcludeUsbDisks = settings.ExcludeUsbDisks,
+                LowPriority = settings.LowPriority,
+                MaxBytesPerSecond = settings.MaxMbps * 125_000L,
+            },
+            AcceptTimeout,
+            cancellationToken).ConfigureAwait(false);
+        try
+        {
+            log.Info($"{computer.Name}: the agent takes the shadow copies of its volumes (VSS, {(settings.CopyOnly ? "copy-only" : "full")}).");
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(SnapshotTimeout);
+            var report = await operation.SnapshotAsync(timeout.Token).ConfigureAwait(false);
+            if (!report.Success || report.Descriptor is null)
+            {
+                throw new InvalidOperationException($"{computer.Name}: the shadow copies could not be taken: {report.Error ?? "no reason given"}");
+            }
+
+            foreach (var warning in report.Warnings)
+            {
+                log.Warning($"{computer.Name}: {warning}");
+            }
+
+            await using (var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false))
+            {
+                var descriptor = JsonSerializer.Serialize(report.Descriptor, AgentJson.Options);
+                await db.Computers.Where(c => c.Id == computer.Id).ExecuteUpdateAsync(
+                    u => u.SetProperty(c => c.LastDescriptor, descriptor)
+                          .SetProperty(c => c.Manufacturer, report.Descriptor.Hardware.Manufacturer)
+                          .SetProperty(c => c.Model, report.Descriptor.Hardware.Model),
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+
+            return new ComputerBackupSession(operation, computer, report, backups, log);
+        }
+        catch
+        {
+            backups.End(operation, "the backup failed before the disks were read");
+            throw;
+        }
+    }
+
+    /// <summary>The computer's agent once it is online; a computer that stays off for the job's wait fails the task.</summary>
+    private async Task<AgentEntity> WaitOnlineAsync(ComputerEntity computer, ComputerBackupSettings settings, IOperationLog log, CancellationToken cancellationToken)
+    {
+        var deadline = time.GetUtcNow() + TimeSpan.FromMinutes(Math.Max(0, settings.WaitOnlineMinutes));
+        var announced = false;
+        while (true)
+        {
+            var agent = await agents.FindForObjectAsync(computer.NativeId, cancellationToken).ConfigureAwait(false)
+                ?? throw new InvalidOperationException($"{computer.Name} has no agent (install it under Computers, or enroll it again).");
+            if (agents.IsOnline(agent.Id))
+            {
+                return agent;
+            }
+
+            if (time.GetUtcNow() >= deadline)
+            {
+                throw new ComputerOfflineException($"{computer.Name} is offline (its agent was last seen {agent.LastContactUtc.ToLocalTime():yyyy-MM-dd HH:mm}); it is backed up when it is online again.");
+            }
+
+            if (!announced)
+            {
+                log.Info($"{computer.Name} is offline: waiting up to {settings.WaitOnlineMinutes} minutes for its agent.");
+                announced = true;
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(10), time, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    public Task<IVmRestoreSession> BeginRestoreAsync(VmRestorePlan plan, IOperationLog log, IArtifactLedger ledger, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("A computer is restored as files, as a VM on a hypervisor, or to bare metal, not onto the computers' connection.");
+
+    public Task CleanupArtifactAsync(ProviderArtifact artifact, IOperationLog log, CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task CommitArtifactAsync(ProviderArtifact artifact, IOperationLog log, CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task ReleaseChangeTokensAsync(IEnumerable<ChangeToken> tokens, IOperationLog log, CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public async IAsyncEnumerable<ProviderArtifact> FindTaggedArtifactsAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await Task.CompletedTask.ConfigureAwait(false);
+        yield break;
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
+/// <summary>The computer was off for the job's whole wait: it is due for the catch-up, not broken.</summary>
+public sealed class ComputerOfflineException(string message) : Exception(message);
+
+/// <summary>The shadow copies of a computer, read disk by disk by its agent.</summary>
+public sealed class ComputerBackupSession : IVmBackupSession
+{
+    private readonly MachineOperation _operation;
+    private readonly MachineBackups _backups;
+    private readonly IOperationLog _log;
+    private bool _committed;
+
+    internal ComputerBackupSession(MachineOperation operation, ComputerEntity computer, MachineSnapshotReport report, MachineBackups backups, IOperationLog log)
+    {
+        _operation = operation;
+        _backups = backups;
+        _log = log;
+        var descriptor = report.Descriptor!;
+        Vm = new VmDescriptor
+        {
+            VmId = computer.NativeId,
+            Name = string.IsNullOrWhiteSpace(descriptor.HostName) ? computer.Name : descriptor.HostName,
+            Description = $"{descriptor.Hardware.Manufacturer} {descriptor.Hardware.Model}".Trim(),
+            VCpus = descriptor.LogicalProcessors,
+            MemoryBytes = descriptor.MemoryBytes,
+            Firmware = descriptor.Firmware,
+            SecureBoot = descriptor.SecureBoot,
+            OsName = descriptor.Os.Name,
+            Nics = [.. descriptor.Nics.Select((n, i) => new VmNic(i.ToString(CultureInfo.InvariantCulture), n.Mac ?? string.Empty, string.Empty, n.Name ?? string.Empty, 1500))],
+        };
+        var backedUp = descriptor.Disks.Where(d => d.Skipped is null).ToList();
+        Disks = [.. backedUp.Select((d, i) => new SnapshotDisk(
+            $"disk{i}",
+            d.Key,
+            d.Key,
+            $"Disk {d.Number} · {d.Model ?? d.BusType ?? "disk"}",
+            d.SizeBytes,
+            d.IsBoot || d.IsSystem,
+            string.Empty,
+            d.BusType ?? string.Empty,
+            new Dictionary<string, string>()))];
+        foreach (var skipped in descriptor.Disks.Where(d => d.Skipped is not null))
+        {
+            log.Info($"{computer.Name}: disk {skipped.Number} ({skipped.Model}) is not backed up: {skipped.Skipped}.");
+        }
+
+        Metadata = new VmMetadataBlob(MachineProtocol.DescriptorFormat, JsonSerializer.SerializeToUtf8Bytes(descriptor, AgentJson.Options));
+        SnapshotId = report.SnapshotSetId ?? string.Empty;
+        var failed = report.Writers.Where(w => w.Failure is not null || !string.Equals(w.State, "Stable", StringComparison.OrdinalIgnoreCase) && !w.State.StartsWith("Waiting", StringComparison.OrdinalIgnoreCase)).ToList();
+        GuestFreeze = new GuestFreezeResult(
+            failed.Count == 0,
+            failed.Count == 0 ? null : "VSS writers failed: " + string.Join(", ", failed.Select(w => $"{w.Name} ({w.Failure ?? w.State})")),
+            TimeSpan.FromMilliseconds(report.SnapshotMs),
+            TimeSpan.Zero,
+            [.. report.Writers.Select(w => new GuestWriterResult(w.Name, w.State, w.Failure))]);
+    }
+
+    public VmDescriptor Vm { get; }
+
+    public IReadOnlyList<SnapshotDisk> Disks { get; }
+
+    public VmMetadataBlob Metadata { get; }
+
+    public string SnapshotId { get; }
+
+    public GuestFreezeResult? GuestFreeze { get; }
+
+    public Task<ChangedExtents> GetChangedExtentsAsync(SnapshotDisk disk, ChangeToken? since, IOperationLog log, CancellationToken cancellationToken) =>
+        Task.FromResult(ChangedExtents.Full("every chunk in use is read and compared by its hash", FullReadReasons.HashCompare));
+
+    public Task<IDiskSource> OpenReaderAsync(SnapshotDisk disk, DiskReaderOptions options, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(disk);
+        return Task.FromResult<IDiskSource>(new AgentHashedDiskSource(_operation, disk.SourceDiskId, disk.CapacityBytes));
+    }
+
+    public ChangeToken? GetNewChangeToken(SnapshotDisk disk) => null;
+
+    public async Task CommitAsync(IOperationLog log, CancellationToken cancellationToken)
+    {
+        _operation.NoMoreDisks();
+        var finish = await _operation.FinishAsync(cancellationToken).ConfigureAwait(false);
+        _committed = true;
+        if (!finish.Succeeded)
+        {
+            log.Warning($"{Vm.Name}: the agent could not complete the VSS backup: {finish.Error ?? "no reason given"}.");
+        }
+
+        foreach (var writer in finish.Writers.Where(w => w.Failure is not null))
+        {
+            log.Warning($"{Vm.Name}: VSS writer {writer.Name} reports {writer.Failure} after the backup.");
+        }
+
+        _backups.End(_operation);
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        if (!_committed)
+        {
+            // The run failed or stopped: the agent's next request gets 410 and it drops the shadow copies.
+            _backups.End(_operation, "the backup run ended before the restore point was committed");
+        }
+
+        _operation.Dispose();
+        return ValueTask.CompletedTask;
+    }
+}

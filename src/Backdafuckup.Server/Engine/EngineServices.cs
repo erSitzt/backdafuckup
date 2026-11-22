@@ -659,6 +659,15 @@ public static class EngineServiceCollectionExtensions
                 usage: sp.GetRequiredService<Clusters.KubernetesUsageSources>()));
         }
 
+        services.AddSingleton<Computers.ComputerCatalog>();
+        services.AddSingleton<Computers.MachineBackups>();
+        if (!HasProvider(services, HypervisorKind.Computers))
+        {
+            services.AddSingleton<IHypervisorProvider>(sp => new Computers.ComputerProvider(
+                sp.GetRequiredService<Microsoft.EntityFrameworkCore.IDbContextFactory<Data.AppDbContext>>(), sp.GetRequiredService<Agents.AgentService>(),
+                sp.GetRequiredService<Computers.MachineBackups>(), sp.GetRequiredService<TimeProvider>()));
+        }
+
         services.Configure<Agents.AgentOptions>(configuration.GetSection("Agent"));
         services.AddSingleton<Agents.AgentRegistry>();
         services.AddSingleton<Agents.AgentSettingsStore>();

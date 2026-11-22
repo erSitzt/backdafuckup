@@ -343,6 +343,7 @@ public sealed class TapeCatalogRebuild(
             var point = JsonSerializer.Deserialize(manifest, CoreJsonContext.Default.RestorePointManifest);
             return point?.Kubernetes switch
             {
+                null when point?.Source.Provider == Core.Hypervisor.HypervisorKind.Computers => RestorePointObjectKinds.Computer,
                 null => RestorePointObjectKinds.Vm,
                 { ClusterScope: true } => RestorePointObjectKinds.KubernetesCluster,
                 _ => RestorePointObjectKinds.KubernetesNamespace,

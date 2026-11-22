@@ -61,6 +61,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
 
     public DbSet<AgentEntity> Agents => Set<AgentEntity>();
 
+    public DbSet<ComputerEntity> Computers => Set<ComputerEntity>();
+
     public DbSet<SshHostKeyEntity> SshHostKeys => Set<SshHostKeyEntity>();
 
     public DbSet<SqlDatabaseEntity> SqlDatabases => Set<SqlDatabaseEntity>();
@@ -374,6 +376,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
         {
             e.HasIndex(x => x.Name).IsUnique();
             e.OwnsOne(x => x.Schedule, s => s.Property(p => p.Kind).HasConversion<string>().HasMaxLength(16));
+            e.OwnsOne(x => x.Computer, c => c.Property(p => p.Mode).HasMaxLength(32));
             e.OwnsOne(x => x.SqlBackup, b =>
             {
                 b.OwnsOne(x => x.FullSchedule, s => s.Property(p => p.Kind).HasConversion<string>().HasMaxLength(16));
@@ -580,8 +583,23 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.ToTable("agents");
             e.HasIndex(x => x.KeyHash).IsUnique();
             e.HasIndex(x => x.VmNativeId);
+            e.HasIndex(x => x.ComputerId);
             e.Property(x => x.KeyHash).HasMaxLength(64);
             e.Property(x => x.Build).HasMaxLength(16);
+            e.Property(x => x.MachineGuid).HasMaxLength(64);
+        });
+
+        builder.Entity<ComputerEntity>(e =>
+        {
+            e.ToTable("computers");
+            e.HasIndex(x => x.NativeId).IsUnique();
+            e.HasIndex(x => x.MachineGuid);
+            e.Property(x => x.NativeId).HasMaxLength(64);
+            e.Property(x => x.Name).HasMaxLength(255);
+            e.Property(x => x.MachineGuid).HasMaxLength(64);
+            e.Property(x => x.Origin).HasMaxLength(16);
+            e.Property(x => x.ProductType).HasMaxLength(32);
+            e.Property(x => x.LastDescriptor).HasColumnType("jsonb");
         });
 
         builder.Entity<SshHostKeyEntity>(e =>

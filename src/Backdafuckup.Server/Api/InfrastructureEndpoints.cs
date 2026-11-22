@@ -28,6 +28,11 @@ public static class InfrastructureEndpoints
                 var wanted = kinds.ToList();
                 query = query.Where(c => wanted.Contains(c.Kind));
             }
+            else
+            {
+                // The computers' built-in connection is no platform to manage: listed only when asked for by kind.
+                query = query.Where(c => c.Kind != HypervisorKind.Computers);
+            }
 
             return Results.Ok((await query.OrderBy(c => c.DisplayName).ToListAsync(ct)).Select(c => WithAgent(c, agents)));
         }).WithDescription("All connections: pools, Kubernetes clusters and vCenters. kind=XenServer, kind=Kubernetes or kind=VSphere returns those kinds only (several separated by commas, e.g. kind=XenServer,VSphere).");

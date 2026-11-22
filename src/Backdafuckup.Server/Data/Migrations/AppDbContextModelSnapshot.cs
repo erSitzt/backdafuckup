@@ -44,6 +44,10 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasColumnType("character varying(16)")
                         .HasColumnName("build");
 
+                    b.Property<Guid?>("ComputerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("computer_id");
+
                     b.Property<string>("DnsName")
                         .HasColumnType("text")
                         .HasColumnName("dns_name");
@@ -84,6 +88,11 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_contact_utc");
 
+                    b.Property<string>("MachineGuid")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("machine_guid");
+
                     b.Property<string>("OsName")
                         .HasColumnType("text")
                         .HasColumnName("os_name");
@@ -110,6 +119,9 @@ namespace Backdafuckup.Server.Data.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_agents");
+
+                    b.HasIndex("ComputerId")
+                        .HasDatabaseName("ix_agents_computer_id");
 
                     b.HasIndex("KeyHash")
                         .IsUnique()
@@ -627,6 +639,85 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasDatabaseName("ix_chain_placements_job_id_object_native_id");
 
                     b.ToTable("chain_placements", (string)null);
+                });
+
+            modelBuilder.Entity("Backdafuckup.Server.Data.ComputerEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("AddedUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("added_utc");
+
+                    b.Property<Guid?>("AgentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("agent_id");
+
+                    b.Property<string>("BiosSerial")
+                        .HasColumnType("text")
+                        .HasColumnName("bios_serial");
+
+                    b.Property<string>("LastDescriptor")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("last_descriptor");
+
+                    b.Property<string>("MachineGuid")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("machine_guid");
+
+                    b.Property<string>("Manufacturer")
+                        .HasColumnType("text")
+                        .HasColumnName("manufacturer");
+
+                    b.Property<string>("Model")
+                        .HasColumnType("text")
+                        .HasColumnName("model");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("NativeId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("native_id");
+
+                    b.Property<string>("Origin")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("origin");
+
+                    b.Property<string>("OsName")
+                        .HasColumnType("text")
+                        .HasColumnName("os_name");
+
+                    b.Property<string>("ProductType")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("product_type");
+
+                    b.Property<string>("SmbiosUuid")
+                        .HasColumnType("text")
+                        .HasColumnName("smbios_uuid");
+
+                    b.HasKey("Id")
+                        .HasName("pk_computers");
+
+                    b.HasIndex("MachineGuid")
+                        .HasDatabaseName("ix_computers_machine_guid");
+
+                    b.HasIndex("NativeId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_computers_native_id");
+
+                    b.ToTable("computers", (string)null);
                 });
 
             modelBuilder.Entity("Backdafuckup.Server.Data.ConnectionHost", b =>
@@ -3542,6 +3633,51 @@ namespace Backdafuckup.Server.Data.Migrations
                                 .HasConstraintName("fk_jobs_jobs_id");
                         });
 
+                    b.OwnsOne("Backdafuckup.Server.Data.ComputerBackupSettings", "Computer", b1 =>
+                        {
+                            b1.Property<Guid>("BackupJobId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("id");
+
+                            b1.Property<bool>("CatchUp")
+                                .HasColumnType("boolean")
+                                .HasColumnName("computer_catch_up");
+
+                            b1.Property<bool>("CopyOnly")
+                                .HasColumnType("boolean")
+                                .HasColumnName("computer_copy_only");
+
+                            b1.Property<bool>("ExcludeUsbDisks")
+                                .HasColumnType("boolean")
+                                .HasColumnName("computer_exclude_usb_disks");
+
+                            b1.Property<bool>("LowPriority")
+                                .HasColumnType("boolean")
+                                .HasColumnName("computer_low_priority");
+
+                            b1.Property<int>("MaxMbps")
+                                .HasColumnType("integer")
+                                .HasColumnName("computer_max_mbps");
+
+                            b1.Property<string>("Mode")
+                                .IsRequired()
+                                .HasMaxLength(32)
+                                .HasColumnType("character varying(32)")
+                                .HasColumnName("computer_mode");
+
+                            b1.Property<int>("WaitOnlineMinutes")
+                                .HasColumnType("integer")
+                                .HasColumnName("computer_wait_online_minutes");
+
+                            b1.HasKey("BackupJobId");
+
+                            b1.ToTable("jobs");
+
+                            b1.WithOwner()
+                                .HasForeignKey("BackupJobId")
+                                .HasConstraintName("fk_jobs_jobs_id");
+                        });
+
                     b.OwnsOne("Backdafuckup.Server.Data.SqlBackupSettings", "SqlBackup", b1 =>
                         {
                             b1.Property<Guid>("BackupJobId")
@@ -3655,6 +3791,9 @@ namespace Backdafuckup.Server.Data.Migrations
                             b1.Navigation("SystemSchedule")
                                 .IsRequired();
                         });
+
+                    b.Navigation("Computer")
+                        .IsRequired();
 
                     b.Navigation("Connection");
 

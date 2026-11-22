@@ -121,6 +121,24 @@ public sealed class AgentService(
             .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// The agent of a job object: a computer's (<c>computer-…</c>) through the computer, a VM's through the VM it runs in.
+    /// </summary>
+    public async Task<AgentEntity?> FindForObjectAsync(string nativeId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(nativeId);
+        if (!nativeId.StartsWith(ComputerEntity.NativeIdPrefix, StringComparison.Ordinal))
+        {
+            return await FindForVmAsync(nativeId, cancellationToken).ConfigureAwait(false);
+        }
+
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        return await (from c in db.Computers.AsNoTracking()
+                      join a in db.Agents.AsNoTracking() on c.AgentId equals a.Id
+                      where c.NativeId == nativeId
+                      select a).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>Waits until an agent of this VM is online (after a push installation).</summary>
     public async Task<AgentEntity?> WaitForVmAsync(string vmNativeId, TimeSpan timeout, CancellationToken cancellationToken)
     {
@@ -160,18 +178,23 @@ public sealed class AgentService(
         agent.Domain = host.Domain ?? agent.Domain;
         agent.IpAddresses = host.IpAddresses is { Count: > 0 } ips ? string.Join(", ", ips) : null;
         agent.RemoteAddress = remoteAddress;
+        agent.MachineGuid = string.IsNullOrWhiteSpace(host.MachineGuid) ? agent.MachineGuid : host.MachineGuid.Trim();
 
         var candidates = VmIdCandidates(host);
+        string? knownVm = null;
         if (candidates.Count > 0)
         {
             // Prefer a VM the inventory knows; before the first inventory refresh, the BIOS serial number (on XCP-ng
             // exactly the VM UUID) is taken as it is.
-            agent.VmNativeId = await db.Inventory.AsNoTracking()
+            knownVm = await db.Inventory.AsNoTracking()
                 .Where(i => i.Kind == InventoryKind.Vm && (candidates.Contains(i.NativeId) || (i.GuestUuid != null && candidates.Contains(i.GuestUuid))))
                 .OrderBy(i => candidates.Contains(i.NativeId) ? 0 : 1)
-                .Select(i => i.NativeId).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false)
-                ?? (Guid.TryParse(host.BiosSerial?.Trim(), out var serial) ? serial.ToString("D", CultureInfo.InvariantCulture) : agent.VmNativeId);
+                .Select(i => i.NativeId).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+            agent.VmNativeId = knownVm ?? (Guid.TryParse(host.BiosSerial?.Trim(), out var serial) ? serial.ToString("D", CultureInfo.InvariantCulture) : agent.VmNativeId);
         }
+
+        // An agent in no VM we know is a computer of its own (backed up by itself); agents added by hand stay computers.
+        await Computers.ComputerCatalog.BindAsync(db, agent, host, knownVm is not null, agent.LastContactUtc, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

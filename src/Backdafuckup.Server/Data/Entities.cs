@@ -249,6 +249,12 @@ public sealed class AgentEntity
     public DateTimeOffset EnrolledUtc { get; set; }
 
     public DateTimeOffset LastContactUtc { get; set; }
+
+    /// <summary>The computer this agent backs up (a physical computer, or a VM added by hand); null: none.</summary>
+    public Guid? ComputerId { get; set; }
+
+    /// <summary><c>MachineGuid</c> of the Windows installation; null from older agents.</summary>
+    public string? MachineGuid { get; set; }
 }
 
 public sealed class InventoryEntry
@@ -487,6 +493,9 @@ public sealed class BackupJob
 
     /// <summary>SQL Server backups the agent runs in the job's VMs (log chain, native and system fulls).</summary>
     public SqlBackupSettings SqlBackup { get; set; } = new();
+
+    /// <summary>How a job of the built-in "Computers" connection backs up its computers.</summary>
+    public ComputerBackupSettings Computer { get; set; } = new();
 
     public DateTimeOffset? NextRunUtc { get; set; }
 

@@ -1,0 +1,129 @@
+using Backdafuckup.Agent.Protocol;
+using Backdafuckup.Core.Repository;
+using Backdafuckup.Server.Agents;
+
+namespace Backdafuckup.Server.Computers;
+
+/// <summary>The agent's side of a computer backup (<see cref="MachineProtocol"/>); each request with the agent's key.</summary>
+public static class MachineBackupEndpoints
+{
+    /// <summary>An upload request holds at most this much (the agent sends 16 MiB per request).</summary>
+    public const int MaxUploadBytes = 64 * 1024 * 1024;
+
+    public static void MapMachineBackupEndpoints(this IEndpointRouteBuilder app)
+    {
+        var group = app.MapGroup("/" + MachineProtocol.Path).AllowAnonymous();
+
+        group.MapGet("/{op:guid}", async (Guid op, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
+            await OperationAsync(op, http, agents, backups, ct) is { } operation ? Results.Json(operation.Request, AgentJson.Options) : Gone());
+
+        group.MapPost("/{op:guid}/snapshot", async (Guid op, MachineSnapshotReport report, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
+        {
+            if (await OperationAsync(op, http, agents, backups, ct) is not { } operation)
+            {
+                return Gone();
+            }
+
+            operation.ReportSnapshot(report);
+            return Results.NoContent();
+        });
+
+        group.MapPost("/{op:guid}/next", async (Guid op, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
+            await OperationAsync(op, http, agents, backups, ct) is { } operation
+                ? Results.Json(await operation.NextAsync(TimeSpan.FromSeconds(25), ct), AgentJson.Options)
+                : Gone());
+
+        group.MapPost("/{op:guid}/disks/{key}/offers", async (Guid op, string key, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
+        {
+            if (await OperationAsync(op, http, agents, backups, ct) is not { } operation || operation.Sink(key) is not { } sink)
+            {
+                return Gone();
+            }
+
+            try
+            {
+                var offers = MachineWire.ReadOffers(await ReadBodyAsync(http, MaxUploadBytes, ct));
+                var requests = await sink.OfferAsync([.. offers.Select(MachineChunks.ToOffer)], ct);
+                return Results.Bytes(MachineWire.WriteRequests([.. requests.Select(r => new KeyValuePair<long, bool>(r.Chunk, r.Audit))]), MachineWire.ContentType);
+            }
+            catch (InvalidDataException ex)
+            {
+                operation.FailDisk(key, ex);
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
+            }
+        });
+
+        group.MapPut("/{op:guid}/disks/{key}/chunks", async (Guid op, string key, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
+        {
+            if (await OperationAsync(op, http, agents, backups, ct) is not { } operation || operation.Sink(key) is not { } sink)
+            {
+                return Gone();
+            }
+
+            try
+            {
+                var body = await ReadBodyAsync(http, MaxUploadBytes, ct);
+                foreach (var (chunk, id, record) in MachineWire.ReadChunks(new MemoryStream(body), sink.ChunkSize + 4096))
+                {
+                    await sink.ReceiveAsync(chunk, ChunkId.FromBytes(id), record, ct);
+                }
+
+                return Results.NoContent();
+            }
+            catch (Exception ex) when (ex is InvalidDataException or ChunkCorruptException)
+            {
+                operation.FailDisk(key, ex);
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
+            }
+        }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(MaxUploadBytes + (1024 * 1024)));
+
+        group.MapPost("/{op:guid}/disks/{key}/end", async (Guid op, string key, MachineDiskEnd end, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
+            await OperationAsync(op, http, agents, backups, ct) is { } operation && operation.EndDisk(key, end) ? Results.NoContent() : Gone());
+
+        group.MapPost("/{op:guid}/disks/{key}/error", async (Guid op, string key, MachineError error, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
+        {
+            if (await OperationAsync(op, http, agents, backups, ct) is not { } operation)
+            {
+                return Gone();
+            }
+
+            operation.FailDisk(key, new IOException(string.IsNullOrWhiteSpace(error.Error) ? $"The agent could not read disk {key}." : error.Error));
+            return Results.NoContent();
+        });
+
+        group.MapPost("/{op:guid}/finish", async (Guid op, MachineFinish finish, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
+        {
+            if (await OperationAsync(op, http, agents, backups, ct) is not { } operation)
+            {
+                return Gone();
+            }
+
+            operation.ReportFinish(finish);
+            return Results.NoContent();
+        });
+    }
+
+    private static async Task<MachineOperation?> OperationAsync(Guid op, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
+        await agents.AuthenticateCachedAsync(http.Request.Headers[AgentProtocol.KeyHeader], ct) is { } agentId ? backups.Find(op, agentId) : null;
+
+    /// <summary>410: the operation is over (or the key unknown); the agent drops its shadow copies.</summary>
+    private static IResult Gone() => Results.Problem("The computer backup is not running (any more).", statusCode: StatusCodes.Status410Gone);
+
+    private static async Task<byte[]> ReadBodyAsync(HttpContext http, int limit, CancellationToken ct)
+    {
+        using var memory = new MemoryStream();
+        var buffer = new byte[81920];
+        int read;
+        while ((read = await http.Request.Body.ReadAsync(buffer, ct)) > 0)
+        {
+            if (memory.Length + read > limit)
+            {
+                throw new InvalidDataException($"The request is larger than {limit / (1024 * 1024)} MiB.");
+            }
+
+            memory.Write(buffer, 0, read);
+        }
+
+        return memory.ToArray();
+    }
+}

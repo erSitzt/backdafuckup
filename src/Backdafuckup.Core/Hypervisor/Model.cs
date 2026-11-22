@@ -11,6 +11,12 @@ public enum HypervisorKind
 
     /// <summary>A VMware vCenter: its VMs are backed up through the public vim25 API and a HotAdd proxy.</summary>
     VSphere,
+
+    /// <summary>
+    /// Physical computers (and VMs on platforms we do not back up directly), backed up by our agent on them. One built-in
+    /// connection holds them all.
+    /// </summary>
+    Computers,
 }
 
 public enum TlsTrustMode
@@ -86,6 +92,9 @@ public enum InventoryKind
 
     /// <summary>A vSphere resource pool or vApp (property <c>path</c>: cluster/pool/…), a place for restored VMs.</summary>
     ResourcePool,
+
+    /// <summary>A computer backed up by its agent (the built-in connection of kind <see cref="HypervisorKind.Computers"/>).</summary>
+    Computer,
 }
 
 /// <summary>Hypervisor-neutral inventory entry. Provider-specific details go into <see cref="Properties"/>.</summary>

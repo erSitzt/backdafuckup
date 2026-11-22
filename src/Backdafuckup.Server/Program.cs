@@ -205,6 +205,8 @@ try
     app.MapInstantRecoveryEndpoints();
     app.MapTapeCatalogEndpoints();
     app.MapHomeEndpoints();
+    Backdafuckup.Server.Computers.ComputerEndpoints.MapComputerEndpoints(app);
+    Backdafuckup.Server.Computers.MachineBackupEndpoints.MapMachineBackupEndpoints(app);
     app.MapHub<LiveHub>("/hubs/live");
     app.MapFallbackToFile("index.html").AllowAnonymous();
 

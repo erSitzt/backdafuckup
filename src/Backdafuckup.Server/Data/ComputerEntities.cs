@@ -1,0 +1,71 @@
+namespace Backdafuckup.Server.Data;
+
+/// <summary>
+/// A computer backed up by its agent (spec 2026-11-22-1608-computer-backup): a physical Windows computer, or any agent added
+/// by hand. Its <see cref="NativeId"/> is the object id of jobs and restore points, so that a re-installed agent keeps the
+/// chain.
+/// </summary>
+public sealed class ComputerEntity
+{
+    public const string NativeIdPrefix = "computer-";
+
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+
+    /// <summary><c>computer-{Id:N}</c>.</summary>
+    public string NativeId { get; set; } = string.Empty;
+
+    public required string Name { get; set; }
+
+    /// <summary>The agent that backs it up now; null while none is bound (removed, or not enrolled again yet).</summary>
+    public Guid? AgentId { get; set; }
+
+    /// <summary>The Windows installation (<c>MachineGuid</c>); binds a re-installed agent to the same computer.</summary>
+    public string? MachineGuid { get; set; }
+
+    public string? SmbiosUuid { get; set; }
+
+    public string? BiosSerial { get; set; }
+
+    public string? Manufacturer { get; set; }
+
+    public string? Model { get; set; }
+
+    /// <summary>"workstation", "server" or "domain-controller" (from the OS product type).</summary>
+    public string? ProductType { get; set; }
+
+    public string? OsName { get; set; }
+
+    /// <summary>How it was added: "discovered" (an agent outside any connected hypervisor) or "manual".</summary>
+    public string Origin { get; set; } = "discovered";
+
+    public DateTimeOffset AddedUtc { get; set; }
+
+    /// <summary>The descriptor of its last backup (JSON of <c>MachineDescriptor</c>), for the console; null before the first.</summary>
+    public string? LastDescriptor { get; set; }
+
+    public static string NativeIdOf(Guid id) => NativeIdPrefix + id.ToString("N");
+}
+
+/// <summary>How a computer job backs up (owned by <see cref="BackupJob"/>).</summary>
+public sealed class ComputerBackupSettings
+{
+    /// <summary>"EntireComputer" (all fixed disks as images); "Folders" later.</summary>
+    public string Mode { get; set; } = "EntireComputer";
+
+    public bool ExcludeUsbDisks { get; set; } = true;
+
+    /// <summary>VSS copy-only: other backup tools and SQL Server log chains are not disturbed.</summary>
+    public bool CopyOnly { get; set; } = true;
+
+    /// <summary>Read and hash at background priority on the computer.</summary>
+    public bool LowPriority { get; set; } = true;
+
+    /// <summary>Upload limit per computer in Mbit/s (0: none).</summary>
+    public int MaxMbps { get; set; }
+
+    /// <summary>How long a scheduled run waits for a computer that is off before it is left for the catch-up.</summary>
+    public int WaitOnlineMinutes { get; set; } = 10;
+
+    /// <summary>A computer that was off at the scheduled time is backed up when it comes online, until the next scheduled run.</summary>
+    public bool CatchUp { get; set; } = true;
+}

@@ -647,7 +647,7 @@ internal sealed class VmBackupTask(
             var metadata = await writer.WriteBlobAsync("vm-metadata", backup.Metadata.Format, new MemoryStream(backup.Metadata.Content), cancellationToken).ConfigureAwait(false);
             // Incremental when every volume was read as its changes: disks by change tracking, file trees against the base's tree.
             var kind = manifestDisks.Count + fileTrees.Count > 0
-                && manifestDisks.All(d => d.Stats.Mode == DiskBackupMode.Cbt)
+                && manifestDisks.All(d => d.Stats.Mode is DiskBackupMode.Cbt or DiskBackupMode.HashCompare)
                 && fileTrees.All(t => t.BaseRestorePointId is not null)
                 ? RestorePointKind.Incremental : RestorePointKind.Full;
             var manifest = new RestorePointManifest
@@ -773,7 +773,7 @@ internal sealed class VmBackupTask(
     private async Task<GuestPreparation?> PrepareGuestAsync(Guid restorePointId, CancellationToken cancellationToken)
     {
         // A namespace has no guest: its consistency comes from its hooks.
-        if (!job.GuestProcessing || job.Connection.Kind == HypervisorKind.Kubernetes)
+        if (!job.GuestProcessing || job.Connection.Kind is HypervisorKind.Kubernetes or HypervisorKind.Computers)
         {
             return null;
         }
@@ -1289,6 +1289,7 @@ internal sealed class VmBackupTask(
         entity.ConsistencyWarning = manifest.ConsistencyWarning ?? RestorePointConsistency.IsWarning(manifest.ConsistencyReason);
         entity.ObjectKind = manifest.Kubernetes switch
         {
+            null when manifest.Source.Provider == HypervisorKind.Computers => RestorePointObjectKinds.Computer,
             null => RestorePointObjectKinds.Vm,
             { ClusterScope: true } => RestorePointObjectKinds.KubernetesCluster,
             _ => RestorePointObjectKinds.KubernetesNamespace,

@@ -420,6 +420,9 @@ public static class RestorePointObjectKinds
 
     /// <summary>The cluster-scoped objects of a whole-cluster job's run (CRDs, ClusterRoles and their bindings, classes).</summary>
     public const string KubernetesCluster = "KubernetesCluster";
+
+    /// <summary>A computer backed up by its agent (its disks as images).</summary>
+    public const string Computer = "Computer";
 }
 
 public sealed record VerifyResultDto(bool Ok, long CheckedChunks, IReadOnlyList<string> Problems);

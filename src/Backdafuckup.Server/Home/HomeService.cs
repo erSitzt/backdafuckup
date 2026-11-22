@@ -228,7 +228,7 @@ public sealed class HomeService(
         var db = context.Db;
         var now = context.Now;
         var rows = new List<HomeInfraRowDto>();
-        var connections = await db.Connections.AsNoTracking().OrderBy(c => c.DisplayName).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var connections = await db.Connections.AsNoTracking().Where(c => c.Kind != HypervisorKind.Computers).OrderBy(c => c.DisplayName).ToListAsync(cancellationToken).ConfigureAwait(false);
         foreach (var group in connections.GroupBy(c => c.Kind).OrderBy(g => g.Key))
         {
             var failed = group.Where(c => c.Status == ConnectionStatus.Error).ToList();
