@@ -353,6 +353,15 @@ public sealed record RunJobDto(bool ActiveFull = false, IReadOnlyList<string>? O
 // ---- Sessions ----
 public sealed record SessionDetailDto(SessionSummaryDto Session, IReadOnlyList<SessionTaskDto> Tasks);
 
+/// <summary>
+/// A session's throughput over its run time: one point per <see cref="BucketSeconds"/> (at most about 150 points), each with
+/// the rates since the point before. Empty until the session moved data for a while.
+/// </summary>
+public sealed record SessionThroughputDto(DateTimeOffset StartedUtc, double Seconds, int BucketSeconds, IReadOnlyList<ThroughputPointDto> Points);
+
+/// <summary>Rates in bytes per second up to <see cref="Second"/> (seconds since the session started).</summary>
+public sealed record ThroughputPointDto(int Second, double Processed, double Read, double Stored);
+
 public sealed record StartedDto(Guid SessionId);
 
 // ---- Restore points ----

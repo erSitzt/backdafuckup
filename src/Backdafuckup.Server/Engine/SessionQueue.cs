@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Threading.Channels;
 using Backdafuckup.Contracts;
@@ -340,6 +341,12 @@ public sealed class SessionQueue(IDbContextFactory<AppDbContext> dbFactory, Runn
 /// <summary>Updates session and task rows and pushes the changes to live clients.</summary>
 public sealed class SessionTracker(IDbContextFactory<AppDbContext> dbFactory, ILiveNotifier notifier, TimeProvider time)
 {
+    /// <summary>Seconds between two samples of a running session's counters (the points of its throughput chart).</summary>
+    public const int SampleSeconds = 10;
+
+    // The second of each running session's last sample. Roll-ups of parallel VMs race for the next one: whoever swaps it in writes it.
+    private readonly ConcurrentDictionary<Guid, int> _lastSample = new();
+
     public async Task UpdateSessionAsync(Guid sessionId, Action<SessionEntity> update, CancellationToken cancellationToken = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
@@ -351,6 +358,11 @@ public sealed class SessionTracker(IDbContextFactory<AppDbContext> dbFactory, IL
 
         update(session);
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        if (session.EndedUtc is not null)
+        {
+            _lastSample.TryRemove(sessionId, out _);
+        }
+
         await notifier.SessionUpdatedAsync(session.ToDto()).ConfigureAwait(false);
     }
 
@@ -408,7 +420,47 @@ public sealed class SessionTracker(IDbContextFactory<AppDbContext> dbFactory, IL
         }
 
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        await SampleAsync(db, session, cancellationToken).ConfigureAwait(false);
         await notifier.SessionUpdatedAsync(session.ToDto()).ConfigureAwait(false);
+    }
+
+    /// <summary>Records a running session's counters for its throughput chart, at most every <see cref="SampleSeconds"/>.</summary>
+    private async Task SampleAsync(AppDbContext db, SessionEntity session, CancellationToken cancellationToken)
+    {
+        if (session.StartedUtc is not { } started || session.EndedUtc is not null || session.Metrics is not { } metrics)
+        {
+            return;
+        }
+
+        var second = (int)Math.Max(0, (time.GetUtcNow() - started).TotalSeconds);
+        if (!_lastSample.TryGetValue(session.Id, out var last))
+        {
+            // After a server restart the samples written before it count.
+            var written = await db.SessionSamples.Where(s => s.SessionId == session.Id).MaxAsync(s => (int?)s.Second, cancellationToken).ConfigureAwait(false);
+            last = _lastSample.GetOrAdd(session.Id, written ?? -SampleSeconds);
+        }
+
+        if (second - last < SampleSeconds || !_lastSample.TryUpdate(session.Id, second, last))
+        {
+            return;
+        }
+
+        db.SessionSamples.Add(new SessionSampleEntity
+        {
+            SessionId = session.Id,
+            Second = second,
+            ProcessedBytes = metrics.ProcessedBytes,
+            ReadBytes = metrics.ReadBytes,
+            StoredBytes = metrics.StoredBytes,
+        });
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (DbUpdateException)
+        {
+            // A sample of this second exists already (written before a restart): the chart has its point.
+        }
     }
 }
 

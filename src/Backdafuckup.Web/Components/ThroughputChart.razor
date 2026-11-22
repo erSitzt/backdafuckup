@@ -1,0 +1,167 @@
+@using System.Globalization
+@* A session's throughput over its run time: two rates as areas on one axis (bytes per second), a crosshair with both values
+   on hover, and the same numbers as a table. Colors: categorical slots 1 and 2 (status green, orange and red stay reserved). *@
+<MudPaper Class="pa-3 mb-3" Elevation="1">
+    <div class="tp-head">
+        <MudText Typo="Typo.subtitle2">Throughput</MudText>
+        <div class="tp-legend">
+            <span><i class="tp-key tp-first"></i>@FirstLabel</span>
+            @if (Second is not null) { <span><i class="tp-key tp-second"></i>@SecondLabel</span> }
+        </div>
+        <div class="tp-figure">@Figure</div>
+    </div>
+
+    @if (Data.Points.Count < 2)
+    {
+        <MudText Typo="Typo.body2" Color="Color.Secondary">@(Running ? "The chart starts once data moves for a few seconds." : "No throughput was recorded for this session.")</MudText>
+    }
+    else
+    {
+        var top = Top;
+        <div class="tp-plot">
+            <div class="tp-ticks" aria-hidden="true">
+                @foreach (var tick in new[] { 1.0, 0.5 })
+                {
+                    <span style="top: @P(100 - tick * 100)">@Fmt.Rate(top * tick)</span>
+                }
+            </div>
+            <div class="tp-area">
+                <svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="@Summary">
+                    <line x1="0" x2="1000" y1="0" y2="0" class="tp-grid" vector-effect="non-scaling-stroke" />
+                    <line x1="0" x2="1000" y1="50" y2="50" class="tp-grid" vector-effect="non-scaling-stroke" />
+                    <path d="@Area(First, top)" class="tp-fill tp-first" />
+                    @if (Second is not null) { <path d="@Area(Second, top)" class="tp-fill tp-second" /> }
+                    <path d="@Line(First, top)" class="tp-line tp-first" vector-effect="non-scaling-stroke" />
+                    @if (Second is not null) { <path d="@Line(Second, top)" class="tp-line tp-second" vector-effect="non-scaling-stroke" /> }
+                    <line x1="0" x2="1000" y1="100" y2="100" class="tp-base" vector-effect="non-scaling-stroke" />
+                </svg>
+                @for (var i = 0; i < Data.Points.Count; i++)
+                {
+                    var (left, width, at) = Column(i);
+                    var point = Data.Points[i];
+                    var x = X(point.Second);
+                    <div class="tp-col" style="left: @P(left); width: @P(width); --at: @P(at)">
+                        <div class="tp-tip @(x > 70 ? "flip" : null)">
+                            <div class="tp-tip-time">@Time(point.Second)</div>
+                            <div><i class="tp-key tp-first"></i>@FirstLabel <b>@Fmt.Rate(First(point))</b></div>
+                            @if (Second is not null) { <div><i class="tp-key tp-second"></i>@SecondLabel <b>@Fmt.Rate(Second(point))</b></div> }
+                        </div>
+                    </div>
+                }
+            </div>
+            <div class="tp-axis" aria-hidden="true">
+                @foreach (var fraction in new[] { 0.0, 0.25, 0.5, 0.75, 1.0 })
+                {
+                    <span style="left: @P(fraction * 100)" class="@(fraction == 0 ? "first" : fraction == 1 ? "last" : null)">@Time((int)(Data.Seconds * fraction), clock: true)</span>
+                }
+            </div>
+        </div>
+        <details class="tp-table">
+            <summary>As a table</summary>
+            <table>
+                <thead><tr><th>Time</th><th>@FirstLabel</th>@if (Second is not null) { <th>@SecondLabel</th> }</tr></thead>
+                <tbody>
+                    @foreach (var point in Data.Points)
+                    {
+                        <tr><td>@Time(point.Second)</td><td>@Fmt.Rate(First(point))</td>@if (Second is not null) { <td>@Fmt.Rate(Second(point))</td> }</tr>
+                    }
+                </tbody>
+            </table>
+        </details>
+    }
+</MudPaper>
+
+@code {
+    [Parameter, EditorRequired] public SessionThroughputDto Data { get; set; } = null!;
+
+    [Parameter] public bool Running { get; set; }
+
+    /// <summary>The session's current rate of the first series while it runs (the header shows it; else the last point's).</summary>
+    [Parameter] public double? Current { get; set; }
+
+    [Parameter] public string FirstLabel { get; set; } = "Read";
+
+    [Parameter] public Func<ThroughputPointDto, double> First { get; set; } = p => p.Read;
+
+    [Parameter] public string? SecondLabel { get; set; } = "Transferred";
+
+    [Parameter] public Func<ThroughputPointDto, double>? Second { get; set; } = p => p.Stored;
+
+    private string Figure => Data.Points.Count == 0 ? string.Empty
+        : Running ? $"now {Fmt.Rate(Current ?? First(Data.Points[^1]))}"
+        : $"average {Fmt.Rate(Average)} · peak {Fmt.Rate(Data.Points.Max(First))}";
+
+    /// <summary>The first series over the time it was sampled (the points' rates weighted by their spans).</summary>
+    private double Average
+    {
+        get
+        {
+            double bytes = 0, seconds = 0, previous = 0;
+            foreach (var point in Data.Points)
+            {
+                bytes += First(point) * (point.Second - previous);
+                seconds += point.Second - previous;
+                previous = point.Second;
+            }
+
+            return seconds > 0 ? bytes / seconds : 0;
+        }
+    }
+
+    private string Summary => $"Throughput over {HomeUi.Length(TimeSpan.FromSeconds(Data.Seconds))}: {FirstLabel} peak {Fmt.Rate(Data.Points.Max(First))}"
+        + (Second is null ? string.Empty : $", {SecondLabel} peak {Fmt.Rate(Data.Points.Max(Second))}");
+
+    /// <summary>The top of the axis: the highest rate rounded up to 1, 2, 2.5 or 5 times a power of ten in its unit (KB/s, MB/s, …).</summary>
+    private double Top
+    {
+        get
+        {
+            var max = Data.Points.Max(p => Math.Max(First(p), Second?.Invoke(p) ?? 0));
+            if (max <= 0)
+            {
+                return 1024;
+            }
+
+            var unit = 1.0;
+            while (max / unit >= 1024)
+            {
+                unit *= 1024;
+            }
+
+            var scaled = max / unit;
+            var power = Math.Pow(10, Math.Floor(Math.Log10(scaled)));
+            var nice = new[] { 1, 2, 2.5, 5, 10 }.First(m => m * power >= scaled);
+            return nice * power * unit;
+        }
+    }
+
+    private double X(int second) => Data.Seconds > 0 ? Math.Clamp(second / Data.Seconds * 100, 0, 100) : 0;
+
+    private string Line(Func<ThroughputPointDto, double> rate, double top) =>
+        "M" + string.Join(" L", Data.Points.Select(p => $"{N(X(p.Second) * 10)},{N(100 - (rate(p) / top * 100))}"));
+
+    private string Area(Func<ThroughputPointDto, double> rate, double top) =>
+        $"{Line(rate, top)} L{N(X(Data.Points[^1].Second) * 10)},100 L{N(X(Data.Points[0].Second) * 10)},100 Z";
+
+    /// <summary>A point's hover column: from halfway to the point before to halfway to the next; the crosshair at the point.</summary>
+    private (double Left, double Width, double At) Column(int i)
+    {
+        var x = X(Data.Points[i].Second);
+        var left = i == 0 ? 0 : (X(Data.Points[i - 1].Second) + x) / 2;
+        var right = i == Data.Points.Count - 1 ? 100 : (X(Data.Points[i + 1].Second) + x) / 2;
+        var width = Math.Max(right - left, 0.01);
+        return (left, width, (x - left) / width * 100);
+    }
+
+    private string Time(int second, bool clock = false)
+    {
+        var at = Data.StartedUtc.AddSeconds(second).ToLocalTime();
+        return clock
+            ? at.ToString(Data.Seconds >= 3600 ? "HH:mm" : "HH:mm:ss", CultureInfo.InvariantCulture)
+            : $"{at.ToString("HH:mm:ss", CultureInfo.InvariantCulture)} · after {HomeUi.Length(TimeSpan.FromSeconds(second))}";
+    }
+
+    private static string N(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+
+    private static string P(double percent) => percent.ToString("0.###", CultureInfo.InvariantCulture) + "%";
+}

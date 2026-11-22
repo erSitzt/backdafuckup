@@ -1697,6 +1697,7 @@ Every backup session shows live statistics for the session, for each VM and for 
 | Compression | New / Transferred |
 | Bottleneck | The busiest stage, with the share of time it was busy. **Source** is reading from the hypervisor, **Processing** is hashing and compression, **Target** is writing to the repository. |
 
+**Throughput:** below the figures, a chart shows the session's rates over its run time: *Read* and *Transferred* for a backup, *Restored* and *Sent to the host* for a restore, *Copied* for a move between extents. While the session runs it grows every 10 s and its header shows the current rate; afterwards it shows the average and the peak. Hovering shows both rates at that moment, and *As a table* lists them. The server samples the session's counters every 10 s while data moves (table `session_samples`, deleted with the session); a quiet stretch without progress, such as the next VM's snapshot, is drawn flat at its average. A long session is shown in wider steps, at most about 150 points. `GET /api/sessions/{id}/throughput` returns the same points. Sessions from before this version have no chart.
 
 ## Lab verification
 

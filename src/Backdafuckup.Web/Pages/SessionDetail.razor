@@ -219,6 +219,10 @@ else
             <MudItem xs="6" md="3"><StatTile Title="Copied" Value="@Fmt.Bytes(_session.ReadBytes)" Detail="chunks the target extent did not have" Icon="@Icons.Material.Filled.ContentCopy" Color="Color.Primary" /></MudItem>
             <MudItem xs="6" md="3"><StatTile Title="Copy rate" Value="@Fmt.Rate(seconds > 0 ? _session.ReadBytes / seconds : null)" Detail="between the extents" Icon="@AppIcons.Performance" Color="Color.Primary" /></MudItem>
         </MudGrid>
+        @if (_throughput is { Points.Count: > 0 } || (running && _throughput is not null))
+        {
+            <ThroughputChart Data="_throughput" Running="running" Current="m.CurrentBytesPerSecond" FirstLabel="Copied" Second="null" SecondLabel="@null" />
+        }
     }
     else if (_session.Kind == "Restore")
     {
@@ -228,6 +232,10 @@ else
             <MudItem xs="6" md="3"><StatTile Title="Restored" Value="@Fmt.Bytes(m.ProcessedBytes)" Detail="@($"of {Fmt.Bytes(m.TotalBytes)} disk size")" Icon="@AppIcons.Disk" Color="Color.Primary" /></MudItem>
             <MudItem xs="6" md="3"><StatTile Title="Transferred" Value="@Fmt.Bytes(m.StoredBytes)" Detail="@($"sent to the host, {Fmt.Bytes(Math.Max(0, m.ProcessedBytes - m.StoredBytes))} empty blocks skipped")" Icon="@Icons.Material.Filled.Upload" Color="Color.Primary" /></MudItem>
         </MudGrid>
+        @if (_throughput is { Points.Count: > 0 } || (running && _throughput is not null))
+        {
+            <ThroughputChart Data="_throughput" Running="running" FirstLabel="Restored" First="@(p => p.Processed)" SecondLabel="Sent to the host" Second="@(p => p.Stored)" />
+        }
     }
     else
     {
@@ -241,6 +249,11 @@ else
         <MudItem xs="6" md="3"><StatTile Title="Compression" Value="@Fmt.Ratio(m.CompressionRatio)" Detail="@($"{Fmt.Bytes(m.NewDataBytes)} → {Fmt.Bytes(m.StoredBytes)}")" Icon="@Icons.Material.Filled.Compress" Color="Color.Primary" /></MudItem>
         <MudItem xs="6" md="3"><StatTile Title="Bottleneck" Value="@(m.Bottleneck ?? "–")" Detail="@($"source {Fmt.Percent(m.SourceLoad)} · processing {Fmt.Percent(m.ProcessingLoad)} · target {Fmt.Percent(m.TargetLoad)}")" Icon="@Icons.Material.Filled.FilterAlt" Color="Color.Primary" /></MudItem>
     </MudGrid>
+
+    @if (_throughput is { Points.Count: > 0 } || (running && _throughput is not null && m.ProcessedBytes > 0))
+    {
+        <ThroughputChart Data="_throughput" Running="running" Current="m.CurrentBytesPerSecond" />
+    }
 
     @if (m.ProcessedBytes > 0)
     {
@@ -441,6 +454,8 @@ else
         ("New", m.NewDataBytes, "seg-new"),
     ];
     private readonly Dictionary<Guid, SessionTaskDto> _tasks = [];
+    private SessionThroughputDto? _throughput;
+    private DateTimeOffset _throughputLoaded;
     private readonly SortedDictionary<long, LogEntryDto> _log = [];
 
     protected override async Task OnInitializedAsync()
@@ -471,6 +486,26 @@ else
 
         await LoadExportFileAsync();
         await LoadDayAsync();
+        await LoadThroughputAsync();
+    }
+
+    /// <summary>The throughput chart's points; a running session's at most every 10 s (its counters are sampled that often).</summary>
+    private async Task LoadThroughputAsync(bool force = true)
+    {
+        if (!force && DateTimeOffset.UtcNow - _throughputLoaded < TimeSpan.FromSeconds(10))
+        {
+            return;
+        }
+
+        _throughputLoaded = DateTimeOffset.UtcNow;
+        try
+        {
+            _throughput = await Api.GetAsync<SessionThroughputDto>($"api/sessions/{Id}/throughput");
+        }
+        catch (ApiException)
+        {
+            // Without it the page shows the totals only.
+        }
     }
 
     /// <summary>What the runs of a "SQL Server backups" day session backed up, per VM, and the databases of its VMs.</summary>
@@ -546,11 +581,13 @@ else
     {
         if (s.Id == Id)
         {
+            var ended = _session?.State is "Running" or "Stopping" && s.State is not ("Running" or "Stopping");
             _session = s;
             _ = InvokeAsync(async () =>
             {
                 await LoadExportFileAsync();
                 await LoadDayAsync();
+                await LoadThroughputAsync(force: ended);
                 StateHasChanged();
             });
         }

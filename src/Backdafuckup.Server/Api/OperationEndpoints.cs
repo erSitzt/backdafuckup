@@ -281,6 +281,31 @@ public static class OperationEndpoints
                 ? Results.Ok(new SessionDetailDto(session.ToDto(), session.Tasks.OrderBy(t => t.ObjectName).Select(t => t.ToDto()).ToList()))
                 : Results.NotFound());
 
+        sessions.MapGet("/{id:guid}/throughput", async (Guid id, AppDbContext db, TimeProvider time, CancellationToken ct) =>
+        {
+            if (await db.Sessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == id, ct) is not { } session)
+            {
+                return Results.NotFound();
+            }
+
+            if (session.StartedUtc is not { } started)
+            {
+                return Results.Ok(new SessionThroughputDto(session.CreatedUtc, 0, SessionTracker.SampleSeconds, []));
+            }
+
+            var seconds = Math.Max(0, ((session.EndedUtc ?? time.GetUtcNow()) - started).TotalSeconds);
+            var samples = await db.SessionSamples.AsNoTracking().Where(s => s.SessionId == id).OrderBy(s => s.Second).ToListAsync(ct);
+
+            // The last point is the session's final count (its samples stop up to 10 s before the end).
+            if (samples.Count > 0 && session.EndedUtc is not null && session.Metrics is { } final && samples[^1].Second < (int)seconds)
+            {
+                samples.Add(new SessionSampleEntity { Second = (int)seconds, ProcessedBytes = final.ProcessedBytes, ReadBytes = final.ReadBytes, StoredBytes = final.StoredBytes });
+            }
+
+            var (bucket, points) = SessionThroughput.Compute(samples, seconds);
+            return Results.Ok(new SessionThroughputDto(started, seconds, bucket, points));
+        }).WithDescription("The session's throughput over its run time (bytes per second processed, read and stored), from counters sampled every 10 s while it ran.");
+
         sessions.MapGet("/{id:guid}/log", async (Guid id, long? afterId, AppDbContext db, CancellationToken ct) =>
             (await db.SessionLog.Where(l => l.SessionId == id && l.Id > (afterId ?? 0)).OrderBy(l => l.Id).Take(5000).ToListAsync(ct)).Select(l => l.ToDto()));
 

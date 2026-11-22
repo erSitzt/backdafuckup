@@ -57,6 +57,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
 
     public DbSet<RepositorySpaceSampleEntity> RepositorySpaceSamples => Set<RepositorySpaceSampleEntity>();
 
+    public DbSet<SessionSampleEntity> SessionSamples => Set<SessionSampleEntity>();
+
     public DbSet<AgentEntity> Agents => Set<AgentEntity>();
 
     public DbSet<SshHostKeyEntity> SshHostKeys => Set<SshHostKeyEntity>();
@@ -523,6 +525,13 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
         {
             e.Property(x => x.State).HasConversion<string>().HasMaxLength(16);
             ConfigureMetrics(e.Property(x => x.Metrics));
+        });
+
+        builder.Entity<SessionSampleEntity>(e =>
+        {
+            e.ToTable("session_samples");
+            e.HasKey(x => new { x.SessionId, x.Second });
+            e.HasOne<SessionEntity>().WithMany().HasForeignKey(x => x.SessionId).OnDelete(DeleteBehavior.Cascade);
         });
 
         builder.Entity<SessionLogEntry>(e =>

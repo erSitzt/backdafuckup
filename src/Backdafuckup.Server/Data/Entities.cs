@@ -921,6 +921,22 @@ public sealed class UserPreferenceEntity
 }
 
 /// <summary>A repository's (or extent's) space on one day (UTC), the latest probe of that day: for its growth and days left.</summary>
+/// <summary>A session's byte counters at one moment while it ran (about every 10 s): the points of its throughput chart.</summary>
+public sealed class SessionSampleEntity
+{
+    public Guid SessionId { get; set; }
+
+    /// <summary>Seconds since the session started.</summary>
+    public int Second { get; set; }
+
+    public long ProcessedBytes { get; set; }
+
+    public long ReadBytes { get; set; }
+
+    /// <summary>Written to the repository (a backup) or sent to the host (a restore).</summary>
+    public long StoredBytes { get; set; }
+}
+
 public sealed class RepositorySpaceSampleEntity
 {
     public Guid RepositoryId { get; set; }

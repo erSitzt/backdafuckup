@@ -1836,6 +1836,34 @@ namespace Backdafuckup.Server.Data.Migrations
                     b.ToTable("session_log", (string)null);
                 });
 
+            modelBuilder.Entity("Backdafuckup.Server.Data.SessionSampleEntity", b =>
+                {
+                    b.Property<Guid>("SessionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("session_id");
+
+                    b.Property<int>("Second")
+                        .HasColumnType("integer")
+                        .HasColumnName("second");
+
+                    b.Property<long>("ProcessedBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("processed_bytes");
+
+                    b.Property<long>("ReadBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("read_bytes");
+
+                    b.Property<long>("StoredBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("stored_bytes");
+
+                    b.HasKey("SessionId", "Second")
+                        .HasName("pk_session_samples");
+
+                    b.ToTable("session_samples", (string)null);
+                });
+
             modelBuilder.Entity("Backdafuckup.Server.Data.SessionTaskEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3778,6 +3806,16 @@ namespace Backdafuckup.Server.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_session_log_sessions_session_id");
+                });
+
+            modelBuilder.Entity("Backdafuckup.Server.Data.SessionSampleEntity", b =>
+                {
+                    b.HasOne("Backdafuckup.Server.Data.SessionEntity", null)
+                        .WithMany()
+                        .HasForeignKey("SessionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_session_samples_sessions_session_id");
                 });
 
             modelBuilder.Entity("Backdafuckup.Server.Data.SessionTaskEntity", b =>
