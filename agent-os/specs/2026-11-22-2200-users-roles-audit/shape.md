@@ -45,17 +45,17 @@ See `standards.md`: the conventions of the earlier specs, plus deny by default, 
 - **Who reads the audit log:** Administrators only.
 - **AD lookup account:** yes, a read-only account re-checks directory users' groups every 15 minutes (directory users can then have API tokens).
 - **OIDC first:** Entra ID, with app roles of the app registration as the role claim (Keycloak and groups later).
+- **Restore operator and downloads:** yes, it may download files, database backups and SQL exports from restore points (every download is audited).
 
 ## Defaults until said otherwise
 
-- **Restore operator and downloads:** may download files, database backups and SQL exports from restore points (every download is audited). Asked, not answered yet: confirm before phase A ships.
 - **Audit retention:** 365 days.
 - **Restore operator:** may migrate an instant recovery and stop restore sessions.
 - **Operator:** may pause and resume jobs and change tape media states.
 - **Break-glass:** `backdafuckup reset-admin` on the server host.
 - **Existing users:** all stay Administrators at the migration.
 
-## Still open
+## Still open (the user supplies them later)
 
 1. **AD groups:** their names (suggested `bdfu-Administrators`, `bdfu-Operators`, `bdfu-RestoreOperators`, `bdfu-ReadOnly`; configurable) and which domain controllers to use.
 2. **Loki:** how the server's logs get there (a collector such as Grafana Alloy reading the JSON file on the Windows host, or a direct push) and which labels the team uses.
