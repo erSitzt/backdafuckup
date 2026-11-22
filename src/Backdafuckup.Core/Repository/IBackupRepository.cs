@@ -109,6 +109,18 @@ public interface IRepositoryWriter : IAsyncDisposable
 
     ValueTask<ChunkPutResult> PutChunkAsync(ChunkId id, ReadOnlyMemory<byte> plaintext, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Stores a chunk as its stored record (compressed by the sender), after decoding it and checking its hash
+    /// (a mismatch throws <see cref="ChunkCorruptException"/>). An existing chunk is deduplicated.
+    /// </summary>
+    ValueTask<ChunkPutResult> PutEncodedChunkAsync(ChunkId id, ReadOnlyMemory<byte> stored, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether the repository holds the chunk already; it is then protected for this writer's commit, as a deduplicated put
+    /// (a source that names chunks by their hash need not send it).
+    /// </summary>
+    bool TryReuseChunk(ChunkId id);
+
     Task<ManifestIndexRef> WriteDiskIndexAsync(string diskKey, ChunkIndex index, CancellationToken cancellationToken);
 
     /// <summary>Writes the root listing's chunks of a file tree (its chunks are put before).</summary>

@@ -14,6 +14,12 @@ public enum DiskBackupMode
 {
     Full,
     Cbt,
+
+    /// <summary>
+    /// The source read all data in use and named each chunk by its hash; only chunks unknown to the previous restore point
+    /// and the repository were sent (computers without changed block tracking).
+    /// </summary>
+    HashCompare,
 }
 
 /// <summary>

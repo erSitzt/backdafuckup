@@ -94,11 +94,16 @@ public sealed record DiskBackupResult(ChunkIndex Index, DiskBackupStats Stats, D
 /// chunks that CBT reports as unchanged are skipped after transfer, the others are processed in parallel.
 /// The time spent reading, processing (hash, compression) and writing is measured to find the bottleneck.
 /// </summary>
-public static class DiskBackupPipeline
+public static partial class DiskBackupPipeline
 {
     public static async Task<DiskBackupResult> RunAsync(DiskBackupJob job, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(job);
+        if (job.Reader is IPrehashedDiskSource prehashed)
+        {
+            return await RunPrehashedAsync(job, prehashed, cancellationToken).ConfigureAwait(false);
+        }
+
         var capacity = job.Reader.Capacity;
         var chunkSize = job.ChunkSize;
 

@@ -1,6 +1,7 @@
 using Backdafuckup.Core.Extents;
 using Backdafuckup.Core.Hypervisor;
 using Backdafuckup.Core.Operations;
+using Backdafuckup.Core.Repository;
 
 namespace Backdafuckup.Core.DataMover;
 
@@ -53,6 +54,43 @@ public interface ISequentialDiskReader : IDiskSource
     /// </summary>
     Task StreamAsync(DiskDataSink sink, CancellationToken cancellationToken);
 }
+
+/// <summary>
+/// A source that reads and hashes the disk itself and sends only what the repository lacks ("hash first"; an agent on a
+/// computer without changed block tracking). It offers every chunk of the disk by its id, uploads the chunks the sink asks
+/// for as stored records, and returns once the disk is done.
+/// </summary>
+public interface IPrehashedDiskSource : IDiskSource
+{
+    Task RunAsync(IPrehashedDiskSink sink, CancellationToken cancellationToken);
+}
+
+/// <summary>The receiving side of an <see cref="IPrehashedDiskSource"/>: decides what to upload and checks what arrives.</summary>
+public interface IPrehashedDiskSink
+{
+    int ChunkSize { get; }
+
+    /// <summary>
+    /// Takes offered chunks (any order, each once; offering one again with the same id is harmless). Returns the chunks to
+    /// upload: those the previous restore point and the repository lack, and a few others picked to check the source.
+    /// </summary>
+    ValueTask<IReadOnlyList<ChunkRequest>> OfferAsync(IReadOnlyList<ChunkOffer> offers, CancellationToken cancellationToken);
+
+    /// <summary>Stores a requested chunk from its stored record; one that was not requested or does not match its id throws.</summary>
+    ValueTask ReceiveAsync(long chunk, ChunkId id, ReadOnlyMemory<byte> record, CancellationToken cancellationToken);
+
+    /// <summary>The source's own time reading the disk and hashing/compressing (for the bottleneck).</summary>
+    void ReportSource(TimeSpan reading, TimeSpan processing);
+}
+
+/// <summary>
+/// A chunk the source read and hashed. <see cref="ChunkId.Zero"/> stands for <paramref name="Count"/> all-zero chunks from
+/// <paramref name="Chunk"/> on (free space, or data that read as zeros); <paramref name="ReadBytes"/> is what the source read for it.
+/// </summary>
+public readonly record struct ChunkOffer(long Chunk, ChunkId Id, int Count = 1, long ReadBytes = 0);
+
+/// <param name="Audit">Requested only to check the source: the chunk matched the previous restore point or the repository.</param>
+public readonly record struct ChunkRequest(long Chunk, bool Audit);
 
 /// <summary>
 /// A way of reading snapshot disks ("transport mode"): XAPI NBD now; array snapshots over SAN or HotAdd later.

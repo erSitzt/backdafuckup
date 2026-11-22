@@ -1101,11 +1101,19 @@ internal sealed class VmBackupTask(
         var changes = _arrayLease is { } lease ? lease.GetChangedExtents(disk) : await backup.GetChangedExtentsAsync(disk, since, _log, cancellationToken).ConfigureAwait(false);
 
         ChunkIndex? baseIndex = null;
-        if (!changes.IsFull && baseDisk is not null && baseReader is not null)
+
+        // A source that reads everything and offers chunks by their hash (computers) compares with the previous restore point.
+        // An active full compares with the repository only.
+        var hashCompare = changes.FullReasonCode == FullReadReasons.HashCompare && session.RunMode != SessionRunMode.ActiveFull;
+        if ((!changes.IsFull || hashCompare) && baseDisk is not null && baseReader is not null)
         {
             if (baseDisk.CapacityBytes != disk.CapacityBytes)
             {
-                changes = ChangedExtents.Full("the disk size changed", FullReadReasons.SizeChanged);
+                changes = hashCompare ? ChangedExtents.Full("the disk size changed", FullReadReasons.HashCompare) : ChangedExtents.Full("the disk size changed", FullReadReasons.SizeChanged);
+                if (hashCompare)
+                {
+                    _log.Warning($"{DiskNoun} {disk.Name}: its size changed ({Format(baseDisk.CapacityBytes)} → {Format(disk.CapacityBytes)}): every chunk is compared with the repository, not with the previous restore point.");
+                }
             }
             else
             {
@@ -1120,10 +1128,14 @@ internal sealed class VmBackupTask(
             }
         }
 
-        if (changes.IsFull && baseline is not null && session.RunMode != SessionRunMode.ActiveFull && changes.FullReasonCode != FullReadReasons.NotTracked)
+        if (changes.IsFull && baseline is not null && session.RunMode != SessionRunMode.ActiveFull && changes.FullReasonCode is not (FullReadReasons.NotTracked or FullReadReasons.HashCompare))
         {
             _log.Warning($"{DiskNoun} {disk.Name}: full backup because {changes.FullReason}.");
             warned = !string.IsNullOrEmpty(changes.FullReason);
+        }
+        else if (hashCompare && baseIndex is not null)
+        {
+            _log.Info($"{DiskNoun} {disk.Name}: read in full and compared by hash with the previous restore point; only changed chunks are sent.");
         }
         else if (changes.IsFull)
         {
@@ -1136,7 +1148,12 @@ internal sealed class VmBackupTask(
             _transferStarted ??= time.GetUtcNow();
         }
 
-        UpdateDisk(disk.Key, d => d with { State = "Running", Mode = changes.IsFull ? nameof(DiskBackupMode.Full) : nameof(DiskBackupMode.Cbt), FullReason = changes.FullReason });
+        UpdateDisk(disk.Key, d => d with
+        {
+            State = "Running",
+            Mode = hashCompare && baseIndex is not null ? nameof(DiskBackupMode.HashCompare) : changes.IsFull ? nameof(DiskBackupMode.Full) : nameof(DiskBackupMode.Cbt),
+            FullReason = hashCompare && baseIndex is not null ? null : changes.FullReason,
+        });
         var readerOptions = new DiskReaderOptions(Math.Clamp(job.NbdConnectionsPerDisk, 1, 16), 4, job.TransportMode);
         await using var reader = _arrayLease is { } arrayRead
             ? await arrayRead.OpenReaderAsync(disk, readerOptions, cancellationToken).ConfigureAwait(false)
@@ -1159,7 +1176,7 @@ internal sealed class VmBackupTask(
         Interlocked.Add(ref _storedBytes, result.Stats.NewStoredBytes);
         var diskMetrics = ToMetrics(result.Counters);
         metrics.RecordDisk(Pool, disk.StorageName, result.Stats.Transport ?? reader.TransportName, result.Counters, disk.Key == SnapshotDisk.MemoryKey ? "memory" : "disk",
-            !changes.IsFull ? null : session.RunMode == SessionRunMode.ActiveFull ? FullReadReasons.ActiveFull : changes.FullReasonCode ?? FullReadReasons.Other);
+            !changes.IsFull || (hashCompare && baseIndex is not null) ? null : session.RunMode == SessionRunMode.ActiveFull ? FullReadReasons.ActiveFull : changes.FullReasonCode ?? FullReadReasons.Other);
         UpdateDisk(disk.Key, d => d with { State = "Done", Mode = result.Stats.Mode.ToString(), FullReason = result.Stats.FullReason, Transport = result.Stats.Transport, Metrics = diskMetrics });
         _log.Info($"{DiskNoun} {disk.Name}: {result.Stats.Mode} via {result.Stats.Transport}: {MetricsText.Describe(diskMetrics)}.", key);
 

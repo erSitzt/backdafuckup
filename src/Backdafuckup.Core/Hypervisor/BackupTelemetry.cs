@@ -91,6 +91,12 @@ public static class FullReadReasons
 
     /// <summary>The platform tracks no changes for this kind of disk at all (Kubernetes volumes): every backup reads it, no warning.</summary>
     public const string NotTracked = "not_tracked";
+
+    /// <summary>
+    /// The source reads every chunk in use and offers it by its hash; the previous restore point decides what is unchanged
+    /// (computers): every backup reads it, no warning, and only new chunks are sent.
+    /// </summary>
+    public const string HashCompare = "hash_compare";
     public const string Other = "other";
 }
 
