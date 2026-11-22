@@ -314,6 +314,22 @@ internal static class WindowsDisks
 
     public static SafeFileHandle OpenUnbuffered(string path) => Open(path, GenericRead, NoBuffering);
 
+    /// <summary>An NTFS volume's size (its sectors times the sector size); null for other file systems.</summary>
+    public static long? NtfsSize(SafeFileHandle volume)
+    {
+        var output = Marshal.AllocHGlobal(128);
+        try
+        {
+            return DeviceIoControl(volume, 0x00090064, IntPtr.Zero, 0, output, 128, out _, IntPtr.Zero)
+                ? Marshal.ReadInt64(output, 8) * Marshal.ReadInt32(output, 40)
+                : null;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(output);
+        }
+    }
+
     public static long LengthOf(SafeFileHandle handle)
     {
         var output = Marshal.AllocHGlobal(8);

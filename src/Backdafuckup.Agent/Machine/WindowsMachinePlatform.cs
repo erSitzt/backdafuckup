@@ -136,8 +136,8 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
             if (volume is not null && shadows.TryGetValue(Normalize(volume.Path), out var device))
             {
                 // The shadow copy ends with the volume, which can be a few sectors shorter than its partition: the rest is read live.
-                var (bitmap, clusters, clusterSize, deviceLength) = UsedClusters(device, volume, warnings);
-                var inShadow = deviceLength > 0 ? Math.Min(partition.Length, deviceLength) : partition.Length;
+                var (bitmap, clusters, clusterSize, _) = UsedClusters(device, volume, warnings);
+                var inShadow = ReadableLength(device, partition.Length);
                 regions.Add(new DiskRegion(partition.Offset, inShadow, DiskRegionKind.Snapshot, device, 0, clusterSize, bitmap, clusters));
                 if (inShadow < partition.Length)
                 {
@@ -170,6 +170,66 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
         {
             volume.Read = read;
             volume.Note = note;
+        }
+    }
+
+    /// <summary>
+    /// How much of a partition its shadow copy holds: up to the end of the file system, which can stop a few sectors before
+    /// the partition does (reads behind it fail). Tried in this order: the whole partition, the NTFS size, then the last
+    /// readable 4 KiB found by halving within the partition's last 64 MiB.
+    /// </summary>
+    private static long ReadableLength(string device, long partitionLength)
+    {
+        const int Block = 4096;
+        using var raw = new WindowsRawDevice(device);
+        var buffer = new byte[Block];
+        bool Readable(long end) => end >= Block && Try(() => raw.Read(end - Block, buffer, 0, Block));
+        if (Readable(partitionLength))
+        {
+            return partitionLength;
+        }
+
+        using (var handle = WindowsDisks.OpenUnbuffered(device))
+        {
+            if (WindowsDisks.NtfsSize(handle) is { } ntfs && ntfs <= partitionLength && Readable(ntfs - (ntfs % Block)))
+            {
+                return ntfs - (ntfs % Block);
+            }
+        }
+
+        long good = Math.Max(Block, (partitionLength - (64L << 20)) / Block * Block);
+        long bad = partitionLength / Block * Block;
+        if (!Readable(good))
+        {
+            return partitionLength; // nothing sensible found: the read fails and says where
+        }
+
+        while (bad - good > Block)
+        {
+            var middle = (good + ((bad - good) / 2)) / Block * Block;
+            if (Readable(middle))
+            {
+                good = middle;
+            }
+            else
+            {
+                bad = middle;
+            }
+        }
+
+        return good;
+    }
+
+    private static bool Try(Action read)
+    {
+        try
+        {
+            read();
+            return true;
+        }
+        catch (System.IO.IOException)
+        {
+            return false;
         }
     }
 
