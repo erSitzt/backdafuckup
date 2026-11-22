@@ -251,7 +251,8 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
                 return (null, 0, 0, length);
             }
 
-            foreach (var name in SkippedFiles)
+            // Page, swap and hibernation files, and the shadow storage of VSS (its own copy-on-write data).
+            foreach (var name in SkippedFiles.Concat(ShadowStorageFiles(device)))
             {
                 foreach (var (lcn, count) in WindowsDisks.FileClusters($@"{device}\{name}"))
                 {
@@ -268,6 +269,20 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
         {
             warnings.Add($"volume {volume.Label ?? volume.Path}: its bitmap of clusters in use cannot be read ({ex.Message}); it is read in full.");
             return (null, 0, clusterSize, length);
+        }
+    }
+
+    /// <summary>The shadow storage files of a volume (<c>System Volume Information\*{3808876b-c176-4e48-b7ae-04046e6cc752}</c>).</summary>
+    private static IEnumerable<string> ShadowStorageFiles(string device)
+    {
+        try
+        {
+            return System.IO.Directory.GetFiles($@"{device}\System Volume Information", "*{3808876b-c176-4e48-b7ae-04046e6cc752}")
+                .Select(path => @"System Volume Information\" + System.IO.Path.GetFileName(path)).ToList();
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return Array.Empty<string>();
         }
     }
 
