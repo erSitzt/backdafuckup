@@ -56,8 +56,38 @@ public static class VmfsRefusalKinds
     public const string Other = "other";
 }
 
-/// <summary>The VMFS reader will not read this volume or disk; <see cref="Kind"/> is one of <see cref="VmfsRefusalKinds"/>.</summary>
-public sealed class VmfsRefusedException(string message, string kind, Exception? inner = null) : Exception(message, inner)
+/// <summary>Why an <see cref="VmfsRefusalKinds.Unsupported"/> volume or disk is not read (a fixed set, for the log and the fallback metric).</summary>
+public static class VmfsUnsupportedReasons
+{
+    /// <summary>A raw device mapping: the data lies on a LUN of its own.</summary>
+    public const string Rdm = "rdm";
+
+    /// <summary>The disk is encrypted or has another I/O filter.</summary>
+    public const string Encrypted = "encrypted";
+
+    /// <summary>VMFS5 or VMFS3, not VMFS6.</summary>
+    public const string OtherVmfsVersion = "other_vmfs_version";
+
+    /// <summary>VMFS-L, ESXi's own system volume.</summary>
+    public const string VmfsL = "vmfs_l";
+
+    /// <summary>A legacy sparse (COWD) delta.</summary>
+    public const string Cowd = "cowd";
+
+    /// <summary>A disk of the snapshot chain lies on another datastore.</summary>
+    public const string ChainLeavesDatastore = "chain_leaves_datastore";
+
+    /// <summary>A structure the reader has not verified (also every reason it gives that this build does not know).</summary>
+    public const string UnverifiedStructure = "unverified_structure";
+}
+
+/// <summary>
+/// The VMFS reader will not read this volume or disk; <see cref="Kind"/> is one of <see cref="VmfsRefusalKinds"/>, and an
+/// unsupported one names its <see cref="Reason"/> (one of <see cref="VmfsUnsupportedReasons"/>).
+/// </summary>
+public sealed class VmfsRefusedException(string message, string kind, Exception? inner = null, string? reason = null) : Exception(message, inner)
 {
     public string Kind { get; } = kind;
+
+    public string? Reason { get; } = reason;
 }

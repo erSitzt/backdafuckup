@@ -58,7 +58,7 @@ public sealed class OpenVmfsReader : IVmfsReader
         }
     }
 
-    /// <summary>OpenVmfs's error kinds as fallback reasons; an I/O error keeps the LUN reader's exception.</summary>
+    /// <summary>OpenVmfs's error kinds as fallback reasons, with the reason of an unsupported one; an I/O error keeps the LUN reader's exception.</summary>
     internal static VmfsRefusedException Refusal(string what, VmfsException ex) => new(
         $"{what}: {ex.Message}",
         ex.Kind switch
@@ -70,7 +70,20 @@ public sealed class OpenVmfsReader : IVmfsReader
             VmfsErrorKind.Io => VmfsRefusalKinds.Io,
             _ => VmfsRefusalKinds.Other,
         },
-        ex.Kind == VmfsErrorKind.Io && ex.InnerException is not null ? ex.InnerException : ex);
+        ex.Kind == VmfsErrorKind.Io && ex.InnerException is not null ? ex.InnerException : ex,
+        ex.Kind == VmfsErrorKind.Unsupported ? Reason(ex.UnsupportedReason) : null);
+
+    /// <summary>OpenVmfs's reason under <see cref="VmfsErrorKind.Unsupported"/>; one this build does not know counts as unverified.</summary>
+    internal static string Reason(VmfsUnsupportedReason reason) => reason switch
+    {
+        VmfsUnsupportedReason.RawDeviceMapping => VmfsUnsupportedReasons.Rdm,
+        VmfsUnsupportedReason.Encrypted => VmfsUnsupportedReasons.Encrypted,
+        VmfsUnsupportedReason.OtherVmfsVersion => VmfsUnsupportedReasons.OtherVmfsVersion,
+        VmfsUnsupportedReason.VmfsL => VmfsUnsupportedReasons.VmfsL,
+        VmfsUnsupportedReason.LegacySparse => VmfsUnsupportedReasons.Cowd,
+        VmfsUnsupportedReason.ChainLeavesDatastore => VmfsUnsupportedReasons.ChainLeavesDatastore,
+        _ => VmfsUnsupportedReasons.UnverifiedStructure,
+    };
 
     private sealed class Volume(OpenVmfsReader owner, VmfsVolume volume, IDiskReader lun, string where) : IVmfsVolume
     {

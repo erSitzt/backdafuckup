@@ -153,6 +153,7 @@ public sealed class ArraySnapshotService(
             {
                 LvhdRefusedException => "lvhd_refused",
                 VmfsRefusedException { Kind: VmfsRefusalKinds.Io } => "lun_error",
+                VmfsRefusedException { Kind: VmfsRefusalKinds.Unsupported, Reason: { } unsupported } => $"vmfs_unsupported_{unsupported}",
                 VmfsRefusedException vmfsRefused => $"vmfs_{vmfsRefused.Kind}",
                 _ => "lun_error",
             };
@@ -166,6 +167,20 @@ public sealed class ArraySnapshotService(
             if (ex is VmfsRefusedException { Kind: VmfsRefusalKinds.InUse })
             {
                 message += " A host had the disk open for writing when the array snapshot was taken, so it holds no consistent state of it: is the disk independent, or was the VM snapshot not over it?";
+            }
+
+            if (ex is VmfsRefusedException { Kind: VmfsRefusalKinds.Unsupported, Reason: { } why })
+            {
+                message += why switch
+                {
+                    VmfsUnsupportedReasons.Rdm => " The disk is a raw device mapping: its data lies on a LUN of its own, not in this datastore.",
+                    VmfsUnsupportedReasons.Encrypted => " The disk is encrypted or has another I/O filter, so the datastore holds no plain data of it.",
+                    VmfsUnsupportedReasons.OtherVmfsVersion => " The datastore is not VMFS6; only VMFS6 datastores are read from array snapshots.",
+                    VmfsUnsupportedReasons.VmfsL => " The volume is VMFS-L, ESXi's own system volume, not a datastore.",
+                    VmfsUnsupportedReasons.Cowd => " The disk has a legacy sparse (COWD) snapshot delta.",
+                    VmfsUnsupportedReasons.ChainLeavesDatastore => " A disk of its snapshot chain lies on another datastore.",
+                    _ => " The reader has not verified this layout yet, so it does not read it.",
+                };
             }
 
             if (ex is VmfsRefusedException { Kind: VmfsRefusalKinds.Corrupt })

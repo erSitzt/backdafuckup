@@ -321,7 +321,7 @@ The user wrote **OpenVmfs** in a side project: a read-only VMFS6 and VMDK reader
 6. The Lvhd library.
 7. **XCP-ng integration plus lab rows: the first part that can ship.**
 8. vSphere method (a). Needs spec 1's vim25 client and HotAdd.
-9. Method (b) with OpenVmfs: verify mode and trip (done for LVHD and VMFS), the VMFS branch with a fake reader (done), the OpenVmfs adapter (done 2026-11-20: `src/Backdafuckup.Vmfs`, OpenVmfs 0.3.0 from nuget.org; data located with `VmdkDisk.Map` and read asynchronously from the LUN, metadata through the blocking device on threads of its own; the format text names the OpenVmfs version, so an update starts verify mode again).
+9. Method (b) with OpenVmfs: verify mode and trip (done for LVHD and VMFS), the VMFS branch with a fake reader (done), the OpenVmfs adapter (done 2026-11-20: `src/Backdafuckup.Vmfs`, OpenVmfs 0.3.0 from nuget.org; data located with `VmdkDisk.Map` and read asynchronously from the LUN, metadata through the blocking device on threads of its own; the format text names the OpenVmfs version, so an update starts verify mode again). 2026-11-22: OpenVmfs 0.4.0 (0.3.1 skipped, one verify restart instead of two): the reason under `Unsupported` goes into the log and the fallback metric (`vmfs_unsupported_<why>`); `fixture-big-esxi8-v1` (a 40 TiB datastore of ESXi 8.0 U3) added.
 10. Console, metrics, alerts, Grafana row, documentation.
 
 **Metrics:**

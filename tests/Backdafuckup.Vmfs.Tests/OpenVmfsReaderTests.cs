@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using Backdafuckup.Core.Arrays;
 using Backdafuckup.Core.DataMover;
 using Backdafuckup.Testing.Arrays;
+using OpenVmfs;
 
 namespace Backdafuckup.Vmfs.Tests;
 
@@ -20,7 +21,7 @@ public sealed class OpenVmfsReaderTests
         await using var lun = VmfsFixtures.Open("fixture-chain-esxi8-v1");
         await using var volume = await new OpenVmfsReader().OpenVolumeAsync(lun, "fixture-chain-esxi8-v1", Ct);
         Assert.Equal($"VMFS 6.82 (OpenVmfs {OpenVmfsReader.LibraryVersion})", volume.FormatVersion);
-        Assert.StartsWith("0.3.0", OpenVmfsReader.LibraryVersion, StringComparison.Ordinal);
+        Assert.StartsWith("0.4.0", OpenVmfsReader.LibraryVersion, StringComparison.Ordinal);
 
         // The base, then each level of the chain against ESXi's consolidated clone of that level.
         foreach (var (descriptor, expected) in new[]
@@ -50,15 +51,18 @@ public sealed class OpenVmfsReaderTests
         Assert.True(lun.BytesRead - before <= disk.AllocatedExtents.Sum(e => e.Length), $"{lun.BytesRead - before} bytes read");
     }
 
-    [Fact]
-    public async Task Disks_on_a_datastore_over_16_tib_read_like_esxi()
+    [Theory]
+    [InlineData("fixture-big-v1", "t/thin,t/lazy")]
+    [InlineData("fixture-big-esxi8-v1", "t1/thin,t1/lazy,t2/thin,t2/lazy")]
+    public async Task Disks_on_a_datastore_over_16_tib_read_like_esxi(string image, string disks)
     {
-        // Cluster datastores of 30 TiB are the normal case: above 16 TiB the volume continues behind a gap.
-        var truth = VmfsFixtures.Truth("fixture-big-v1");
-        await using var lun = VmfsFixtures.Open("fixture-big-v1");
+        // Cluster datastores of 30 TiB are the normal case: above every 16 TiB the volume continues behind a gap.
+        // ESXi 7.0.3 at 17 TiB (one gap); ESXi 8.0 U3 at 40 TiB (two gaps, disks behind each).
+        var truth = VmfsFixtures.Truth(image);
+        await using var lun = VmfsFixtures.Open(image);
         Assert.True(lun.Capacity > 16L << 40);
-        await using var volume = await new OpenVmfsReader().OpenVolumeAsync(lun, "fixture-big-v1", Ct);
-        foreach (var name in new[] { "t/thin", "t/lazy" })
+        await using var volume = await new OpenVmfsReader().OpenVolumeAsync(lun, image, Ct);
+        foreach (var name in disks.Split(','))
         {
             await using var disk = await volume.OpenDiskAsync($"{name}.vmdk", Ct);
             Assert.True(truth[$"{name}-flat.vmdk"] == await HashAsync(disk), $"{name} differs from ESXi");
@@ -94,6 +98,18 @@ public sealed class OpenVmfsReaderTests
         var io = await Assert.ThrowsAsync<VmfsRefusedException>(() => new OpenVmfsReader().OpenVolumeAsync(failing, "array snapshot bdfu-gone-01", Ct));
         Assert.Equal(VmfsRefusalKinds.Io, io.Kind);
         Assert.Equal("NBD read at 0 failed: proxy gone", Assert.IsType<IOException>(io.InnerException).Message);
+    }
+
+    [Fact]
+    public void Each_reason_openvmfs_gives_for_an_unsupported_disk_has_a_name_of_its_own_and_unknown_ones_count_as_unverified()
+    {
+        // A reason a newer OpenVmfs adds fails here until it is named (log text and the fallback metric's vmfs_unsupported_<why>).
+        var named = Enum.GetValues<VmfsUnsupportedReason>().Where(r => r is not (VmfsUnsupportedReason.None or VmfsUnsupportedReason.Unverified)).Select(OpenVmfsReader.Reason).ToList();
+        Assert.Equal(6, named.Count);
+        Assert.Equal(named.Count, named.Distinct(StringComparer.Ordinal).Count());
+        Assert.DoesNotContain(VmfsUnsupportedReasons.UnverifiedStructure, named);
+        Assert.Equal(VmfsUnsupportedReasons.UnverifiedStructure, OpenVmfsReader.Reason(VmfsUnsupportedReason.Unverified));
+        Assert.Equal(VmfsUnsupportedReasons.UnverifiedStructure, OpenVmfsReader.Reason((VmfsUnsupportedReason)999));
     }
 
     [Fact]
