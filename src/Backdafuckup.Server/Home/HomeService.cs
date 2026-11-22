@@ -383,7 +383,7 @@ public sealed class HomeService(
                 else if (system.Options.ExperimentalReaders && (reader.FormatVersion is not null || reader.VerifiedRuns > 0) && reader.VerifiedRuns < reader.ProbationRuns)
                 {
                     var writers = reader.WriterRuns is { Count: > 0 } runs
-                        ? string.Join(", ", runs.Where(w => w.Value < reader.ProbationRuns).Select(w => $"{w.Key} {w.Value} of {reader.ProbationRuns}"))
+                        ? string.Join(", ", runs.Where(w => w.Value < reader.ProbationRuns).Select(w => $"{w.Key}: {w.Value} of {reader.ProbationRuns} backups compared"))
                         : $"{reader.VerifiedRuns} of {reader.ProbationRuns} backups compared";
                     items.Add(new HomeAttentionDto(HomeSeverities.Info, "reader-verify", $"{reader.Name} reader in verify mode on {system.Name}", writers, "/infrastructure/storage-systems"));
                 }

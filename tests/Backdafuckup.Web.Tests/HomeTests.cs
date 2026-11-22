@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Backdafuckup.Contracts;
 using Backdafuckup.Web.Pages;
 using Backdafuckup.Web.Services;
@@ -33,7 +35,7 @@ public sealed class HomeTests : BunitContext
         [
             new HomeAttentionDto(HomeSeverities.Error, "vm-failed", "app07 failed", "Nightly · the proxy's iSCSI login was refused", "/sessions/1",
                 new HomeActionDto("Retry", "api/jobs/01a1f31e-0000-7000-8000-0000000000a1/run", "{\"objects\":[\"vm-7\"]}")),
-            new HomeAttentionDto(HomeSeverities.Info, "reader-verify", "VMFS6 reader in verify mode on array01", "ESXi 7.0.3 2 of 5", "/infrastructure/storage-systems"),
+            new HomeAttentionDto(HomeSeverities.Info, "reader-verify", "VMFS6 reader in verify mode on array01", "ESXi 7.0.3: 2 of 5 backups compared", "/infrastructure/storage-systems"),
         ],
         Upcoming: [new HomePlannedDto(Now.AddMinutes(50), "File servers", "backup", Guid.NewGuid(), "8 VM(s) · Scale-out", TimeSpan.FromMinutes(40))]);
 
@@ -134,6 +136,24 @@ public sealed class HomeTests : BunitContext
         cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".card-pick-row")));
         Assert.DoesNotContain("Default for everyone", cut.Markup, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void The_home_styles_do_not_reuse_a_class_the_console_styles_define()
+    {
+        // app.css's ".legend" (a 10 px swatch) once shrank the time line's legend to 10 px, its entries spilled out of the card.
+        var css = Path.Combine(Path.GetDirectoryName(Here())!, "..", "..", "src", "Backdafuckup.Web", "wwwroot", "css");
+        Assert.Empty(OwnClasses(Path.Combine(css, "home.css")).Intersect(OwnClasses(Path.Combine(css, "app.css"))));
+    }
+
+    /// <summary>The classes a style sheet's selectors start a compound with (".a.b" gives "a"; "b" only refines it).</summary>
+    private static HashSet<string> OwnClasses(string path)
+    {
+        // Without comments and declarations (the innermost braces) only selectors and at-rules are left.
+        var css = Regex.Replace(Regex.Replace(File.ReadAllText(path), @"/\*.*?\*/", string.Empty, RegexOptions.Singleline), @"\{[^{}]*\}", ";");
+        return [.. Regex.Matches(css, @"(?<![\w-])\.([A-Za-z_][\w-]*)").Select(m => m.Groups[1].Value)];
+    }
+
+    private static string Here([CallerFilePath] string path = "") => path;
 
     /// <summary>Answers requests from a table of paths (without the query); records GETs with their query and every change.</summary>
     private sealed class FakeApi : HttpMessageHandler
