@@ -18,6 +18,10 @@ public interface IAgentInstaller
 {
     /// <summary>Installs or repairs the agent in the VM; throws with a description naming address and port on failure.</summary>
     Task InstallAsync(Guid connectionId, string vmNativeId, string vmName, Guid credentialId, IOperationLog log, CancellationToken cancellationToken);
+
+    /// <summary>Installs or repairs the agent on a computer by host name or address (over SMB; no VM of a connection).</summary>
+    Task InstallOnHostAsync(string host, Guid credentialId, IOperationLog log, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This installer installs into VMs only.");
 }
 
 /// <summary>

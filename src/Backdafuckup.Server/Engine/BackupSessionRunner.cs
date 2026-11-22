@@ -733,6 +733,14 @@ internal sealed class VmBackupTask(
             await FinishTaskAsync(SessionState.Warning, ex.Message, null).ConfigureAwait(false);
             return SessionState.Warning;
         }
+        catch (Computers.ComputerOfflineException ex)
+        {
+            // Off, not broken: no retry now; the catch-up backs it up once it is online again.
+            _log.Warning(ex.Message);
+            await RemoveRestorePointAsync(restorePointId, restorePointCreated).ConfigureAwait(false);
+            await FinishTaskAsync(SessionState.Warning, ex.Message, null).ConfigureAwait(false);
+            return SessionState.Warning;
+        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             MarkRunningDisks("Failed");

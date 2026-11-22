@@ -162,9 +162,14 @@ public static class AgentEndpoints
 
         console.MapPost("/install", async (InstallAgentsDto request, AppDbContext db, AgentSettingsStore settings, AgentPackages packages, SessionQueue queue, HttpContext http, CancellationToken ct) =>
         {
-            if (request.Vms is not { Count: > 0 })
+            if (request.Vms is not { Count: > 0 } && request.Hosts?.Any(h => !string.IsNullOrWhiteSpace(h)) != true)
             {
-                return Results.Problem("Select at least one VM.", statusCode: StatusCodes.Status400BadRequest);
+                return Results.Problem("Select at least one VM, or name a computer.", statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            if (request.Hosts?.FirstOrDefault(h => h.Trim().Length is 0 or > 253 || h.Trim().Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or ':'))) is { } invalid)
+            {
+                return Results.Problem($"'{invalid}' is not a host name or address.", statusCode: StatusCodes.Status400BadRequest);
             }
 
             if (!await db.Credentials.AnyAsync(c => c.Id == request.CredentialId && c.Kind == CredentialKind.Windows, ct))

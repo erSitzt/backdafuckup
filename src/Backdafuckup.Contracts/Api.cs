@@ -592,7 +592,8 @@ public sealed record AgentSettingsDto
 public sealed record AgentSettingsUpdateDto(string? ServerUrl);
 
 /// <summary>Push installation of the guest agent into VMs of a pool, with Windows administrator credentials.</summary>
-public sealed record InstallAgentsDto(Guid ConnectionId, IReadOnlyList<JobObjectDto> Vms, Guid CredentialId);
+/// <param name="Hosts">Computers by host name or address (physical machines, no VM of a connection); then ConnectionId and Vms may be empty.</param>
+public sealed record InstallAgentsDto(Guid ConnectionId, IReadOnlyList<JobObjectDto> Vms, Guid CredentialId, IReadOnlyList<string>? Hosts = null);
 
 /// <summary>Windows administrator credentials (for the push installation of the agent); the password is never returned.</summary>
 public sealed record WindowsCredentialDto(Guid Id, string UserName, string? Description, DateTimeOffset CreatedUtc);

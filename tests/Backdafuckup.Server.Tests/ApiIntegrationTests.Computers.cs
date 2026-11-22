@@ -6,6 +6,7 @@ using Backdafuckup.Core.Repository;
 using Backdafuckup.DataMover;
 using Backdafuckup.Server.Engine;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Backdafuckup.Server.Tests;
@@ -87,6 +88,69 @@ public sealed partial class ApiIntegrationTests
             var log = string.Join("\n", (await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{started.SessionId}/log", Ct))!.Select(l => $"{l.Severity}: {l.Message}"));
             return (session, log);
         }
+    }
+
+    [Fact]
+    public async Task A_computer_that_was_off_at_the_scheduled_run_is_caught_up_once_it_is_online()
+    {
+        var client = await SignedInClientAsync();
+        var repository = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "Catch-up repo", Path = Path.Combine(_root, "catch-up") }, Ct));
+
+        // A computer whose agent was last heard of yesterday (it is off).
+        var machineGuid = Guid.NewGuid().ToString("D");
+        var computerId = Guid.CreateVersion7();
+        var nativeId = Data.ComputerEntity.NativeIdOf(computerId);
+        await using (var db = await _factory!.Services.GetRequiredService<IDbContextFactory<Data.AppDbContext>>().CreateDbContextAsync(Ct))
+        {
+            var yesterday = DateTimeOffset.UtcNow.AddDays(-1);
+            var old = new Data.AgentEntity { KeyHash = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)), HostName = "PC-11", MachineGuid = machineGuid, EnrolledUtc = yesterday, LastContactUtc = yesterday, ComputerId = computerId };
+            db.Agents.Add(old);
+            db.Computers.Add(new Data.ComputerEntity { Id = computerId, NativeId = nativeId, Name = "PC-11", AgentId = old.Id, MachineGuid = machineGuid, AddedUtc = yesterday });
+            await db.SaveChangesAsync(Ct);
+        }
+
+        Assert.False(Assert.Single((await client.GetFromJsonAsync<List<ComputerDto>>("/api/computers", Ct))!, c => c.NativeId == nativeId).Online);
+
+        // Scheduled daily a minute ago (so that run is the one to catch up), no waiting for computers that are off.
+        var connection = await Read<ComputerConnectionDto>(client.GetAsync("/api/computers/connection", Ct));
+        var at = DateTimeOffset.UtcNow.AddMinutes(-1).ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        var job = await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", new SaveJobDto
+        {
+            Name = "Office PCs at night", ConnectionId = connection.ConnectionId, RepositoryId = repository.Id, Schedule = new ScheduleDto("Daily", at, [], "UTC"),
+            Objects = [new JobObjectDto(nativeId, "PC-11")], RetryCount = 0, Computer = new ComputerBackupSettingsDto(WaitOnlineMinutes: 0),
+        }, Ct));
+        var started = await Read<StartedDto>(client.PostAsJsonAsync($"/api/jobs/{job.Id}/run", new RunJobDto(), Ct));
+        var offline = await WaitForSessionAsync(client, started.SessionId);
+        var offlineLog = string.Join("\n", (await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{started.SessionId}/log", Ct))!.Select(l => l.Message));
+        Assert.True(offline.Session.State == "Warning", offlineLog);
+        Assert.Contains("PC-11 is offline", offlineLog, StringComparison.Ordinal);
+        Assert.Contains("it is backed up when it is online again, until the next scheduled run.", offlineLog, StringComparison.Ordinal);
+        Assert.Empty((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!);
+
+        // While it stays off, the scheduler queues nothing.
+        var scheduler = _factory.Services.GetRequiredService<JobScheduler>();
+        await scheduler.TickAsync(Ct);
+        Assert.Single((await client.GetFromJsonAsync<List<SessionSummaryDto>>($"/api/sessions?jobId={job.Id}", Ct))!);
+
+        // The agent was installed again and reports: it takes the computer over (same Windows installation), and the next
+        // tick catches the computer up, once.
+        var agentHttp = _factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        await using var agent = new FakeComputerAgent(_factory.Services, agentHttp, Path.Combine(_root, "catch-up-agent.log"), "PC-11") { MachineGuid = machineGuid };
+        var disk = new byte[4L << 20];
+        RandomNumberGenerator.Fill(disk.AsSpan(0, 2 << 20));
+        agent.Disks["gpt-6f1d2c3b-0000-4000-8000-000000000011"] = disk;
+        await agent.StartAsync(Ct);
+        var computer = Assert.Single((await client.GetFromJsonAsync<List<ComputerDto>>("/api/computers", Ct))!, c => c.Name == "PC-11");
+        Assert.Equal((nativeId, agent.AgentId, true), (computer.NativeId, computer.AgentId!.Value, computer.Online));
+
+        await scheduler.TickAsync(Ct);
+        var catchUp = (await client.GetFromJsonAsync<List<SessionSummaryDto>>($"/api/sessions?jobId={job.Id}", Ct))!.Single(s => s.Id != started.SessionId);
+        Assert.Equal("Office PCs at night (catch-up of 1 computer)", catchUp.Name);
+        var caught = await WaitForSessionAsync(client, catchUp.Id);
+        Assert.Equal("Succeeded", caught.Session.State);
+        Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!);
+        await scheduler.TickAsync(Ct);
+        Assert.Equal(2, (await client.GetFromJsonAsync<List<SessionSummaryDto>>($"/api/sessions?jobId={job.Id}", Ct))!.Count);
     }
 
     private static int Chunks(byte[] disk)

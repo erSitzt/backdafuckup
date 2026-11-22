@@ -32,18 +32,33 @@ public sealed class AgentDeployer(
 
     private TimeSpan PollInterval => options.Value.ServicePollInterval;
 
+    public async Task InstallOnHostAsync(string host, Guid credentialId, IOperationLog log, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(log);
+        var (user, password) = await CredentialAsync(credentialId, cancellationToken).ConfigureAwait(false);
+        var builds = new[] { AgentProtocol.BuildNet10, AgentProtocol.BuildNet48 }.Select(packages.Get).OfType<AgentBuild>().ToList();
+        if (builds.Count == 0)
+        {
+            throw new InvalidOperationException($"The backup server has no agent build in {packages.Root} (build it with scripts/build-agent.sh, or set Agent:PackageDirectory).");
+        }
+
+        var config = JsonSerializer.SerializeToUtf8Bytes(await settings.CreateAgentConfigAsync(cancellationToken).ConfigureAwait(false), AgentJson.Options);
+        await Task.Run(() => Deploy([host.Trim()], user, password, host.Trim(), builds, config, log, cancellationToken), cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<(string User, string Password)> CredentialAsync(Guid credentialId, CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var credential = await db.Credentials.AsNoTracking().FirstOrDefaultAsync(c => c.Id == credentialId && c.Kind == CredentialKind.Windows, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("The Windows credentials no longer exist.");
+        return (credential.Username, protector.Unprotect(credential.ProtectedSecret));
+    }
+
     public async Task InstallAsync(Guid connectionId, string vmNativeId, string vmName, Guid credentialId, IOperationLog log, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(log);
-        string user;
-        string password;
-        await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
-        {
-            var credential = await db.Credentials.AsNoTracking().FirstOrDefaultAsync(c => c.Id == credentialId && c.Kind == CredentialKind.Windows, cancellationToken).ConfigureAwait(false)
-                ?? throw new InvalidOperationException("The Windows credentials of the job no longer exist.");
-            user = credential.Username;
-            password = protector.Unprotect(credential.ProtectedSecret);
-        }
+        var (user, password) = await CredentialAsync(credentialId, cancellationToken).ConfigureAwait(false);
 
         await using var hypervisor = await connections.OpenAsync(connectionId, cancellationToken).ConfigureAwait(false);
         var addresses = await hypervisor.GetGuestAddressesAsync(vmNativeId, cancellationToken).ConfigureAwait(false);
@@ -365,6 +380,45 @@ public sealed class AgentDeploymentRunner(
             ?? throw new InvalidOperationException("The deployment session has no parameters.");
         var failed = 0;
         var warnings = 0;
+        var hosts = request.Hosts ?? [];
+        foreach (var host in hosts)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var task = await tracker.AddTaskAsync(session.Id, host, host, cancellationToken).ConfigureAwait(false);
+            var log = events.CreateLog(session.Id, task.Id, host);
+            var started = time.GetUtcNow();
+            await tracker.UpdateTaskAsync(task.Id, t => { t.State = SessionState.Running; t.StartedUtc = started; t.Attempt = 1; }, CancellationToken.None).ConfigureAwait(false);
+            SessionState state;
+            string? error = null;
+            try
+            {
+                await installer.InstallOnHostAsync(host, request.CredentialId, log, cancellationToken).ConfigureAwait(false);
+                var agent = await agents.WaitForHostAsync(host, started, agents.Options.InstallWaitTimeout, cancellationToken).ConfigureAwait(false);
+                if (agent is null)
+                {
+                    state = SessionState.Warning;
+                    error = $"Installed, but the agent did not report within {agents.Options.InstallWaitTimeout.TotalMinutes:0} minutes (address under Guest agents → Settings, port 9555 from {host}).";
+                    log.Warning(error);
+                }
+                else
+                {
+                    state = SessionState.Succeeded;
+                    log.Info($"The agent on {agent.HostName} ({agent.RemoteAddress}) is online: {agent.OsName}, {agent.Build} build" +
+                        (agent.ComputerId is not null ? "; it is listed under Computers." : agent.VmNativeId is not null ? "; it runs in a VM of a connected pool, so it is that VM's agent (add it under Computers to back it up as a computer)." : "."));
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                state = SessionState.Failed;
+                error = ex.Message;
+                log.Error($"Agent installation failed: {ex.Message}");
+            }
+
+            failed += state == SessionState.Failed ? 1 : 0;
+            warnings += state == SessionState.Warning ? 1 : 0;
+            await tracker.UpdateTaskAsync(task.Id, t => { t.State = state; t.Error = error; t.EndedUtc = time.GetUtcNow(); t.Progress = 100; }, CancellationToken.None).ConfigureAwait(false);
+        }
+
         foreach (var vm in request.Vms)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -402,8 +456,9 @@ public sealed class AgentDeploymentRunner(
             await tracker.UpdateTaskAsync(task.Id, t => { t.State = state; t.Error = error; t.EndedUtc = time.GetUtcNow(); t.Progress = 100; }, CancellationToken.None).ConfigureAwait(false);
         }
 
-        var summary = $"{request.Vms.Count - failed} of {request.Vms.Count} agent(s) installed" + (warnings > 0 ? $", {warnings} not reporting yet." : ".");
-        var result = failed == request.Vms.Count ? SessionState.Failed : failed + warnings > 0 ? SessionState.Warning : SessionState.Succeeded;
+        var total = request.Vms.Count + hosts.Count;
+        var summary = $"{total - failed} of {total} agent(s) installed" + (warnings > 0 ? $", {warnings} not reporting yet." : ".");
+        var result = failed == total ? SessionState.Failed : failed + warnings > 0 ? SessionState.Warning : SessionState.Succeeded;
         return (result, summary);
     }
 }

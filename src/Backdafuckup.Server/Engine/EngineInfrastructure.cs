@@ -16,6 +16,12 @@ public sealed class EngineOptions
 {
     public int MaxConcurrentBackupSessions { get; set; } = 1;
 
+    /// <summary>
+    /// Backup sessions of computer jobs at once, beside those of VM jobs: they wait for computers that are off and read
+    /// little on the server, so they must not hold back the VM jobs (or the VM jobs them).
+    /// </summary>
+    public int MaxConcurrentComputerBackupSessions { get; set; } = 2;
+
     public int MaxConcurrentRestoreSessions { get; set; } = 2;
 
     /// <summary>File-level restores at the same time (each holds a share or guest connection and a reader thread).</summary>
@@ -299,16 +305,19 @@ public sealed class RepositoryUnavailableException(string message) : IOException
 /// <summary>Running sessions of this process and their cancellation sources (Stop button).</summary>
 public sealed class RunningSessions
 {
-    private readonly ConcurrentDictionary<Guid, (SessionKind Kind, CancellationTokenSource Cancel)> _running = new();
+    private readonly ConcurrentDictionary<Guid, (SessionKind Kind, string? ObjectKind, CancellationTokenSource Cancel)> _running = new();
 
     public int Count(SessionKind kind) => _running.Values.Count(r => r.Kind == kind);
 
+    /// <summary>Running sessions of the kind about this kind of object (backups of computers apart from those of VMs).</summary>
+    public int Count(SessionKind kind, Func<string?, bool> objectKind) => _running.Values.Count(r => r.Kind == kind && objectKind(r.ObjectKind));
+
     public bool IsRunning(Guid sessionId) => _running.ContainsKey(sessionId);
 
-    public CancellationTokenSource Register(Guid sessionId, SessionKind kind, CancellationToken stopping)
+    public CancellationTokenSource Register(Guid sessionId, SessionKind kind, CancellationToken stopping, string? objectKind = null)
     {
         var cts = CancellationTokenSource.CreateLinkedTokenSource(stopping);
-        _running[sessionId] = (kind, cts);
+        _running[sessionId] = (kind, objectKind, cts);
         return cts;
     }
 

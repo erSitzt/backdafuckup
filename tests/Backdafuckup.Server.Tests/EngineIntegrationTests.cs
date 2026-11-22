@@ -585,6 +585,28 @@ public sealed partial class EngineIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_push_installation_onto_a_computer_by_its_host_name_waits_for_its_agent_and_lists_the_computer()
+    {
+        // A physical computer: no VM of a connection, only its name; its agent reports from no known VM.
+        _remote.Reachable.Add("sql01.corp.example");
+        await using var agent = new FakeGuestAgent(Services, Guid.NewGuid().ToString("D"));
+        _remote.OnStarted = () => agent.StartAsync(CancellationToken.None).GetAwaiter().GetResult();
+        var credentialId = await AddWindowsCredentialAsync(@"CORP\backup-admin", "secret");
+
+        var session = await RunAsync(Services.GetRequiredService<SessionQueue>().EnqueueAgentDeploymentAsync(
+            new InstallAgentsDto(Guid.Empty, [], credentialId, ["sql01.corp.example"]), "test", Ct));
+
+        Assert.Equal(SessionState.Succeeded, session.State);
+        Assert.Equal("Install agent sql01.corp.example", session.Name);
+        await using var db = await DbAsync();
+        var log = await db.SessionLog.Where(l => l.SessionId == session.Id).Select(l => l.Message).ToListAsync(Ct);
+        Assert.Contains(log, m => m.Contains(@"connected to sql01.corp.example:445 as CORP\backup-admin", StringComparison.Ordinal));
+        Assert.Contains(log, m => m.Contains("The agent on SQL01 (10.0.0.5) is online", StringComparison.Ordinal) && m.Contains("it is listed under Computers.", StringComparison.Ordinal));
+        var computer = await db.Computers.SingleAsync(Ct);
+        Assert.Equal(("SQL01", "discovered", agent.AgentId), (computer.Name, computer.Origin, computer.AgentId!.Value));
+    }
+
+    [Fact]
     public async Task A_wrong_windows_password_fails_the_installation_with_the_address()
     {
         var (vmUuid, _) = _pool.AddVm("sql04", DiskSize);

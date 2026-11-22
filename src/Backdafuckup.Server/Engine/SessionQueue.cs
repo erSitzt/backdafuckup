@@ -39,7 +39,9 @@ public sealed class SessionQueue(IDbContextFactory<AppDbContext> dbFactory, Runn
             ObjectKind = cluster ? RestorePointObjectKinds.KubernetesNamespace : computers ? RestorePointObjectKinds.Computer : RestorePointObjectKinds.Vm,
             JobId = jobId,
             RepositoryId = job.RepositoryId,
-            Name = objects is { Count: > 0 } ? $"{job.Name} (retry of {objects.Count} {(cluster ? "namespace" : computers ? "computer" : "VM")}{(objects.Count == 1 ? string.Empty : "s")})" : job.Name,
+            Name = objects is { Count: > 0 }
+                ? $"{job.Name} ({(triggeredBy == Computers.ComputerCatchUp.Trigger ? "catch-up" : "retry")} of {objects.Count} {(cluster ? "namespace" : computers ? "computer" : "VM")}{(objects.Count == 1 ? string.Empty : "s")})"
+                : job.Name,
             TriggeredBy = triggeredBy,
             RunMode = runMode,
             State = SessionState.Queued,
@@ -214,7 +216,14 @@ public sealed class SessionQueue(IDbContextFactory<AppDbContext> dbFactory, Runn
         var session = new SessionEntity
         {
             Kind = SessionKind.AgentDeployment,
-            Name = request.Vms.Count == 1 ? $"Install agent {request.Vms[0].Name}" : $"Install agent ({request.Vms.Count} VMs)",
+            Name = (request.Vms.Count, request.Hosts?.Count ?? 0) switch
+            {
+                (1, 0) => $"Install agent {request.Vms[0].Name}",
+                (0, 1) => $"Install agent {request.Hosts![0].Trim()}",
+                (var vms, 0) => $"Install agent ({vms} VMs)",
+                (0, var hosts) => $"Install agent ({hosts} computers)",
+                var (vms, hosts) => $"Install agent ({vms} VMs, {hosts} computers)",
+            },
             TriggeredBy = triggeredBy,
             State = SessionState.Queued,
             CreatedUtc = time.GetUtcNow(),

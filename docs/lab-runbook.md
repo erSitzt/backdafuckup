@@ -345,7 +345,9 @@ A dedicated test volume on the array, used as an LVM over iSCSI SR in the pool, 
 | P3 | Browse the restore point (*File-level restore*). | Every volume of every disk, with its files. |
 | P4 | Run it again. | Every disk *read in full and compared by hash*; only changed chunks are sent; incremental. |
 | P5 | A real PC and a physical server (SQL Server, domain controller), the second with *copy-only* off. | As P2–P4; with copy-only off the SQL Server writer records a full backup. |
-| P6 | The computer is off at the scheduled time. | The run waits the job's minutes, then the task fails with "offline"; the catch-up (when built) backs it up when it comes online. |
+| P6 | The computer is off at the scheduled time. | The run waits the job's minutes, then the task ends with a warning ("offline … backed up when it is online again"); when the computer is switched on, a session *(catch-up of 1 computer)* backs it up within a scheduler tick, and only once. |
+| P7 | *Computers → Install the agent on computers* with a host name and a Windows administrator. | The session copies the agent over SMB, waits until it reports, and names the computer as listed under *Computers*. |
+| P8 | A computer job runs while a VM job runs. | Both run at the same time (own limits). |
 
 ### J. Instant VM recovery (vSphere)
 

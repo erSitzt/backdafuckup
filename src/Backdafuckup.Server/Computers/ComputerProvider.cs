@@ -138,7 +138,8 @@ public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFacto
 
             if (time.GetUtcNow() >= deadline)
             {
-                throw new ComputerOfflineException($"{computer.Name} is offline (its agent was last seen {agent.LastContactUtc.ToLocalTime():yyyy-MM-dd HH:mm}); it is backed up when it is online again.");
+                throw new ComputerOfflineException($"{computer.Name} is offline (its agent was last seen {agent.LastContactUtc.ToLocalTime():yyyy-MM-dd HH:mm})" +
+                    (settings.CatchUp ? "; it is backed up when it is online again, until the next scheduled run." : "; the job does not catch up, so it is backed up at the next run."));
             }
 
             if (!announced)

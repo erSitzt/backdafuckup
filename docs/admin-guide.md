@@ -269,12 +269,14 @@ Restore points show their consistency under *Backups & Restore*:
 
 The agent also backs up the computer it runs on: physical Windows workstations and servers, or a VM on a hypervisor this server does not back up directly. Every fixed disk is stored as an image, so the restore point is a whole computer (spec `agent-os/specs/2026-11-22-1608-computer-backup`).
 
-- **Install** the agent as for guests (*Guest Agents*: push over SMB with Windows credentials, or the setup package by group policy or software distribution). An agent that runs in no VM of a connected pool is listed under *Backup Infrastructure → Computers* at its first contact ("discovered"). An agent in a VM can be added there by hand (*Add an agent's machine as a computer*), e.g. to test with a VM; its VM jobs are not affected.
+- **Install** the agent under *Backup Infrastructure → Computers → Install the agent on computers*: host names or addresses and a Windows administrator; it is copied over SMB (port 445, the admin share `ADMIN$`; for a local administrator account Windows needs `LocalAccountTokenFilterPolicy`), and the session waits until the agent reports. Or use the setup package (*Guest Agents → Download setup*) by group policy or software distribution. An agent that runs in no VM of a connected pool is listed under *Computers* at its first contact ("discovered"). An agent in a VM can be added there by hand (*Add an agent's machine as a computer*), e.g. to test with a VM; its VM jobs are not affected.
 - **The computer stays the same** when the agent is installed again or the computer is renamed: it is recognised by the Windows installation's `MachineGuid`, so its restore points stay one chain.
 - **Jobs:** *Backup Jobs → New job → Computers*. Computer jobs use a built-in connection that is not listed under *Virtualization*. Per job:
   - *VSS copy-only* (default on): other backup tools and SQL Server log chains are not disturbed. Off makes it a full VSS backup, so writers such as SQL Server and Exchange record it.
   - *Leave out USB disks* (default on). Removable media, mounted virtual disks, Storage Spaces and dynamic disks are always left out (with a note in the log).
   - *Background priority* (default on), an upload limit per computer, how long a run waits for a computer that is off, computers in parallel and retries.
+  - *Catch-up* (default on): a computer that was off at the scheduled run (its task ends with a warning, "offline") is backed up as soon as its agent is online again, until the next scheduled run, at most the job's retries plus one more times. The session is called *(catch-up of N computers)*.
+- **Sessions of computer jobs** run beside those of VM jobs, up to `Engine:MaxConcurrentComputerBackupSessions` (default 2) at once, so a run that waits for computers does not hold back the VM jobs. The agent reads one disk after the other.
 - **How a run works:**
   1. The server asks the agent for a backup. The agent takes shadow copies of the computer's volumes with Windows' own VSS provider, with all VSS writers (SQL Server, Active Directory, the registry …).
   2. For each disk it reads the partition table and the partitions without a file system live from the disk, and the volumes from their shadow copies. Only clusters in use are read; free clusters and the page, swap and hibernation files are stored as zeros.
@@ -285,7 +287,7 @@ The agent also backs up the computer it runs on: physical Windows workstations a
 - **Consistency:** application-consistent when every VSS writer reports success; a failed writer makes the restore point crash-consistent with a warning.
 - **Restores** (phase 1): files and folders through *File-level restore* (the images are ordinary disks with partition tables and NTFS volumes; BitLocker volumes are stored readable, as they were read through the unlocked volume). Restore as a VM on XCP-ng or vSphere, instant recovery and bare-metal restore follow.
 - **Security:** a BitLocker volume is read through the unlocked volume, so its data lies in the repository unencrypted. Protect the repository accordingly.
-- **Limits** (phase 1): Windows only (Linux and macOS follow); dynamic disks and Storage Spaces are left out. A computer that is off at the scheduled time is waited for as long as the job says, then its task fails; the automatic catch-up when it comes online follows.
+- **Limits** (phase 1): Windows only (Linux and macOS follow); dynamic disks and Storage Spaces are left out.
 
 ## Home
 

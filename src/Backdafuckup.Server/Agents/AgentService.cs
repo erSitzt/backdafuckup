@@ -139,6 +139,38 @@ public sealed class AgentService(
                       select a).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Waits until an agent that enrolled or reported after <paramref name="since"/> answers to the host name, its DNS name or
+    /// the address it connects from (after a push installation onto a computer).
+    /// </summary>
+    public async Task<AgentEntity?> WaitForHostAsync(string host, DateTimeOffset since, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var name = host.Trim();
+        var shortName = name.Split('.')[0];
+        var deadline = time.GetUtcNow() + timeout;
+        while (true)
+        {
+            await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var recent = await db.Agents.AsNoTracking().Where(a => a.LastContactUtc >= since).ToListAsync(cancellationToken).ConfigureAwait(false);
+                var agent = recent.Where(a => string.Equals(a.HostName, shortName, StringComparison.OrdinalIgnoreCase) || string.Equals(a.DnsName, name, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(a.RemoteAddress, name, StringComparison.OrdinalIgnoreCase) || (a.IpAddresses ?? string.Empty).Split(", ").Contains(name, StringComparer.OrdinalIgnoreCase))
+                    .OrderByDescending(a => a.LastContactUtc).FirstOrDefault();
+                if (agent is not null && IsOnline(agent.Id))
+                {
+                    return agent;
+                }
+            }
+
+            if (time.GetUtcNow() >= deadline)
+            {
+                return null;
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(2), time, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     /// <summary>Waits until an agent of this VM is online (after a push installation).</summary>
     public async Task<AgentEntity?> WaitForVmAsync(string vmNativeId, TimeSpan timeout, CancellationToken cancellationToken)
     {

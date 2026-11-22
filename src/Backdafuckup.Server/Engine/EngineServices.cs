@@ -100,14 +100,16 @@ public sealed class SessionRunnerService(
 
             session.ServerInstanceId = options.Value.ServerInstanceId;
             await db.SaveChangesAsync(stoppingToken).ConfigureAwait(false);
-            var cts = running.Register(session.Id, session.Kind, stoppingToken);
+            var cts = running.Register(session.Id, session.Kind, stoppingToken, session.ObjectKind);
             _active.Add(Task.Run(() => RunAsync(session, cts.Token), CancellationToken.None));
         }
     }
 
     private bool HasCapacity(SessionEntity session) => session.Kind switch
     {
-        SessionKind.Backup => running.Count(SessionKind.Backup) < options.Value.MaxConcurrentBackupSessions,
+        SessionKind.Backup when session.ObjectKind == Contracts.RestorePointObjectKinds.Computer =>
+            running.Count(SessionKind.Backup, kind => kind == Contracts.RestorePointObjectKinds.Computer) < options.Value.MaxConcurrentComputerBackupSessions,
+        SessionKind.Backup => running.Count(SessionKind.Backup, kind => kind != Contracts.RestorePointObjectKinds.Computer) < options.Value.MaxConcurrentBackupSessions,
         SessionKind.Restore => running.Count(SessionKind.Restore) < options.Value.MaxConcurrentRestoreSessions,
         SessionKind.RepositoryMaintenance => running.Count(SessionKind.RepositoryMaintenance) == 0 && running.Count(SessionKind.Backup) == 0,
         SessionKind.AgentDeployment => running.Count(SessionKind.AgentDeployment) < 2,
@@ -260,7 +262,8 @@ public sealed class JobScheduler(
     SessionQueue queue,
     IOptions<EngineOptions> options,
     TimeProvider time,
-    ILogger<JobScheduler> logger) : BackgroundService
+    ILogger<JobScheduler> logger,
+    Computers.ComputerCatchUp? catchUp = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -344,6 +347,12 @@ public sealed class JobScheduler(
         }
 
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+        // Computers that were off at their job's scheduled run, once they are online again.
+        if (catchUp is not null)
+        {
+            await catchUp.TickAsync(cancellationToken).ConfigureAwait(false);
+        }
 
         // History cleanup.
         var cutoff = now.AddDays(-options.Value.SessionHistoryDays);
@@ -661,6 +670,7 @@ public static class EngineServiceCollectionExtensions
 
         services.AddSingleton<Computers.ComputerCatalog>();
         services.AddSingleton<Computers.MachineBackups>();
+        services.AddSingleton<Computers.ComputerCatchUp>();
         if (!HasProvider(services, HypervisorKind.Computers))
         {
             services.AddSingleton<IHypervisorProvider>(sp => new Computers.ComputerProvider(
