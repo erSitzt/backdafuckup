@@ -91,6 +91,54 @@ public static class MachineBackupEndpoints
             return Results.NoContent();
         });
 
+        // A folder backup: the previous run's tree of a volume (204: none), its tree stream (one PUT), or why it failed.
+        group.MapGet("/{op:guid}/trees/{key}/previous", async (Guid op, string key, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
+        {
+            if (await OperationAsync(op, http, agents, backups, ct) is not { } operation)
+            {
+                return Gone();
+            }
+
+            var previous = operation.PreviousTree(key, out var known);
+            return !known ? Gone()
+                : previous is null ? Results.NoContent()
+                : Results.Stream(body => previous.WriteAsync(body, ct), "application/octet-stream");
+        });
+
+        group.MapPut("/{op:guid}/trees/{key}", async (Guid op, string key, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
+        {
+            if (await OperationAsync(op, http, agents, backups, ct) is not { } operation)
+            {
+                return Gone();
+            }
+
+            // A tree takes as long as the walk: no minimum rate (the agent sends heartbeats, but they are small).
+            if (http.Features.Get<Microsoft.AspNetCore.Server.Kestrel.Core.Features.IHttpMinRequestBodyDataRateFeature>() is { } rate)
+            {
+                rate.MinDataRate = null;
+            }
+
+            try
+            {
+                return await operation.ReceiveTreeAsync(key, http.Request.Body, ct) ? Results.NoContent() : Gone();
+            }
+            catch (InvalidDataException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
+            }
+        }).WithMetadata(new Microsoft.AspNetCore.Mvc.DisableRequestSizeLimitAttribute());
+
+        group.MapPost("/{op:guid}/trees/{key}/error", async (Guid op, string key, MachineError error, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
+        {
+            if (await OperationAsync(op, http, agents, backups, ct) is not { } operation)
+            {
+                return Gone();
+            }
+
+            operation.FailTree(key, new IOException(string.IsNullOrWhiteSpace(error.Error) ? $"The agent could not read the folders of volume {key}." : error.Error));
+            return Results.NoContent();
+        });
+
         group.MapPost("/{op:guid}/finish", async (Guid op, MachineFinish finish, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
         {
             if (await OperationAsync(op, http, agents, backups, ct) is not { } operation)

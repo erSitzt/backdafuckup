@@ -34,10 +34,14 @@ public sealed record ComputerConnectionDto(Guid ConnectionId);
 /// <param name="MaxMbps">Upload limit per computer in Mbit/s (0: none).</param>
 /// <param name="WaitOnlineMinutes">How long a run waits for a computer that is off.</param>
 /// <param name="CatchUp">A computer that was off is backed up when it comes online, until the next scheduled run.</param>
+/// <param name="Folders">A folder backup: these folders (absolute, e.g. <c>C:\Users</c>) file by file. Null or empty: the whole computer as disk images.</param>
+/// <param name="ExcludeMasks">Names or paths left out of a folder backup (wildcards * and ?, e.g. <c>*.tmp</c>, <c>AppData\Local\Temp</c>).</param>
 public sealed record ComputerBackupSettingsDto(
     bool ExcludeUsbDisks = true,
     bool CopyOnly = true,
     bool LowPriority = true,
     int MaxMbps = 0,
     int WaitOnlineMinutes = 10,
-    bool CatchUp = true);
+    bool CatchUp = true,
+    IReadOnlyList<string>? Folders = null,
+    IReadOnlyList<string>? ExcludeMasks = null);

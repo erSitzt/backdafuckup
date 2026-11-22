@@ -222,7 +222,8 @@ public static class FileRestoreEndpoints
 
         if (mount?.Image.Volumes.FirstOrDefault(v => v.Id == request.Volume) is { } volume)
         {
-            if (volume.FileSystem is not ("NTFS" or "FAT"))
+            // Windows volumes, and the drives of a computer's folder backup.
+            if (volume.FileSystem is not ("NTFS" or "FAT") && !(volume.FileSystem == Backdafuckup.FileLevel.FileTreeFileSystem.TypeName && volume.MountPoint is [_, ':', '\\']))
             {
                 throw new ArgumentException($"{volume.FileSystem} files cannot be restored into a VM through the agent; restore them to a share.");
             }

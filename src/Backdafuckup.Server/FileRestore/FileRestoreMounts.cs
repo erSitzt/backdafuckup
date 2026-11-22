@@ -426,6 +426,8 @@ public sealed class FileRestoreMounts(
             {
                 OpenTree = () => new FileTreeFileSystem(Core.Repository.ChunkStreamRef.OfIds(root.DiskSize, root.Entries), tree.Root, chunks, chunkSize),
                 TreeBytes = tree.Stats.Bytes,
+                // A computer's folder backup: its tree is the drive the folders were on.
+                TreeMountPoint = reader.Manifest.Source.Provider == Core.Hypervisor.HypervisorKind.Computers && tree.Name is [var letter] && char.IsAsciiLetter(letter) ? $"{letter}:\\" : null,
             });
         }
 
@@ -460,7 +462,13 @@ public sealed class FileRestoreMounts(
         v.MountPoint,
         v.Label,
         v.FileSystem,
-        v.FileSystem switch { "NTFS" or "FAT" => "windows", "ext" or "XFS" or FileTreeFileSystem.TypeName => "unix", _ => null },
+        v.FileSystem switch
+        {
+            "NTFS" or "FAT" => "windows",
+            FileTreeFileSystem.TypeName when v.MountPoint is [_, ':', '\\'] => "windows",
+            "ext" or "XFS" or FileTreeFileSystem.TypeName => "unix",
+            _ => null,
+        },
         v.Length,
         v.DiskName,
         v.PartitionType,

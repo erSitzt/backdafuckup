@@ -352,6 +352,7 @@ A dedicated test volume on the array, used as an LVM over iSCSI SR in the pool, 
 | P10 | *Backups → restore point → As a VM* into the XCP-ng pool (boot fixup on, network not connected). | A VM from the pool's template for its Windows, the computer's CPUs and memory, its disks, an empty CD drive, VIFs locked; the log names the fixup's changes. The VM boots to the logon screen. |
 | P11 | The same into the vCenter (folder backdafuckup-test). | A VM with LSI Logic SAS and E1000E, NICs disconnected; it boots to the logon screen. With *SATA* and the fixup off it boots only if Windows knew AHCI before. |
 | P12 | *Backups → restore point of a computer → Instant recovery as a VM*, a network for its NIC, the test folder. | The VM runs from the instant recovery's datastore, built from the computer's facts (LSI Logic SAS, E1000E, NIC disconnected); the log names the fixup's changes; it boots to the logon screen. *Stop* removes it and the datastore. |
+| P13 | A computer job with *Folders* (a profile folder and a folder on a second volume, with `*.tmp` and `AppData\Local\Temp` left out); run it twice, changing one file in between. | Shadow copies of only those volumes; each volume a drive in *File-level restore* with only the chosen folders, without the excluded ones; the second run reads only the changed file ("unchanged since the previous run"). No *As a VM* for these restore points. |
 
 ### J. Instant VM recovery (vSphere)
 

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -37,12 +38,18 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
 
     private readonly AgentLog _log;
     private readonly object _lock = new object();
+    private readonly Dictionary<string, string> _treeRoots = new Dictionary<string, string>(StringComparer.Ordinal);
     private bool _holding;
 
     public WindowsMachinePlatform(AgentLog log) => _log = log;
 
     public MachineSnapshot TakeSnapshot(MachineBackupRequest request)
     {
+        if (request.Folders.Count > 0)
+        {
+            return TakeFolderSnapshot(request);
+        }
+
         var disks = WindowsDisks.List();
         var volumes = WindowsDisks.Volumes();
         var warnings = new List<string>();
@@ -297,6 +304,7 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
 
             var hr = bdfu_vss_snapshot_finish(succeeded ? 1 : 0, out var output);
             _holding = false;
+            _treeRoots.Clear();
             var json = Take(output) ?? "{}";
             if (hr != 0)
             {
@@ -321,12 +329,144 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
             {
                 bdfu_vss_snapshot_abort();
                 _holding = false;
+                _treeRoots.Clear();
                 _log.Write("Computer backup: shadow copies dropped.");
             }
         }
     }
 
     public IRawDevice OpenDevice(string path) => new WindowsRawDevice(path);
+
+    public IFolderSource OpenFolders(string treeKey)
+    {
+        lock (_lock)
+        {
+            return _treeRoots.TryGetValue(treeKey, out var root)
+                ? new WindowsFolderSource(root)
+                : throw new InvalidOperationException($"No shadow copy of volume {treeKey} is held.");
+        }
+    }
+
+    /// <summary>
+    /// A folder backup: shadow copies of only the volumes that hold the chosen folders; per volume a tree of its folders,
+    /// read later in the shadow copy. A folder that does not exist is left out with a warning.
+    /// </summary>
+    private MachineSnapshot TakeFolderSnapshot(MachineBackupRequest request)
+    {
+        var volumes = WindowsDisks.Volumes();
+        var warnings = new List<string>();
+        var descriptor = Describe();
+        var trees = new Dictionary<string, (WindowsDisks.Volume Volume, string Mount, List<string> Absolute, List<string> Relative)>(StringComparer.Ordinal);
+        foreach (var asked in request.Folders)
+        {
+            var folder = asked.Trim().TrimEnd('\\');
+            if (folder.Length == 2 && folder[1] == ':')
+            {
+                folder += "\\";
+            }
+
+            var mount = volumes.SelectMany(v => v.MountPoints.Select(m => (Volume: v, Mount: m)))
+                .Where(m => (folder + "\\").StartsWith(m.Mount, StringComparison.OrdinalIgnoreCase) || string.Equals(folder, m.Mount, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(m => m.Mount.Length)
+                .FirstOrDefault();
+            if (mount.Volume is null || mount.Volume.FileSystem is null)
+            {
+                warnings.Add($"folder {asked} is on no local volume with a file system; it is left out.");
+                continue;
+            }
+
+            if (!Directory.Exists(folder))
+            {
+                warnings.Add($"folder {asked} does not exist; it is left out.");
+                continue;
+            }
+
+            var key = mount.Mount.Length == 3 && mount.Mount[1] == ':' ? mount.Mount.Substring(0, 1).ToUpperInvariant() : VolumeKey(mount.Volume.Path);
+            if (!trees.TryGetValue(key, out var tree))
+            {
+                tree = (mount.Volume, mount.Mount, new List<string>(), new List<string>());
+                trees[key] = tree;
+            }
+
+            tree.Absolute.Add(asked.Trim());
+            tree.Relative.Add(folder.Length > mount.Mount.Length ? folder.Substring(mount.Mount.Length).Trim('\\') : string.Empty);
+        }
+
+        if (trees.Count == 0)
+        {
+            throw new InvalidOperationException($"None of the job's folders is on this computer: {string.Join(", ", warnings)}");
+        }
+
+        string json;
+        lock (_lock)
+        {
+            if (_holding)
+            {
+                throw new InvalidOperationException("Shadow copies of an earlier computer backup are still held.");
+            }
+
+            var hr = bdfu_vss_snapshot_create(request.CopyOnly ? 1 : 0, string.Join("\n", trees.Values.Select(t => t.Volume.Path).Distinct(StringComparer.OrdinalIgnoreCase)), out var output);
+            json = Take(output) ?? "{}";
+            if (hr != 0)
+            {
+                throw new InvalidOperationException($"Taking the shadow copies failed: {Error(json)} (0x{hr:X8})");
+            }
+
+            _holding = true;
+        }
+
+        try
+        {
+            var created = JsonSerializer.Deserialize<NativeSnapshot>(json, AgentJson.Options) ?? new NativeSnapshot();
+            var shadows = created.Volumes.ToDictionary(v => Normalize(v.Volume), v => v.Device, StringComparer.OrdinalIgnoreCase);
+            var report = new MachineSnapshotReport
+            {
+                Descriptor = descriptor,
+                SnapshotSetId = created.SetId,
+                Writers = created.Writers.Select(w => new MachineVssWriter { Name = w.Name, WriterId = w.WriterId, State = w.State ?? "Stable" }).ToList(),
+                Warnings = warnings,
+            };
+            var plans = new Dictionary<string, TreePlan>(StringComparer.Ordinal);
+            lock (_lock)
+            {
+                _treeRoots.Clear();
+                foreach (var pair in trees)
+                {
+                    if (!shadows.TryGetValue(Normalize(pair.Value.Volume.Path), out var device))
+                    {
+                        // Files are read only from a shadow copy: a volume without one cannot be backed up file by file.
+                        var why = created.Skipped.FirstOrDefault(s => string.Equals(Normalize(s.Volume), Normalize(pair.Value.Volume.Path), StringComparison.OrdinalIgnoreCase))?.Error;
+                        throw new InvalidOperationException($"Volume {pair.Value.Mount} has no shadow copy{(why is null ? string.Empty : $" ({why})")}; its folders cannot be read.");
+                    }
+
+                    _treeRoots[pair.Key] = device.TrimEnd('\\') + "\\";
+                    plans[pair.Key] = new TreePlan(pair.Key, pair.Value.Relative);
+                    report.Trees.Add(new MachineTree
+                    {
+                        Key = pair.Key,
+                        Name = pair.Value.Mount.TrimEnd('\\'),
+                        Folders = pair.Value.Absolute,
+                        UsedBytes = pair.Value.Volume.UsedBytes,
+                    });
+                }
+            }
+
+            return new MachineSnapshot(report, new Dictionary<string, DiskPlan>(StringComparer.Ordinal), plans);
+        }
+        catch
+        {
+            Abort();
+            throw;
+        }
+    }
+
+    /// <summary>The tree key of a volume without a drive letter: its GUID.</summary>
+    private static string VolumeKey(string path)
+    {
+        var start = path.IndexOf('{');
+        var end = path.IndexOf('}');
+        return start >= 0 && end > start ? path.Substring(start + 1, end - start - 1).ToLowerInvariant() : path.Trim('\\', '?', '.');
+    }
 
 #if NET48
     public HashAlgorithm CreateSha256() => new SHA256Cng();

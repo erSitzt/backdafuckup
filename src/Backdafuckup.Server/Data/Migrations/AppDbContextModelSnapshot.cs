@@ -3647,9 +3647,17 @@ namespace Backdafuckup.Server.Data.Migrations
                                 .HasColumnType("boolean")
                                 .HasColumnName("computer_copy_only");
 
+                            b1.Property<string>("ExcludeMasks")
+                                .HasColumnType("text")
+                                .HasColumnName("computer_exclude_masks");
+
                             b1.Property<bool>("ExcludeUsbDisks")
                                 .HasColumnType("boolean")
                                 .HasColumnName("computer_exclude_usb_disks");
+
+                            b1.Property<string>("Folders")
+                                .HasColumnType("text")
+                                .HasColumnName("computer_folders");
 
                             b1.Property<bool>("LowPriority")
                                 .HasColumnType("boolean")

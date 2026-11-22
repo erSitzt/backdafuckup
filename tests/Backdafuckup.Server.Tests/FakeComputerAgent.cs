@@ -36,6 +36,9 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
 
     public string MachineGuid { get; init; } = Guid.NewGuid().ToString("D");
 
+    /// <summary>The computer's memory as its facts say (an instant recovery's swap file is as big).</summary>
+    public long MemoryBytes { get; init; } = 16L << 30;
+
     public Guid AgentId { get; private set; }
 
     public MemoryPlatform Platform { get; }
@@ -45,6 +48,12 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
 
     /// <summary>Free clusters per disk (offset, length; 4 KiB aligned, inside the volume): their content is not backed up.</summary>
     public Dictionary<string, List<(long Offset, long Length)>> FreeRanges { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The files of a folder backup by absolute path (<c>C:\Users\Alice\a.txt</c>): content, last write and change time
+    /// (ns since 1970), file id. Folders exist through the files in them.
+    /// </summary>
+    public Dictionary<string, (byte[] Content, long MtimeNs, long CtimeNs, ulong FileId)> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The partitions (with their volumes) the descriptor lists per disk; none when not set.</summary>
     public Dictionary<string, List<MachinePartition>> Partitions { get; } = new(StringComparer.Ordinal);
@@ -205,6 +214,37 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
         {
             agent.LastRequest = request;
             Aborted = false;
+            if (request.Folders.Count > 0)
+            {
+                // A folder backup: one tree per drive letter of the folders.
+                var treesReport = new List<MachineTree>();
+                var treePlans = new Dictionary<string, TreePlan>(StringComparer.Ordinal);
+                foreach (var drive in request.Folders.GroupBy(f => char.ToUpperInvariant(f[0]).ToString()))
+                {
+                    treesReport.Add(new MachineTree { Key = drive.Key, Name = drive.Key + ":", Folders = [.. drive], UsedBytes = agent.Files.Where(f => f.Key.StartsWith(drive.Key, StringComparison.OrdinalIgnoreCase)).Sum(f => (long)f.Value.Content.Length) });
+                    treePlans[drive.Key] = new TreePlan(drive.Key, [.. drive.Select(f => f.Length > 3 ? f[3..].TrimEnd('\\') : string.Empty)]);
+                }
+
+                return new MachineSnapshot(
+                    new MachineSnapshotReport
+                    {
+                        SnapshotSetId = "{11111111-2222-3333-4444-555555555555}",
+                        SnapshotMs = 1200,
+                        Writers = [new MachineVssWriter { Name = "System Writer", State = "Stable" }],
+                        Descriptor = new MachineDescriptor
+                        {
+                            HostName = agent.HostName,
+                            Firmware = "uefi",
+                            Os = new MachineOs { Name = "Windows 11 Pro", Version = "10.0.26100", ProductType = 1, Architecture = "x64", SystemRoot = @"C:\Windows" },
+                            LogicalProcessors = 8,
+                            MemoryBytes = agent.MemoryBytes,
+                        },
+                        Trees = treesReport,
+                    },
+                    new Dictionary<string, DiskPlan>(StringComparer.Ordinal),
+                    treePlans);
+            }
+
             var plans = new Dictionary<string, DiskPlan>(StringComparer.Ordinal);
             foreach (var (key, content) in agent.Disks)
             {
@@ -240,7 +280,7 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
                     SecureBoot = true,
                     Os = new MachineOs { Name = "Windows 11 Pro", Version = "10.0.26100", ProductType = 1, Architecture = "x64", SystemRoot = @"C:\Windows" },
                     LogicalProcessors = 8,
-                    MemoryBytes = 16L << 30,
+                    MemoryBytes = agent.MemoryBytes,
                     Nics = [new MachineNic { Name = "Ethernet", Mac = "00:11:22:33:44:55", Addresses = ["10.0.0.77"], Dhcp = true }],
                     Disks = [.. agent.Disks.Select((d, i) => new MachineDisk
                     {
@@ -267,6 +307,43 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
         };
 
         public void Abort() => Aborted = true;
+
+        public IFolderSource OpenFolders(string treeKey) => new MemoryFolders(agent, treeKey);
+
+        /// <summary>The files of one drive in memory, as the shadow copy would show them.</summary>
+        private sealed class MemoryFolders(FakeComputerAgent agent, string drive) : IFolderSource
+        {
+            private string Prefix => drive + ":\\";
+
+            public FolderEntry Root() => new() { Name = string.Empty, Kind = FolderEntryKind.Directory, MtimeNs = 1_700_000_000_000_000_000 };
+
+            public IReadOnlyList<FolderEntry> List(string path)
+            {
+                var folder = Prefix + (path.Length == 0 ? string.Empty : path + "\\");
+                var entries = new Dictionary<string, FolderEntry>(StringComparer.OrdinalIgnoreCase);
+                foreach (var (full, file) in agent.Files.Where(f => f.Key.StartsWith(folder, StringComparison.OrdinalIgnoreCase)))
+                {
+                    var rest = full[folder.Length..];
+                    var slash = rest.IndexOf('\\', StringComparison.Ordinal);
+                    if (slash >= 0)
+                    {
+                        entries.TryAdd(rest[..slash], new FolderEntry { Name = rest[..slash], Kind = FolderEntryKind.Directory, MtimeNs = 1_700_000_000_000_000_000 });
+                    }
+                    else
+                    {
+                        entries[rest] = new FolderEntry { Name = rest, Kind = FolderEntryKind.File, Size = file.Content.Length, MtimeNs = file.MtimeNs, CtimeNs = file.CtimeNs, FileId = file.FileId };
+                    }
+                }
+
+                return [.. entries.Values];
+            }
+
+            public Stream OpenRead(string path) => new MemoryStream(agent.Files[Prefix + path].Content, writable: false);
+
+            public void Dispose()
+            {
+            }
+        }
 
         public IRawDevice OpenDevice(string path)
         {

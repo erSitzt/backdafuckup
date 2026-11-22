@@ -471,7 +471,8 @@ public sealed record BackupVmPointDto(
     int? SqlConsistentCount = null,
     bool ConsistencyWarning = false,
     int? SqlUserDatabaseCount = null,
-    string ObjectKind = RestorePointObjectKinds.Vm);
+    string ObjectKind = RestorePointObjectKinds.Vm,
+    bool HasDisks = true);
 
 /// <summary>
 /// A VM in one job: its restore points there and its state. <see cref="JobId"/> is null (and <see cref="JobExists"/>

@@ -23,6 +23,9 @@ public interface IMachinePlatform
     /// <summary>Opens a device to read from: a shadow copy (<c>\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopyN</c>) or a disk.</summary>
     IRawDevice OpenDevice(string path);
 
+    /// <summary>A folder backup: the shadow copy of the volume of tree <paramref name="treeKey"/>, read file by file.</summary>
+    IFolderSource OpenFolders(string treeKey);
+
     /// <summary>The SHA-256 implementation of the runtime (CNG on .NET Framework).</summary>
     HashAlgorithm CreateSha256();
 
@@ -42,11 +45,15 @@ public interface IRawDevice : IDisposable
 /// <summary>The shadow copies are taken: the report for the server, and how to read each disk.</summary>
 public sealed class MachineSnapshot
 {
-    public MachineSnapshot(MachineSnapshotReport report, IReadOnlyDictionary<string, DiskPlan> disks)
+    public MachineSnapshot(MachineSnapshotReport report, IReadOnlyDictionary<string, DiskPlan> disks, IReadOnlyDictionary<string, TreePlan>? trees = null)
     {
         Report = report;
         Disks = disks;
+        Trees = trees ?? new Dictionary<string, TreePlan>(StringComparer.Ordinal);
     }
+
+    /// <summary>A folder backup: the folders per volume (tree key).</summary>
+    public IReadOnlyDictionary<string, TreePlan> Trees { get; }
 
     public MachineSnapshotReport Report { get; }
 
@@ -54,6 +61,20 @@ public sealed class MachineSnapshot
 }
 
 /// <summary>How to read one disk as an image: regions in order, covering it from start to end.</summary>
+/// <summary>The chosen folders of one volume, relative to its root ("Users\Alice").</summary>
+public sealed class TreePlan
+{
+    public TreePlan(string key, IReadOnlyList<string> folders)
+    {
+        Key = key;
+        Folders = folders;
+    }
+
+    public string Key { get; }
+
+    public IReadOnlyList<string> Folders { get; }
+}
+
 public sealed class DiskPlan
 {
     public DiskPlan(string key, long size, IReadOnlyList<DiskRegion> regions)

@@ -37,9 +37,15 @@ public static class MachineProtocol
     /// <summary>The transport name of disks read this way.</summary>
     public const string Transport = "agent-vss";
 
+    /// <summary>The reader of a folder backup's trees (the file tree sources' Reader).</summary>
+    public const string TreeReader = "agent-vss-files";
+
     public static class NextActions
     {
         public const string Disk = "disk";
+
+        /// <summary>Read the folders of a volume (<see cref="MachineNext.Tree"/>) file by file and PUT its tree stream.</summary>
+        public const string Tree = "tree";
         public const string Wait = "wait";
         public const string Done = "done";
         public const string Stop = "stop";
@@ -81,6 +87,15 @@ public sealed class MachineBackupRequest
     /// <summary>Upload limit in bytes per second (0: none).</summary>
     public long MaxBytesPerSecond { get; set; }
 
+    /// <summary>
+    /// A folder backup: these folders (absolute, e.g. <c>C:\Users</c>) file by file instead of the whole computer as disk
+    /// images. Empty: the whole computer.
+    /// </summary>
+    public List<string> Folders { get; set; } = new List<string>();
+
+    /// <summary>Names or paths left out of a folder backup (wildcards * and ?, e.g. <c>*.tmp</c> or <c>AppData\Local\Temp</c>).</summary>
+    public List<string> ExcludeMasks { get; set; } = new List<string>();
+
     /// <summary>Chunks per offer batch.</summary>
     public int OfferBatch { get; set; } = 64;
 
@@ -105,6 +120,25 @@ public sealed class MachineSnapshotReport
     public int SnapshotMs { get; set; }
 
     public List<string> Warnings { get; set; } = new List<string>();
+
+    /// <summary>A folder backup: the volumes whose folders are read file by file (no disks then).</summary>
+    public List<MachineTree> Trees { get; set; } = new List<MachineTree>();
+}
+
+/// <summary>The folders of one volume in a folder backup.</summary>
+public sealed class MachineTree
+{
+    /// <summary>The tree's key in the restore point: the drive letter (<c>C</c>), or the volume's GUID for a volume without one.</summary>
+    public string Key { get; set; } = string.Empty;
+
+    /// <summary>For the console: <c>C:</c>.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The folders on it, absolute as asked.</summary>
+    public List<string> Folders { get; set; } = new List<string>();
+
+    /// <summary>Bytes in use on the volume (an upper bound for the estimate).</summary>
+    public long UsedBytes { get; set; }
 }
 
 public sealed class MachineVssWriter
@@ -125,6 +159,9 @@ public sealed class MachineNext
 
     /// <summary>The disk key to read.</summary>
     public string? Disk { get; set; }
+
+    /// <summary>The tree key to read (<see cref="MachineTree.Key"/>).</summary>
+    public string? Tree { get; set; }
 
     /// <summary>The repository's chunk size for this disk: chunks are cut at its fixed offsets.</summary>
     public int ChunkSize { get; set; }

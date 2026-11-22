@@ -200,7 +200,8 @@ public sealed partial class ApiIntegrationTests
         {
             var (disk, offset, length) = WindowsDisk(ahciStart: 3);
             var agentHttp = _factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
-            await using var agent = new FakeComputerAgent(_factory.Services, agentHttp, Path.Combine(_root, "ir-agent.log"));
+            // 2 GiB: its swap file goes into the instant recovery's datastore, whatever this machine's disk has free.
+            await using var agent = new FakeComputerAgent(_factory.Services, agentHttp, Path.Combine(_root, "ir-agent.log")) { MemoryBytes = 2L << 30 };
             agent.Disks[WindowsDiskKey] = disk;
             agent.Partitions[WindowsDiskKey] =
             [
@@ -260,7 +261,7 @@ public sealed partial class ApiIntegrationTests
             Assert.Equal("Succeeded", (await WaitForSessionAsync(client, sessionId)).Session.State);
             Assert.Null(lab.FindVm("PC-07 (instant)"));
             var log = await SessionLogAsync(client, sessionId);
-            Assert.Contains(log, l => l.Contains("PC-07 (instant): the computer PC-07 runs as a VM with 8 CPUs, 16384 MiB memory, EFI, LSI Logic SAS and E1000E", StringComparison.Ordinal));
+            Assert.Contains(log, l => l.Contains("PC-07 (instant): the computer PC-07 runs as a VM with 8 CPUs, 2048 MiB memory, EFI, LSI Logic SAS and E1000E", StringComparison.Ordinal));
             Assert.Contains(log, l => l.Contains(@"Windows on C:\ on disk #0 is adapted to boot as a VM (", StringComparison.Ordinal) && l.Contains("xenfilt: off (Xen PV driver)", StringComparison.Ordinal));
             Assert.True(log.Any(l => l.Contains("from the facts of the computer PC-07", StringComparison.Ordinal)), string.Join("\n", log));
 

@@ -145,6 +145,11 @@ public static class InstantRecoveryEndpoints
                     return Results.Problem($"{point.VmName} was not backed up from vSphere: instant recovery runs vSphere VMs and computers only.", statusCode: StatusCodes.Status400BadRequest);
                 }
 
+                if (point.ObjectKind == RestorePointObjectKinds.Computer && !await db.RestorePoints.Where(r => r.Id == point.Id).SelectMany(r => r.Disks).AnyAsync(d => d.Kind == RestorePointDiskKinds.Disk, ct))
+                {
+                    return Results.Problem($"The restore point of {point.VmName} is a folder backup: it has no disks to run a VM from.", statusCode: StatusCodes.Status400BadRequest);
+                }
+
                 var name = string.IsNullOrWhiteSpace(vm.Name) ? $"{point.VmName} (instant)" : vm.Name.Trim();
                 if (name.Length > 80)
                 {

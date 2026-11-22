@@ -84,6 +84,8 @@ public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFacto
                     ExcludeUsbDisks = settings.ExcludeUsbDisks,
                     LowPriority = settings.LowPriority,
                     MaxBytesPerSecond = settings.MaxMbps * 125_000L,
+                    Folders = settings.Mode == "Folders" ? [.. Api.ApiMapping.Lines(settings.Folders)] : [],
+                    ExcludeMasks = [.. Api.ApiMapping.Lines(settings.ExcludeMasks)],
                 },
                 agents.MachineAcceptTimeout,
                 cancellationToken).ConfigureAwait(false);
@@ -103,7 +105,9 @@ public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFacto
         }
         try
         {
-            log.Info($"The agent takes the shadow copies of the computer's volumes (VSS, {(settings.CopyOnly ? "copy-only" : "full")}).");
+            log.Info(settings.Mode == "Folders"
+                ? $"The agent takes the shadow copies of the volumes of {string.Join(", ", Api.ApiMapping.Lines(settings.Folders))} (VSS, {(settings.CopyOnly ? "copy-only" : "full")}) and reads the folders file by file."
+                : $"The agent takes the shadow copies of the computer's volumes (VSS, {(settings.CopyOnly ? "copy-only" : "full")}).");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(SnapshotTimeout);
             var report = await operation.SnapshotAsync(timeout.Token).ConfigureAwait(false);
@@ -215,7 +219,12 @@ public sealed class ComputerBackupSession : IVmBackupSession
             OsName = descriptor.Os.Name,
             Nics = [.. descriptor.Nics.Select((n, i) => new VmNic(i.ToString(CultureInfo.InvariantCulture), n.Mac ?? string.Empty, string.Empty, n.Name ?? string.Empty, 1500))],
         };
-        var backedUp = descriptor.Disks.Where(d => d.Skipped is null).ToList();
+        // A folder backup reads files, no disks.
+        var backedUp = report.Trees.Count > 0 ? [] : descriptor.Disks.Where(d => d.Skipped is null).ToList();
+        // Named by the drive letter alone ("C"; messages say "Volume C:"); the file browser shows it as C:\.
+        FileTrees = [.. report.Trees.Select(t => new FileTreeSource(
+            t.Key, t.Name.TrimEnd(':'), "volume", MachineProtocol.TreeReader, t.UsedBytes > 0 ? t.UsedBytes : null,
+            $"{string.Join(", ", t.Folders)} on {(string.IsNullOrWhiteSpace(descriptor.HostName) ? computer.Name : descriptor.HostName)} (shadow copy of {t.Name})"))];
         Disks = [.. backedUp.Select((d, i) => new SnapshotDisk(
             $"disk{i}",
             d.Key,
@@ -226,7 +235,7 @@ public sealed class ComputerBackupSession : IVmBackupSession
             string.Empty,
             d.BusType ?? string.Empty,
             new Dictionary<string, string>()))];
-        foreach (var skipped in descriptor.Disks.Where(d => d.Skipped is not null))
+        foreach (var skipped in report.Trees.Count > 0 ? [] : descriptor.Disks.Where(d => d.Skipped is not null))
         {
             log.Info($"Disk #{skipped.Number} ({skipped.Model}) is not backed up: {skipped.Skipped}.");
         }
@@ -263,6 +272,15 @@ public sealed class ComputerBackupSession : IVmBackupSession
 
     public ChangeToken? GetNewChangeToken(SnapshotDisk disk) => null;
 
+    /// <summary>A folder backup: one tree per volume with chosen folders.</summary>
+    public IReadOnlyList<FileTreeSource> FileTrees { get; }
+
+    public Task<IFileTreeReader> OpenFileTreeAsync(FileTreeSource tree, IPreviousFileTree? previous, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(tree);
+        return Task.FromResult<IFileTreeReader>(new AgentTreeReader(_operation, tree, previous));
+    }
+
     public async Task CommitAsync(IOperationLog log, CancellationToken cancellationToken)
     {
         _operation.NoMoreDisks();
@@ -292,4 +310,15 @@ public sealed class ComputerBackupSession : IVmBackupSession
         _operation.Dispose();
         return ValueTask.CompletedTask;
     }
+}
+
+/// <summary>The folders of one volume of a computer, walked by its agent in the shadow copy: hands its tree stream over once.</summary>
+internal sealed class AgentTreeReader(MachineOperation operation, FileTreeSource tree, IPreviousFileTree? previous) : IFileTreeReader
+{
+    public string TransportName => $"the agent, from the shadow copy of {(tree.Name.Length == 1 ? tree.Name + ":" : tree.Name)}";
+
+    public Task ReadAsync(Func<Stream, CancellationToken, Task> consume, CancellationToken cancellationToken) =>
+        operation.ReadTreeAsync(tree.Key, previous, consume, cancellationToken);
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

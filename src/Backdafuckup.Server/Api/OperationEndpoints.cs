@@ -50,6 +50,12 @@ public static class OperationEndpoints
                         statusCode: StatusCodes.Status400BadRequest);
                 }
 
+                if (!await db.RestorePoints.Where(r => r.Id == point.Id).SelectMany(r => r.Disks).AnyAsync(d => d.Kind == RestorePointDiskKinds.Disk, ct))
+                {
+                    return Results.Problem($"The restore point of {point.VmName} is a folder backup: its files come back through File-level restore, not as a VM.",
+                        statusCode: StatusCodes.Status400BadRequest);
+                }
+
                 if (request.Machine is { } machine && (!Core.Hypervisor.MachineDiskControllers.All.Contains(machine.Controller) || !Core.Hypervisor.MachineNicModels.All.Contains(machine.NicModel)
                     || machine.Cpus is < 1 or > 768 || machine.MemoryBytes is < 256L << 20))
                 {
@@ -647,6 +653,13 @@ public static class OperationEndpoints
 
         var connectionKind = await db.Connections.Where(c => c.Id == request.ConnectionId).Select(c => (HypervisorKind?)c.Kind).FirstOrDefaultAsync(ct);
         var cluster = connectionKind == HypervisorKind.Kubernetes;
+
+        // A folder backup's folders: absolute local paths on the computer (a drive letter; no network paths).
+        var badFolders = (request.Computer?.Folders ?? []).Select(f => f.Trim()).Where(f => f.Length > 0 && !System.Text.RegularExpressions.Regex.IsMatch(f, @"^[A-Za-z]:\\")).ToList();
+        if (badFolders.Count > 0)
+        {
+            errors["computer.folders"] = [$"{string.Join(", ", badFolders)}: give folders as absolute paths on the computer, e.g. C:\\Users or D:\\Data."];
+        }
         if (request.Objects.Count == 0)
         {
             errors["objects"] = [cluster ? "Select at least one namespace." : "Select at least one VM."];
@@ -788,6 +801,11 @@ public static class OperationEndpoints
             job.Computer.MaxMbps = Math.Clamp(computer.MaxMbps, 0, 100_000);
             job.Computer.WaitOnlineMinutes = Math.Clamp(computer.WaitOnlineMinutes, 0, 720);
             job.Computer.CatchUp = computer.CatchUp;
+            var folders = (computer.Folders ?? []).Select(f => f.Trim()).Where(f => f.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            job.Computer.Mode = folders.Count > 0 ? "Folders" : "EntireComputer";
+            job.Computer.Folders = folders.Count > 0 ? string.Join('\n', folders) : null;
+            var masks = (computer.ExcludeMasks ?? []).Select(m => m.Trim()).Where(m => m.Length > 0).ToList();
+            job.Computer.ExcludeMasks = masks.Count > 0 ? string.Join('\n', masks) : null;
         }
         job.GuestFailurePolicy = Enum.TryParse<GuestFailurePolicy>(request.GuestFailurePolicy, true, out var policy) ? policy : GuestFailurePolicy.CrashConsistentWithWarning;
         job.GuestCredentialId = request.GuestCredentialId;

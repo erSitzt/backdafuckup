@@ -49,8 +49,14 @@ public sealed class ComputerEntity
 /// <summary>How a computer job backs up (owned by <see cref="BackupJob"/>).</summary>
 public sealed class ComputerBackupSettings
 {
-    /// <summary>"EntireComputer" (all fixed disks as images); "Folders" later.</summary>
+    /// <summary>"EntireComputer" (all fixed disks as images) or "Folders" (<see cref="Folders"/> file by file).</summary>
     public string Mode { get; set; } = "EntireComputer";
+
+    /// <summary>A folder backup's folders (absolute, e.g. <c>C:\Users</c>), one per line.</summary>
+    public string? Folders { get; set; }
+
+    /// <summary>Names or paths left out of a folder backup (wildcards), one per line.</summary>
+    public string? ExcludeMasks { get; set; }
 
     public bool ExcludeUsbDisks { get; set; } = true;
 

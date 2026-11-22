@@ -13,6 +13,9 @@ public sealed record GuestDiskSource(string Key, string Name, Func<Stream> Open)
     /// <summary>A file tree's bytes (its files' sizes).</summary>
     public long TreeBytes { get; init; }
 
+    /// <summary>A file tree of a Windows drive (a computer's folder backup): where it was mounted, e.g. <c>C:\</c>.</summary>
+    public string? TreeMountPoint { get; init; }
+
     /// <summary>The volume id of a file tree (<c>&lt;key&gt;:files</c>).</summary>
     public string TreeVolumeId => $"{Key}:{FileTreeFileSystem.TypeName}";
 }

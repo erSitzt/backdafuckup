@@ -97,6 +97,7 @@ public static class BackupVms
                     r.AdDomain,
                     r.MemoryImageBytes,
                     r.ObjectKind,
+                    HasDisks = r.Disks.Any(d => d.Kind == RestorePointDiskKinds.Disk),
                 }).First(),
             })
             .ToListAsync(ct);
@@ -110,7 +111,7 @@ public static class BackupVms
             var newest = vmJob.MaxBy(g => g.Latest.CreatedUtc)!;
             var l = newest.Latest;
             var latest = new BackupVmPointDto(l.Id, vmJob.Key.JobId, l.CreatedUtc, l.Kind.ToString(), l.Consistency, l.ConsistencyReason, l.LogicalBytes,
-                l.SqlDatabaseCount ?? 0, l.DomainController == true, l.AdDomain, l.MemoryImageBytes, l.SqlConsistentCount, l.ConsistencyWarning, l.SqlUserDatabaseCount, l.ObjectKind);
+                l.SqlDatabaseCount ?? 0, l.DomainController == true, l.AdDomain, l.MemoryImageBytes, l.SqlConsistentCount, l.ConsistencyWarning, l.SqlUserDatabaseCount, l.ObjectKind, l.HasDisks);
             var job = vmJob.Key.JobId is { } id ? jobs.GetValueOrDefault(id) : null;
             entries.Add(new Entry(vmJob.Key.VmNativeId, vmJob.Key.Scope, l.VmName, l.ConnectionId ?? job?.ConnectionId, Describe(job, vmJob.Key.JobId, job?.Name ?? l.JobName,
                 vmJob.Sum(g => g.Count), vmJob.Sum(g => g.Stored), [.. vmJob.Select(g => logical.GetValueOrDefault(g.RepositoryId, g.RepositoryId)).Distinct()], latest, now)));

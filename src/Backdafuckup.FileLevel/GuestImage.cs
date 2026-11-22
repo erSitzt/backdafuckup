@@ -174,6 +174,7 @@ public sealed class GuestImage : IDisposable
             trees.Add(new GuestVolume
             {
                 Id = source.TreeVolumeId, DiskKey = source.Key, DiskName = source.Name, Length = source.TreeBytes, FileSystem = FileTreeFileSystem.TypeName, Readable = true,
+                MountPoint = source.TreeMountPoint,
             });
         }
 

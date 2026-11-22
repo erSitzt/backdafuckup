@@ -118,8 +118,11 @@
         }
         else if (_menuPoint is { } point)
         {
-            <MudMenuItem Icon="@AppIcons.Vm" Href="@($"/restore/{point.Id}")">@(point.ObjectKind == RestorePointObjectKinds.Computer ? "As a VM (XCP-ng or vSphere)" : "Entire VM")</MudMenuItem>
-            @if (point.ObjectKind == RestorePointObjectKinds.Computer)
+            @if (point.HasDisks)
+            {
+                <MudMenuItem Icon="@AppIcons.Vm" Href="@($"/restore/{point.Id}")">@(point.ObjectKind == RestorePointObjectKinds.Computer ? "As a VM (XCP-ng or vSphere)" : "Entire VM")</MudMenuItem>
+            }
+            @if (point.ObjectKind == RestorePointObjectKinds.Computer && point.HasDisks)
             {
                 <MudMenuItem Icon="@Icons.Material.Filled.Bolt" Href="@($"/instant-recovery?point={point.Id}")">Instant recovery as a VM (vSphere)</MudMenuItem>
             }

@@ -78,6 +78,8 @@ public sealed class MachineOperation : IDisposable
     private readonly TimeProvider _time;
     private readonly Channel<string> _work = Channel.CreateUnbounded<string>();
     private readonly ConcurrentDictionary<string, DiskSlot> _disks = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TreeSlot> _trees = new(StringComparer.Ordinal);
+    private const string TreeWork = "tree:";
     private readonly TaskCompletionSource<MachineSnapshotReport> _snapshot = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<MachineFinish> _finish = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource _over = new();
@@ -126,6 +128,22 @@ public sealed class MachineOperation : IDisposable
 
         _work.Writer.TryWrite(key);
         return WhileAliveAsync(slot.Ended.Task, $"reading disk {key}", cancellationToken);
+    }
+
+    /// <summary>
+    /// A folder backup: hands the volume's folders to the agent and gives the tree stream it PUTs to <paramref name="consume"/>;
+    /// the agent fetches <paramref name="previous"/> first. Ends when the stream is consumed.
+    /// </summary>
+    public Task ReadTreeAsync(string key, IPreviousFileTree? previous, Func<Stream, CancellationToken, Task> consume, CancellationToken cancellationToken)
+    {
+        var slot = new TreeSlot(previous, consume);
+        if (!_trees.TryAdd(key, slot))
+        {
+            throw new InvalidOperationException($"The folders of volume {key} are read already.");
+        }
+
+        _work.Writer.TryWrite(TreeWork + key);
+        return WhileAliveAsync(slot.Ended.Task, $"reading the folders of volume {key}", cancellationToken);
     }
 
     /// <summary>All disks are handed out (the agent's next poll answers "done" once they are read).</summary>
@@ -178,7 +196,7 @@ public sealed class MachineOperation : IDisposable
             return DiskWork(key);
         }
 
-        if (_allHandedOut && _disks.Values.All(d => d.Ended.Task.IsCompleted))
+        if (AllDone)
         {
             return new MachineNext { Action = MachineProtocol.NextActions.Done };
         }
@@ -198,16 +216,58 @@ public sealed class MachineOperation : IDisposable
         }
 
         return IsOver ? new MachineNext { Action = MachineProtocol.NextActions.Stop, Reason = _failure }
-            : _allHandedOut && _disks.Values.All(d => d.Ended.Task.IsCompleted) ? new MachineNext { Action = MachineProtocol.NextActions.Done }
+            : AllDone ? new MachineNext { Action = MachineProtocol.NextActions.Done }
             : new MachineNext { Action = MachineProtocol.NextActions.Wait };
     }
 
-    private MachineNext DiskWork(string key) => new()
+    private bool AllDone => _allHandedOut && _disks.Values.All(d => d.Ended.Task.IsCompleted) && _trees.Values.All(t => t.Ended.Task.IsCompleted);
+
+    private MachineNext DiskWork(string key) => key.StartsWith(TreeWork, StringComparison.Ordinal)
+        ? new MachineNext { Action = MachineProtocol.NextActions.Tree, Tree = key[TreeWork.Length..] }
+        : new MachineNext
+        {
+            Action = MachineProtocol.NextActions.Disk,
+            Disk = key,
+            ChunkSize = _disks.TryGetValue(key, out var slot) ? slot.Sink.ChunkSize : 0,
+        };
+
+    /// <summary>The previous run's tree of the volume for the agent; null: none (a full read).</summary>
+    public IPreviousFileTree? PreviousTree(string key, out bool known)
     {
-        Action = MachineProtocol.NextActions.Disk,
-        Disk = key,
-        ChunkSize = _disks.TryGetValue(key, out var slot) ? slot.Sink.ChunkSize : 0,
-    };
+        known = _trees.TryGetValue(key, out var slot) && !slot.Ended.Task.IsCompleted;
+        return known ? slot!.Previous : null;
+    }
+
+    /// <summary>The agent's tree stream: consumed by the pipeline; every read counts as a sign of life.</summary>
+    public async Task<bool> ReceiveTreeAsync(string key, Stream body, CancellationToken cancellationToken)
+    {
+        if (!_trees.TryGetValue(key, out var slot) || slot.Ended.Task.IsCompleted || Interlocked.Exchange(ref slot.Taken, 1) == 1)
+        {
+            return false;
+        }
+
+        try
+        {
+            await slot.Consume(new AliveStream(body, this), cancellationToken).ConfigureAwait(false);
+            slot.Ended.TrySetResult(true);
+        }
+        catch (Exception ex)
+        {
+            slot.Ended.TrySetException(ex);
+            throw;
+        }
+
+        return true;
+    }
+
+    /// <summary>The agent could not read the volume's folders.</summary>
+    public void FailTree(string key, Exception error)
+    {
+        if (_trees.TryGetValue(key, out var slot))
+        {
+            slot.Ended.TrySetException(error);
+        }
+    }
 
     public IPrehashedDiskSink? Sink(string key) => _disks.TryGetValue(key, out var slot) && !slot.Ended.Task.IsCompleted ? slot.Sink : null;
 
@@ -245,6 +305,11 @@ public sealed class MachineOperation : IDisposable
             slot.Ended.TrySetException(error);
         }
 
+        foreach (var slot in _trees.Values)
+        {
+            slot.Ended.TrySetException(error);
+        }
+
         _over.Cancel();
         _reservation.Dispose();
     }
@@ -252,6 +317,60 @@ public sealed class MachineOperation : IDisposable
     public void Dispose()
     {
         _over.Dispose();
+    }
+
+    private sealed class TreeSlot(IPreviousFileTree? previous, Func<Stream, CancellationToken, Task> consume)
+    {
+        public int Taken;
+
+        public IPreviousFileTree? Previous { get; } = previous;
+
+        public Func<Stream, CancellationToken, Task> Consume { get; } = consume;
+
+        public TaskCompletionSource<bool> Ended { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    /// <summary>A request body that marks the operation alive while it is read (a tree can take hours).</summary>
+    private sealed class AliveStream(Stream inner, MachineOperation operation) : Stream
+    {
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            operation.Touch();
+            return inner.Read(buffer, offset, count);
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            operation.Touch();
+            return await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private sealed class DiskSlot(IPrehashedDiskSink sink)

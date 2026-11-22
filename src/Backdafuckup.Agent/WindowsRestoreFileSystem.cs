@@ -166,7 +166,7 @@ internal sealed class WindowsRestoreFileSystem : PortableRestoreFileSystem
     }
 
     /// <summary>SeRestorePrivilege sets any owner; SeTakeOwnershipPrivilege and SeBackupPrivilege help with locked-down folders.</summary>
-    private static void EnablePrivileges()
+    internal static void EnablePrivileges()
     {
         lock (PrivilegeLock)
         {

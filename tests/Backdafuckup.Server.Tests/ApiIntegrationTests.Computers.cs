@@ -197,6 +197,94 @@ public sealed partial class ApiIntegrationTests
         Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!);
     }
 
+    [Fact]
+    public async Task A_computer_folder_backup_reads_its_folders_file_by_file_and_the_next_run_only_what_changed()
+    {
+        var client = await SignedInClientAsync();
+        var repository = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "Folders repo", Path = Path.Combine(_root, "folders") }, Ct));
+        var agentHttp = _factory!.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        await using var agent = new FakeComputerAgent(_factory.Services, agentHttp, Path.Combine(_root, "folder-agent.log"), "PC-21");
+        const long Time = 1_763_000_000_000_000_000;
+        var big = RandomNumberGenerator.GetBytes(6 << 20);
+        agent.Files[@"C:\Users\Alice\Documents\offer.docx"] = ("offer v1"u8.ToArray(), Time, Time, 101);
+        agent.Files[@"C:\Users\Alice\Documents\big.bin"] = (big, Time, Time, 102);
+        agent.Files[@"C:\Users\Alice\notes.tmp"] = ("scratch"u8.ToArray(), Time, Time, 103);
+        agent.Files[@"C:\Users\Alice\AppData\Local\Temp\cache.dat"] = ("cache"u8.ToArray(), Time, Time, 104);
+        agent.Files[@"C:\Users\Alice\AppData\Roaming\app.ini"] = ("[app]"u8.ToArray(), Time, Time, 105);
+        agent.Files[@"C:\Windows\System32\kernel32.dll"] = ("not chosen"u8.ToArray(), Time, Time, 106);
+        agent.Files[@"D:\Projects\plan.txt"] = ("plan"u8.ToArray(), Time, Time, 201);
+        await agent.StartAsync(Ct);
+        var computer = Assert.Single((await client.GetFromJsonAsync<List<ComputerDto>>("/api/computers", Ct))!);
+        var connection = await Read<ComputerConnectionDto>(client.GetAsync("/api/computers/connection", Ct));
+
+        // A folder that is no absolute local path is refused.
+        using (var bad = await client.PostAsJsonAsync("/api/jobs", new SaveJobDto
+        {
+            Name = "Bad folders", ConnectionId = connection.ConnectionId, RepositoryId = repository.Id, Schedule = new ScheduleDto("None", "22:00", [], "Europe/Berlin"),
+            Objects = [new JobObjectDto(computer.NativeId, computer.Name)], Computer = new ComputerBackupSettingsDto(Folders: [@"\\server\share"]),
+        }, Ct))
+        {
+            Assert.Equal(System.Net.HttpStatusCode.BadRequest, bad.StatusCode);
+        }
+
+        var job = await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", new SaveJobDto
+        {
+            Name = "Profiles", ConnectionId = connection.ConnectionId, RepositoryId = repository.Id, Schedule = new ScheduleDto("None", "22:00", [], "Europe/Berlin"),
+            Objects = [new JobObjectDto(computer.NativeId, computer.Name)], RetryCount = 0,
+            Computer = new ComputerBackupSettingsDto(Folders: [@"C:\Users\Alice", @"D:\Projects"], ExcludeMasks: ["*.tmp", @"AppData\Local\Temp"]),
+        }, Ct));
+        var saved = (await client.GetFromJsonAsync<JobDto>($"/api/jobs/{job.Id}", Ct))!;
+        Assert.Equal([@"C:\Users\Alice", @"D:\Projects"], saved.Computer!.Folders!);
+        Assert.Equal(["*.tmp", @"AppData\Local\Temp"], saved.Computer.ExcludeMasks!);
+
+        var first = await RunAsync(job.Id);
+        Assert.True(first.Session.Session.State == "Succeeded", first.Log);
+        Assert.Contains(@"The agent takes the shadow copies of the volumes of C:\Users\Alice, D:\Projects (VSS, copy-only) and reads the folders file by file.", first.Log, StringComparison.Ordinal);
+        Assert.Equal([@"C:\Users\Alice", @"D:\Projects"], agent.LastRequest!.Folders);
+        Assert.Equal(["*.tmp", @"AppData\Local\Temp"], agent.LastRequest.ExcludeMasks);
+        var point = Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!);
+        Assert.Equal([("C", "C", "files"), ("D", "D", "files")], point.Disks.Select(d => (d.Key, d.Name, d.Kind)).Order());
+
+        // The file browser: one drive per volume, only the chosen folders, without what the masks leave out.
+        var mount = await Read<FileMountDto>(client.PostAsJsonAsync("/api/file-restore/mounts", new OpenFileMountRequestDto(point.Id), Ct));
+        Assert.Equal([(@"C:\", "windows"), (@"D:\", "windows")], mount.Volumes.Select(v => (v.MountPoint, v.Family)).Order());
+        var c = mount.Volumes.Single(v => v.MountPoint == @"C:\");
+        async Task<List<string>> ListAsync(string volume, string path) =>
+            [.. (await client.GetFromJsonAsync<GuestEntryPageDto>($"/api/file-restore/mounts/{mount.Id}/entries?volume={Uri.EscapeDataString(volume)}&path={Uri.EscapeDataString(path)}", Ct))!.Entries.Select(e => e.Name).Order()];
+        Assert.Equal(["Users"], await ListAsync(c.Id, "/"));
+        Assert.Equal(["AppData", "Documents"], await ListAsync(c.Id, "/Users/Alice"));
+        Assert.Equal(["Local", "Roaming"], await ListAsync(c.Id, "/Users/Alice/AppData"));
+        Assert.Empty(await ListAsync(c.Id, "/Users/Alice/AppData/Local")); // Temp left out, the folder itself stays
+        Assert.Equal(big, await client.GetByteArrayAsync($"/api/file-restore/mounts/{mount.Id}/file?volume={Uri.EscapeDataString(c.Id)}&path=/Users/Alice/Documents/big.bin", Ct));
+        (await client.DeleteAsync($"/api/file-restore/mounts/{mount.Id}", Ct)).EnsureSuccessStatusCode();
+
+        // No VM from a folder backup.
+        using (var asVm = await client.PostAsJsonAsync("/api/restores", new RestoreRequestDto { RestorePointId = point.Id, TargetConnectionId = connection.ConnectionId }, Ct))
+        {
+            Assert.Equal(System.Net.HttpStatusCode.BadRequest, asVm.StatusCode);
+        }
+
+        // One file changes: the next run reads only it; the rest is taken over from the previous restore point.
+        agent.Files[@"C:\Users\Alice\Documents\offer.docx"] = ("offer v2, longer"u8.ToArray(), Time + 5_000_000_000, Time + 5_000_000_000, 101);
+        var second = await RunAsync(job.Id);
+        Assert.True(second.Session.Session.State == "Succeeded", second.Log);
+        Assert.Contains("Volume C: 3 file(s) in 6 folder(s), 6.0 MB, read file by file through the agent, from the shadow copy of C:", second.Log, StringComparison.Ordinal);
+        Assert.Contains("2 file(s) unchanged since the previous run (6.0 MB not read again)", second.Log, StringComparison.Ordinal);
+        Assert.Contains("Volume D: 1 file(s) in 1 folder(s)", second.Log, StringComparison.Ordinal);
+        var newest = (await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!.OrderByDescending(p => p.CreatedUtc).First();
+        var again = await Read<FileMountDto>(client.PostAsJsonAsync("/api/file-restore/mounts", new OpenFileMountRequestDto(newest.Id), Ct));
+        var c2 = again.Volumes.Single(v => v.MountPoint == @"C:\");
+        Assert.Equal("offer v2, longer"u8.ToArray(), await client.GetByteArrayAsync($"/api/file-restore/mounts/{again.Id}/file?volume={Uri.EscapeDataString(c2.Id)}&path=/Users/Alice/Documents/offer.docx", Ct));
+        Assert.Equal(big, await client.GetByteArrayAsync($"/api/file-restore/mounts/{again.Id}/file?volume={Uri.EscapeDataString(c2.Id)}&path=/Users/Alice/Documents/big.bin", Ct));
+
+        async Task<(SessionDetailDto Session, string Log)> RunAsync(Guid jobId)
+        {
+            var started = await Read<StartedDto>(client.PostAsJsonAsync($"/api/jobs/{jobId}/run", new RunJobDto(), Ct));
+            var detail = await WaitForSessionAsync(client, started.SessionId);
+            return (detail, string.Join("\n", (await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{started.SessionId}/log", Ct))!.Select(l => l.Message)));
+        }
+    }
+
     private static int Chunks(byte[] disk)
     {
         var count = 0;

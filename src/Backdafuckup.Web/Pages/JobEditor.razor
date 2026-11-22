@@ -267,6 +267,23 @@ else
                     @if (IsComputers)
                     {
                         <div class="form-wide">
+                            <div class="form-subhead">What is backed up</div>
+                            <MudRadioGroup T="bool" @bind-Value="_computerFoldersMode">
+                                <MudRadio T="bool" Value="false">The whole computer: every fixed disk as an image (restore as files, as a VM, or to bare metal)</MudRadio>
+                                <MudRadio T="bool" Value="true">Folders, file by file (restore as files)</MudRadio>
+                            </MudRadioGroup>
+                            @if (_computerFoldersMode)
+                            {
+                                <div class="field-grid cols-2 mt-2">
+                                    <MudTextField T="string" @bind-Value="_computerFolders" Label="Folders, one per line" Lines="4" Variant="Variant.Outlined" Placeholder="@("C:\\Users\nD:\\Data")"
+                                                  HelperText="Absolute paths on each computer; a folder a computer does not have is left out with a warning." />
+                                    <MudTextField T="string" @bind-Value="_computerExcludes" Label="Leave out, one per line" Lines="4" Variant="Variant.Outlined" Placeholder="@("*.tmp\nAppData\\Local\\Temp")"
+                                                  HelperText="Names or path ends, wildcards * and ?, e.g. *.tmp or AppData\Local\Temp (in every profile)." />
+                                </div>
+                                <MudText Typo="Typo.caption" Class="help-text">
+                                    The folders are read from a shadow copy of their volumes. A file unchanged since the last run (same size, times and file id) is not read again; a changed one is read whole, its chunks deduplicated.
+                                </MudText>
+                            }
                             <div class="form-subhead">On the computers</div>
                             <div class="field-grid cols-2">
                                 <MudSwitch T="bool" @bind-Value="_computerCopyOnly" Color="Color.Primary" Label="VSS copy-only (other backup tools and SQL Server log chains stay as they are)" />
@@ -278,9 +295,12 @@ else
                                 <MudNumericField @bind-Value="_parallelVms" Label="Computers in parallel" Min="1" Max="32" Variant="Variant.Outlined" />
                                 <MudNumericField @bind-Value="_retries" Label="Retries" Min="0" Max="5" Variant="Variant.Outlined" />
                             </div>
-                            <MudText Typo="Typo.caption" Class="help-text">
-                                Every run reads the data in use on each disk and compares it by hash with the repository: only new chunks travel. Page, swap and hibernation files are left out.
-                            </MudText>
+                            @if (!_computerFoldersMode)
+                            {
+                                <MudText Typo="Typo.caption" Class="help-text">
+                                    Every run reads the data in use on each disk and compares it by hash with the repository: only new chunks travel. Page, swap and hibernation files are left out.
+                                </MudText>
+                            }
                         </div>
                         break;
                     }
@@ -788,6 +808,12 @@ else
     private bool _computerNoUsb = true;
     private bool _computerLowPriority = true;
     private bool _computerCatchUp = true;
+    private bool _computerFoldersMode;
+    private string? _computerFolders;
+    private string? _computerExcludes;
+
+    private static List<string> LinesOf(string? text) =>
+        [.. (text ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
     private int _computerMaxMbps;
     private int _computerWaitMinutes = 10;
 
@@ -973,6 +999,9 @@ else
             {
                 (_computerCopyOnly, _computerNoUsb, _computerLowPriority, _computerCatchUp, _computerMaxMbps, _computerWaitMinutes) =
                     (computer.CopyOnly, computer.ExcludeUsbDisks, computer.LowPriority, computer.CatchUp, computer.MaxMbps, computer.WaitOnlineMinutes);
+                _computerFoldersMode = computer.Folders is { Count: > 0 };
+                _computerFolders = computer.Folders is { Count: > 0 } folders ? string.Join("\n", folders) : null;
+                _computerExcludes = computer.ExcludeMasks is { Count: > 0 } masks ? string.Join("\n", masks) : null;
             }
             _repositoryId = job.RepositoryId;
             _retention = job.RetentionPoints;
@@ -1191,7 +1220,10 @@ else
                 string.IsNullOrWhiteSpace(_sqlStaging) ? null : _sqlStaging.Trim()),
             RetryCount = _retries,
             TransportMode = _transport,
-            Computer = IsComputers ? new ComputerBackupSettingsDto(_computerNoUsb, _computerCopyOnly, _computerLowPriority, _computerMaxMbps, _computerWaitMinutes, _computerCatchUp) : null,
+            Computer = IsComputers
+                ? new ComputerBackupSettingsDto(_computerNoUsb, _computerCopyOnly, _computerLowPriority, _computerMaxMbps, _computerWaitMinutes, _computerCatchUp,
+                    _computerFoldersMode ? LinesOf(_computerFolders) : [], _computerFoldersMode ? LinesOf(_computerExcludes) : [])
+                : null,
         };
         try
         {
