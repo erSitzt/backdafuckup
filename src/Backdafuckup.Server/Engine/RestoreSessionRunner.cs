@@ -169,10 +169,18 @@ public sealed partial class RestoreSessionRunner(
             var warnings = validation.Warnings.Count > 0;
             // Patches over the restored disk that hold Windows (the boot fixup of a computer).
             var patches = new Dictionary<string, IReadOnlyList<(long Offset, byte[] Data)>>(StringComparer.Ordinal);
-            if (descriptor is not null && request.Machine?.ApplyBootFixups != false
-                && await Computers.MachineRestore.BootFixupAsync(reader, cache, descriptor, log, cancellationToken).ConfigureAwait(false) is { } fixup)
+            if (descriptor is not null && request.Machine?.ApplyBootFixups != false)
             {
-                patches[fixup.DiskKey] = fixup.Patches;
+                HypervisorKind targetKind;
+                await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    targetKind = await db.Connections.Where(c => c.Id == targetConnection).Select(c => c.Kind).FirstAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                if (await Computers.MachineRestore.BootFixupAsync(reader, cache, descriptor, targetKind == HypervisorKind.XenServer, log, cancellationToken).ConfigureAwait(false) is { } fixup)
+                {
+                    patches[fixup.DiskKey] = fixup.Patches;
+                }
             }
 
             if (manifest.DomainController == true)

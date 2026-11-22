@@ -68,7 +68,8 @@ public sealed partial class ApiIntegrationTests
             });
             var restoredLog = string.Join("\n", restored.Log);
             Assert.True(restored.Log.Any(l => l.Contains("Restoring the computer PC-07", StringComparison.Ordinal) && l.Contains("as the new VM 'pc-07-vm' (8 CPUs, 16.0 GB memory, EFI with Secure Boot, 1 disk(s), 1 NIC(s))", StringComparison.Ordinal)), restoredLog);
-            Assert.Contains(restored.Log, l => l.Contains(@"Windows on C:\ on disk #0 is adapted to boot as a VM (storahci: start at boot; storahci: StartOverride removed; LSI_SAS: start at boot)", StringComparison.Ordinal));
+            Assert.Contains(restored.Log, l => l.Contains(@"Windows on C:\ on disk #0 is adapted to boot as a VM (storahci: start at boot; storahci: StartOverride removed; LSI_SAS: start at boot; " +
+                "xenbus: off (Xen PV driver); xenfilt: off (Xen PV driver); class System: XENFILT removed from UpperFilters)", StringComparison.Ordinal));
             Assert.Contains(restored.Log, l => l.Contains("The NICs of pc-07-vm start disconnected: the computer PC-07 may still be on the network", StringComparison.Ordinal));
 
             // The VM: one socket with the computer's CPUs, its memory, EFI with Secure Boot, LSI Logic SAS, E1000E without the computer's MAC.
@@ -199,6 +200,13 @@ public sealed partial class ApiIntegrationTests
             ahci.CreateSubKey("StartOverride").SetValue("0", 3, RegistryValueType.Dword);
             services.CreateSubKey("LSI_SAS").SetValue("Start", 3, RegistryValueType.Dword);
             services.CreateSubKey("stornvme").SetValue("Start", 0, RegistryValueType.Dword);
+
+            // A VM of XCP-ng with its PV drivers, backed up as a computer.
+            services.CreateSubKey("xenbus").SetValue("Start", 0, RegistryValueType.Dword);
+            services.CreateSubKey("xenfilt").SetValue("Start", 0, RegistryValueType.Dword);
+            var system = root.CreateSubKey(@"ControlSet001\Control\Class\{4d36e97d-e325-11ce-bfc1-08002be10318}");
+            system.SetValue("Class", "System", RegistryValueType.String);
+            system.SetValue("UpperFilters", new[] { "XENFILT" }, RegistryValueType.MultiString);
         });
         using var raw = new DiscUtils.Raw.Disk(new MemoryStream(disk, writable: false), Ownership.Dispose);
         var partition = raw.Partitions!.Partitions[0];

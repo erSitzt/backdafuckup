@@ -27,9 +27,16 @@ public static class WindowsBootFixup
     /// <summary>The inbox storage drivers of the virtual disk controllers (IDE on XCP-ng, SATA/AHCI, LSI SAS, NVMe on vSphere).</summary>
     public static readonly IReadOnlyList<string> StorageServices = ["pciide", "intelide", "atapi", "storahci", "LSI_SAS", "stornvme"];
 
+    /// <summary>
+    /// The boot drivers of the Xen PV drivers (XCP-ng, XenServer): on another hypervisor <c>xen.sys</c>, which they load,
+    /// stops Windows at boot (bug check 0xDEAD), and <c>xenfilt</c> is a class filter of the PCI bus and the disk controllers.
+    /// </summary>
+    public static readonly IReadOnlyList<string> XenBootServices = ["xenbus", "xenfilt", "xenvbd", "xendisk"];
+
     /// <summary>Plans the patches for the NTFS volume at <paramref name="volumeOffset"/> of <paramref name="disk"/> (seekable, read only).</summary>
     /// <param name="domainController">Also mark the directory as restored from backup (non-authoritative restore at the next start).</param>
-    public static BootFixupResult Plan(Stream disk, long volumeOffset, long volumeLength, bool domainController)
+    /// <param name="keepXenDrivers">The target is Xen (XCP-ng): its PV drivers stay; otherwise their boot drivers and class filters are switched off.</param>
+    public static BootFixupResult Plan(Stream disk, long volumeOffset, long volumeLength, bool domainController, bool keepXenDrivers = true)
     {
         ArgumentNullException.ThrowIfNull(disk);
         using var volume = new SubStream(disk, volumeOffset, volumeLength);
@@ -91,6 +98,11 @@ public static class WindowsBootFixup
                     }
                 }
 
+                if (!keepXenDrivers)
+                {
+                    DisableXen(hive.Root, controlSet, services, changes);
+                }
+
                 if (domainController && services.OpenSubKey(@"NTDS\Parameters") is { } ntds && ntds.GetValue("Database restored from backup") is not 1)
                 {
                     ntds.SetValue("Database restored from backup", 1, RegistryValueType.Dword);
@@ -113,6 +125,55 @@ public static class WindowsBootFixup
 
             return new BootFixupResult(Map(ntfs, original, patched, volumeOffset), changes, null);
         }
+    }
+
+    /// <summary>Switches the Xen PV boot drivers off and takes them out of every device class's filters.</summary>
+    private static void DisableXen(RegistryKey root, string controlSet, RegistryKey services, List<string> changes)
+    {
+        foreach (var name in XenBootServices)
+        {
+            if (services.OpenSubKey(name) is { } service && service.GetValue("Start") is not 4)
+            {
+                service.SetValue("Start", 4, RegistryValueType.Dword);
+                changes.Add($"{name}: off (Xen PV driver)");
+            }
+        }
+
+        if (root.OpenSubKey($@"{controlSet}\Control\Class") is not { } classes)
+        {
+            return;
+        }
+
+        foreach (var name in classes.GetSubKeyNames())
+        {
+            if (classes.OpenSubKey(name) is not { } deviceClass)
+            {
+                continue;
+            }
+
+            foreach (var filters in new[] { "UpperFilters", "LowerFilters" })
+            {
+                if (deviceClass.GetValue(filters) is not string[] list || !list.Any(IsXen))
+                {
+                    continue;
+                }
+
+                var kept = list.Where(f => !IsXen(f)).ToArray();
+                if (kept.Length == 0)
+                {
+                    deviceClass.DeleteValue(filters);
+                }
+                else
+                {
+                    deviceClass.SetValue(filters, kept, RegistryValueType.MultiString);
+                }
+
+                var className = deviceClass.GetValue("Class") as string ?? name;
+                changes.Add($"class {className}: {string.Join(", ", list.Where(IsXen))} removed from {filters}");
+            }
+        }
+
+        static bool IsXen(string filter) => XenBootServices.Contains(filter, StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>The changed bytes of the hive file, as patches at their places on the disk (4 KiB pieces).</summary>

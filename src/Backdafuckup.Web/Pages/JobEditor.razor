@@ -838,6 +838,11 @@ else
 
     [Parameter] public Guid? Id { get; set; }
 
+    /// <summary>A new job of this kind: <c>computers</c> (from the Computers page), optionally with one computer chosen.</summary>
+    [SupplyParameterFromQuery(Name = "kind")] public string? NewKind { get; set; }
+
+    [SupplyParameterFromQuery(Name = "computer")] public string? NewComputer { get; set; }
+
     private List<ConnectionDto>? _pools;
     private List<RepositoryDto>? _repositories;
     private List<InventoryItemDto> _vms = [];
@@ -1036,6 +1041,12 @@ else
                 }
             }
         }
+        else if (string.Equals(NewKind, "computers", StringComparison.OrdinalIgnoreCase))
+        {
+            _kind = KindComputers;
+            _connectionId = _computersConnection;
+            _repositoryId = _repositories.FirstOrDefault()?.Id ?? Guid.Empty;
+        }
         else
         {
             // VMs unless there are only clusters.
@@ -1045,6 +1056,10 @@ else
         }
 
         await LoadVmsAsync();
+        if (Id is null && IsComputers && NewComputer is { Length: > 0 } && _vms?.FirstOrDefault(v => v.NativeId == NewComputer) is { } chosen)
+        {
+            _selected[chosen.NativeId] = chosen.Name;
+        }
     }
 
     private async Task OnPoolChangedAsync(Guid id)

@@ -85,6 +85,8 @@ internal static class XenInventory
         var networks = await session.GetAllRecordsAsync("network", cancellationToken).ConfigureAwait(false);
         var vbds = await session.GetAllRecordsAsync("VBD", cancellationToken).ConfigureAwait(false);
         var vdis = await session.GetAllRecordsAsync("VDI", cancellationToken).ConfigureAwait(false);
+        // What the guest tools report (the OS, its addresses); a VM without running tools has none.
+        var guests = await session.GetAllRecordsAsync("VM_guest_metrics", cancellationToken).ConfigureAwait(false);
 
         string Uuid(Dictionary<string, JsonObject> records, string reference) =>
             records.TryGetValue(reference, out var record) ? record.Str("uuid") : string.Empty;
@@ -113,8 +115,11 @@ internal static class XenInventory
                 .Where(v => v is not null)
                 .ToList();
             var residentOn = vm.Str("resident_on");
+            var guest = guests.GetValueOrDefault(vm.Str("guest_metrics"));
             items.Add(new InventoryItem(InventoryKind.Vm, vm.Str("uuid"), vm.Str("name_label"), XapiRecord.IsNullRef(residentOn) ? null : Uuid(hosts, residentOn), new Dictionary<string, string>
             {
+                ["guestOs"] = guest?.Map("os_version").GetValueOrDefault("name")?.Split('|')[0] ?? string.Empty,
+                ["guestAddresses"] = guest is null ? string.Empty : string.Join(", ", guest.Map("networks").Where(n => n.Key.Contains("/ipv4/", StringComparison.Ordinal)).Select(n => n.Value)),
                 ["powerState"] = vm.Str("power_state"),
                 ["vcpus"] = vm.Long("VCPUs_max").ToString(CultureInfo.InvariantCulture),
                 ["memoryBytes"] = vm.Long("memory_static_max").ToString(CultureInfo.InvariantCulture),

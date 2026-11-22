@@ -56,8 +56,9 @@ internal static class MachineRestore
     /// The patches that make the restored Windows boot on the VM's controller, for the disk that holds Windows; null when
     /// there is nothing to change (or nothing that can be changed, with a warning in the log).
     /// </summary>
+    /// <param name="targetIsXen">The VM runs on XCP-ng: Xen PV drivers in the computer stay (elsewhere they are switched off).</param>
     public static async Task<(string DiskKey, IReadOnlyList<(long Offset, byte[] Data)> Patches)?> BootFixupAsync(
-        IRestorePointReader reader, ChunkCache cache, MachineDescriptor descriptor, IOperationLog log, CancellationToken cancellationToken)
+        IRestorePointReader reader, ChunkCache cache, MachineDescriptor descriptor, bool targetIsXen, IOperationLog log, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentNullException.ThrowIfNull(descriptor);
@@ -84,7 +85,7 @@ internal static class MachineRestore
             var result = await Task.Run(() =>
             {
                 using var stream = new RestorePointDiskStream(index, reader.Chunks, cache);
-                return WindowsBootFixup.Plan(stream, partition.Offset, partition.Length, domainController: descriptor.Os.ProductType == 2);
+                return WindowsBootFixup.Plan(stream, partition.Offset, partition.Length, domainController: descriptor.Os.ProductType == 2, keepXenDrivers: targetIsXen);
             }, cancellationToken).ConfigureAwait(false);
             if (result.NoWindows)
             {

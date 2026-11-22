@@ -8,7 +8,7 @@
             Description="Physical computers backed up by the backdafuckup agent on them: every fixed disk as an image through a VSS shadow copy, so a computer comes back as files, as a VM on XCP-ng or vSphere, or to bare metal. An agent outside the connected hypervisors is listed here by itself; an agent in a VM can be added by hand. Install the agent as for guests (Guest Agents: push over SMB, or the setup package).">
     <Actions>
         <MudButton Variant="Variant.Outlined" StartIcon="@AppIcons.Agent" Href="/infrastructure/agents">Guest agents and setup</MudButton>
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Href="/jobs/new">New computer job</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Href="/jobs/new?kind=computers">New computer job</MudButton>
     </Actions>
 </PageHeader>
 
@@ -58,7 +58,16 @@ else
                                     }
                                 }
                             </td>
-                            <td>@(computer.LastBackupUtc?.ToLocalTime().ToString("g") ?? "–")</td>
+                            <td>
+                                @if (computer.LastBackupUtc is { } last)
+                                {
+                                    @last.ToLocalTime().ToString("g")
+                                }
+                                else
+                                {
+                                    <MudLink Href="@($"/jobs/new?kind=computers&computer={Uri.EscapeDataString(computer.NativeId)}")" Typo="Typo.body2">New job for it</MudLink>
+                                }
+                            </td>
                             <td>@computer.AddedUtc.ToLocalTime().ToString("d")<div class="cell-sub">@(computer.Origin == "manual" ? "added by hand" : "discovered")</div></td>
                         </tr>
                     }
