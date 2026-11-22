@@ -19,14 +19,17 @@ public sealed partial class ApiIntegrationTests
         var client = await SignedInClientAsync();
         var repository = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "Computers repo", Path = Path.Combine(_root, "computers") }, Ct));
         var agentHttp = _factory!.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
-        var system = new byte[(24L << 20) + 12345];
+        // A system disk with zeros, and free clusters full of old data (a whole chunk's worth and two clusters inside a chunk).
+        const string SystemDisk = "gpt-6f1d2c3b-0000-4000-8000-000000000001";
+        var system = new byte[(24L << 20) + 12288];
         RandomNumberGenerator.Fill(system);
-        system.AsSpan(4 << 20, 6 << 20).Clear(); // free space
+        system.AsSpan(4 << 20, 6 << 20).Clear();
         var data = new byte[8L << 20];
         RandomNumberGenerator.Fill(data.AsSpan(0, 3 << 20));
-        await using var agent = new FakeComputerAgent(_factory.Services, agentHttp);
-        agent.Disks["gpt-6f1d2c3b-0000-4000-8000-000000000001"] = system;
+        await using var agent = new FakeComputerAgent(_factory.Services, agentHttp, Path.Combine(_root, "computer-agent.log"));
+        agent.Disks[SystemDisk] = system;
         agent.Disks["mbr-1a2b3c4d"] = data;
+        agent.FreeRanges[SystemDisk] = [(12L << 20, 2L << 20), ((20L << 20) + 8192, 8192)];
         await agent.StartAsync(Ct);
 
         // The agent is in no connected hypervisor: it is a computer of its own, with the built-in connection for its jobs.
@@ -46,8 +49,8 @@ public sealed partial class ApiIntegrationTests
         Assert.True(first.Session.Session.State == "Succeeded", first.Log);
         Assert.Contains("PC-07: the agent takes the shadow copies of its volumes (VSS, copy-only).", first.Log, StringComparison.Ordinal);
         Assert.Contains("PC-07: disk 9 (USB stick) is not backed up: a USB disk.", first.Log, StringComparison.Ordinal);
-        Assert.True(agent.CopyOnlyRequested);
-        Assert.Equal(Chunks(system) + Chunks(data), agent.Uploads[0]);
+        Assert.True(agent.LastRequest!.CopyOnly);
+        Assert.Equal((Chunks(agent.Expected(SystemDisk)) + Chunks(data), 0), agent.Requests[0]);
 
         var point = Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!);
         Assert.Equal(("Full", "application", RestorePointObjectKinds.Computer), (point.Kind, point.Consistency, point.ObjectKind));
@@ -58,7 +61,7 @@ public sealed partial class ApiIntegrationTests
             Assert.Equal(MachineProtocol.DescriptorFormat, reader.Manifest.Metadata!.Format);
             Assert.Equal(("uefi", 8), (reader.Manifest.Vm.Firmware, reader.Manifest.Vm.VCpus));
             Assert.All(reader.Manifest.Disks, d => Assert.Equal(MachineProtocol.Transport, d.Stats.Transport));
-            Assert.Equal(Sha(system), Sha(await ReadDiskAsync(reader, "disk0")));
+            Assert.Equal(Sha(agent.Expected(SystemDisk)), Sha(await ReadDiskAsync(reader, "disk0")));
             Assert.Equal(Sha(data), Sha(await ReadDiskAsync(reader, "disk1")));
         }
 
@@ -68,12 +71,12 @@ public sealed partial class ApiIntegrationTests
         var second = await RunAsync(job.Id);
         Assert.True(second.Session.Session.State == "Succeeded", second.Log);
         Assert.Contains("read in full and compared by hash with the previous restore point; only changed chunks are sent.", second.Log, StringComparison.Ordinal);
-        Assert.Equal(2, agent.Uploads[1] - agent.Audits[1]);
+        Assert.Equal(2, agent.Requests[1].Requested - agent.Requests[1].Audits);
         var incremental = (await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!.Single(p => p.Id != point.Id);
         Assert.Equal("Incremental", incremental.Kind);
         await using (var reader = await store.OpenRestorePointAsync(incremental.Id, Ct))
         {
-            Assert.Equal(Sha(system), Sha(await ReadDiskAsync(reader, "disk0")));
+            Assert.Equal(Sha(agent.Expected(SystemDisk)), Sha(await ReadDiskAsync(reader, "disk0")));
             Assert.Equal(DiskBackupMode.HashCompare, reader.Manifest.Disks[0].Stats.Mode);
         }
 
