@@ -57,6 +57,10 @@
 
 ## Phase 2: Post-Launch
 
+- **Computer backup (user request 2026-11-22; spec `2026-11-22-1608-computer-backup`), next before users/roles/audit:** physical Windows workstations and servers backed up by our agent, managed centrally (push install or setup package, schedules on the server, catch-up for computers that were off)
+  - Whole computer (all fixed disks as images through a VSS snapshot; each run reads the allocated data, hashes it on the computer and sends only chunks the repository lacks) or selected folders
+  - Restores: files; as a new VM on XCP-ng or vSphere with an offline boot fix of the restored image; instant recovery on vSphere and on XCP-ng (new, then also for XCP-ng VMs); bare metal from media built from Windows RE
+  - Later: Linux (LVM snapshot or blksnap), then macOS (file-level from an APFS snapshot); a changed-block-tracking driver for Windows
 - **Users, roles and audit (user request 2026-11-06):** more than one administrator; roles (e.g. administrator, operator who runs jobs and restores, read-only) checked on every endpoint, also for API tokens (a token acts with its user's roles; scopes per token later); an audit log of who did what (sign-ins, changes to jobs, credentials and repositories, restores, publishes, downloads, token use), kept in the catalog and shown in the console. API tokens (2026-11-06) are the first step: they already act as their user and mark each request as a token request.
 - **Active Directory, follow-ups:** WMI filters and site links of group policies; security descriptors of objects; AD-integrated DNS zones and the configuration partition; authoritative restore through the product (`ntdsutil` in DSRM on an isolated copy); passwords from the backup (would need the backup's boot key; not planned unless asked); compare and restore across domains
 - **Tape out (user request 2026-11-16; specs `2026-11-16-1804-tape-device-layer` and `2026-11-16-1804-backup-to-tape`):** copy backups to tape on an HPE MSL tape library (production: MSL6480, LTO-9), tested on a virtual tape library first
