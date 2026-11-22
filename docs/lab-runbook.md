@@ -336,6 +336,17 @@ A dedicated test volume on the array, used as an LVM over iSCSI SR in the pool, 
 | W5 | After the runs. | No `bdfu-` snapshot or VLUN on the array; after the rescan no snapshot disk on the server; the other product's sessions and disks unchanged. |
 | W6 | `backdafuckup-proxy.exe uninstall` on the physical server. | Service, key, log and program removed; nothing else changed. |
 
+### P. Computers (physical machines)
+
+| # | Step | Expected |
+|---|---|---|
+| P1 | On a lab Windows VM with the agent: *Computers → Add an agent's machine as a computer*; a computer job with it (copy-only). | The computer is listed with its agent online. |
+| P2 | Run the job. | Shadow copies of every volume (also FAT), all VSS writers stable afterwards; per disk the partition table live, the volumes from their shadow copies (only clusters in use), the tail of a partition behind its volume live; application-consistent; no shadow copy left in the VM (`Get-CimInstance Win32_ShadowCopy`). |
+| P3 | Browse the restore point (*File-level restore*). | Every volume of every disk, with its files. |
+| P4 | Run it again. | Every disk *read in full and compared by hash*; only changed chunks are sent; incremental. |
+| P5 | A real PC and a physical server (SQL Server, domain controller), the second with *copy-only* off. | As P2–P4; with copy-only off the SQL Server writer records a full backup. |
+| P6 | The computer is off at the scheduled time. | The run waits the job's minutes, then the task fails with "offline"; the catch-up (when built) backs it up when it comes online. |
+
 ### J. Instant VM recovery (vSphere)
 
 The vCenter of section V, a host whose VMkernel addresses reach the backup server; on the backup server `InstantRecovery:Enabled` and the firewall rules for the host (admin guide, *The NFS server for instant recovery*); restore points of the Linux and the Windows VM of section V. VMs only in the test folder and pool.
@@ -479,3 +490,4 @@ The vCenter of section V, a host whose VMkernel addresses reach the backup serve
 | N11 (rest) | 2026-11-21 | 0.3.0 (`c5cc06e`) | passed | The last `array-vmfs` restore point restored as a new VM into the test folder (10 GB in 20 s, new MAC addresses, NICs connected) and started: it booted, VMware Tools running, the guest reported its host name. The guest configured no address on its NIC, because the cloud image's network configuration is bound to the original MAC address; the files had already been checked from the same restore point. The copy removed afterwards. The independent-disk case does not apply (such disks are not backed up). |
 | N12 | 2026-11-20 | 0.3.0 (`244f495`) | passed | Two domain controllers on the first array's LVHD volume, an Ubuntu VM on the second array's, *Max parallel VMs* 1: the groups as expected. One array snapshot for both domain controllers in 1.2 s; the older VM snapshot had waited 24 s (on one SR the VM snapshots come one after another: 9.3 and 20.8 s). The Ubuntu VM's snapshot was taken while the first group was read. All three read via `array-lvhd`, the unchanged-region checks equal, succeeded without a warning. |
 | N13 | 2026-11-20 | 0.3.0 (`244f495`) | passed | Limit 1: three groups in the job's order (part 1 of 2, the second array, part 2 of 2), three array snapshots of 1.2 to 1.3 s, succeeded. Afterwards no `bdfu-` volume or VLUN on either array; the physical proxy's other presentations unchanged. |
+| P1–P4 | 2026-11-22 | 0.3.0 (`7423318`) | passed, found, fixed | bdfu-lab-sql1 (Windows Server 2025, BIOS, an MBR disk with system-reserved and C:, two GPT disks with MSR and D:/L:, a 10 MB FAT config drive) added by hand. Shadow copies of all five volumes in 11–12 s with every writer (SqlServerWriter among them) stable afterwards. Full: 80.5 GB of disks, 37.2 GB read (in use), 43.3 GB empty, 26.4 GB already in the repository, 10.9 GB new, 7.4 GB stored, 8 min 17 s; application-consistent. File-level restore lists all five volumes with their files. Incrementals: 37.2 GB read and compared by hash, 36.7 GB unchanged, 573–604 MB new (NTFS metadata, logs, the agent's own update), 259–287 MB stored, about 5 min; reading about 137 MB/s on the 2-vCPU VM, hashing the limit. Found: a volume ends 4 KiB before its partition and its shadow copy with it, while the length IOCTL names the partition's length; the first runs failed reading behind the end. Fixed (`23fe424`, `72286ae`): the agent finds the shadow copy's end (NTFS size, else by halving) and reads the rest of the partition live. |

@@ -885,7 +885,8 @@ internal sealed class VmBackupTask(
         IRestorePointReader? baseReader,
         CancellationToken cancellationToken)
     {
-        var parallel = Math.Clamp(job.MaxParallelDisks, 1, 8);
+        // A computer's agent reads one disk after the other: handing it more at once would only count waiting as reading.
+        var parallel = job.Connection.Kind == HypervisorKind.Computers ? 1 : Math.Clamp(job.MaxParallelDisks, 1, 8);
         if (parallel > 1 && backup.Disks.Count > 1)
         {
             _log.Info($"Processing up to {Math.Min(parallel, backup.Disks.Count)} of {backup.Disks.Count} disks in parallel.");
