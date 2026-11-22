@@ -13,8 +13,8 @@ namespace Backdafuckup.Agent.Machine;
 /// A volume's shadow copy read file by file (<c>\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopyN\</c>): folders listed with
 /// GetFileInformationByHandleEx(FileIdBothDirectoryInfo), which gives the change time and the file id of every entry in one
 /// pass; everything opened with backup semantics (SeBackupPrivilege), so ACLs do not stop the agent. Junctions and symbolic
-/// links are recorded with their target, never followed. The number of hard links is not read (1): a hard-linked file is
-/// stored once per name, its content deduplicated.
+/// links are recorded with their target, never followed; so are app execution aliases (WindowsApps), with the program they
+/// start. The number of hard links is not read (1): a hard-linked file is stored once per name, its content deduplicated.
 /// </summary>
 internal sealed class WindowsFolderSource : IFolderSource
 {
@@ -118,7 +118,7 @@ internal sealed class WindowsFolderSource : IFolderSource
         if ((attributes & FileAttributeReparsePoint) != 0)
         {
             var tag = (uint)Marshal.ReadInt32(info, 64);
-            if (tag == IoReparseTagMountPoint || tag == IoReparseTagSymlink)
+            if (tag == IoReparseTagMountPoint || tag == IoReparseTagSymlink || tag == IoReparseTagAppExecLink)
             {
                 entry.Kind = FolderEntryKind.Link;
                 entry.Size = 0;
@@ -142,6 +142,13 @@ internal sealed class WindowsFolderSource : IFolderSource
             }
 
             var tag = BitConverter.ToUInt32(buffer, 0);
+            if (tag == IoReparseTagAppExecLink)
+            {
+                // Version, then NUL-terminated strings: package, app user model id, the program it starts, …
+                var strings = Encoding.Unicode.GetString(buffer, 12, Math.Max(0, Math.Min(returned, 8 + BitConverter.ToUInt16(buffer, 4)) - 12)).Split('\0');
+                return strings.Length > 2 ? strings[2] : string.Empty;
+            }
+
             // REPARSE_DATA_BUFFER: tag, data length, reserved, then the name offsets; a symbolic link has 4 bytes of flags more.
             var pathBuffer = tag == IoReparseTagSymlink ? 20 : 16;
             var printOffset = BitConverter.ToUInt16(buffer, 12);
@@ -203,6 +210,7 @@ internal sealed class WindowsFolderSource : IFolderSource
     private const uint FileAttributeReparsePoint = 0x400;
     private const uint IoReparseTagMountPoint = 0xA0000003;
     private const uint IoReparseTagSymlink = 0xA000000C;
+    private const uint IoReparseTagAppExecLink = 0x8000001B;
     private const uint FsctlGetReparsePoint = 0x000900A8;
 
     [StructLayout(LayoutKind.Sequential)]

@@ -235,7 +235,7 @@ public sealed class FileRestoreSessionRunner(
             {
                 using var image = GuestImage.Open(disks);
                 var volume = ReadableVolume(image, request.Volume);
-                if (volume.FileSystem is not ("NTFS" or "FAT"))
+                if (!FileRestoreMounts.IsWindows(volume))
                 {
                     throw new InvalidOperationException($"Volume {FileRestoreMounts.Title(volume)} is {volume.FileSystem}; the agent restores files of Windows volumes. Restore these files to a share.");
                 }

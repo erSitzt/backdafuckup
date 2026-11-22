@@ -456,19 +456,17 @@ public sealed class FileRestoreMounts(
         return session.Id;
     }
 
+    /// <summary>A Windows volume: NTFS or FAT, or a drive of a computer's folder backup (a file tree mounted at <c>C:\</c>).</summary>
+    public static bool IsWindows(GuestVolume v) =>
+        v.FileSystem is "NTFS" or "FAT" || (v.FileSystem == FileTreeFileSystem.TypeName && v.MountPoint is [_, ':', '\\']);
+
     private static GuestVolumeDto ToDto(GuestVolume v) => new(
         v.Id,
         Title(v),
         v.MountPoint,
         v.Label,
         v.FileSystem,
-        v.FileSystem switch
-        {
-            "NTFS" or "FAT" => "windows",
-            FileTreeFileSystem.TypeName when v.MountPoint is [_, ':', '\\'] => "windows",
-            "ext" or "XFS" or FileTreeFileSystem.TypeName => "unix",
-            _ => null,
-        },
+        IsWindows(v) ? "windows" : v.FileSystem is "ext" or "XFS" or FileTreeFileSystem.TypeName ? "unix" : null,
         v.Length,
         v.DiskName,
         v.PartitionType,
@@ -516,7 +514,7 @@ public sealed class FileRestoreMounts(
         // The drive letter or mount point alone ("C:", "/home"); a label would make the path unreadable. A Linux volume
         // without a mount point is named before a colon: "data-redis-0:/appendonlydir".
         var prefix = v?.MountPoint ?? (v is null ? volume : Title(v));
-        return v?.FileSystem is "NTFS" or "FAT"
+        return v is not null && IsWindows(v)
             ? $"{prefix.TrimEnd('\\')}\\{string.Join('\\', path.Components)}"
             : v?.MountPoint is null ? $"{prefix}:{path}" : $"{prefix.TrimEnd('/')}{path}";
     }

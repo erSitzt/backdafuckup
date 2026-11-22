@@ -293,6 +293,13 @@ public sealed class ComputerBackupSession : IVmBackupSession
 
         foreach (var writer in finish.Writers.Where(w => w.Failure is not null))
         {
+            if (FileTrees.Count > 0 && writer.Failure == "VSS_E_WRITERERROR_INCONSISTENTSNAPSHOT")
+            {
+                // A folder backup snapshots only its folders' volumes; a writer whose data is also on others says so.
+                log.Info($"{Vm.Name}: VSS writer {writer.Name} has data on volumes this folder backup does not snapshot ({writer.Failure}); its files in the chosen folders are crash-consistent.");
+                continue;
+            }
+
             log.Warning($"{Vm.Name}: VSS writer {writer.Name} reports {writer.Failure} after the backup.");
         }
 
