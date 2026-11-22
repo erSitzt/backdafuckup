@@ -58,6 +58,73 @@ internal sealed class WindowsHostInfo : IHostInfoSource
     /// <summary>A text WMI property, or null.</summary>
     internal static string? WmiText(string query, string property) => Wmi(query, property);
 
+    /// <summary>A 64-bit WMI property (e.g. <c>TotalPhysicalMemory</c>, a uint64), or null.</summary>
+    internal static long? WmiLong(string query, string property)
+    {
+        try
+        {
+            using (var searcher = new ManagementObjectSearcher(query))
+            using (var results = searcher.Get())
+            {
+                foreach (ManagementBaseObject item in results)
+                {
+                    using (item)
+                    {
+                        if (item[property] is { } value)
+                        {
+                            return Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture);
+                        }
+                    }
+                }
+            }
+        }
+        catch (ManagementException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The GUIDs (<c>{…}</c>, upper case) of the network adapters that are hardware and connected to Windows' networking:
+    /// not the hidden filter instances (WFP, QoS), the kernel debugger's NIC or tunnels that the interface list also shows.
+    /// Null when WMI cannot tell.
+    /// </summary>
+    internal static HashSet<string>? PhysicalAdapterGuids()
+    {
+        try
+        {
+            var guids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var searcher = new ManagementObjectSearcher("SELECT GUID FROM Win32_NetworkAdapter WHERE PhysicalAdapter = TRUE AND NetConnectionID IS NOT NULL"))
+            using (var results = searcher.Get())
+            {
+                foreach (ManagementBaseObject item in results)
+                {
+                    using (item)
+                    {
+                        if (item["GUID"] is string guid && guid.Length > 0)
+                        {
+                            guids.Add(guid);
+                        }
+                    }
+                }
+            }
+
+            return guids;
+        }
+        catch (ManagementException)
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>A numeric WMI property (e.g. <c>DomainRole</c>, a uint16), or null.</summary>
     internal static int? WmiInt(string query, string property)
     {

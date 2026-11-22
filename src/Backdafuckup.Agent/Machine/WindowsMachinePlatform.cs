@@ -365,12 +365,21 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
                 SystemRoot = Environment.GetFolderPath(Environment.SpecialFolder.Windows),
             },
             LogicalProcessors = Environment.ProcessorCount,
-            MemoryBytes = long.TryParse(WindowsHostInfo.WmiText("SELECT TotalPhysicalMemory FROM Win32_ComputerSystem", "TotalPhysicalMemory"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var memory) ? memory : 0,
+            MemoryBytes = InstalledMemory(),
         };
         var model = $"{descriptor.Hardware.Manufacturer} {descriptor.Hardware.Model}";
         descriptor.Hardware.IsVirtual = new[] { "Virtual", "VMware", "Xen", "QEMU", "KVM", "HVM domU", "Parallels" }.Any(v => model.IndexOf(v, StringComparison.OrdinalIgnoreCase) >= 0);
+        // The interface list also has the hidden filter instances of each adapter (WFP, QoS) and the kernel debugger's NIC:
+        // only adapters Windows counts as physical become NICs of the restored VM.
+        var physical = WindowsHostInfo.PhysicalAdapterGuids();
         foreach (var nic in NetworkInterface.GetAllNetworkInterfaces().Where(n => n.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.GigabitEthernet))
         {
+            if (physical is { Count: > 0 } ? !physical.Contains(nic.Id) : nic.Description.IndexOf("Filter", StringComparison.OrdinalIgnoreCase) >= 0
+                || nic.Description.IndexOf("Scheduler", StringComparison.OrdinalIgnoreCase) >= 0 || nic.Description.IndexOf("Kernel Debug", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                continue;
+            }
+
             var properties = nic.GetIPProperties();
             var mac = nic.GetPhysicalAddress().GetAddressBytes();
             descriptor.Nics.Add(new MachineNic
@@ -387,6 +396,21 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
 
         return descriptor;
     }
+
+    /// <summary>The memory installed (SMBIOS), else what Windows can use; 0 when neither is known.</summary>
+    private static long InstalledMemory()
+    {
+        if (GetPhysicallyInstalledSystemMemory(out var kilobytes) && kilobytes > 0)
+        {
+            return (long)kilobytes * 1024;
+        }
+
+        return WindowsHostInfo.WmiLong("SELECT TotalPhysicalMemory FROM Win32_ComputerSystem", "TotalPhysicalMemory") ?? 0;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetPhysicallyInstalledSystemMemory(out ulong totalMemoryInKilobytes);
 
     private static MachineDisk Describe(WindowsDisks.Disk disk, List<WindowsDisks.Volume> volumes, string? skip)
     {

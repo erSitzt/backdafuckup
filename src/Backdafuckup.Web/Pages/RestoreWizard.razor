@@ -497,7 +497,7 @@ else
         if (IsComputer)
         {
             _cpus = Math.Clamp(_point.VCpus, 1, 128);
-            _memoryGiB = (int)Math.Clamp((_point.MemoryBytes + (1L << 30) - 1) >> 30, 1, 2048);
+            _memoryGiB = _point.MemoryBytes > 0 ? (int)Math.Clamp((_point.MemoryBytes + (1L << 30) - 1) >> 30, 1, 2048) : 4;
             _vmName = $"{_point.VmName}-vm";
         }
 

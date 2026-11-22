@@ -42,7 +42,8 @@ internal static class MachineRestore
             Firmware = string.Equals(descriptor.Firmware, "uefi", StringComparison.OrdinalIgnoreCase) || string.Equals(descriptor.Firmware, "efi", StringComparison.OrdinalIgnoreCase) ? "efi" : "bios",
             SecureBoot = descriptor.SecureBoot,
             Cpus = request?.Cpus ?? Math.Clamp(descriptor.LogicalProcessors, 1, 768),
-            MemoryBytes = request?.MemoryBytes ?? Math.Max(descriptor.MemoryBytes, 1L << 30),
+            // Restore points of agents that reported no memory (before 2026-11-22): 4 GiB.
+            MemoryBytes = request?.MemoryBytes ?? (descriptor.MemoryBytes > 0 ? Math.Max(descriptor.MemoryBytes, 1L << 30) : 4L << 30),
             Os = new MachineVmOs(descriptor.Os.Family, descriptor.Os.Name, descriptor.Os.Version, descriptor.Os.ProductType, descriptor.Os.Architecture),
             Disks = disks,
             Nics = [.. descriptor.Nics.Select((n, i) => new MachineVmNic(i.ToString(System.Globalization.CultureInfo.InvariantCulture), n.Name ?? $"NIC {i + 1}", n.Mac))],
