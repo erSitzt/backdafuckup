@@ -13,6 +13,10 @@
             {
                 <MudAlert Severity="Severity.Error" Dense="true" Class="mb-3">@_error</MudAlert>
             }
+            @if (_sources?.DirectoryDomain is { } domain)
+            {
+                <MudText Typo="Typo.caption" Class="mb-3" Style="display:block">Accounts of @domain sign in with their Windows password.</MudText>
+            }
             <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="_busy">Sign in</MudButton>
         </EditForm>
         @if (_sources?.OidcStartUrl is { } start)

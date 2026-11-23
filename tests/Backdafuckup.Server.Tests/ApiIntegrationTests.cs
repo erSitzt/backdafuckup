@@ -98,6 +98,7 @@ public sealed partial class ApiIntegrationTests : IAsyncLifetime
             // Instant recovery: the NFS server on loopback, ports from the system, a short watch interval.
             // The test identity provider (Keycloak in a container) answers over plain HTTP.
             builder.UseSetting("Auth:OidcRequireHttpsMetadata", "false");
+            builder.UseSetting("Auth:LoginsPerMinutePerAddress", "100000");
             builder.UseSetting("InstantRecovery:Enabled", "true");
             builder.UseSetting("InstantRecovery:ListenAddress", "127.0.0.1");
             builder.UseSetting("InstantRecovery:PortmapperMode", "Own");
@@ -108,6 +109,8 @@ public sealed partial class ApiIntegrationTests : IAsyncLifetime
             builder.UseSetting("InstantRecovery:WatchInterval", "00:00:00.200");
             builder.ConfigureTestServices(services =>
             {
+                services.RemoveAll<Backdafuckup.Server.Security.IDirectoryClient>();
+                services.AddSingleton<Backdafuckup.Server.Security.IDirectoryClient>(_directory);
                 services.RemoveAll<Backdafuckup.Server.ScaleOut.IVolumeSpace>();
                 services.AddSingleton<Backdafuckup.Server.ScaleOut.IVolumeSpace>(_volumes);
                 services.RemoveAll<Backdafuckup.Tape.Devices.ITapeHost>();

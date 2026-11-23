@@ -68,7 +68,9 @@ public static class ApiTokens
                 ? Results.Ok((await db.ApiTokens.AsNoTracking().Where(t => t.UserId == userId).OrderByDescending(t => t.CreatedUtc).ToListAsync(ct)).Select(ToDto).ToList())
                 : Results.Unauthorized());
 
-        tokens.MapPost("/", async (CreateApiTokenDto request, HttpContext http, UserManager<AppUser> users, AppDbContext db, TimeProvider time, ILogger<ApiTokenAuthenticationHandler> logger, CancellationToken ct) =>
+        tokens.MapPost("/", async (
+            CreateApiTokenDto request, HttpContext http, UserManager<AppUser> users, AppDbContext db, TimeProvider time, Security.AdSettingsStore directory,
+            ILogger<ApiTokenAuthenticationHandler> logger, CancellationToken ct) =>
         {
             if (http.User.IsTokenRequest())
             {
@@ -78,6 +80,14 @@ public static class ApiTokens
             if (users.GetUserId(http.User) is not { } id || !Guid.TryParse(id, out var userId))
             {
                 return Results.Unauthorized();
+            }
+
+            // A directory user's token would outlive a removal from the groups unless the lookup account re-checks them.
+            if (directory.Current.LookupCredentialId is null && await db.Users.AnyAsync(u => u.Id == userId && u.Source == UserSources.ActiveDirectory, ct))
+            {
+                return Results.Problem(
+                    "Directory users get API tokens only when a lookup account re-checks their groups (Users & Roles → Active Directory); ask an administrator.",
+                    statusCode: StatusCodes.Status400BadRequest);
             }
 
             var name = request.Name?.Trim() ?? string.Empty;

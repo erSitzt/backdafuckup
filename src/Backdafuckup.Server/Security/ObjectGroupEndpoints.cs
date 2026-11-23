@@ -15,10 +15,10 @@ public static class ObjectGroupEndpoints
     public static void MapObjectGroupEndpoints(this IEndpointRouteBuilder app)
     {
         var groups = app.MapGroup("/api/object-groups");
-        groups.MapGet("/", async (AppDbContext db, ObjectGroupResolver resolver, OidcSettingsStore oidc, CancellationToken ct) =>
+        groups.MapGet("/", async (AppDbContext db, ObjectGroupResolver resolver, OidcSettingsStore oidc, AdSettingsStore directory, CancellationToken ct) =>
         {
             var list = await db.ObjectGroups.AsNoTracking().Include(g => g.Members).Include(g => g.Rules).OrderBy(g => g.Name).ToListAsync(ct);
-            var usedBy = await UsedByAsync(db, oidc, ct);
+            var usedBy = await UsedByAsync(db, oidc, directory, ct);
             var result = new List<ObjectGroupDto>();
             foreach (var group in list)
             {
@@ -68,7 +68,7 @@ public static class ObjectGroupEndpoints
             return Results.Ok(ToDto(group, 0, []));
         }).WithDescription("Creates an object group: VMs, computers and SQL instances chosen by hand, and rules that match the inventory.");
 
-        groups.MapPut("/{id:guid}", async (Guid id, SaveObjectGroupDto request, AppDbContext db, OidcSettingsStore oidc, TimeProvider time, HttpContext http, ILoggerFactory logs, CancellationToken ct) =>
+        groups.MapPut("/{id:guid}", async (Guid id, SaveObjectGroupDto request, AppDbContext db, OidcSettingsStore oidc, AdSettingsStore directory, TimeProvider time, HttpContext http, ILoggerFactory logs, CancellationToken ct) =>
         {
             if (Validate(request) is { } problem)
             {
@@ -95,19 +95,19 @@ public static class ObjectGroupEndpoints
             Apply(group, request);
             await db.SaveChangesAsync(ct);
             Log(logs, http, $"changed object group {name} ({group.Members.Count} members, {group.Rules.Count} rules)");
-            return Results.Ok(ToDto(group, 0, (await UsedByAsync(db, oidc, ct)).GetValueOrDefault(id) ?? []));
+            return Results.Ok(ToDto(group, 0, (await UsedByAsync(db, oidc, directory, ct)).GetValueOrDefault(id) ?? []));
         }).WithDescription("Changes a group's name, description, members and rules; roles on it then hold on what it holds now.");
 
-        groups.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, OidcSettingsStore oidc, HttpContext http, ILoggerFactory logs, CancellationToken ct) =>
+        groups.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, OidcSettingsStore oidc, AdSettingsStore directory, HttpContext http, ILoggerFactory logs, CancellationToken ct) =>
         {
             if (await db.ObjectGroups.FirstOrDefaultAsync(g => g.Id == id, ct) is not { } group)
             {
                 return NotFound(id);
             }
 
-            if ((await UsedByAsync(db, oidc, ct)).GetValueOrDefault(id) is { Count: > 0 } users)
+            if ((await UsedByAsync(db, oidc, directory, ct)).GetValueOrDefault(id) is { Count: > 0 } users)
             {
-                return Results.Problem($"{group.Name} is in use: {string.Join(", ", users)}. Take these roles away first (and the identity provider's values on it).", statusCode: StatusCodes.Status409Conflict);
+                return Results.Problem($"{group.Name} is in use: {string.Join(", ", users)}. Take these roles away first (and the identity provider's values and directory groups on it).", statusCode: StatusCodes.Status409Conflict);
             }
 
             db.ObjectGroups.Remove(group);
@@ -151,12 +151,13 @@ public static class ObjectGroupEndpoints
     }
 
     /// <summary>Per group, who has a role on it ("dev1: SQL publisher") and which identity provider values give one.</summary>
-    internal static async Task<Dictionary<Guid, List<string>>> UsedByAsync(AppDbContext db, OidcSettingsStore oidc, CancellationToken ct)
+    internal static async Task<Dictionary<Guid, List<string>>> UsedByAsync(AppDbContext db, OidcSettingsStore oidc, AdSettingsStore directory, CancellationToken ct)
     {
         var users = (await (from a in db.ScopedRoleAssignments join u in db.Users on a.UserId equals u.Id select new { a.GroupId, u.UserName, a.Role }).ToListAsync(ct))
             .Select(x => (x.GroupId, Text: $"{x.UserName}: {UserRoles.Display(x.Role)}"));
         var values = oidc.Current.ScopedValues.Select(v => (v.GroupId, Text: $"{oidc.Current.DisplayName} value {v.Value}: {UserRoles.Display(v.Role)}"));
-        return users.Concat(values).GroupBy(x => x.GroupId).ToDictionary(g => g.Key, g => g.Select(x => x.Text).Order(StringComparer.OrdinalIgnoreCase).ToList());
+        var directoryGroups = directory.Current.ScopedGroups.Select(v => (v.GroupId, Text: $"directory group {v.Value}: {UserRoles.Display(v.Role)}"));
+        return users.Concat(values).Concat(directoryGroups).GroupBy(x => x.GroupId).ToDictionary(g => g.Key, g => g.Select(x => x.Text).Order(StringComparer.OrdinalIgnoreCase).ToList());
     }
 
     private static IResult? Validate(SaveObjectGroupDto request)

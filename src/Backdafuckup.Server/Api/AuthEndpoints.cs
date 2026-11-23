@@ -125,10 +125,44 @@ public static class AuthEndpoints
         });
 
         var auth = app.MapGroup("/api/auth");
-        auth.MapPost("/login", async (LoginRequestDto request, SignInManager<AppUser> signIn, UserManager<AppUser> users, TimeProvider time, Security.IAuditLog audit, HttpContext http) =>
+        auth.MapPost("/login", async (
+            LoginRequestDto request, SignInManager<AppUser> signIn, UserManager<AppUser> users, TimeProvider time, Security.IAuditLog audit, Security.AdSettingsStore directory,
+            Security.LoginThrottle throttle, HttpContext http) =>
         {
-            var result = await signIn.PasswordSignInAsync(request.UserName, request.Password, isPersistent: true, lockoutOnFailure: true);
-            var user = await users.FindByNameAsync(request.UserName ?? string.Empty);
+            var name = request.UserName?.Trim() ?? string.Empty;
+            if (throttle.Blocked(name) is { } wait)
+            {
+                return Results.Problem($"Too many failed sign-ins for {name}. Try again in {Math.Max(1, Math.Ceiling(wait.TotalMinutes))} minutes.", statusCode: StatusCodes.Status429TooManyRequests);
+            }
+
+            // A name that is not a local (or provider) user's signs in with the directory, when it is set up.
+            var existing = await users.FindByNameAsync(name);
+            if (Security.DirectorySignIn.Applies(directory.Current, existing))
+            {
+                var answer = await Security.DirectorySignIn.SignInAsync(request, http);
+                if (answer is IStatusCodeHttpResult { StatusCode: StatusCodes.Status204NoContent })
+                {
+                    throttle.Succeeded(name);
+                }
+                else if (answer is IStatusCodeHttpResult { StatusCode: StatusCodes.Status401Unauthorized })
+                {
+                    throttle.Failed(name);
+                }
+
+                return answer;
+            }
+
+            var result = await signIn.PasswordSignInAsync(request.UserName ?? string.Empty, request.Password ?? string.Empty, isPersistent: true, lockoutOnFailure: true);
+            var user = existing;
+            if (result.Succeeded)
+            {
+                throttle.Succeeded(name);
+            }
+            else
+            {
+                throttle.Failed(name);
+            }
+
             if (result.Succeeded && user is not null)
             {
                 user.LastSignInUtc = time.GetUtcNow();
@@ -148,7 +182,7 @@ public static class AuthEndpoints
             return result.Succeeded ? Results.NoContent()
                 : result.IsLockedOut ? Results.Problem("Too many failed attempts. Try again in 15 minutes.", statusCode: StatusCodes.Status423Locked)
                 : Results.Problem("Invalid user name or password.", statusCode: StatusCodes.Status401Unauthorized);
-        }).AllowAnonymous();
+        }).AllowAnonymous().RequireRateLimiting(Security.LoginThrottle.Policy);
         auth.MapPost("/logout", async (SignInManager<AppUser> signIn) =>
         {
             await signIn.SignOutAsync();

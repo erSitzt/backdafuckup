@@ -283,6 +283,12 @@ Order of building: local users and roles first, Active Directory second, OIDC th
 - Discovery document and keys over HTTPS with the host's trust store (optional pin). Role re-evaluated at each sign-in; a token of an OIDC user acts with the role of the last sign-in and stops working after `Auth:ExternalTokenIdleDays` (default 30) without a sign-in.
 - MFA is the identity provider's (and AD's, through it); the server adds none.
 
+### 3.4 Active Directory as built (2026-11-23)
+- **Own LDAP client** (`Server/Ldap/LdapClient.cs`, BER through System.Formats.Asn1, TLS through SslStream): System.DirectoryServices.Protocols cannot check a certificate itself on Linux (setting `VerifyServerCertificate` throws there), so pinning would have worked on Windows only and the Linux packages would have needed libldap. Only simple bind, search (and/or/equality/present/extensible match), StartTLS and unbind; references are not followed.
+- **Sign-in** in `POST /api/auth/login`: a name that is no local or provider user's goes to the directory when it is on (`DirectorySignIn`). Roles on object groups from directory groups (F4 for AD, source `ad`), synced like the provider's.
+- **Re-check** (`DirectoryRecheck`, 15 min) with the lookup account; directory users without one get no API tokens and a 12-hour cookie without renewal.
+- **Limits:** `LoginThrottle` (10 failures per user name in 15 min) and the rate limiter policy `login` per address.
+
 ## 4. Audit log
 
 - **Table `audit_events`:** `Id` (v7), `TimeUtc`, `UserId?`, `UserName` (kept after the user is deleted), `Role`, `Via` (console | token `bdfu_xxxxxxxx` prefix | system | cli), `Action` (dotted code, e.g. `auth.sign-in`, `job.update`, `restore.start`), `TargetType`, `TargetId`, `TargetName`, `Result` (succeeded | failed | denied), `Detail` (jsonb: what changed, never a secret), `RemoteAddress`, `SessionId?` (the session an action started). Indexes on `TimeUtc`, (`UserName`, `TimeUtc`), (`Action`, `TimeUtc`).

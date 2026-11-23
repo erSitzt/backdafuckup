@@ -159,6 +159,33 @@ public sealed record OidcSettingsDto(
 /// </summary>
 public sealed record ScopedRoleValueDto(string Value, string Role, Guid GroupId, string? GroupName = null);
 
+/// <summary>
+/// Sign-in through Active Directory (spec 2026-11-22-2200, phase D): LDAPS or StartTLS only, the role from AD groups
+/// (nested ones count), roles on object groups from AD groups too.
+/// </summary>
+/// <param name="Domain">The DNS domain (corp.example): the default for user names without one, and the DCs when none are named.</param>
+/// <param name="Controllers">Domain controllers in the order they are tried (host or host:port); empty: the domain name.</param>
+/// <param name="StartTls">StartTLS on 389 instead of LDAPS on 636.</param>
+/// <param name="BaseDn">Where users and groups are searched; empty: from the domain (DC=corp,DC=example).</param>
+/// <param name="RoleGroups">Role → group DN (one per role).</param>
+/// <param name="ScopedGroups">Group DN → a role on an object group (Value is the group DN).</param>
+/// <param name="LookupCredentialId">A Windows credential that reads the directory: re-checks directory users every 15 minutes and allows them API tokens.</param>
+/// <param name="PinnedKeys">SHA-256 of the DCs' public keys (hex) accepted when the server's trust store does not know their issuer.</param>
+public sealed record AdSettingsDto(
+    bool Enabled, string Domain, IReadOnlyList<string> Controllers, bool StartTls, string? BaseDn, IReadOnlyDictionary<string, string> RoleGroups,
+    IReadOnlyList<ScopedRoleValueDto>? ScopedGroups = null, Guid? LookupCredentialId = null, IReadOnlyList<string>? PinnedKeys = null);
+
+/// <summary>A test of the directory settings, optionally signing in as a user.</summary>
+public sealed record AdTestRequestDto(AdSettingsDto Settings, string? UserName = null, string? Password = null);
+
+/// <summary>A domain controller's certificate as the test saw it.</summary>
+/// <param name="Trusted">The server's trust store knows its issuer and the name fits.</param>
+/// <param name="Pinned">Its public key is among the pinned ones.</param>
+public sealed record AdCertificateDto(string Controller, string Subject, string Issuer, DateTimeOffset NotAfter, string KeySha256, bool Trusted, bool Pinned);
+
+/// <summary>What the test found: per DC a line, the certificates, and each configured group (found or not).</summary>
+public sealed record AdTestResultDto(bool Ok, IReadOnlyList<string> Lines, IReadOnlyList<AdCertificateDto> Certificates);
+
 /// <summary>Where a role on a group comes from.</summary>
 public static class ScopedRoleSources
 {
@@ -167,12 +194,16 @@ public static class ScopedRoleSources
 
     /// <summary>From a claim value of the identity provider, set again at each sign-in.</summary>
     public const string Oidc = "oidc";
+
+    /// <summary>From an Active Directory group, set again at each sign-in and re-check.</summary>
+    public const string Directory = "ad";
 }
 
 /// <summary>What the console's sign-in page offers besides a password.</summary>
 /// <param name="OidcDisplayName">"Sign in with …" when an identity provider is set up and on.</param>
 /// <param name="OidcStartUrl">Where that link goes.</param>
-public sealed record SignInSourcesDto(string? OidcDisplayName, string? OidcStartUrl);
+/// <param name="DirectoryDomain">The Active Directory domain whose accounts sign in with their password, when that is on.</param>
+public sealed record SignInSourcesDto(string? OidcDisplayName, string? OidcStartUrl, string? DirectoryDomain = null);
 
 /// <summary>The identity provider's discovery document as fetched by the server.</summary>
 public sealed record OidcTestResultDto(bool Ok, string Message, string? Issuer, string? AuthorizationEndpoint);

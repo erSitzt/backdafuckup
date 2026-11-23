@@ -234,6 +234,9 @@ public static class EndpointRoles
         ["GET /api/sign-in-sources/oidc"] = Security.Policies.Administer,
         ["PUT /api/sign-in-sources/oidc"] = Security.Policies.Administer,
         ["POST /api/sign-in-sources/oidc/test"] = Security.Policies.Administer,
+        ["GET /api/sign-in-sources/ad"] = Security.Policies.Administer,
+        ["PUT /api/sign-in-sources/ad"] = Security.Policies.Administer,
+        ["POST /api/sign-in-sources/ad/test"] = Security.Policies.Administer,
 
         // audit (phase C)
         ["GET /api/audit"] = Security.Policies.Administer,

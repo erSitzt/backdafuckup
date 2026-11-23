@@ -387,6 +387,8 @@ for it under *Credentials*.
 | R4 | *Export .bak* as them onto the group's instance, then download it from the session. | The .bak is made on that instance and downloads; another user's export is refused. |
 | R5 | A token of the user repeats R3; the administrator looks at the audit log. | Same answers; the group change, the assignment, publish, unpublish, export, download and the refusals are recorded. |
 | R6 | Entra ID: an app role `backdafuckup.SqlPublisher`, mapped under *Roles on object groups* to SQL publisher on the group; a user assigned only that app role signs in with Microsoft. | Signed in without a global role, *SQL publisher on the group (Microsoft)*: the menu shows SQL Server, API Tokens and About only; *Home* leads to the SQL databases; other pages and `GET /api/jobs` are refused; *History* is not offered, their own sessions open. With the app role removed in Entra, the next sign-in is refused. |
+| R7 | Active Directory (lab forest): LDAPS to both DCs with their keys pinned (*Test*: certificates, groups found); sign in as a user of the read-only group, one only in a group nested in the operators' group, one in the publishers' group mapped to an object group, one in no group, a disabled one, and with a wrong password. | Roles Read-only, Operator (nested), SQL publisher only; refused: "not in any backdafuckup group", "disabled", "Invalid user name or password." Audit entries via `ad`. |
+| R8 | With the lookup account: an API token for the operator; then take the operator out of the nested group on the DC. | Within 15 minutes the re-check takes the role away (audit `users.directory-recheck`); the token acts with no role. |
 
 ## Results
 
