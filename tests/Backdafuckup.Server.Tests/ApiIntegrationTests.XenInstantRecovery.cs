@@ -75,16 +75,18 @@ public sealed partial class ApiIntegrationTests
         Assert.All(_pool.Records("VIF").Where(v => XapiRecord.Str(v, "VM") == RefOf("VM", XapiRecord.Str(vm, "uuid"))),
             vif => Assert.Equal("disabled", XapiRecord.Str(vif, "locking_mode")));
 
-        // The export: the SR's directory holds the restore point's disk plus a fixed VHD footer, and no hard links for the storage manager.
+        // The export: the SR's directory holds the restore point's disk as a dynamic VHD (footer copy first, as the storage
+        // manager's fast scan reads it), and no hard links for the storage manager.
         var export = nfs.Exports.All.Single(e => e.Path == recovery.ExportPath);
         var file = await ReadFileAsync(export, srUuid, $"{XapiRecord.Str(vdi, "uuid")}.vhd");
-        Assert.Equal(image.Length + 512, file.Length);
-        Assert.Equal(image, file[..image.Length]);
-        var footer = file.AsSpan(image.Length);
-        Assert.Equal("conectix", Encoding.ASCII.GetString(footer[..8]));
-        Assert.Equal((2u, (ulong)image.Length, ulong.MaxValue), (BinaryPrimitives.ReadUInt32BigEndian(footer[60..]), BinaryPrimitives.ReadUInt64BigEndian(footer[48..]),
-            BinaryPrimitives.ReadUInt64BigEndian(footer[16..])));
-        Assert.Equal(Guid.Parse(XapiRecord.Str(vdi, "uuid")), new Guid(footer[68..84], bigEndian: true));
+        Assert.Equal(file[..512], file[^512..]);
+        Assert.Equal("conectix", Encoding.ASCII.GetString(file, 0, 8));
+        var vhd = await Backdafuckup.Lvhd.VhdChainReader.OpenAsync([new FileBytes(file)], Ct);
+        var info = Assert.Single(vhd.Members);
+        Assert.Equal((3, Guid.Parse(XapiRecord.Str(vdi, "uuid")), image.LongLength), (info.DiskType, info.UniqueId, info.CurrentSize));
+        var content = new byte[image.Length];
+        await vhd.ReadAsync(0, content, Ct);
+        Assert.Equal(image, content);
         Assert.Equal("0"u8.ToArray(), await ReadFileAsync(export, srUuid, "sm-hardlink.conf"));
 
         // Migrated to the pool's shared SR, live, one disk per task; then the SR is detached and forgotten.
@@ -189,7 +191,9 @@ public sealed partial class ApiIntegrationTests
 
         // Over NFS the disk reads with the fixup for Xen: the storage drivers start at boot, the Xen drivers stay as they were.
         var export = nfs.Exports.All.Single(e => e.Path == recovery.ExportPath);
-        var file = await ReadFileAsync(export, recovery.DatastoreId!, $"{XapiRecord.Str(vdi, "uuid")}.vhd");
+        var vhd = await Backdafuckup.Lvhd.VhdChainReader.OpenAsync([new FileBytes(await ReadFileAsync(export, recovery.DatastoreId!, $"{XapiRecord.Str(vdi, "uuid")}.vhd"))], Ct);
+        var file = new byte[vhd.Capacity];
+        await vhd.ReadAsync(0, file, Ct);
         Assert.Equal((0, 0, 0), (Start(file, offset, length, "storahci"), Start(file, offset, length, "LSI_SAS"), Start(file, offset, length, "xenfilt")));
 
         (await client.PostAsync($"/api/instant-recoveries/{sessionId}/stop", null, Ct)).EnsureSuccessStatusCode();
@@ -200,6 +204,17 @@ public sealed partial class ApiIntegrationTests
         Assert.Contains(log, l => l.Contains("the computer PC-07 runs as a VM with 8 CPUs, 4096 MiB memory, EFI, built from the pool's template for its Windows", StringComparison.Ordinal));
         Assert.Contains(log, l => l.Contains("from the template 'Windows 11' with the facts of the computer PC-07", StringComparison.Ordinal));
         Assert.DoesNotContain(log, l => l.Contains("xenfilt: off", StringComparison.Ordinal));
+    }
+
+    private sealed class FileBytes(byte[] data) : Backdafuckup.Lvhd.IBlockSource
+    {
+        public long Size => data.LongLength;
+
+        public ValueTask ReadAsync(long offset, Memory<byte> destination, CancellationToken cancellationToken)
+        {
+            data.AsMemory((int)offset, destination.Length).CopyTo(destination);
+            return ValueTask.CompletedTask;
+        }
     }
 
     /// <summary>What the storage manager's scan sees in the SR's directory of the export: each VHD's UUID and virtual size (from its footer).</summary>

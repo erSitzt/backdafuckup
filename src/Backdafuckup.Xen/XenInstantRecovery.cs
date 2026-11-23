@@ -71,7 +71,8 @@ public static class XenInstantRecoveryNames
 /// <summary>
 /// Instant VM recovery on XCP-ng: the backup server's NFS export becomes an NFS SR on one host (<c>SR.introduce</c> with an
 /// identity of our own, a PBD for that host only, <c>PBD.plug</c>): the storage manager mounts <c>&lt;export&gt;/&lt;SR uuid&gt;</c>,
-/// where each disk is a fixed VHD (the restore point's disk plus a footer) named after its VDI, found by <c>SR.scan</c>.
+/// where each disk is a dynamic VHD over the restore point's disk (every block allocated, the data in place) named after its
+/// VDI, found by <c>SR.scan</c> (whose fast VHD scan reads the footer copy at the start, so a fixed VHD would not do).
 /// The VM is created around those VDIs (from the backed-up XAPI metadata, or a computer's facts), moved to production
 /// storage disk by disk (<c>VDI.pool_migrate</c>, live), and at the end destroyed (its VDIs stay on the SR) and the SR
 /// unplugged and forgotten: only our own SR, only when no VM uses a disk on it. Nothing on other storage is deleted.
@@ -135,7 +136,6 @@ internal sealed class XenInstantRecovery(XenHypervisorSession owner)
             warnings.Add($"On XCP-ng the disks of {manifest.Vm.Name} get new identities (VDI UUIDs) in the instant recovery.");
         }
 
-        var now = DateTimeOffset.UtcNow;
         var disks = new List<InstantRecoveryDiskLayout>();
         var all = manifest.Disks.Select(d => (d.Key, d.SourceDiskId, d.Name, d.CapacityBytes, Empty: false))
             .Concat(manifest.ExcludedDisks.Select(d => (d.Key, d.SourceDiskId, d.Name, d.CapacityBytes, Empty: true)));
@@ -147,15 +147,15 @@ internal sealed class XenInstantRecovery(XenHypervisorSession owner)
                 continue;
             }
 
-            if (capacity > VhdImageWriter.MaxVhdBytes)
+            if (capacity > Backdafuckup.Core.Vhd.VhdFormat.MaxBytes)
             {
-                problems.Add($"Disk {name} of {manifest.Vm.Name} has {XenFormat.Bytes(capacity)}; a VHD on XCP-ng holds at most {XenFormat.Bytes(VhdImageWriter.MaxVhdBytes)}, " +
+                problems.Add($"Disk {name} of {manifest.Vm.Name} has {XenFormat.Bytes(capacity)}; a VHD on XCP-ng holds at most {XenFormat.Bytes(Backdafuckup.Core.Vhd.VhdFormat.MaxBytes)}, " +
                              "so it cannot run from an instant recovery. Restore the VM instead.");
                 continue;
             }
 
             var uuid = Guid.NewGuid();
-            disks.Add(new InstantRecoveryDiskLayout(key, sourceDiskId, name, capacity, string.Empty, $"{uuid:D}.vhd", [], empty, VhdImageWriter.FixedFooter(capacity, uuid, now)));
+            disks.Add(new InstantRecoveryDiskLayout(key, sourceDiskId, name, capacity, string.Empty, $"{uuid:D}.vhd", [], empty, VhdId: uuid));
             if (empty)
             {
                 warnings.Add($"Disk {name} was left out of the backup; in the instant recovery it starts empty.");

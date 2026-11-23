@@ -141,11 +141,16 @@ public sealed class InstantRecoverySessionRunner(
                 }
             }
 
+            IBaseImage Resolve(string key) =>
+                VhdBaseImage.TryParseKey(key, out var vhd, out var inner) ? Shown(Resolve(inner), vhd)
+                : bases.TryGetValue(key, out var image) ? image
+                : key.StartsWith(EmptyBasePrefix, StringComparison.Ordinal) ? new EmptyBaseImage(long.Parse(key.AsSpan(EmptyBasePrefix.Length), NumberStyles.None, CultureInfo.InvariantCulture))
+                : throw new InvalidDataException($"The datastore of session {recovery.SessionId} names disk {key}, which none of its restore points has.");
+            static IBaseImage Shown(IBaseImage disk, Guid vhd) => new VhdBaseImage(disk, disk.Size, vhd);
+
             var fileSystem = InstantRecoveryFileSystem.Open(
                 recovery.OverlayDirectory, (ulong)recovery.ExportId, nfs.HandleKey,
-                key => bases.TryGetValue(key, out var image) ? image
-                    : key.StartsWith(EmptyBasePrefix, StringComparison.Ordinal) ? new EmptyBaseImage(long.Parse(key.AsSpan(EmptyBasePrefix.Length), NumberStyles.None, CultureInfo.InvariantCulture))
-                    : throw new InvalidDataException($"The datastore of session {recovery.SessionId} names disk {key}, which none of its restore points has."),
+                Resolve,
                 new InstantRecoveryFsOptions
                 {
                     OverlayBudgetBytes = recovery.OverlayLimitBytes ?? long.MaxValue,
@@ -301,15 +306,16 @@ public sealed class InstantRecoverySessionRunner(
 
                     foreach (var disk in layout.Disks)
                     {
-                        // The disk, then what follows it in the data file (a fixed VHD's footer).
+                        // The disk as it is (a flat VMDK), or shown as a dynamic VHD (XCP-ng).
                         var flat = $"{directory}/{disk.FlatFile}";
-                        var trailer = disk.Trailer ?? [];
-                        fileSystem.CreateBaseFile(flat,
-                            disk.Empty ? EmptyBasePrefix + disk.CapacityBytes.ToString(CultureInfo.InvariantCulture) : BaseKey(vm.RestorePointId, disk.DiskKey),
-                            disk.CapacityBytes + trailer.Length);
-                        if (trailer.Length > 0)
+                        var key = disk.Empty ? EmptyBasePrefix + disk.CapacityBytes.ToString(CultureInfo.InvariantCulture) : BaseKey(vm.RestorePointId, disk.DiskKey);
+                        if (disk.VhdId is { } vhd)
                         {
-                            fileSystem.WriteFile(flat, disk.CapacityBytes, trailer);
+                            fileSystem.CreateBaseFile(flat, VhdBaseImage.Key(vhd, key), VhdBaseImage.FileSize(disk.CapacityBytes));
+                        }
+                        else
+                        {
+                            fileSystem.CreateBaseFile(flat, key, disk.CapacityBytes);
                         }
 
                         if (disk.Descriptor.Length > 0)
@@ -321,7 +327,16 @@ public sealed class InstantRecoverySessionRunner(
                         {
                             foreach (var (offset, data) in fixup.Patches)
                             {
-                                fileSystem.WriteFile(flat, offset, data);
+                                if (disk.VhdId is null)
+                                {
+                                    fileSystem.WriteFile(flat, offset, data);
+                                    continue;
+                                }
+
+                                foreach (var (fileOffset, diskOffset, length) in VhdBaseImage.FileRanges(disk.CapacityBytes, offset, data.Length))
+                                {
+                                    fileSystem.WriteFile(flat, fileOffset, data.AsSpan((int)(diskOffset - offset), length));
+                                }
                             }
                         }
                     }

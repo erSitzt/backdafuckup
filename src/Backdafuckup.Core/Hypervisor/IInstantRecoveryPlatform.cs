@@ -84,9 +84,9 @@ public sealed record InstantRecoveryHost(
 /// writes.
 /// </param>
 /// <param name="Empty">The disk was left out of the backup: its data file starts empty (zeros).</param>
-/// <param name="Trailer">Bytes after the disk in its data file (a fixed VHD's footer); written into the overlay at the start.</param>
+/// <param name="VhdId">The data file is the disk as a dynamic VHD with this unique id (XCP-ng), not the plain disk.</param>
 public sealed record InstantRecoveryDiskLayout(
-    string DiskKey, string SourceDiskId, string Name, long CapacityBytes, string Descriptor, string FlatFile, byte[] DescriptorContent, bool Empty = false, byte[]? Trailer = null);
+    string DiskKey, string SourceDiskId, string Name, long CapacityBytes, string Descriptor, string FlatFile, byte[] DescriptorContent, bool Empty = false, Guid? VhdId = null);
 
 /// <param name="MemoryBytes">The VM's memory: the size of its swap file (0: the platform makes none on the datastore).</param>
 /// <param name="Directory">Where the VM's files go in the datastore; null: a directory of its own (XCP-ng: the SR's directory, shared).</param>
