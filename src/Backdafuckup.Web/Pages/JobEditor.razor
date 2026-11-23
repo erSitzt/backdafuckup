@@ -766,7 +766,7 @@ else
             }
             else
             {
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" StartIcon="@Icons.Material.Filled.Check" OnClick="SaveAsync">@(Id is null ? "Create job" : "Save job")</MudButton>
+                <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" StartIcon="@Icons.Material.Filled.Check" OnClick="SaveAsync">@(Id is null ? "Create job" : "Save job")</MudButton></RoleGate>
             }
         </div>
     </MudPaper>

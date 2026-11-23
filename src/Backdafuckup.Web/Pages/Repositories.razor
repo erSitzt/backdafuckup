@@ -6,7 +6,7 @@
 
 <PageTitle>Repositories – backdafuckup</PageTitle>
 <PageHeader Title="Backup Repositories" Description="Where the backups are stored: deduplicated and compressed, every restore point complete on its own.">
-    <Actions><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="@(() => _adding = true)" Disabled="_adding">Add repository</MudButton></Actions>
+    <Actions><RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="@(() => _adding = true)" Disabled="_adding">Add repository</MudButton></RoleGate></Actions>
 </PageHeader>
 
 @if (_adding)

@@ -30,6 +30,20 @@ public sealed class AuthState
 
     public CurrentUserDto? User { get; private set; }
 
+    /// <summary>The signed-in user's role (<see cref="UserRoles"/>), or null.</summary>
+    public string? Role => User is null ? null : UserRoles.Highest(User.Roles);
+
+    /// <summary>Whether the user's role is <paramref name="minimum"/> or above.</summary>
+    public bool Can(string minimum) => UserRoles.Rank(Role) >= UserRoles.Rank(minimum);
+
+    /// <summary>Sets the signed-in user without asking the server (component tests).</summary>
+    internal void Use(CurrentUserDto? user)
+    {
+        User = user;
+        Initialized = true;
+        Changed?.Invoke();
+    }
+
     public async Task InitializeAsync()
     {
         SetupRequired = (await _api.GetAsync<SetupStatusDto>("api/setup/status")).SetupRequired;

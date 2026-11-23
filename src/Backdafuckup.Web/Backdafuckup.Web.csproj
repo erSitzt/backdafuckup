@@ -4,6 +4,9 @@
     MapStaticAssets maps it to the fingerprinted file. (The placeholders were not replaced in a published server.)
   -->
   <ItemGroup>
+    <InternalsVisibleTo Include="Backdafuckup.Web.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\Backdafuckup.Contracts\Backdafuckup.Contracts.csproj" />
   </ItemGroup>
   <ItemGroup>

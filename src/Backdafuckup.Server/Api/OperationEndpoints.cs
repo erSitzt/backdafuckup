@@ -332,9 +332,24 @@ public static class OperationEndpoints
         sessions.MapGet("/{id:guid}/log", async (Guid id, long? afterId, AppDbContext db, CancellationToken ct) =>
             (await db.SessionLog.Where(l => l.SessionId == id && l.Id > (afterId ?? 0)).OrderBy(l => l.Id).Take(5000).ToListAsync(ct)).Select(l => l.ToDto()));
 
-        sessions.MapPost("/{id:guid}/stop", async (Guid id, SessionQueue queue, CancellationToken ct) =>
-            await queue.RequestStopAsync(id, ct) ? Results.NoContent() : Results.Problem("The session is not running.", statusCode: StatusCodes.Status409Conflict));
+        sessions.MapPost("/{id:guid}/stop", async (Guid id, SessionQueue queue, AppDbContext db, HttpContext http, CancellationToken ct) =>
+        {
+            // A restore operator stops restores of any kind, nothing else.
+            if (Security.AppRoles.Rank(Security.AppRoles.Of(http.User)) < Security.AppRoles.Rank(Security.AppRoles.Operator)
+                && await db.Sessions.AsNoTracking().Where(s => s.Id == id).Select(s => (SessionKind?)s.Kind).FirstOrDefaultAsync(ct) is { } kind && !IsRestoreKind(kind))
+            {
+                return Results.Problem(
+                    $"Your role {Security.AppRoles.Display(Security.AppRoles.Of(http.User))} stops restore sessions only; this is a {kind} session, which needs Operator.",
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
+            return await queue.RequestStopAsync(id, ct) ? Results.NoContent() : Results.Problem("The session is not running.", statusCode: StatusCodes.Status409Conflict);
+        });
     }
+
+    /// <summary>The kinds of session a restore operator may stop: restores of every kind, file and directory browsing, instant recovery.</summary>
+    internal static bool IsRestoreKind(SessionKind kind) => kind is SessionKind.Restore or SessionKind.FileBrowse or SessionKind.FileRestore or SessionKind.SqlPublish
+        or SessionKind.SqlRestore or SessionKind.SqlExport or SessionKind.AdExplore or SessionKind.AdRestore or SessionKind.TapeRestore or SessionKind.InstantRecovery;
 
     /// <summary>A namespace's restore point: the entity, its Kubernetes descriptor and its objects; or the problem why not.</summary>
     private static async Task<(RestorePointEntity? Point, KubernetesNamespaceDescriptor? Space, byte[]? Content, IResult? Problem)> NamespaceAsync(
@@ -820,8 +835,8 @@ public static class OperationEndpoints
     }
 }
 
-/// <summary>Live updates for the web console.</summary>
-[Authorize]
+/// <summary>Live updates for the web console: for every role.</summary>
+[Authorize(Policy = Security.Policies.ReadOnly)]
 public sealed class LiveHub : Hub<ILiveClient>
 {
     public override async Task OnConnectedAsync()

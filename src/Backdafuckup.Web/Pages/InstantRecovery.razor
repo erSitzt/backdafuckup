@@ -1,6 +1,7 @@
 @page "/instant-recovery"
 @implements IDisposable
 @inject ApiClient Api
+@inject AuthState Auth
 @inject ISnackbar Snackbar
 @inject NavigationManager Navigation
 
@@ -161,7 +162,7 @@ else if (_server is { Listening: false })
             <div class="d-flex gap-2">
                 <MudButton Variant="Variant.Text" OnClick="@(() => Navigation.NavigateTo("/instant-recovery"))">Cancel</MudButton>
                 <MudSpacer />
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Bolt" Disabled="@(_busy || Problems.Any())" OnClick="StartAsync">Start instant recovery</MudButton>
+                <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Bolt" Disabled="@(_busy || Problems.Any())" OnClick="StartAsync">Start instant recovery</MudButton></RoleGate>
             </div>
         }
     </MudPaper>
@@ -226,10 +227,10 @@ else
                     @if (context.State == "Running")
                     {
                         <MudTooltip Text="Move the VM to production storage while it runs">
-                            <MudIconButton Icon="@Icons.Material.Filled.DriveFileMove" aria-label="Migrate" Size="Size.Small" Color="Color.Primary" OnClick="@(() => OpenMigrateAsync(context))" Disabled="_busy" />
+                            <MudIconButton Icon="@Icons.Material.Filled.DriveFileMove" aria-label="Migrate" Size="Size.Small" Color="Color.Primary" OnClick="@(() => OpenMigrateAsync(context))" Disabled="@(_busy || !Auth.Can(UserRoles.RestoreOperator))" />
                         </MudTooltip>
                         <MudTooltip Text="Stop: power off and remove the VM, unmount the datastore">
-                            <MudIconButton Icon="@Icons.Material.Filled.Stop" aria-label="Stop" Size="Size.Small" Color="Color.Error" OnClick="@(() => OpenStop(context))" Disabled="_busy" />
+                            <MudIconButton Icon="@Icons.Material.Filled.Stop" aria-label="Stop" Size="Size.Small" Color="Color.Error" OnClick="@(() => OpenStop(context))" Disabled="@(_busy || !Auth.Can(UserRoles.RestoreOperator))" />
                         </MudTooltip>
                     }
                     <MudTooltip Text="Session log">
@@ -314,7 +315,7 @@ else
         <div class="d-flex gap-2 mt-3">
             <MudButton Variant="Variant.Text" OnClick="@(() => _migrate = null)">Cancel</MudButton>
             <MudSpacer />
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _targetDatastore is null)" OnClick="MigrateAsync">Migrate</MudButton>
+            <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _targetDatastore is null)" OnClick="MigrateAsync">Migrate</MudButton></RoleGate>
         </div>
     </MudPaper>
 }
@@ -332,7 +333,7 @@ else
         <div class="d-flex gap-2 mt-3">
             <MudButton Variant="Variant.Text" OnClick="@(() => _stop = null)">Cancel</MudButton>
             <MudSpacer />
-            <MudButton Variant="Variant.Filled" Color="Color.Error" Disabled="@(_busy || _stopConfirm?.Trim() != StopName)" OnClick="StopAsync">Stop</MudButton>
+            <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Error" Disabled="@(_busy || _stopConfirm?.Trim() != StopName)" OnClick="StopAsync">Stop</MudButton></RoleGate>
         </div>
     </MudPaper>
 }

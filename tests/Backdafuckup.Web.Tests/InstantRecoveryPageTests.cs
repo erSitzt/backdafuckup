@@ -28,6 +28,7 @@ public sealed class InstantRecoveryPageTests : BunitContext
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddMudServices();
         Services.AddSingleton(new ApiClient(new HttpClient(_api) { BaseAddress = new Uri("https://backup.test/") }));
+        TestAuth.SignedIn(Services);
         _api.Connections = [new(VcenterId, "VSphere", "Lab vCenter", "vcenter.corp.example", 443, null, null, null, null, "Connected", null, null, "backup", false, [])];
         _api.Inventory =
         [

@@ -5,6 +5,7 @@ using Backdafuckup.Server.Data;
 using Backdafuckup.Server.Engine;
 using Backdafuckup.Server.Hosting;
 using Backdafuckup.Server.Movers;
+using Backdafuckup.Server.Security;
 using Backdafuckup.Server.Telemetry;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
@@ -72,6 +73,9 @@ try
         options.Events.OnRedirectToLogin = ctx => { ctx.Response.StatusCode = StatusCodes.Status401Unauthorized; return Task.CompletedTask; };
         options.Events.OnRedirectToAccessDenied = ctx => { ctx.Response.StatusCode = StatusCodes.Status403Forbidden; return Task.CompletedTask; };
     });
+
+    // A changed role, lock or password reaches the user's cookies within a minute (roles are read again then).
+    builder.Services.Configure<SecurityStampValidatorOptions>(options => options.ValidationInterval = TimeSpan.FromMinutes(1));
     builder.Services.AddIdentityCore<AppUser>(options =>
         {
             options.Password.RequiredLength = 12;
@@ -87,12 +91,12 @@ try
         .AddEntityFrameworkStores<AppDbContext>()
         .AddSignInManager()
         .AddDefaultTokenProviders();
-    // Every endpoint needs a sign-in or a full API token; a metrics-only token (the scrape token) reads /metrics and nothing else.
-    var fullAccess = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().RequireAssertion(c => !c.User.IsMetricsToken()).Build();
+    // Every endpoint needs its role (Security/EndpointRoles); one without is for administrators only. A metrics-only token
+    // (the scrape token) reads /metrics and nothing else.
     builder.Services.AddAuthorizationBuilder()
-        .SetDefaultPolicy(fullAccess)
-        .SetFallbackPolicy(fullAccess)
+        .AddRolePolicies()
         .AddPolicy(MetricsEndpoint.Policy, policy => policy.RequireAuthenticatedUser());
+    builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler, RoleForbiddenResultHandler>();
 
     // Prometheus metrics, pulled from /metrics: nothing is sent anywhere.
     var metricsEnabled = builder.Configuration.GetValue("Metrics:Enabled", true);
@@ -136,6 +140,12 @@ try
         await app.Services.MigrateCatalogAsync(app.Logger, CancellationToken.None);
     }
 
+    // On the host: "backdafuckup reset-admin <name>" makes a local Administrator with a new password, then ends.
+    if (args is ["reset-admin", var adminName, ..])
+    {
+        return await ResetAdmin.RunAsync(app.Services, adminName, app.Logger);
+    }
+
     await using (var scope = app.Services.CreateAsyncScope())
     {
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -165,7 +175,7 @@ try
     {
         app.MapPrometheusScrapingEndpoint(MetricsEndpoint.Path).RequireAuthorization(MetricsEndpoint.Policy);
     }
-    app.MapGet("/api/about", () => ProductInfo.Current.ToDto());
+    app.MapGet("/api/about", () => ProductInfo.Current.ToDto()).RequireAuthorization(Policies.SignedIn);
     app.MapOpenApi().AllowAnonymous();
 
     // API reference for signed-in users (the console links to it). The page and its script come from the package, not
@@ -183,9 +193,10 @@ try
 
         // "Generate SDK" leads to Scalar's cloud service; it has no option of its own.
         options.CustomCss = ".generate-sdk-button, .selected-client-action { display: none !important; }";
-    });
+    }).RequireAuthorization(Policies.ReadOnly);
     app.MapAuthEndpoints();
     app.MapApiTokenEndpoints();
+    app.MapUserEndpoints();
     app.MapInfrastructureEndpoints();
     app.MapScaleOutEndpoints();
     app.MapOperationEndpoints();
@@ -207,8 +218,11 @@ try
     app.MapHomeEndpoints();
     Backdafuckup.Server.Computers.ComputerEndpoints.MapComputerEndpoints(app);
     Backdafuckup.Server.Computers.MachineBackupEndpoints.MapMachineBackupEndpoints(app);
-    app.MapHub<LiveHub>("/hubs/live");
+    app.MapHub<LiveHub>("/hubs/live").RequireAuthorization(Policies.ReadOnly);
     app.MapFallbackToFile("index.html").AllowAnonymous();
+
+    // Last: every endpoint gets its role.
+    RoleEndpointDataSource.Apply(app);
 
     await app.RunAsync();
     return 0;

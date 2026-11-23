@@ -1,3 +1,4 @@
+@inject AuthState Auth
 @* The restore points of one VM, newest first, with Restore, Verify and Delete. Rendered only for an expanded VM. *@
 @inject ApiClient Api
 @inject ISnackbar Snackbar
@@ -9,32 +10,32 @@
     <ChildContent>
         @if (_point is { ObjectKind: RestorePointObjectKinds.KubernetesCluster, SessionId: { } run })
         {
-            <MudMenuItem Icon="@AppIcons.Kubernetes" Href="@($"/restore-cluster/{run}")">Whole cluster from this run</MudMenuItem>
+            <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Kubernetes" Href="@($"/restore-cluster/{run}")">Whole cluster from this run</MudMenuItem>
         }
         else if (_point is { ObjectKind: RestorePointObjectKinds.KubernetesNamespace })
         {
-            <MudMenuItem Icon="@AppIcons.Kubernetes" Href="@($"/restore-namespace/{_point.Id}")">Namespace, apps or PVCs</MudMenuItem>
-            <MudMenuItem Icon="@AppIcons.Files" Href="@($"/files/{_point.Id}")">Files and folders of a PVC</MudMenuItem>
-            <MudMenuItem Icon="@Icons.Material.Filled.CompareArrows" Href="@($"/k8s-objects/{_point.Id}")">Objects: compare and pick</MudMenuItem>
+            <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Kubernetes" Href="@($"/restore-namespace/{_point.Id}")">Namespace, apps or PVCs</MudMenuItem>
+            <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Files" Href="@($"/files/{_point.Id}")">Files and folders of a PVC</MudMenuItem>
+            <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@Icons.Material.Filled.CompareArrows" Href="@($"/k8s-objects/{_point.Id}")">Objects: compare and pick</MudMenuItem>
         }
         else if (_point is { } point)
         {
             @if (point.Disks.Any(d => d.Kind == "disk"))
             {
-                <MudMenuItem Icon="@AppIcons.Vm" Href="@($"/restore/{point.Id}")">@(point.ObjectKind == RestorePointObjectKinds.Computer ? "As a VM (XCP-ng or vSphere)" : "Entire VM")</MudMenuItem>
+                <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Vm" Href="@($"/restore/{point.Id}")">@(point.ObjectKind == RestorePointObjectKinds.Computer ? "As a VM (XCP-ng or vSphere)" : "Entire VM")</MudMenuItem>
             }
             @if (point.ObjectKind == RestorePointObjectKinds.Computer && point.Disks.Any(d => d.Kind == "disk"))
             {
-                <MudMenuItem Icon="@Icons.Material.Filled.Bolt" Href="@($"/instant-recovery?point={point.Id}")">Instant recovery as a VM (vSphere or XCP-ng)</MudMenuItem>
+                <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@Icons.Material.Filled.Bolt" Href="@($"/instant-recovery?point={point.Id}")">Instant recovery as a VM (vSphere or XCP-ng)</MudMenuItem>
             }
-            <MudMenuItem Icon="@AppIcons.Files" Href="@($"/files/{point.Id}")">Files and folders</MudMenuItem>
+            <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Files" Href="@($"/files/{point.Id}")">Files and folders</MudMenuItem>
             @if (point.SqlDatabaseCount > 0)
             {
-                <MudMenuItem Icon="@AppIcons.Database" Href="@($"/sql/{point.Id}")">SQL Server databases</MudMenuItem>
+                <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Database" Href="@($"/sql/{point.Id}")">SQL Server databases</MudMenuItem>
             }
             @if (point.DomainController)
             {
-                <MudMenuItem Icon="@AppIcons.ActiveDirectory" Href="@($"/ad/{point.Id}")">Active Directory objects</MudMenuItem>
+                <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.ActiveDirectory" Href="@($"/ad/{point.Id}")">Active Directory objects</MudMenuItem>
             }
         }
     </ChildContent>
@@ -44,9 +45,9 @@
     <ChildContent>
         @if (_point is { } point)
         {
-            <MudMenuItem Icon="@AppIcons.Verify" OnClick="@(() => VerifyAsync(point))">Verify all data</MudMenuItem>
+            <MudMenuItem Disabled="!Auth.Can(UserRoles.Operator)" Icon="@AppIcons.Verify" OnClick="@(() => VerifyAsync(point))">Verify all data</MudMenuItem>
             <MudDivider />
-            <MudMenuItem Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="@(() => DeleteAsync(point))">Delete restore point</MudMenuItem>
+            <MudMenuItem Disabled="!Auth.Can(UserRoles.Administrator)" Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="@(() => DeleteAsync(point))">Delete restore point</MudMenuItem>
         }
     </ChildContent>
 </MudMenu>

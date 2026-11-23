@@ -119,9 +119,15 @@ public static class AuthEndpoints
         });
 
         var auth = app.MapGroup("/api/auth");
-        auth.MapPost("/login", async (LoginRequestDto request, SignInManager<AppUser> signIn) =>
+        auth.MapPost("/login", async (LoginRequestDto request, SignInManager<AppUser> signIn, UserManager<AppUser> users, TimeProvider time) =>
         {
             var result = await signIn.PasswordSignInAsync(request.UserName, request.Password, isPersistent: true, lockoutOnFailure: true);
+            if (result.Succeeded && await users.FindByNameAsync(request.UserName) is { } user)
+            {
+                user.LastSignInUtc = time.GetUtcNow();
+                await users.UpdateAsync(user);
+            }
+
             return result.Succeeded ? Results.NoContent()
                 : result.IsLockedOut ? Results.Problem("Too many failed attempts. Try again in 15 minutes.", statusCode: StatusCodes.Status423Locked)
                 : Results.Problem("Invalid user name or password.", statusCode: StatusCodes.Status401Unauthorized);

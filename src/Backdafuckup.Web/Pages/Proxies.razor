@@ -6,7 +6,7 @@
 
 <PageTitle>Backup proxies – backdafuckup</PageTitle>
 <PageHeader Title="Backup Proxies" Description="Machines that read disks for the server: a Linux proxy VM gets vSphere disks hot-added (HotAdd); a Linux or Windows server with SAN access reads array snapshots.">
-    <Actions><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="@(() => _adding = true)" Disabled="_adding">Add proxy</MudButton></Actions>
+    <Actions><RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="@(() => _adding = true)" Disabled="_adding">Add proxy</MudButton></RoleGate></Actions>
 </PageHeader>
 
 @if (_adding)

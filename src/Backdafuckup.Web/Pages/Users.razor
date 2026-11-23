@@ -1,0 +1,216 @@
+@page "/administration/users"
+@inject ApiClient Api
+@inject AuthState Auth
+@inject ISnackbar Snackbar
+@inject IDialogService Dialogs
+
+<PageTitle>Users &amp; roles – backdafuckup</PageTitle>
+<PageHeader Title="Users &amp; Roles"
+            Description="Who signs in, and with which role: Read-only sees everything that is not a secret or restored data, a Restore operator also restores, an Operator also runs jobs, an Administrator also changes everything.">
+    <Actions>
+        <RoleGate Min="@UserRoles.Administrator">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PersonAdd" OnClick="@(() => _adding = true)" Disabled="_adding">Add user</MudButton>
+        </RoleGate>
+    </Actions>
+</PageHeader>
+
+@if (_adding)
+{
+    <MudPaper Class="pa-4 mb-4" Elevation="2">
+        <MudText Typo="Typo.h6" Class="mb-2">New local user</MudText>
+        <div class="d-flex flex-wrap" style="gap:12px">
+            <MudTextField @bind-Value="_name" Label="User name" Variant="Variant.Outlined" Immediate="true" Style="min-width:220px" />
+            <MudTextField @bind-Value="_display" Label="Display name (optional)" Variant="Variant.Outlined" Style="min-width:220px" />
+            <MudTextField @bind-Value="_password" Label="Password" InputType="InputType.Password" Variant="Variant.Outlined" Immediate="true" Style="min-width:220px"
+                          HelperText="At least 12 characters." />
+            <MudSelect T="string" @bind-Value="_role" Label="Role" Variant="Variant.Outlined" Style="min-width:200px" ToStringFunc="UserRoles.Display">
+                @foreach (var role in UserRoles.Ascending)
+                {
+                    <MudSelectItem T="string" Value="@role">@UserRoles.Display(role)</MudSelectItem>
+                }
+            </MudSelect>
+        </div>
+        <div class="d-flex gap-2 mt-3">
+            <MudButton OnClick="@(() => _adding = false)">Cancel</MudButton>
+            <MudSpacer />
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_name) || string.IsNullOrEmpty(_password))" OnClick="AddAsync">Add</MudButton>
+        </div>
+    </MudPaper>
+}
+
+@if (_users is null)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else
+{
+    <div class="cq mb-3">
+    <MudTable Items="_users" Dense="true" Hover="true" Elevation="1" Breakpoint="Breakpoint.None">
+        <HeaderContent>
+            <MudTh>User</MudTh>
+            <MudTh>Role</MudTh>
+            <MudTh Class="c-560">Signs in</MudTh>
+            <MudTh Class="c-760">Last sign-in</MudTh>
+            <MudTh></MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd>
+                <b>@context.UserName</b>
+                @if (context.IsYou)
+                {
+                    <span class="mini-chip info">you</span>
+                }
+                @if (context.Locked)
+                {
+                    <span class="mini-chip error" title="No sign-in; its cookies and API tokens do not work">locked</span>
+                }
+                @if (context.DisplayName is { } display)
+                {
+                    <span class="cell-sub">@display</span>
+                }
+            </MudTd>
+            <MudTd>
+                <MudSelect T="string" Value="@context.Role" ValueChanged="@(role => SetRoleAsync(context, role))" Dense="true" Variant="Variant.Text" Disabled="_busy"
+                           ToStringFunc="UserRoles.Display" Style="min-width:170px">
+                    @foreach (var role in UserRoles.Ascending)
+                    {
+                        <MudSelectItem T="string" Value="@role">@UserRoles.Display(role)</MudSelectItem>
+                    }
+                </MudSelect>
+            </MudTd>
+            <MudTd Class="c-560">@SourceName(context.Source)</MudTd>
+            <MudTd Class="c-760 nowrap">@(context.LastSignInUtc is { } last ? Fmt.Time(last) : "never")</MudTd>
+            <MudTd Style="white-space:nowrap; text-align:right">
+                <MudMenu Icon="@Icons.Material.Filled.MoreVert" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Dense="true" AriaLabel="@($"Actions for {context.UserName}")">
+                    <MudMenuItem Icon="@Icons.Material.Filled.Password" Disabled="@(context.Source != UserSources.Local)" OnClick="@(() => ResetPasswordAsync(context))">Set a new password</MudMenuItem>
+                    @if (context.Locked)
+                    {
+                        <MudMenuItem Icon="@Icons.Material.Filled.LockOpen" OnClick="@(() => RunAsync($"api/users/{context.Id}/unlock", $"{context.UserName} is unlocked."))">Unlock</MudMenuItem>
+                    }
+                    else
+                    {
+                        <MudMenuItem Icon="@Icons.Material.Filled.Lock" Disabled="context.IsYou" OnClick="@(() => LockAsync(context))">Lock</MudMenuItem>
+                    }
+                    <MudDivider />
+                    <MudMenuItem Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" Disabled="context.IsYou" OnClick="@(() => DeleteAsync(context))">Delete</MudMenuItem>
+                </MudMenu>
+            </MudTd>
+        </RowTemplate>
+    </MudTable>
+    </div>
+    <MudText Typo="Typo.caption">
+        The last local Administrator that can sign in cannot lose that role, be locked or be deleted: it is the way in when a directory is down. If every
+        administrator is lost, <span class="mono">backdafuckup reset-admin &lt;name&gt;</span> on the server host makes one with a new password.
+    </MudText>
+}
+
+@code {
+    private List<UserDto>? _users;
+    private bool _adding;
+    private bool _busy;
+    private string? _name;
+    private string? _display;
+    private string? _password;
+    private string _role = UserRoles.ReadOnly;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _users = await Api.GetAsync<List<UserDto>>("api/users");
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+            _users = [];
+        }
+    }
+
+    private async Task AddAsync()
+    {
+        await RunAsync(async () =>
+        {
+            await Api.PostAsync<UserDto>("api/users", new CreateUserDto(_name!.Trim(), _display, _password!, _role));
+            Snackbar.Add($"{_name} can sign in as {UserRoles.Display(_role)}.", Severity.Success);
+            (_adding, _name, _display, _password, _role) = (false, null, null, null, UserRoles.ReadOnly);
+        });
+    }
+
+    private Task SetRoleAsync(UserDto user, string role) => RunAsync(async () =>
+    {
+        await Api.PutAsync($"api/users/{user.Id}/role", new SetUserRoleDto(role));
+        Snackbar.Add($"{user.UserName} is {UserRoles.Display(role)} now (their open console sessions follow within a minute).", Severity.Success);
+    });
+
+    private async Task ResetPasswordAsync(UserDto user)
+    {
+        var password = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12)).Replace('+', '-').Replace('/', '_');
+        if (await Dialogs.ShowMessageBoxAsync("Set a new password", $"{user.UserName} gets this new password: {password} . Tell it to them; their sign-ins end.",
+                yesText: "Set it", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            await Api.PostAsync($"api/users/{user.Id}/password", new ResetPasswordDto(password));
+            Snackbar.Add($"{user.UserName} has the new password.", Severity.Success);
+        });
+    }
+
+    private async Task LockAsync(UserDto user)
+    {
+        if (await Dialogs.ShowMessageBoxAsync("Lock user", $"Lock {user.UserName}? They cannot sign in, and their API tokens stop working.", yesText: "Lock", cancelText: "Cancel") == true)
+        {
+            await RunAsync($"api/users/{user.Id}/lock", $"{user.UserName} is locked.");
+        }
+    }
+
+    private async Task DeleteAsync(UserDto user)
+    {
+        if (await Dialogs.ShowMessageBoxAsync("Delete user", $"Delete {user.UserName} and their API tokens?", yesText: "Delete", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            await Api.DeleteAsync($"api/users/{user.Id}");
+            Snackbar.Add($"{user.UserName} is deleted.", Severity.Success);
+        });
+    }
+
+    private Task RunAsync(string url, string done) => RunAsync(async () =>
+    {
+        await Api.PostAsync(url);
+        Snackbar.Add(done, Severity.Success);
+    });
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        _busy = true;
+        try
+        {
+            await action();
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+            await LoadAsync();
+        }
+    }
+
+    private static string SourceName(string source) => source switch
+    {
+        UserSources.Local => "local password",
+        UserSources.ActiveDirectory => "Active Directory",
+        UserSources.Oidc => "identity provider",
+        _ => source,
+    };
+}

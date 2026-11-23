@@ -168,6 +168,19 @@ public static class DataServiceCollectionExtensions
                 logger.LogInformation("Applying {Count} catalog database migration(s): {Migrations}", pending.Count, string.Join(", ", pending));
                 await db.Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
             }
+
+            // The four roles; existing users keep the role they have (all of them were administrators before roles).
+            foreach (var role in Security.AppRoles.Ascending)
+            {
+                var normalized = role.ToUpperInvariant();
+                if (!await db.Roles.AnyAsync(r => r.NormalizedName == normalized, cancellationToken).ConfigureAwait(false))
+                {
+                    db.Roles.Add(new Microsoft.AspNetCore.Identity.IdentityRole<Guid>(role) { Id = Guid.CreateVersion7(), NormalizedName = normalized, ConcurrencyStamp = Guid.NewGuid().ToString() });
+                    logger.LogInformation("Created the role {Role}", role);
+                }
+            }
+
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {

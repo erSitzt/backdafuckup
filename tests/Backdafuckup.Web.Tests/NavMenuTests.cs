@@ -1,4 +1,6 @@
+using Backdafuckup.Contracts;
 using Backdafuckup.Web.Layout;
+using Backdafuckup.Web.Services;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
@@ -19,6 +21,7 @@ public sealed class NavMenuTests : BunitContext
     [Fact]
     public void The_groups_follow_the_tasks_and_administration_opens_only_on_its_pages()
     {
+        SignIn(UserRoles.Administrator);
         var cut = Render<NavMenu>();
         Assert.Equal(["Restore", "Sources", "Backup Infrastructure", "Storage Hardware", "Administration"],
             cut.FindComponents<MudNavGroup>().Select(g => g.Instance.Title));
@@ -29,6 +32,23 @@ public sealed class NavMenuTests : BunitContext
 
         Services.GetRequiredService<NavigationManager>().NavigateTo("/api-tokens");
         cut.WaitForAssertion(() => Assert.True(Expanded(cut, "Administration")));
+    }
+
+    [Theory]
+    [InlineData(UserRoles.Administrator, true)]
+    [InlineData(UserRoles.Operator, false)]
+    [InlineData(UserRoles.ReadOnly, false)]
+    public void Users_and_roles_are_in_the_menu_for_administrators_only(string role, bool shown)
+    {
+        SignIn(role);
+        var cut = Render<NavMenu>();
+        Assert.Equal(shown, LinksOf(cut, "Administration").Contains("Users & Roles"));
+    }
+
+    private void SignIn(string role)
+    {
+        Services.AddSingleton(new ApiClient(new HttpClient { BaseAddress = new Uri("https://backup.test/") }));
+        TestAuth.SignedIn(Services, role);
     }
 
     private static IRenderedComponent<MudNavGroup> Group(IRenderedComponent<NavMenu> cut, string title) =>

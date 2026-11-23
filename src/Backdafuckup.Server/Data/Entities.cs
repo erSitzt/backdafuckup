@@ -10,6 +10,14 @@ namespace Backdafuckup.Server.Data;
 public sealed class AppUser : IdentityUser<Guid>
 {
     public string? DisplayName { get; set; }
+
+    /// <summary>Where the user signs in: <see cref="Contracts.UserSources"/> (local, ad, oidc).</summary>
+    public string Source { get; set; } = Contracts.UserSources.Local;
+
+    /// <summary>The directory's or identity provider's id of the user (AD objectGUID, OIDC issuer and subject); null for local users.</summary>
+    public string? ExternalId { get; set; }
+
+    public DateTimeOffset? LastSignInUtc { get; set; }
 }
 
 /// <summary>

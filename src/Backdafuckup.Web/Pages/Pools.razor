@@ -5,7 +5,7 @@
 
 <PageTitle>Virtualization – backdafuckup</PageTitle>
 <PageHeader Title="Virtualization" Description="The XCP-ng / XenServer pools and VMware vCenters whose VMs are backed up.">
-    <Actions><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="@(() => _adding = true)" Disabled="_adding">Add pool or vCenter</MudButton></Actions>
+    <Actions><RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="@(() => _adding = true)" Disabled="_adding">Add pool or vCenter</MudButton></RoleGate></Actions>
 </PageHeader>
 
 @if (_adding)

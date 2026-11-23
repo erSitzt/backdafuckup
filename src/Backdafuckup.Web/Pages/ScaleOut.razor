@@ -9,8 +9,8 @@
 <PageHeader Title="@(_scaleOut?.Name ?? "Scale-out repository")" Description="Extents on different volumes form one repository: each chain (a job's restore points of one VM or namespace) lives on one extent.">
     <Actions>
         <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack" Href="/infrastructure/repositories">Repositories</MudButton>
-        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Balance" OnClick="PlanAsync" Disabled="_planning">Rebalance…</MudButton>
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="@(() => _adding = true)" Disabled="_adding">Add extent</MudButton>
+        <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Balance" OnClick="PlanAsync" Disabled="_planning">Rebalance…</MudButton></RoleGate>
+        <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="@(() => _adding = true)" Disabled="_adding">Add extent</MudButton></RoleGate>
     </Actions>
 </PageHeader>
 

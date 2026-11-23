@@ -8,7 +8,7 @@
 
 <PageTitle>Tape – backdafuckup</PageTitle>
 <PageHeader Title="Tape" Description="Tape libraries and standalone drives: their drives, slots and cartridges.">
-    <Actions><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="StartAddingAsync" Disabled="_adding">Add library</MudButton></Actions>
+    <Actions><RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="StartAddingAsync" Disabled="_adding">Add library</MudButton></RoleGate></Actions>
 </PageHeader>
 
 @if (_adding)

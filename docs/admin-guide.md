@@ -1611,6 +1611,31 @@ bdfu-tape-recover restore --copy 01a1e649 --to-images /mnt/restore/images       
 - **Key:** for encrypted sets it takes the key file, a passphrase file, `BDFU_TAPE_PASSPHRASE` or a prompt, and checks the key against the fingerprint on the tape.
 - **Repository:** a repository directory it wrote can be added in the console like any other; its restore points come with it.
 
+## Users, roles and audit
+
+Every user has one of four roles. Each includes the rights of the one before:
+
+| Role | May |
+|---|---|
+| **Read-only** | See jobs, sessions and their logs, restore points, inventory, infrastructure, the SQL and tape catalogs, instant recoveries, metrics and the live updates. Not secrets, and no restored data: no file browsing or downloads, no directory objects, no Kubernetes objects. |
+| **Restore operator** | Plus every kind of restore: whole VMs, namespaces, clusters, computers as VMs, files (browse, download, restore), SQL Server (restore, publish, export, download), Active Directory objects, from tape, instant recovery (start, migrate, stop). Stops restore sessions of any kind (not backups). |
+| **Operator** | Plus running things: start jobs and tape jobs, enable or pause jobs, stop any session, verify restore points, rescans and tests, tape library actions and media states, the SQL inventory refresh. |
+| **Administrator** | Plus every change: jobs, connections, repositories, credentials, proxies, agents, storage systems, tape setup, settings, users, the shared home layout, deleting restore points, and reading secrets (the agent enrollment secret and setup package, the Kubernetes setup manifest). |
+
+- **Deny by default:** the server gives each endpoint its minimum role from one list (`Security/EndpointRoles.cs`); an endpoint not on it is for administrators only. A refused request gets 403 with the reason, e.g. "Your role Read-only does not allow POST /api/jobs/{id:guid}/run; it needs Operator."
+- **API tokens** act with their user's current role: a Read-only user's token reads, but cannot run a job.
+- **The console** shows the role next to the user name and greys out what the role does not allow, with a tooltip naming the role it needs.
+- **Existing users** stay Administrators: before roles every user could do everything.
+
+**Users** (*Administration → Users & Roles*, Administrators only):
+- **Add** a local user with a user name, an optional display name, a password (12 characters at least) and a role. The list shows each user's role, where they sign in, their last sign-in and whether they are locked.
+- **Role:** one per user, changed in the list. API tokens act with the new role at once; open console sessions within a minute.
+- **Set a new password** for a local user (it also ends a lockout after failed sign-ins), **Lock** (no sign-in, cookies and API tokens stop working) and **Unlock**, **Delete** (with the user's API tokens; not yourself).
+- **The last local Administrator** that can sign in cannot get another role, be locked or be deleted: it is the way in when a directory or identity provider is down.
+- **Your own password:** click your name in the top bar (*Your account*). Your other sign-ins end.
+- **All administrators lost:** on the server host, `backdafuckup reset-admin <name>` (Linux: `sudo -u backdafuckup /opt/backdafuckup/backdafuckup reset-admin <name>`; Windows: `backdafuckup.exe reset-admin <name>` in the installation folder, as an administrator) creates that local user or resets it, unlocks it and makes it an Administrator; it prints the new password once and ends. It needs the server's configuration, like the setup token.
+- Sign-in through Active Directory and an identity provider, and the audit log, follow.
+
 ## API and API tokens
 
 The console's API is described under *API reference* (`/api-docs`). Scripts and tools use an **API token** instead of a password:

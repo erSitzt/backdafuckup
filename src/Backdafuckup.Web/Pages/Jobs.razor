@@ -5,10 +5,11 @@
 @inject IDialogService Dialogs
 @inject NavigationManager Navigation
 @inject LiveConnection Live
+@inject AuthState Auth
 
 <PageTitle>Backup jobs – backdafuckup</PageTitle>
 <PageHeader Title="Backup Jobs" Description="What is backed up, where to and when. Run a job now, or pause it.">
-    <Actions><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Href="/jobs/new">New job</MudButton></Actions>
+    <Actions><RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Href="/jobs/new">New job</MudButton></RoleGate></Actions>
 </PageHeader>
 
 @if (_jobs is null)
@@ -66,14 +67,14 @@ else
                 }
                 else
                 {
-                    <MudTooltip Text="Run now (incremental)"><MudIconButton Icon="@Icons.Material.Filled.PlayArrow" Color="Color.Primary" OnClick="@(() => RunAsync(context, false))" aria-label="@($"Run {context.Name} now")" /></MudTooltip>
+                    <MudTooltip Text="@(Auth.Can(UserRoles.Operator) ? "Run now (incremental)" : "Running a job needs the Operator role")"><MudIconButton Icon="@Icons.Material.Filled.PlayArrow" Color="Color.Primary" Disabled="!Auth.Can(UserRoles.Operator)" OnClick="@(() => RunAsync(context, false))" aria-label="@($"Run {context.Name} now")" /></MudTooltip>
                 }
                 <MudMenu Icon="@Icons.Material.Filled.MoreVert" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Dense="true" AriaLabel="@($"Actions for {context.Name}")">
-                    <MudMenuItem Icon="@Icons.Material.Filled.FastForward" Disabled="context.IsRunning" OnClick="@(() => RunAsync(context, true))">Run an active full</MudMenuItem>
-                    <MudMenuItem Icon="@Icons.Material.Filled.Edit" Href="@($"/jobs/{context.Id}")">Edit</MudMenuItem>
-                    <MudMenuItem Icon="@(context.Enabled ? Icons.Material.Filled.PauseCircle : Icons.Material.Filled.PlayCircle)" OnClick="@(() => ToggleAsync(context))">@(context.Enabled ? "Disable" : "Enable")</MudMenuItem>
+                    <MudMenuItem Icon="@Icons.Material.Filled.FastForward" Disabled="@(context.IsRunning || !Auth.Can(UserRoles.Operator))" OnClick="@(() => RunAsync(context, true))">Run an active full</MudMenuItem>
+                    <MudMenuItem Icon="@Icons.Material.Filled.Edit" Href="@($"/jobs/{context.Id}")">@(Auth.Can(UserRoles.Administrator) ? "Edit" : "Settings")</MudMenuItem>
+                    <MudMenuItem Icon="@(context.Enabled ? Icons.Material.Filled.PauseCircle : Icons.Material.Filled.PlayCircle)" Disabled="!Auth.Can(UserRoles.Operator)" OnClick="@(() => ToggleAsync(context))">@(context.Enabled ? "Disable" : "Enable")</MudMenuItem>
                     <MudDivider />
-                    <MudMenuItem Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" Disabled="context.IsRunning" OnClick="@(() => DeleteAsync(context))">Delete</MudMenuItem>
+                    <MudMenuItem Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" Disabled="@(context.IsRunning || !Auth.Can(UserRoles.Administrator))" OnClick="@(() => DeleteAsync(context))">Delete</MudMenuItem>
                 </MudMenu>
                 </div>
             </MudTd>
@@ -149,7 +150,7 @@ else
                 <MudTd Class="c-760 nowrap">@Fmt.Time(context.LastRunUtc)</MudTd>
                 <MudTd Class="c-560 nowrap">@Fmt.Time(context.NextRunUtc)</MudTd>
                 <MudTd Style="white-space:nowrap; text-align:right">
-                    <MudTooltip Text="Run now"><MudIconButton Icon="@Icons.Material.Filled.PlayArrow" Color="Color.Primary" OnClick="@(() => RunTapeAsync(context))" aria-label="@($"Run {context.Name} now")" /></MudTooltip>
+                    <MudTooltip Text="@(Auth.Can(UserRoles.Operator) ? "Run now" : "Running a job needs the Operator role")"><MudIconButton Icon="@Icons.Material.Filled.PlayArrow" Color="Color.Primary" Disabled="!Auth.Can(UserRoles.Operator)" OnClick="@(() => RunTapeAsync(context))" aria-label="@($"Run {context.Name} now")" /></MudTooltip>
                 </MudTd>
             </RowTemplate>
         </MudTable>

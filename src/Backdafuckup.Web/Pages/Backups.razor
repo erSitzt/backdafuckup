@@ -3,6 +3,7 @@
 @inject ApiClient Api
 @inject NavigationManager Nav
 @inject ISnackbar Snackbar
+@inject AuthState Auth
 
 <PageTitle>Backups – backdafuckup</PageTitle>
 <PageHeader Title="Backups &amp; Restore" Description="Every backed-up VM and Kubernetes namespace with its newest restore point, by job or by VM. Expand one for all its restore points; restore a whole VM, files, SQL Server databases or Active Directory objects, or a namespace, its apps and PVCs, from any of them.">
@@ -112,28 +113,28 @@
     <ChildContent>
         @if (_menuPoint is { ObjectKind: RestorePointObjectKinds.KubernetesNamespace })
         {
-            <MudMenuItem Icon="@AppIcons.Kubernetes" Href="@($"/restore-namespace/{_menuPoint.Id}")">Namespace, apps or PVCs</MudMenuItem>
-            <MudMenuItem Icon="@AppIcons.Files" Href="@($"/files/{_menuPoint.Id}")">Files and folders of a PVC</MudMenuItem>
-            <MudMenuItem Icon="@Icons.Material.Filled.CompareArrows" Href="@($"/k8s-objects/{_menuPoint.Id}")">Objects: compare and pick</MudMenuItem>
+            <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Kubernetes" Href="@($"/restore-namespace/{_menuPoint.Id}")">Namespace, apps or PVCs</MudMenuItem>
+            <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Files" Href="@($"/files/{_menuPoint.Id}")">Files and folders of a PVC</MudMenuItem>
+            <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@Icons.Material.Filled.CompareArrows" Href="@($"/k8s-objects/{_menuPoint.Id}")">Objects: compare and pick</MudMenuItem>
         }
         else if (_menuPoint is { } point)
         {
             @if (point.HasDisks)
             {
-                <MudMenuItem Icon="@AppIcons.Vm" Href="@($"/restore/{point.Id}")">@(point.ObjectKind == RestorePointObjectKinds.Computer ? "As a VM (XCP-ng or vSphere)" : "Entire VM")</MudMenuItem>
+                <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Vm" Href="@($"/restore/{point.Id}")">@(point.ObjectKind == RestorePointObjectKinds.Computer ? "As a VM (XCP-ng or vSphere)" : "Entire VM")</MudMenuItem>
             }
             @if (point.ObjectKind == RestorePointObjectKinds.Computer && point.HasDisks)
             {
-                <MudMenuItem Icon="@Icons.Material.Filled.Bolt" Href="@($"/instant-recovery?point={point.Id}")">Instant recovery as a VM (vSphere or XCP-ng)</MudMenuItem>
+                <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@Icons.Material.Filled.Bolt" Href="@($"/instant-recovery?point={point.Id}")">Instant recovery as a VM (vSphere or XCP-ng)</MudMenuItem>
             }
-            <MudMenuItem Icon="@AppIcons.Files" Href="@($"/files/{point.Id}")">Files and folders</MudMenuItem>
+            <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Files" Href="@($"/files/{point.Id}")">Files and folders</MudMenuItem>
             @if (point.SqlDatabaseCount > 0)
             {
-                <MudMenuItem Icon="@AppIcons.Database" Href="@($"/sql/{point.Id}")">SQL Server databases</MudMenuItem>
+                <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Database" Href="@($"/sql/{point.Id}")">SQL Server databases</MudMenuItem>
             }
             @if (point.DomainController)
             {
-                <MudMenuItem Icon="@AppIcons.ActiveDirectory" Href="@($"/ad/{point.Id}")">Active Directory objects</MudMenuItem>
+                <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.ActiveDirectory" Href="@($"/ad/{point.Id}")">Active Directory objects</MudMenuItem>
             }
         }
     </ChildContent>

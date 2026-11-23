@@ -1,0 +1,24 @@
+@* An action that needs a role: shown as it is when the user has it; otherwise disabled with a tooltip that names the role
+   (the server refuses it anyway), or left out with Hide. *@
+@inject AuthState Auth
+
+@if (Auth.Can(Min))
+{
+    @ChildContent
+}
+else if (!Hide)
+{
+    <span class="role-gate" title="@($"Needs the {UserRoles.Display(Min)} role")" aria-disabled="true">
+        <span class="role-gate-inner">@ChildContent</span>
+    </span>
+}
+
+@code {
+    /// <summary>The role the action needs at least (<see cref="UserRoles"/>).</summary>
+    [Parameter, EditorRequired] public string Min { get; set; } = UserRoles.Administrator;
+
+    /// <summary>Leave the action out instead of showing it disabled.</summary>
+    [Parameter] public bool Hide { get; set; }
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

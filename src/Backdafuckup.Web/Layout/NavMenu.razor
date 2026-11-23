@@ -1,5 +1,6 @@
 @implements IDisposable
 @inject NavigationManager Navigation
+@inject AuthState Auth
 
 @* Grouped by task: what runs and ran, restoring, what is backed up, our own resources, the hardware we drive, administration. *@
 <MudNavMenu Class="pt-2">
@@ -28,6 +29,10 @@
     </MudNavGroup>
     @* Folded away unless one of its pages is open. *@
     <MudNavGroup Title="Administration" Icon="@AppIcons.Administration" @bind-Expanded="_administration">
+        @if (Auth.Can(UserRoles.Administrator))
+        {
+            <MudNavLink Href="/administration/users" Icon="@Icons.Material.Filled.ManageAccounts">Users &amp; Roles</MudNavLink>
+        }
         <MudNavLink Href="/infrastructure/credentials" Icon="@AppIcons.Credential">Credentials</MudNavLink>
         <MudNavLink Href="/api-tokens" Icon="@AppIcons.ApiToken">API Tokens</MudNavLink>
         <MudNavLink Href="/api-docs" Target="_blank" Icon="@AppIcons.ApiReference">API Reference</MudNavLink>
@@ -37,7 +42,7 @@
 
 @code {
     /// <summary>The pages of the Administration group (the API reference opens in a new tab).</summary>
-    private static readonly string[] AdministrationPages = ["/infrastructure/credentials", "/api-tokens", "/about"];
+    private static readonly string[] AdministrationPages = ["/administration/users", "/infrastructure/credentials", "/api-tokens", "/about"];
 
     private bool _administration;
 

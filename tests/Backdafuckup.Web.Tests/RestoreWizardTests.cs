@@ -28,6 +28,7 @@ public sealed class RestoreWizardTests : BunitContext
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddMudServices();
         Services.AddSingleton(new ApiClient(new HttpClient(_api) { BaseAddress = new Uri("https://backup.test/") }));
+        TestAuth.SignedIn(Services);
         _api.Connections = [Connection(VcenterId, "VSphere", "Lab vCenter"), Connection(OtherVcenterId, "VSphere", "DR vCenter"), Connection(PoolId, "XenServer", "Lab pool")];
         _api.Inventory[VcenterId] =
         [

@@ -25,6 +25,7 @@ public sealed class InventoryAndProxiesPageTests : BunitContext
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddMudServices();
         Services.AddSingleton(new ApiClient(new HttpClient(_api) { BaseAddress = new Uri("https://backup.test/") }));
+        TestAuth.SignedIn(Services);
     }
 
     [Fact]

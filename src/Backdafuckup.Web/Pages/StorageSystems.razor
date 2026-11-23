@@ -6,7 +6,7 @@
 
 <PageTitle>Storage systems – backdafuckup</PageTitle>
 <PageHeader Title="Storage Systems" Description="Storage arrays whose snapshots backups read from: the VM snapshot exists only for seconds, the disks are read from a snapshot of the array through a proxy with SAN access.">
-    <Actions><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="StartAdding" Disabled="@(_step is not null)">Add storage system</MudButton></Actions>
+    <Actions><RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="StartAdding" Disabled="@(_step is not null)">Add storage system</MudButton></RoleGate></Actions>
 </PageHeader>
 
 @if (_step is not null)

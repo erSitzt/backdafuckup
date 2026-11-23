@@ -229,3 +229,7 @@ html, body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helveti
 .tp-table summary { cursor: pointer; color: var(--mud-palette-text-secondary); }
 .tp-table table { border-collapse: collapse; margin-top: 6px; font-variant-numeric: tabular-nums; }
 .tp-table th, .tp-table td { text-align: right; padding: 2px 12px 2px 0; } .tp-table th:first-child, .tp-table td:first-child { text-align: left; }
+
+/* An action the user's role does not allow: visible, greyed out, not clickable; the outer span carries the tooltip. */
+.role-gate { display: inline-block; cursor: not-allowed; }
+.role-gate-inner { display: inline-block; pointer-events: none; opacity: .38; }

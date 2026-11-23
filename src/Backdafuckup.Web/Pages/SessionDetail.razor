@@ -4,6 +4,7 @@
 @inject LiveConnection Live
 @inject ISnackbar Snackbar
 @inject IJSRuntime JS
+@inject AuthState Auth
 
 <PageTitle>Session – backdafuckup</PageTitle>
 
@@ -27,12 +28,12 @@ else
             @if (_session.Kind == "SqlPublish")
             {
                 <MudTooltip Text="Removes the database from the instance and the backup's volumes from the VM; changes made to the published database are discarded.">
-                    <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.LinkOff" OnClick="StopAsync">Unpublish</MudButton>
+                    <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.LinkOff" OnClick="StopAsync">Unpublish</MudButton></RoleGate>
                 </MudTooltip>
             }
             else
             {
-                <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Stop" OnClick="StopAsync">Stop</MudButton>
+                <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Stop" OnClick="StopAsync">Stop</MudButton></RoleGate>
             }
         }
         </Actions>

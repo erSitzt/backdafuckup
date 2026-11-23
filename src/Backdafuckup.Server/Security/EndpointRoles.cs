@@ -1,0 +1,249 @@
+namespace Backdafuckup.Server.Security;
+
+/// <summary>
+/// The minimum role of every endpoint of the console's API, by method and route pattern: the inventory of spec
+/// 2026-11-22-2200 (section 2), in one place to review. <see cref="RoleEndpointDataSource"/> gives each endpoint its
+/// policy from here; one that is not listed falls to the fallback policy (administrators only), and a test fails for it.
+/// Machine endpoints (agents, proxies, movers, cluster and tape agents) check their own keys and are not listed.
+/// </summary>
+public static class EndpointRoles
+{
+    /// <summary>The endpoint needs no sign-in (setup, sign-in); it must allow anonymous access itself.</summary>
+    public const string Anonymous = "Anonymous";
+
+    /// <summary>"METHOD /route/pattern" to policy (or <see cref="Anonymous"/>).</summary>
+    public static IReadOnlyDictionary<string, string> Policies { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        // about
+        ["GET /api/about"] = Security.Policies.SignedIn,
+        // ad
+        ["GET /api/ad/explores"] = Security.Policies.Restore,
+        ["POST /api/ad/explores"] = Security.Policies.Restore, // opens a directory backup
+        ["DELETE /api/ad/explores/{id:guid}"] = Security.Policies.Restore,
+        ["GET /api/ad/explores/{id:guid}"] = Security.Policies.Restore,
+        ["GET /api/ad/explores/{id:guid}/objects/{guid:guid}"] = Security.Policies.Restore, // directory object attributes
+        ["POST /api/ad/explores/{id:guid}/restore"] = Security.Policies.Restore,
+        ["POST /api/ad/explores/{id:guid}/restore/plan"] = Security.Policies.Restore,
+        ["POST /api/ad/explores/{id:guid}/search"] = Security.Policies.Restore, // directory search
+        ["GET /api/ad/explores/{id:guid}/tree"] = Security.Policies.Restore, // directory tree
+        ["GET /api/ad/restore-points/{id:guid}/targets"] = Security.Policies.Restore,
+        // agents
+        ["GET /api/agents"] = Security.Policies.ReadOnly,
+        ["POST /api/agents/install"] = Security.Policies.Administer,
+        ["GET /api/agents/package"] = Security.Policies.Administer, // setup package contains the enrollment secret
+        ["GET /api/agents/settings"] = Security.Policies.Administer, // returns the agent enrollment secret
+        ["PUT /api/agents/settings"] = Security.Policies.Administer,
+        ["POST /api/agents/settings/renew-secret"] = Security.Policies.Administer,
+        ["DELETE /api/agents/{id:guid}"] = Security.Policies.Administer,
+        ["POST /api/agents/{id:guid}/test"] = Security.Policies.Operate,
+        // auth
+        ["POST /api/auth/login"] = Anonymous,
+        ["POST /api/auth/logout"] = Security.Policies.SignedIn,
+        ["GET /api/auth/me"] = Security.Policies.SignedIn,
+        // computers
+        ["GET /api/computers"] = Security.Policies.ReadOnly,
+        ["POST /api/computers"] = Security.Policies.Administer,
+        ["GET /api/computers/connection"] = Security.Policies.ReadOnly,
+        // connections
+        ["GET /api/connections"] = Security.Policies.ReadOnly,
+        ["POST /api/connections"] = Security.Policies.Administer,
+        ["POST /api/connections/probe"] = Security.Policies.Administer,
+        ["GET /api/connections/usage-queries"] = Security.Policies.ReadOnly,
+        ["DELETE /api/connections/{id:guid}"] = Security.Policies.Administer,
+        ["GET /api/connections/{id:guid}"] = Security.Policies.ReadOnly,
+        ["POST /api/connections/{id:guid}/agent"] = Security.Policies.Administer,
+        ["GET /api/connections/{id:guid}/inventory"] = Security.Policies.ReadOnly,
+        ["PUT /api/connections/{id:guid}/platforms"] = Security.Policies.Administer,
+        ["POST /api/connections/{id:guid}/rescan"] = Security.Policies.Operate,
+        ["DELETE /api/connections/{id:guid}/usage-source"] = Security.Policies.Administer,
+        ["PUT /api/connections/{id:guid}/usage-source"] = Security.Policies.Administer,
+        ["POST /api/connections/{id:guid}/usage-source/test"] = Security.Policies.Administer,
+        // credentials
+        ["GET /api/credentials"] = Security.Policies.ReadOnly,
+        ["POST /api/credentials"] = Security.Policies.Administer,
+        ["GET /api/credentials/linux"] = Security.Policies.ReadOnly,
+        ["POST /api/credentials/linux"] = Security.Policies.Administer,
+        ["DELETE /api/credentials/linux/{id:guid}"] = Security.Policies.Administer,
+        ["GET /api/credentials/sql"] = Security.Policies.ReadOnly,
+        ["POST /api/credentials/sql"] = Security.Policies.Administer,
+        ["DELETE /api/credentials/sql/{id:guid}"] = Security.Policies.Administer,
+        ["DELETE /api/credentials/{id:guid}"] = Security.Policies.Administer,
+        // dashboard
+        ["GET /api/dashboard"] = Security.Policies.ReadOnly,
+        // file-restore
+        ["GET /api/file-restore/downloads/{token}"] = Security.Policies.Restore, // zip of files from a restore point
+        ["GET /api/file-restore/mounts"] = Security.Policies.Restore,
+        ["POST /api/file-restore/mounts"] = Security.Policies.Restore, // opens a restore point for browsing
+        ["DELETE /api/file-restore/mounts/{id:guid}"] = Security.Policies.Restore,
+        ["GET /api/file-restore/mounts/{id:guid}"] = Security.Policies.Restore,
+        ["POST /api/file-restore/mounts/{id:guid}/downloads"] = Security.Policies.Restore, // zip of files from a restore point
+        ["GET /api/file-restore/mounts/{id:guid}/entries"] = Security.Policies.Restore, // file and folder names of a guest
+        ["GET /api/file-restore/mounts/{id:guid}/file"] = Security.Policies.Restore, // file content from a restore point
+        ["GET /api/file-restore/mounts/{id:guid}/sql"] = Security.Policies.Restore,
+        ["POST /api/file-restore/mounts/{id:guid}/sql/downloads"] = Security.Policies.Restore, // database files from a restore point
+        ["POST /api/file-restore/restores"] = Security.Policies.Restore,
+        // home
+        ["GET /api/home"] = Security.Policies.SignedIn, // the caller's own home screen
+        ["DELETE /api/home/layout"] = Security.Policies.SignedIn, // the caller's own home screen
+        ["GET /api/home/layout"] = Security.Policies.SignedIn, // the caller's own home screen
+        ["PUT /api/home/layout"] = Security.Policies.SignedIn, // the caller's own home screen
+        ["PUT /api/home/layout/default"] = Security.Policies.Administer,
+        // instant-recoveries
+        ["GET /api/instant-recoveries"] = Security.Policies.ReadOnly,
+        ["POST /api/instant-recoveries"] = Security.Policies.Restore,
+        ["GET /api/instant-recoveries/host"] = Security.Policies.ReadOnly,
+        ["GET /api/instant-recoveries/server"] = Security.Policies.ReadOnly,
+        ["GET /api/instant-recoveries/{sessionId:guid}"] = Security.Policies.ReadOnly,
+        ["POST /api/instant-recoveries/{sessionId:guid}/migrate"] = Security.Policies.Restore,
+        ["POST /api/instant-recoveries/{sessionId:guid}/stop"] = Security.Policies.Restore,
+        // jobs
+        ["GET /api/jobs"] = Security.Policies.ReadOnly,
+        ["POST /api/jobs"] = Security.Policies.Administer,
+        ["DELETE /api/jobs/{id:guid}"] = Security.Policies.Administer,
+        ["GET /api/jobs/{id:guid}"] = Security.Policies.ReadOnly,
+        ["PUT /api/jobs/{id:guid}"] = Security.Policies.Administer,
+        ["POST /api/jobs/{id:guid}/enabled/{enabled:bool}"] = Security.Policies.Operate,
+        ["POST /api/jobs/{id:guid}/run"] = Security.Policies.Operate,
+        // kubernetes
+        ["POST /api/kubernetes/cluster-restores"] = Security.Policies.Restore,
+        ["GET /api/kubernetes/cluster-runs/{sessionId:guid}"] = Security.Policies.ReadOnly,
+        ["GET /api/kubernetes/mover"] = Security.Policies.ReadOnly,
+        ["PUT /api/kubernetes/mover"] = Security.Policies.Administer,
+        ["POST /api/kubernetes/mover/push"] = Security.Policies.Administer,
+        ["GET /api/kubernetes/platforms"] = Security.Policies.ReadOnly,
+        ["GET /api/kubernetes/setup.yaml"] = Security.Policies.Administer, // manifest with the cluster agent token
+        // proxies
+        ["GET /api/proxies"] = Security.Policies.ReadOnly,
+        ["POST /api/proxies"] = Security.Policies.Administer,
+        ["GET /api/proxies/package"] = Security.Policies.Administer,
+        ["GET /api/proxies/package/{name}"] = Security.Policies.Administer,
+        ["DELETE /api/proxies/{id:guid}"] = Security.Policies.Administer,
+        ["POST /api/proxies/{id:guid}/renew"] = Security.Policies.Administer,
+        // repositories
+        ["GET /api/repositories"] = Security.Policies.ReadOnly,
+        ["POST /api/repositories"] = Security.Policies.Administer,
+        ["DELETE /api/repositories/{id:guid}"] = Security.Policies.Administer,
+        ["GET /api/repositories/{id:guid}/chains"] = Security.Policies.ReadOnly,
+        ["DELETE /api/repositories/{id:guid}/evacuate"] = Security.Policies.Administer,
+        ["POST /api/repositories/{id:guid}/evacuate"] = Security.Policies.Administer,
+        ["PUT /api/repositories/{id:guid}/extent"] = Security.Policies.Administer,
+        ["POST /api/repositories/{id:guid}/extents"] = Security.Policies.Administer,
+        ["POST /api/repositories/{id:guid}/gc"] = Security.Policies.Administer,
+        ["POST /api/repositories/{id:guid}/moves"] = Security.Policies.Administer,
+        ["POST /api/repositories/{id:guid}/packs"] = Security.Policies.Administer,
+        ["POST /api/repositories/{id:guid}/rebalance/plan"] = Security.Policies.Administer,
+        ["POST /api/repositories/{id:guid}/rescan"] = Security.Policies.Operate,
+        ["PUT /api/repositories/{id:guid}/settings"] = Security.Policies.Administer,
+        // restore-points
+        ["GET /api/restore-points"] = Security.Policies.ReadOnly,
+        ["GET /api/restore-points/vms"] = Security.Policies.ReadOnly,
+        ["DELETE /api/restore-points/{id:guid}"] = Security.Policies.Administer,
+        ["GET /api/restore-points/{id:guid}"] = Security.Policies.ReadOnly,
+        ["GET /api/restore-points/{id:guid}/kubernetes"] = Security.Policies.ReadOnly,
+        ["GET /api/restore-points/{id:guid}/kubernetes/compare"] = Security.Policies.Restore, // backed-up vs live objects, Secrets included
+        ["GET /api/restore-points/{id:guid}/kubernetes/object"] = Security.Policies.Restore, // object as backed up, Secrets included
+        ["POST /api/restore-points/{id:guid}/kubernetes/restore-plan"] = Security.Policies.Restore,
+        ["POST /api/restore-points/{id:guid}/verify"] = Security.Policies.Operate,
+        // restores
+        ["POST /api/restores"] = Security.Policies.Restore,
+        // sessions
+        ["GET /api/sessions"] = Security.Policies.ReadOnly,
+        ["GET /api/sessions/{id:guid}"] = Security.Policies.ReadOnly,
+        ["GET /api/sessions/{id:guid}/log"] = Security.Policies.ReadOnly,
+        ["POST /api/sessions/{id:guid}/stop"] = Security.Policies.Restore, // a restore operator only restore kinds (the handler checks); Operator any
+        ["GET /api/sessions/{id:guid}/throughput"] = Security.Policies.ReadOnly,
+        // setup
+        ["POST /api/setup"] = Anonymous,
+        ["GET /api/setup/status"] = Anonymous,
+        // sql
+        ["GET /api/sql/backup-days/{sessionId:guid}"] = Security.Policies.ReadOnly,
+        ["GET /api/sql/backup-runs/{id:guid}/lines"] = Security.Policies.ReadOnly,
+        ["GET /api/sql/backup-sets/downloads/{token}"] = Security.Policies.Restore, // downloads database backups
+        ["POST /api/sql/backup-sets/{id:guid}/link"] = Security.Policies.Restore, // download link for a backup set
+        ["GET /api/sql/databases"] = Security.Policies.ReadOnly,
+        ["GET /api/sql/databases/{id:guid}"] = Security.Policies.ReadOnly,
+        ["GET /api/sql/databases/{id:guid}/plan"] = Security.Policies.ReadOnly,
+        ["POST /api/sql/exports"] = Security.Policies.Restore, // database backup files out of the repository
+        ["GET /api/sql/exports/downloads/{token}"] = Security.Policies.Restore, // downloads database backups
+        ["GET /api/sql/exports/{sessionId:guid}"] = Security.Policies.Restore,
+        ["POST /api/sql/exports/{sessionId:guid}/link"] = Security.Policies.Restore, // download link for exported backups
+        ["POST /api/sql/inventory"] = Security.Policies.Operate,
+        ["POST /api/sql/publishes"] = Security.Policies.Restore,
+        ["POST /api/sql/restores"] = Security.Policies.Restore,
+        ["GET /api/sql/schedules"] = Security.Policies.ReadOnly,
+        // ssh-host-keys
+        ["GET /api/ssh-host-keys"] = Security.Policies.ReadOnly,
+        ["DELETE /api/ssh-host-keys/{id:guid}"] = Security.Policies.Administer,
+        // storage-systems
+        ["GET /api/storage-systems"] = Security.Policies.ReadOnly,
+        ["POST /api/storage-systems"] = Security.Policies.Administer,
+        ["POST /api/storage-systems/probe"] = Security.Policies.Administer,
+        ["DELETE /api/storage-systems/{id:guid}"] = Security.Policies.Administer,
+        ["PUT /api/storage-systems/{id:guid}"] = Security.Policies.Administer,
+        ["GET /api/storage-systems/{id:guid}/leftovers"] = Security.Policies.ReadOnly,
+        ["PUT /api/storage-systems/{id:guid}/options"] = Security.Policies.Administer,
+        ["GET /api/storage-systems/{id:guid}/proxy-access"] = Security.Policies.ReadOnly,
+        ["POST /api/storage-systems/{id:guid}/proxy-access/hosts"] = Security.Policies.Administer,
+        ["POST /api/storage-systems/{id:guid}/proxy-access/plan"] = Security.Policies.Administer,
+        ["POST /api/storage-systems/{id:guid}/readers/{reader}/reset"] = Security.Policies.Administer,
+        ["POST /api/storage-systems/{id:guid}/test"] = Security.Policies.Operate,
+        ["GET /api/storage-systems/{id:guid}/volumes"] = Security.Policies.ReadOnly,
+        ["POST /api/storage-systems/{id:guid}/volumes/refresh"] = Security.Policies.Operate,
+        ["PUT /api/storage-systems/{id:guid}/volumes/{volumeId:guid}"] = Security.Policies.Administer,
+        // tape
+        ["GET /api/tape/agents"] = Security.Policies.ReadOnly,
+        ["POST /api/tape/agents"] = Security.Policies.Administer,
+        ["DELETE /api/tape/agents/{id:guid}"] = Security.Policies.Administer,
+        ["POST /api/tape/agents/{id:guid}/token"] = Security.Policies.Administer, // new tape agent token
+        ["GET /api/tape/copies"] = Security.Policies.ReadOnly,
+        ["POST /api/tape/copies/{id:guid}/restore"] = Security.Policies.Restore,
+        ["GET /api/tape/copies/{id:guid}/restore-point"] = Security.Policies.ReadOnly,
+        ["POST /api/tape/copies/{id:guid}/restore-vm"] = Security.Policies.Restore,
+        ["GET /api/tape/hosts"] = Security.Policies.ReadOnly,
+        ["POST /api/tape/hosts/{host}/scan"] = Security.Policies.Operate,
+        ["GET /api/tape/jobs"] = Security.Policies.ReadOnly,
+        ["POST /api/tape/jobs"] = Security.Policies.Administer,
+        ["DELETE /api/tape/jobs/{id:guid}"] = Security.Policies.Administer,
+        ["PUT /api/tape/jobs/{id:guid}"] = Security.Policies.Administer,
+        ["POST /api/tape/jobs/{id:guid}/run"] = Security.Policies.Operate,
+        ["GET /api/tape/keys"] = Security.Policies.ReadOnly,
+        ["POST /api/tape/keys"] = Security.Policies.Administer,
+        ["DELETE /api/tape/keys/{id:guid}"] = Security.Policies.Administer,
+        ["POST /api/tape/keys/{id:guid}/file"] = Security.Policies.Administer,
+        ["GET /api/tape/libraries"] = Security.Policies.ReadOnly,
+        ["POST /api/tape/libraries"] = Security.Policies.Administer,
+        ["DELETE /api/tape/libraries/{id:guid}"] = Security.Policies.Administer,
+        ["GET /api/tape/libraries/{id:guid}"] = Security.Policies.ReadOnly,
+        ["PUT /api/tape/libraries/{id:guid}"] = Security.Policies.Administer,
+        ["POST /api/tape/libraries/{id:guid}/actions"] = Security.Policies.Operate,
+        ["GET /api/tape/libraries/{id:guid}/elements"] = Security.Policies.ReadOnly,
+        ["POST /api/tape/libraries/{id:guid}/inventory"] = Security.Policies.Operate,
+        ["GET /api/tape/media"] = Security.Policies.ReadOnly,
+        ["POST /api/tape/media/{id:guid}/state"] = Security.Policies.Operate,
+        ["GET /api/tape/pools"] = Security.Policies.ReadOnly,
+        ["POST /api/tape/pools"] = Security.Policies.Administer,
+        ["DELETE /api/tape/pools/{id:guid}"] = Security.Policies.Administer,
+        ["PUT /api/tape/pools/{id:guid}"] = Security.Policies.Administer,
+        ["POST /api/tape/pools/{id:guid}/new-set"] = Security.Policies.Operate,
+        ["GET /api/tape/requests"] = Security.Policies.ReadOnly,
+        ["GET /api/tape/sets"] = Security.Policies.ReadOnly,
+        // users (phase B)
+        ["GET /api/users"] = Security.Policies.Administer,
+        ["POST /api/users"] = Security.Policies.Administer,
+        ["PUT /api/users/{id:guid}/role"] = Security.Policies.Administer,
+        ["POST /api/users/{id:guid}/password"] = Security.Policies.Administer,
+        ["POST /api/users/{id:guid}/lock"] = Security.Policies.Administer,
+        ["POST /api/users/{id:guid}/unlock"] = Security.Policies.Administer,
+        ["DELETE /api/users/{id:guid}"] = Security.Policies.Administer,
+        ["POST /api/auth/password"] = Security.Policies.SignedIn, // the signed-in local user's own password
+
+        // tokens
+        ["GET /api/tokens"] = Security.Policies.SignedIn, // the caller's own tokens
+        ["POST /api/tokens"] = Security.Policies.SignedIn, // the caller's own tokens
+        ["DELETE /api/tokens/{tokenId:guid}"] = Security.Policies.SignedIn, // the caller's own tokens
+    };
+
+    /// <summary>The key of an endpoint: its method and route pattern, without a trailing slash.</summary>
+    public static string Key(string method, string pattern) =>
+        $"{method} {(pattern.Length > 1 ? pattern.TrimEnd('/') : pattern)}";
+}
