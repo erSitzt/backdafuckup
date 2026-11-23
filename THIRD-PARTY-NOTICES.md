@@ -24,6 +24,7 @@ backdafuckup uses the following third-party components. Keep this list in sync w
 | System.IO.Hashing (Microsoft) | MIT | FileLevel (CRC-32 for ZIP downloads) |
 | SSH.NET | MIT | Ssh (file restore into Linux VMs over SSH/SFTP) |
 | Microsoft.Data.SqlClient (and its dependencies, incl. System.Security.Cryptography.Pkcs) | MIT | Guest agent, .NET 10 build (SQL Server restores; the .NET Framework build uses the built-in System.Data.SqlClient) |
+| Microsoft.AspNetCore.Authentication.OpenIdConnect with Microsoft.IdentityModel (Protocols.OpenIdConnect, Tokens, JsonWebTokens) (Microsoft) | MIT | Server (sign-in through an identity provider: Entra ID, Keycloak) |
 | Scalar.AspNetCore | MIT | Server (API reference at /api-docs; telemetry and cloud features switched off) |
 | OpenTelemetry, OpenTelemetry.Extensions.Hosting, OpenTelemetry.Exporter.Prometheus.AspNetCore | Apache-2.0 | Server (Prometheus metrics at /metrics; pull only, nothing is sent out) |
 | OpenVmfs (.NET binding and its native library `openvmfs_c`; the native library links only the Rust standard library, the Windows build also the mingw-w64 runtime and libgcc, see the package's `THIRD-PARTY-NOTICES.txt`) | Apache-2.0; Rust standard library MIT OR Apache-2.0; mingw-w64 ZPL / public domain, libgcc GPL-3.0 with GCC Runtime Library Exception | Vmfs (reading VMFS6 datastores from array snapshot LUNs) |

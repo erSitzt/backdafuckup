@@ -165,6 +165,13 @@ public sealed class ApiTokenAuthenticationHandler(
             return AuthenticateResult.Fail("The API token is not valid (unknown, deleted or expired).");
         }
 
+        // A directory or identity provider user's token works while they keep signing in (their role is the last sign-in's).
+        var idleDays = Context.RequestServices.GetRequiredService<IConfiguration>().GetValue("Auth:ExternalTokenIdleDays", 30);
+        if (found.User.Source != UserSources.Local && (found.User.LastSignInUtc is not { } signedIn || now - signedIn > TimeSpan.FromDays(idleDays)))
+        {
+            return AuthenticateResult.Fail($"The user {found.User.UserName} of this API token has not signed in to the console for {idleDays} days; it works again after a sign-in.");
+        }
+
         if (found.User.LockoutEnd > now)
         {
             return AuthenticateResult.Fail($"The user {found.User.UserName} of this API token is locked out.");

@@ -1,4 +1,6 @@
 @inject AuthState Auth
+@inject ApiClient Api
+@inject NavigationManager Navigation
 
 <div class="auth-page">
     <img class="logo" src="img/backdafuckup-main-logo.png" alt="backdafuckup" />
@@ -13,6 +15,12 @@
             }
             <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="_busy">Sign in</MudButton>
         </EditForm>
+        @if (_sources?.OidcStartUrl is { } start)
+        {
+            <MudDivider Class="my-4" />
+            <MudButton Variant="Variant.Outlined" Color="Color.Primary" FullWidth="true" StartIcon="@Icons.Material.Filled.Login"
+                       OnClick="@(() => Navigation.NavigateTo(start, forceLoad: true))">Sign in with @_sources.OidcDisplayName</MudButton>
+        }
     </MudPaper>
 </div>
 
@@ -21,6 +29,27 @@
     private string _password = string.Empty;
     private string? _error;
     private bool _busy;
+    private SignInSourcesDto? _sources;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // A sign-in through the identity provider that failed comes back with the reason.
+        var query = new Uri(Navigation.Uri).Query;
+        var error = System.Web.HttpUtility.ParseQueryString(query)["signin-error"];
+        if (!string.IsNullOrEmpty(error))
+        {
+            _error = error;
+        }
+
+        try
+        {
+            _sources = await Api.GetAsync<SignInSourcesDto>("api/auth/sources");
+        }
+        catch (ApiException)
+        {
+            _sources = null;
+        }
+    }
 
     private async Task LoginAsync()
     {

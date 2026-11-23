@@ -70,6 +70,11 @@ try
     var authentication = builder.Services.AddAuthentication(ApiTokens.SelectorScheme);
     authentication.AddIdentityCookies();
     authentication.AddApiTokens();
+    // Sign-in through an identity provider; its settings are in the catalog (Users & Roles), read again after a change.
+    authentication.AddOpenIdConnect(OidcSignIn.Scheme, _ => { });
+    builder.Services.AddSingleton<OidcSettingsStore>();
+    builder.Services.AddHttpClient("oidc-test");
+    builder.Services.AddSingleton<Microsoft.Extensions.Options.IConfigureOptions<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>, ConfigureOidcOptions>();
     builder.Services.ConfigureApplicationCookie(options =>
     {
         options.Cookie.Name = "bdfu.auth";
@@ -211,6 +216,7 @@ try
     app.MapApiTokenEndpoints();
     app.MapUserEndpoints();
     app.MapAuditEndpoints();
+    app.MapSignInSourceEndpoints();
     app.MapInfrastructureEndpoints();
     app.MapScaleOutEndpoints();
     app.MapOperationEndpoints();

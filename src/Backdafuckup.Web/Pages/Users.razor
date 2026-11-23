@@ -104,6 +104,48 @@ else
     </MudText>
 }
 
+@if (_oidc is not null)
+{
+    <MudPaper Class="pa-4 mt-4" Elevation="1">
+        <div class="d-flex align-center mb-2" style="gap:12px">
+            <MudText Typo="Typo.h6">Sign-in through an identity provider</MudText>
+            <MudSpacer />
+            <MudSwitch T="bool" @bind-Value="_oidcEnabled" Color="Color.Primary" Label="On" />
+        </div>
+        <MudText Typo="Typo.body2" Class="mb-3">
+            OpenID Connect (Entra ID, Keycloak), code flow with PKCE. Register this callback URL at the provider: <span class="mono">@_oidc.CallbackUrl</span>.
+            The role comes from a claim: with Entra ID, app roles assigned to groups (claim <span class="mono">roles</span>); with Keycloak, groups (claim <span class="mono">groups</span>).
+            A user with none of the values below cannot sign in this way; with several, the highest role counts.
+        </MudText>
+        <div class="d-flex flex-wrap" style="gap:12px">
+            <MudTextField @bind-Value="_oidcName" Label="Button text: Sign in with …" Variant="Variant.Outlined" Style="min-width:220px" />
+            <MudTextField @bind-Value="_oidcAuthority" Label="Authority (issuer URL)" Variant="Variant.Outlined" Style="min-width:420px"
+                          Placeholder="https://login.microsoftonline.com/<tenant id>/v2.0" />
+            <MudTextField @bind-Value="_oidcClient" Label="Client (application) id" Variant="Variant.Outlined" Style="min-width:320px" />
+            <MudTextField @bind-Value="_oidcSecret" Label="Client secret" InputType="InputType.Password" Variant="Variant.Outlined" Style="min-width:260px"
+                          HelperText="@(_oidc.HasClientSecret ? "Stored; leave empty to keep it." : "Needed.")" />
+            <MudTextField @bind-Value="_oidcClaim" Label="Role claim" Variant="Variant.Outlined" Style="min-width:140px" />
+            <MudTextField @bind-Value="_oidcUserClaim" Label="User name claim (optional)" Variant="Variant.Outlined" Style="min-width:200px" HelperText="Default: preferred_username, email, upn." />
+        </div>
+        <div class="d-flex flex-wrap mt-2" style="gap:12px">
+            @foreach (var role in UserRoles.Ascending)
+            {
+                <MudTextField Value="@_oidcValues.GetValueOrDefault(role)" ValueChanged="@((string v) => _oidcValues[role] = v)" Label="@($"Value for {UserRoles.Display(role)}")"
+                              Variant="Variant.Outlined" Style="min-width:200px" />
+            }
+        </div>
+        @if (_oidcTest is { } test)
+        {
+            <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Warning)" Dense="true" Class="mt-3">@test.Message</MudAlert>
+        }
+        <div class="d-flex gap-2 mt-3">
+            <MudButton Variant="Variant.Outlined" Disabled="_busy" OnClick="TestOidcAsync">Test</MudButton>
+            <MudSpacer />
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="SaveOidcAsync">Save</MudButton>
+        </div>
+    </MudPaper>
+}
+
 @code {
     private List<UserDto>? _users;
     private bool _adding;
@@ -113,7 +155,49 @@ else
     private string? _password;
     private string _role = UserRoles.ReadOnly;
 
-    protected override Task OnInitializedAsync() => LoadAsync();
+    private OidcSettingsDto? _oidc;
+    private bool _oidcEnabled;
+    private string? _oidcName;
+    private string? _oidcAuthority;
+    private string? _oidcClient;
+    private string? _oidcSecret;
+    private string? _oidcClaim;
+    private string? _oidcUserClaim;
+    private Dictionary<string, string> _oidcValues = new(StringComparer.Ordinal);
+    private OidcTestResultDto? _oidcTest;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        try
+        {
+            ShowOidc(await Api.GetAsync<OidcSettingsDto>("api/sign-in-sources/oidc"));
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+    }
+
+    private void ShowOidc(OidcSettingsDto settings)
+    {
+        _oidc = settings;
+        (_oidcEnabled, _oidcName, _oidcAuthority, _oidcClient, _oidcSecret, _oidcClaim, _oidcUserClaim) =
+            (settings.Enabled, settings.DisplayName, settings.Authority, settings.ClientId, null, settings.RoleClaim, settings.UserNameClaim);
+        _oidcValues = new Dictionary<string, string>(settings.RoleValues, StringComparer.Ordinal);
+    }
+
+    private OidcSettingsDto OidcForm() => new(
+        _oidcEnabled, _oidcName ?? string.Empty, _oidcAuthority ?? string.Empty, _oidcClient ?? string.Empty, _oidcSecret, false, _oidcClaim ?? string.Empty,
+        _oidcValues.Where(v => !string.IsNullOrWhiteSpace(v.Value)).ToDictionary(v => v.Key, v => v.Value), _oidcUserClaim);
+
+    private Task TestOidcAsync() => RunAsync(async () => _oidcTest = await Api.PostAsync<OidcTestResultDto>("api/sign-in-sources/oidc/test", OidcForm()));
+
+    private Task SaveOidcAsync() => RunAsync(async () =>
+    {
+        ShowOidc(await Api.PutAsync<OidcSettingsDto>("api/sign-in-sources/oidc", OidcForm()));
+        Snackbar.Add(_oidcEnabled ? $"Sign-in with {_oidcName} is on." : "The identity provider's settings are saved (off).", Severity.Success);
+    });
 
     private async Task LoadAsync()
     {

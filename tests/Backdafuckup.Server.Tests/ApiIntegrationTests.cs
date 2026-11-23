@@ -96,6 +96,8 @@ public sealed partial class ApiIntegrationTests : IAsyncLifetime
             builder.UseSetting("ScaleOut:BalancerInterval", "00:00:00");
             builder.UseSetting("ScaleOut:MaintenanceWait", "00:00:01");
             // Instant recovery: the NFS server on loopback, ports from the system, a short watch interval.
+            // The test identity provider (Keycloak in a container) answers over plain HTTP.
+            builder.UseSetting("Auth:OidcRequireHttpsMetadata", "false");
             builder.UseSetting("InstantRecovery:Enabled", "true");
             builder.UseSetting("InstantRecovery:ListenAddress", "127.0.0.1");
             builder.UseSetting("InstantRecovery:PortmapperMode", "Own");
