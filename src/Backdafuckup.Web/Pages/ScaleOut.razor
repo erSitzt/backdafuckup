@@ -4,6 +4,7 @@
 @inject ISnackbar Snackbar
 @inject IDialogService Dialogs
 @inject NavigationManager Navigation
+@inject AuthState Auth
 
 <PageTitle>@(_scaleOut?.Name ?? "Scale-out repository") – backdafuckup</PageTitle>
 <PageHeader Title="@(_scaleOut?.Name ?? "Scale-out repository")" Description="Extents on different volumes form one repository: each chain (a job's restore points of one VM or namespace) lives on one extent.">
@@ -26,7 +27,7 @@
         <div class="d-flex gap-2 mt-4">
             <MudButton OnClick="@(() => _adding = false)">Cancel</MudButton>
             <MudSpacer />
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="AddExtentAsync">Add</MudButton>
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="AddExtentAsync">Add</MudButton></RoleGate>
         </div>
     </MudPaper>
 }
@@ -64,7 +65,7 @@
         <div class="d-flex gap-2 mt-4">
             <MudButton OnClick="@(() => _plan = null)">Close</MudButton>
             <MudSpacer />
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _plan.Moves.Count == 0)" OnClick="RunPlanAsync">Move @_plan.Moves.Count chain(s), ≈ @Fmt.Bytes(_plan.Bytes)</MudButton>
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _plan.Moves.Count == 0)" OnClick="RunPlanAsync">Move @_plan.Moves.Count chain(s), ≈ @Fmt.Bytes(_plan.Bytes)</MudButton></RoleGate>
         </div>
     </MudPaper>
 }
@@ -121,7 +122,7 @@ else
                                         var from = context.Extents.Where(p => p.ExtentId != target.Id).OrderByDescending(p => p.Bytes).FirstOrDefault();
                                         @if (from is not null)
                                         {
-                                            <MudMenuItem Icon="@Icons.Material.Filled.DriveFileMove" OnClick="@(() => MoveAsync(context, from.ExtentId, target))">Move@(context.Extents.Count > 1 ? $" its part on {from.ExtentName}" : "") to @target.Name</MudMenuItem>
+                                            <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.DriveFileMove" OnClick="@(() => MoveAsync(context, from.ExtentId, target))">Move@(context.Extents.Count > 1 ? $" its part on {from.ExtentName}" : "") to @target.Name</MudMenuItem>
                                         }
                                     }
                                 </MudMenu>
@@ -163,7 +164,7 @@ else
                         <MudItem xs="6" md="3"><MudNumericField @bind-Value="_maxMBps" Label="Move at most MB/s" Min="0" Variant="Variant.Outlined" HelperText="0 = no limit" /></MudItem>
                         <MudItem xs="6" md="3"><MudNumericField @bind-Value="_switchWait" Label="Wait for its backup (min)" Min="1" Max="1440" Variant="Variant.Outlined" HelperText="before the switch; then the chain waits for the next run" /></MudItem>
                     </MudGrid>
-                    <div class="d-flex mt-4"><MudSpacer /><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="SaveSettingsAsync">Save</MudButton></div>
+                    <div class="d-flex mt-4"><MudSpacer /><RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="SaveSettingsAsync">Save</MudButton></RoleGate></div>
                 </MudPaper>
             }
         </MudTabPanel>

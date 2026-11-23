@@ -27,8 +27,8 @@
                         <td><MudLink Href="@($"/sessions/{s.Id}")"><b>@s.Name</b></MudLink>@if (s.Summary is not null) {<span class="cell-sub">@s.Summary</span>}</td>
                         <td>@Fmt.Time(s.StartedUtc ?? s.CreatedUtc)</td>
                         <td style="text-align:right">
-                            <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.LinkOff" Disabled="@(_stopping.Contains(s.Id))"
-                                       OnClick="@(() => UnpublishAsync(s))" aria-label="@($"Unpublish {s.Name}")">Unpublish</MudButton>
+                            <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher"><MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.LinkOff" Disabled="@(_stopping.Contains(s.Id))"
+                                       OnClick="@(() => UnpublishAsync(s))" aria-label="@($"Unpublish {s.Name}")">Unpublish</MudButton></RoleGate>
                         </td>
                     </tr>
                 }

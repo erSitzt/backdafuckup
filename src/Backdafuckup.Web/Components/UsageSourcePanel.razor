@@ -28,15 +28,15 @@
             }
         </dl>
         <div class="d-flex gap-2">
-            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Edit" OnClick="Edit">Change</MudButton>
-            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.NetworkCheck" OnClick="TestCurrentAsync" Disabled="_busy">Test</MudButton>
-            <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" OnClick="RemoveAsync" Disabled="_busy">Remove</MudButton>
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Edit" OnClick="Edit">Change</MudButton></RoleGate>
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.NetworkCheck" OnClick="TestCurrentAsync" Disabled="_busy">Test</MudButton></RoleGate>
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" OnClick="RemoveAsync" Disabled="_busy">Remove</MudButton></RoleGate>
         </div>
     }
     else if (!_editing)
     {
         <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">No usage numbers: backups name pod volumes and containers' file systems without their sizes.</MudAlert>
-        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" OnClick="Edit">Add Prometheus</MudButton>
+        <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" OnClick="Edit">Add Prometheus</MudButton></RoleGate>
     }
     else
     {
@@ -73,8 +73,8 @@
             </MudExpansionPanels>
         </div>
         <div class="d-flex gap-2">
-            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.NetworkCheck" OnClick="TestFormAsync" Disabled="_busy">Test</MudButton>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.NetworkCheck" OnClick="TestFormAsync" Disabled="_busy">Test</MudButton></RoleGate>
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton></RoleGate>
             <MudButton OnClick="@(() => { _editing = false; _test = null; })">Cancel</MudButton>
         </div>
     }
@@ -103,7 +103,7 @@
                 <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
                     The certificate of @certificate.HostAddress is not trusted: @certificate.Subject, issued by @certificate.Issuer, valid until @Fmt.Time(certificate.NotAfter),
                     SHA-256 @certificate.Sha256Thumbprint.
-                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Class="ml-2" OnClick="@(() => TrustAsync(certificate))">Trust this certificate</MudButton>
+                    <RoleGate Min="@UserRoles.Administrator"><MudButton Size="Size.Small" Variant="Variant.Outlined" Class="ml-2" OnClick="@(() => TrustAsync(certificate))">Trust this certificate</MudButton></RoleGate>
                 </MudAlert>
             }
         </MudPaper>

@@ -3,38 +3,39 @@
 @inject ISnackbar Snackbar
 @inject IDialogService Dialogs
 @inject NavigationManager Navigation
+@inject AuthState Auth
 
 <MudMenu Icon="@Icons.Material.Filled.MoreVert" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Dense="true" AriaLabel="@($"Actions for {Extent.Name}")">
     @if (Extent.ExtentState == "Active")
     {
-        <MudMenuItem Icon="@Icons.Material.Filled.Lock" OnClick="@(() => SetAsync(new ExtentStateDto(Sealed: true), $"{Extent.Name} is sealed: new chains go elsewhere, and its chains start anew elsewhere with their next backup."))">Seal (no new data)</MudMenuItem>
+        <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Lock" OnClick="@(() => SetAsync(new ExtentStateDto(Sealed: true), $"{Extent.Name} is sealed: new chains go elsewhere, and its chains start anew elsewhere with their next backup."))">Seal (no new data)</MudMenuItem>
     }
     else if (Extent.ExtentState == "Sealed")
     {
-        <MudMenuItem Icon="@Icons.Material.Filled.LockOpen" OnClick="@(() => SetAsync(new ExtentStateDto(Sealed: false), $"{Extent.Name} takes new chains again."))">Unseal</MudMenuItem>
+        <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.LockOpen" OnClick="@(() => SetAsync(new ExtentStateDto(Sealed: false), $"{Extent.Name} takes new chains again."))">Unseal</MudMenuItem>
     }
 
     @if (Extent.ExtentState == "Evacuating")
     {
-        <MudMenuItem Icon="@Icons.Material.Filled.Stop" OnClick="CancelEvacuationAsync">Stop evacuating (stays sealed)</MudMenuItem>
+        <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Stop" OnClick="CancelEvacuationAsync">Stop evacuating (stays sealed)</MudMenuItem>
     }
     else
     {
-        <MudMenuItem Icon="@Icons.Material.Filled.DriveFileMove" OnClick="EvacuateAsync">Evacuate (move all chains away)…</MudMenuItem>
+        <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.DriveFileMove" OnClick="EvacuateAsync">Evacuate (move all chains away)…</MudMenuItem>
     }
 
     @if (Extent.Maintenance)
     {
-        <MudMenuItem Icon="@Icons.Material.Filled.PlayArrow" OnClick="@(() => SetAsync(new ExtentStateDto(Maintenance: false), $"{Extent.Name} is back in use."))">End maintenance</MudMenuItem>
+        <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.PlayArrow" OnClick="@(() => SetAsync(new ExtentStateDto(Maintenance: false), $"{Extent.Name} is back in use."))">End maintenance</MudMenuItem>
     }
     else
     {
-        <MudMenuItem Icon="@Icons.Material.Filled.Build" OnClick="MaintenanceAsync">Maintenance…</MudMenuItem>
+        <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Build" OnClick="MaintenanceAsync">Maintenance…</MudMenuItem>
     }
 
-    <MudMenuItem Icon="@Icons.Material.Filled.CleaningServices" OnClick="CollectGarbageAsync">Remove unreferenced data now</MudMenuItem>
+    <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.CleaningServices" OnClick="CollectGarbageAsync">Remove unreferenced data now</MudMenuItem>
     <MudDivider />
-    <MudMenuItem Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="RemoveAsync">Remove extent (only when empty)</MudMenuItem>
+    <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="RemoveAsync">Remove extent (only when empty)</MudMenuItem>
 </MudMenu>
 
 @code {

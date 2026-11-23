@@ -8,8 +8,9 @@
 }
 else if (!Hide)
 {
-    <span class="role-gate" title="@($"Needs the {UserRoles.Display(Min)} role{(OrScoped is null ? "" : $" or {UserRoles.Display(OrScoped)} on an object group")}")" aria-disabled="true">
-        <span class="role-gate-inner">@ChildContent</span>
+    <span class="role-gate" title="@RoleNeeds.Text(Min, OrScoped)" aria-disabled="true">
+        @* inert: not reachable with the keyboard either; hovering falls through to the title above. *@
+        <span class="role-gate-inner" inert>@ChildContent</span>
     </span>
 }
 

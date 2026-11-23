@@ -50,6 +50,18 @@ public sealed class RoleGateTests : BunitContext
     }
 
     [Fact]
+    public void A_control_a_gate_cannot_wrap_gets_the_gates_words_as_its_title_and_none_when_allowed()
+    {
+        var dev = new AuthState(new ApiClient(new HttpClient { BaseAddress = new Uri("https://backup.test/") }));
+        dev.Use(new CurrentUserDto("dev", [UserRoles.ReadOnly], [UserRoles.SqlPublisher]));
+        Assert.Equal("Needs the Operator role", dev.Needs(UserRoles.Operator));
+        Assert.Equal("Needs the Restore operator role", dev.Needs(UserRoles.RestoreOperator));
+        Assert.Null(dev.Needs(UserRoles.RestoreOperator, UserRoles.SqlPublisher));
+        Assert.Null(dev.Needs(UserRoles.ReadOnly));
+        Assert.Equal("Needs the Restore operator role or SQL publisher on an object group", RoleNeeds.Text(UserRoles.RestoreOperator, UserRoles.SqlPublisher));
+    }
+
+    [Fact]
     public void The_role_comes_from_the_signed_in_users_roles_the_highest_one()
     {
         var auth = new AuthState(new ApiClient(new HttpClient { BaseAddress = new Uri("https://backup.test/") }));

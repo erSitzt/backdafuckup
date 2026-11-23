@@ -10,32 +10,32 @@
     <ChildContent>
         @if (_point is { ObjectKind: RestorePointObjectKinds.KubernetesCluster, SessionId: { } run })
         {
-            <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Kubernetes" Href="@($"/restore-cluster/{run}")">Whole cluster from this run</MudMenuItem>
+            <MudMenuItem title="@Auth.Needs(UserRoles.RestoreOperator)" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Kubernetes" Href="@($"/restore-cluster/{run}")">Whole cluster from this run</MudMenuItem>
         }
         else if (_point is { ObjectKind: RestorePointObjectKinds.KubernetesNamespace })
         {
-            <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Kubernetes" Href="@($"/restore-namespace/{_point.Id}")">Namespace, apps or PVCs</MudMenuItem>
-            <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Files" Href="@($"/files/{_point.Id}")">Files and folders of a PVC</MudMenuItem>
-            <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@Icons.Material.Filled.CompareArrows" Href="@($"/k8s-objects/{_point.Id}")">Objects: compare and pick</MudMenuItem>
+            <MudMenuItem title="@Auth.Needs(UserRoles.RestoreOperator)" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Kubernetes" Href="@($"/restore-namespace/{_point.Id}")">Namespace, apps or PVCs</MudMenuItem>
+            <MudMenuItem title="@Auth.Needs(UserRoles.RestoreOperator)" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Files" Href="@($"/files/{_point.Id}")">Files and folders of a PVC</MudMenuItem>
+            <MudMenuItem title="@Auth.Needs(UserRoles.RestoreOperator)" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@Icons.Material.Filled.CompareArrows" Href="@($"/k8s-objects/{_point.Id}")">Objects: compare and pick</MudMenuItem>
         }
         else if (_point is { } point)
         {
             @if (point.Disks.Any(d => d.Kind == "disk"))
             {
-                <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Vm" Href="@($"/restore/{point.Id}")">@(point.ObjectKind == RestorePointObjectKinds.Computer ? "As a VM (XCP-ng or vSphere)" : "Entire VM")</MudMenuItem>
+                <MudMenuItem title="@Auth.Needs(UserRoles.RestoreOperator)" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Vm" Href="@($"/restore/{point.Id}")">@(point.ObjectKind == RestorePointObjectKinds.Computer ? "As a VM (XCP-ng or vSphere)" : "Entire VM")</MudMenuItem>
             }
             @if (point.ObjectKind == RestorePointObjectKinds.Computer && point.Disks.Any(d => d.Kind == "disk"))
             {
-                <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@Icons.Material.Filled.Bolt" Href="@($"/instant-recovery?point={point.Id}")">Instant recovery as a VM (vSphere or XCP-ng)</MudMenuItem>
+                <MudMenuItem title="@Auth.Needs(UserRoles.RestoreOperator)" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@Icons.Material.Filled.Bolt" Href="@($"/instant-recovery?point={point.Id}")">Instant recovery as a VM (vSphere or XCP-ng)</MudMenuItem>
             }
-            <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Files" Href="@($"/files/{point.Id}")">Files and folders</MudMenuItem>
+            <MudMenuItem title="@Auth.Needs(UserRoles.RestoreOperator)" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Files" Href="@($"/files/{point.Id}")">Files and folders</MudMenuItem>
             @if (point.SqlDatabaseCount > 0)
             {
-                <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Database" Href="@($"/sql/{point.Id}")">SQL Server databases</MudMenuItem>
+                <MudMenuItem title="@Auth.Needs(UserRoles.RestoreOperator)" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Database" Href="@($"/sql/{point.Id}")">SQL Server databases</MudMenuItem>
             }
             @if (point.DomainController)
             {
-                <MudMenuItem Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.ActiveDirectory" Href="@($"/ad/{point.Id}")">Active Directory objects</MudMenuItem>
+                <MudMenuItem title="@Auth.Needs(UserRoles.RestoreOperator)" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.ActiveDirectory" Href="@($"/ad/{point.Id}")">Active Directory objects</MudMenuItem>
             }
         }
     </ChildContent>
@@ -45,9 +45,9 @@
     <ChildContent>
         @if (_point is { } point)
         {
-            <MudMenuItem Disabled="!Auth.Can(UserRoles.Operator)" Icon="@AppIcons.Verify" OnClick="@(() => VerifyAsync(point))">Verify all data</MudMenuItem>
+            <MudMenuItem title="@Auth.Needs(UserRoles.Operator)" Disabled="!Auth.Can(UserRoles.Operator)" Icon="@AppIcons.Verify" OnClick="@(() => VerifyAsync(point))">Verify all data</MudMenuItem>
             <MudDivider />
-            <MudMenuItem Disabled="!Auth.Can(UserRoles.Administrator)" Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="@(() => DeleteAsync(point))">Delete restore point</MudMenuItem>
+            <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="!Auth.Can(UserRoles.Administrator)" Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="@(() => DeleteAsync(point))">Delete restore point</MudMenuItem>
         }
     </ChildContent>
 </MudMenu>
@@ -78,8 +78,8 @@
                         <td class="c-950">@p.JobName</td>
                     }
                     <td style="text-align:right;white-space:nowrap">
-                        <button type="button" class="mud-button-root mud-button mud-button-filled mud-button-filled-primary mud-button-filled-size-small"
-                                @onclick="@(e => OpenAsync(_restore, e, p))"><span class="mud-button-label">Restore</span></button>
+                        <RoleGate Min="@UserRoles.RestoreOperator"><button type="button" class="mud-button-root mud-button mud-button-filled mud-button-filled-primary mud-button-filled-size-small"
+                                @onclick="@(e => OpenAsync(_restore, e, p))"><span class="mud-button-label">Restore</span></button></RoleGate>
                         <button type="button" class="mud-button-root mud-icon-button mud-icon-button-size-small" aria-label="More actions" title="Verify or delete"
                                 @onclick="@(e => OpenAsync(_more, e, p))"><span class="mud-icon-button-label">⋮</span></button>
                     </td>

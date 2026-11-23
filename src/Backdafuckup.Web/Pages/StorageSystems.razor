@@ -3,6 +3,7 @@
 @inject ISnackbar Snackbar
 @inject IDialogService Dialogs
 @inject IJSRuntime JS
+@inject AuthState Auth
 
 <PageTitle>Storage systems – backdafuckup</PageTitle>
 <PageHeader Title="Storage Systems" Description="Storage arrays whose snapshots backups read from: the VM snapshot exists only for seconds, the disks are read from a snapshot of the array through a proxy with SAN access.">
@@ -51,15 +52,15 @@
             <MudSpacer />
             @if (_step == Step.Address)
             {
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_address))" OnClick="ProbeAsync">Next</MudButton>
+                <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_address))" OnClick="ProbeAsync">Next</MudButton></RoleGate>
             }
             else if (_step == Step.Trust)
             {
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="@(() => _step = Step.Credentials)">Trust certificate</MudButton>
+                <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="@(() => _step = Step.Credentials)">Trust certificate</MudButton></RoleGate>
             }
             else
             {
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_userName))" OnClick="CreateAsync">Connect and add</MudButton>
+                <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_userName))" OnClick="CreateAsync">Connect and add</MudButton></RoleGate>
             }
         </div>
         @if (_busy)
@@ -90,12 +91,12 @@ else
                 <MudText Typo="Typo.h6">@system.Name</MudText>
                 <StateChip State="@system.Status" />
                 <MudSpacer />
-                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.NetworkCheck" Disabled="_busy" OnClick="@(() => TestAsync(system))">Test</MudButton>
-                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" Disabled="_busy" OnClick="@(() => RefreshAsync(system))">Refresh mapping</MudButton>
-                <MudTooltip Text="Edit name, account or address">
+                <RoleGate Min="@UserRoles.Operator"><MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.NetworkCheck" Disabled="_busy" OnClick="@(() => TestAsync(system))">Test</MudButton></RoleGate>
+                <RoleGate Min="@UserRoles.Operator"><MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" Disabled="_busy" OnClick="@(() => RefreshAsync(system))">Refresh mapping</MudButton></RoleGate>
+                <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="Edit name, account or address">
                     <MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" Disabled="_busy" aria-label="Edit" OnClick="@(() => StartEditing(system))" />
-                </MudTooltip>
-                <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" Disabled="_busy" aria-label="Remove" OnClick="@(() => RemoveAsync(system))" />
+                </MudTooltip></RoleGate>
+                <RoleGate Min="@UserRoles.Administrator"><MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" Disabled="_busy" aria-label="Remove" OnClick="@(() => RemoveAsync(system))" /></RoleGate>
             </div>
             <MudText Typo="Typo.body2" Class="mt-1">
                 @system.Address:@system.Port · user @system.UserName
@@ -136,7 +137,7 @@ else
                             VMs on this storage are read from their VM snapshots.
                         </span>
                         <MudSpacer />
-                        <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" Disabled="_busy" OnClick="@(() => ResetReaderAsync(system, reader))">Turn back on</MudButton>
+                        <RoleGate Min="@UserRoles.Administrator"><MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" Disabled="_busy" OnClick="@(() => ResetReaderAsync(system, reader))">Turn back on</MudButton></RoleGate>
                     </div>
                 </MudAlert>
             }
@@ -150,8 +151,10 @@ else
                     </HeaderContent>
                     <RowTemplate>
                         <MudTd>
-                            <MudSwitch T="bool" Value="@context.Enabled" ValueChanged="@(on => SetVolumeAsync(system, context, on))" Color="Color.Primary"
-                                       Disabled="@(_busy || (context.Refusal is not null && !context.Enabled) || context.StorageName is null)" />
+                            <div title="@Auth.Needs(UserRoles.Administrator)">
+                                <MudSwitch T="bool" Value="@context.Enabled" ValueChanged="@(on => SetVolumeAsync(system, context, on))" Color="Color.Primary"
+                                           Disabled="@(_busy || (context.Refusal is not null && !context.Enabled) || context.StorageName is null || !Auth.Can(UserRoles.Administrator))" />
+                            </div>
                         </MudTd>
                         <MudTd>
                             @context.VolumeName
@@ -272,7 +275,7 @@ else
                                     <td class="text-right">
                                         @if (proxy.HostName is null && proxy.InitiatorName is not null && access.Error is null)
                                         {
-                                            <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" Disabled="_busy" OnClick="@(() => OpenHostDialogAsync(system, proxy))">Create host object…</MudButton>
+                                            <RoleGate Min="@UserRoles.Administrator"><MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" Disabled="_busy" OnClick="@(() => OpenHostDialogAsync(system, proxy))">Create host object…</MudButton></RoleGate>
                                         }
                                     </td>
                                 </tr>
@@ -322,7 +325,7 @@ else
                             @reader.Name: @ReaderState(reader)
                         </MudText>
                     }
-                    <div class="d-flex mt-2"><MudSpacer /><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="@(() => SaveOptionsAsync(system))">Save options</MudButton></div>
+                    <div class="d-flex mt-2"><MudSpacer /><RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="@(() => SaveOptionsAsync(system))">Save options</MudButton></RoleGate></div>
                 </MudExpansionPanel>
                 <MudExpansionPanel Text="Objects of this server on the array" ExpandedChanged="@(open => open ? LoadLeftoversAsync(system) : Task.CompletedTask)">
                     @if (_leftovers.GetValueOrDefault(system.Id) is not { } leftovers)
@@ -375,7 +378,7 @@ else
             </div>
             @if (HostPlanStale)
             {
-                <div class="d-flex mt-1"><MudSpacer /><MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="_planning" OnClick="ReplanHostAsync">Show the changes for this name and domain</MudButton></div>
+                <div class="d-flex mt-1"><MudSpacer /><RoleGate Min="@UserRoles.Administrator"><MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="_planning" OnClick="ReplanHostAsync">Show the changes for this name and domain</MudButton></RoleGate></div>
             }
             <MudText Typo="Typo.subtitle2" Class="mt-3">Checked on the array</MudText>
             <ul class="help-text pl-5 mb-2">
@@ -416,7 +419,7 @@ else
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="@(() => _hostOpen = false)">Cancel</MudButton>
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_hostPlan is not { CanRun: true } || HostPlanStale || _busy || _planning)" OnClick="CreateHostAsync">Create on the array</MudButton>
+        <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_hostPlan is not { CanRun: true } || HostPlanStale || _busy || _planning)" OnClick="CreateHostAsync">Create on the array</MudButton></RoleGate>
     </DialogActions>
 </MudDialog>
 
@@ -462,13 +465,13 @@ else
         <MudButton OnClick="@(() => _editOpen = false)">Cancel</MudButton>
         @if (EditMoved && _editCertificate is null)
         {
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_editAddress))" OnClick="ProbeEditAsync">Show certificate</MudButton>
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_editAddress))" OnClick="ProbeEditAsync">Show certificate</MudButton></RoleGate>
         }
         else
         {
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_editName) || string.IsNullOrWhiteSpace(_editUserName))" OnClick="SaveEditAsync">
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_editName) || string.IsNullOrWhiteSpace(_editUserName))" OnClick="SaveEditAsync">
                 @(EditMoved ? "Trust certificate and save" : "Save")
-            </MudButton>
+            </MudButton></RoleGate>
         }
     </DialogActions>
 </MudDialog>

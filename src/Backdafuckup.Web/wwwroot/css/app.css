@@ -233,3 +233,9 @@ html, body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helveti
 /* An action the user's role does not allow: visible, greyed out, not clickable; the outer span carries the tooltip. */
 .role-gate { display: inline-block; cursor: not-allowed; }
 .role-gate-inner { display: inline-block; pointer-events: none; opacity: .38; }
+/* A menu entry or switch the role does not allow is disabled with the role it needs as its title: let hovering show it
+   (MudBlazor turns pointer events off on disabled entries; a disabled entry ignores clicks and does not navigate). */
+.mud-menu-item.mud-disabled[title] { pointer-events: auto !important; cursor: not-allowed !important; }
+/* Gated buttons that fill a grid cell (home quick actions) keep its width. */
+.quick-actions .role-gate-inner { display: block; }
+.quick-actions .role-gate-inner > .mud-button-root { width: 100%; }

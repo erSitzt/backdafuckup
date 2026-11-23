@@ -10,7 +10,7 @@
 @if (_error is not null)
 {
     <MudAlert Severity="Severity.Error" Class="mb-3">@_error</MudAlert>
-    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="OpenAsync" StartIcon="@AppIcons.Files">Open again</MudButton>
+    <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="OpenAsync" StartIcon="@AppIcons.Files">Open again</MudButton></RoleGate>
     <MudButton Variant="Variant.Text" Href="/backups" Class="ml-2">Back to backups</MudButton>
 }
 else if (_mount is null)
@@ -27,7 +27,7 @@ else
         <ConsistencyChip Consistency="@_mount.Consistency" Reason="@_mount.ConsistencyReason" Warning="@_mount.ConsistencyWarning" Hooks="@(_mount.ObjectKind == RestorePointObjectKinds.KubernetesNamespace)" />
         <MudSpacer />
         <MudText Typo="Typo.caption">Closes after @_mount.IdleTimeoutMinutes minutes without use.</MudText>
-        <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="CloseAsync" StartIcon="@Icons.Material.Filled.Close">Close</MudButton>
+        <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="CloseAsync" StartIcon="@Icons.Material.Filled.Close">Close</MudButton></RoleGate>
     </MudStack>
 
     @foreach (var warning in _mount.Warnings)
@@ -68,7 +68,7 @@ else
                         <MudIconButton Icon="@Icons.Material.Filled.ArrowUpward" Size="Size.Small" Disabled="@(_path.Count == 0)" OnClick="UpAsync" />
                         <MudBreadcrumbs Items="Breadcrumbs" Class="pa-0" />
                         <MudSpacer />
-                        <MudTooltip Text="One file downloads as it is; several files or folders as a ZIP file.">
+                        <RoleGate Min="@UserRoles.RestoreOperator"><MudTooltip Text="One file downloads as it is; several files or folders as a ZIP file.">
                             @if (SingleDownload is { } single)
                             {
                                 <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Download"
@@ -79,9 +79,9 @@ else
                                 <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.FolderZip"
                                            Disabled="@(_selected.Count == 0 || _preparing)" OnClick="DownloadZipAsync">@(_selected.Count > 0 ? $"Download ZIP ({_selected.Count})" : "Download")</MudButton>
                             }
-                        </MudTooltip>
-                        <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@AppIcons.Restore"
-                                   Disabled="@(_selected.Count == 0)" OnClick="OpenRestoreAsync">Restore…</MudButton>
+                        </MudTooltip></RoleGate>
+                        <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@AppIcons.Restore"
+                                   Disabled="@(_selected.Count == 0)" OnClick="OpenRestoreAsync">Restore…</MudButton></RoleGate>
                     </MudStack>
                     @if (_loading)
                     {
@@ -270,7 +270,7 @@ else
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="@(() => _restoreOpen = false)">Cancel</MudButton>
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="StartRestoreAsync" Disabled="@(_starting || !CanStart)">Restore</MudButton>
+        <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="StartRestoreAsync" Disabled="@(_starting || !CanStart)">Restore</MudButton></RoleGate>
     </DialogActions>
 </MudDialog>
 

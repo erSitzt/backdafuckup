@@ -53,7 +53,7 @@ else
                     @if (!FromTape)
                     {
                         <MudAlert Severity="Severity.Normal" Dense="true" Class="mb-3" Icon="@Icons.Material.Filled.Bolt">
-                            Needed right now? <MudLink Href="@($"/instant-recovery?point={Id}")">Instant recovery</MudLink> runs @_point.VmName as a VM on vSphere or XCP-ng within minutes,
+                            Needed right now? <RoleGate Min="@UserRoles.RestoreOperator"><MudLink Href="@($"/instant-recovery?point={Id}")">Instant recovery</MudLink></RoleGate> runs @_point.VmName as a VM on vSphere or XCP-ng within minutes,
                             from a datastore (SR) this backup server serves, and moves it to production storage later while it runs.
                         </MudAlert>
                     }
@@ -129,7 +129,7 @@ else
                 @if (SourceKind is "VSphere" or "XenServer" && !FromTape)
                 {
                     <MudAlert Severity="Severity.Normal" Dense="true" Class="mt-2 mb-2" Icon="@Icons.Material.Filled.Bolt">
-                        Needed right now? <MudLink Href="@($"/instant-recovery?point={Id}")">Instant recovery</MudLink> runs @_point.VmName from this restore point within minutes,
+                        Needed right now? <RoleGate Min="@UserRoles.RestoreOperator"><MudLink Href="@($"/instant-recovery?point={Id}")">Instant recovery</MudLink></RoleGate> runs @_point.VmName from this restore point within minutes,
                         from a @(SourceIsVsphere ? "datastore" : "storage repository (SR)") this backup server serves, and moves it to production storage later while it runs.
                     </MudAlert>
                 }
@@ -362,7 +362,7 @@ else
             }
             else
             {
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || Problems.Any())" StartIcon="@AppIcons.Restore" OnClick="StartAsync">Restore</MudButton>
+                <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || Problems.Any())" StartIcon="@AppIcons.Restore" OnClick="StartAsync">Restore</MudButton></RoleGate>
             }
         </div>
     </MudPaper>

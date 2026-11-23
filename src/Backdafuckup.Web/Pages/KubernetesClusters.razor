@@ -21,7 +21,7 @@
             <MudText Typo="Typo.subtitle1" Class="section-title">Setup manifest@(_setupFor is { } forCluster ? $" of {forCluster.DisplayName}{(forCluster.Agent is null ? string.Empty : ", with its agent")}" : string.Empty)</MudText>
             <MudSpacer />
             <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.ContentCopy" OnClick="CopySetupAsync">Copy</MudButton>
-            <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Download" Href="@SetupUrl(download: true)">Download</MudButton>
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Download" Href="@SetupUrl(download: true)">Download</MudButton></RoleGate>
             <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Close" aria-label="Close" OnClick="@(() => { _setup = null; _setupFor = null; })" />
         </div>
         <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
@@ -130,15 +130,15 @@ else if (_clusters.Count > 0)
                 <MudSpacer />
                 @if (selected.Agent is not null)
                 {
-                    <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Description" OnClick="@(() => ShowAgentSetupAsync(selected))">Setup manifest with the agent</MudButton>
+                    <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Description" OnClick="@(() => ShowAgentSetupAsync(selected))">Setup manifest with the agent</MudButton></RoleGate>
                 }
                 else
                 {
                     <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Description" OnClick="@(() => ShowAgentSetupAsync(selected))">Setup manifest</MudButton></RoleGate>
-                    <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.SettingsEthernet" OnClick="@(() => SwitchToAgentAsync(selected))">Reach it through an agent</MudButton>
+                    <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.SettingsEthernet" OnClick="@(() => SwitchToAgentAsync(selected))">Reach it through an agent</MudButton></RoleGate>
                 }
-                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" OnClick="@(() => RescanAsync(selected))">Rescan</MudButton>
-                <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" OnClick="@(() => RemoveAsync(selected))">Remove</MudButton>
+                <RoleGate Min="@UserRoles.Operator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" OnClick="@(() => RescanAsync(selected))">Rescan</MudButton></RoleGate>
+                <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" OnClick="@(() => RemoveAsync(selected))">Remove</MudButton></RoleGate>
             </div>
             @if (selected.LastError is not null && selected.Status == "Error")
             {
@@ -316,14 +316,14 @@ else if (_clusters.Count > 0)
                                         }
                                     }
                                     <div class="d-flex gap-2 mt-2">
-                                        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="@(() => SavePlatformsAsync(selected))">Save</MudButton>
+                                        <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="@(() => SavePlatformsAsync(selected))">Save</MudButton></RoleGate>
                                         <MudButton OnClick="@(() => _editingPlatforms = Guid.Empty)">Cancel</MudButton>
                                     </div>
                                 </MudPaper>
                             }
                             else
                             {
-                                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Tune" OnClick="@(() => EditPlatformsAsync(selected))">Set platforms…</MudButton>
+                                <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Tune" OnClick="@(() => EditPlatformsAsync(selected))">Set platforms…</MudButton></RoleGate>
                             }
                         }
                     </div>

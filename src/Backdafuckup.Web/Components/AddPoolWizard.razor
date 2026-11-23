@@ -83,15 +83,15 @@
         <MudSpacer />
         @if (_step == Step.Address)
         {
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_address))" OnClick="ProbeAsync">Next</MudButton>
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_address))" OnClick="ProbeAsync">Next</MudButton></RoleGate>
         }
         else if (_step == Step.Trust)
         {
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="TrustAsync">Trust certificate</MudButton>
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="TrustAsync">Trust certificate</MudButton></RoleGate>
         }
         else
         {
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="CreateAsync">Connect and add</MudButton>
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="CreateAsync">Connect and add</MudButton></RoleGate>
         }
     </div>
     @if (_busy)

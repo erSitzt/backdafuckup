@@ -59,7 +59,7 @@
             @if (_manifest is not null)
             {
                 <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.ContentCopy" OnClick="CopyAsync">Copy</MudButton>
-                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Download" Href="@($"api/kubernetes/setup.yaml?connectionId={_created.Id}&download=true")">Download</MudButton>
+                <RoleGate Min="@UserRoles.Administrator"><MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Download" Href="@($"api/kubernetes/setup.yaml?connectionId={_created.Id}&download=true")">Download</MudButton></RoleGate>
             }
         </div>
         <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
@@ -85,7 +85,7 @@
         <MudSpacer />
         @if (_created is null)
         {
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || !Complete)" OnClick="CreateAsync">@(_throughAgent ? "Add and show the manifest" : "Connect and add")</MudButton>
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || !Complete)" OnClick="CreateAsync">@(_throughAgent ? "Add and show the manifest" : "Connect and add")</MudButton></RoleGate>
         }
     </div>
     @if (_busy)

@@ -8,9 +8,9 @@
 <PageHeader Title="@($"Objects of {_details?.Namespace}")" Back="/backups"
             Description="Compare the restore point with the namespace as it is now, look at single objects, and restore the ones you pick, exactly as they were. Secrets show their keys, never their values.">
     <Actions>
-        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.CompareArrows" Disabled="@(_comparing || _details is null)" OnClick="CompareAsync">
+        <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.CompareArrows" Disabled="@(_comparing || _details is null)" OnClick="CompareAsync">
             Compare with the cluster
-        </MudButton>
+        </MudButton></RoleGate>
     </Actions>
 </PageHeader>
 
@@ -127,9 +127,9 @@ else
         <div class="d-flex align-center flex-wrap gap-3">
             <MudSwitch T="bool" @bind-Value="_replace" Color="Color.Primary" Label="Replace objects that exist with their state in the restore point" />
             <MudSpacer />
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.SettingsBackupRestore" Disabled="@(_busy || _selected.Count == 0)" OnClick="RestoreAsync">
+            <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.SettingsBackupRestore" Disabled="@(_busy || _selected.Count == 0)" OnClick="RestoreAsync">
                 Restore @_selected.Count object(s)
-            </MudButton>
+            </MudButton></RoleGate>
         </div>
         <MudText Typo="Typo.caption" Class="help-text">
             The selected objects come back exactly as chosen, into @_details.Namespace; PVCs with data only when they do not exist (otherwise use the restore of single PVCs).

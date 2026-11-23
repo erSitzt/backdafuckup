@@ -136,10 +136,10 @@ else
     <div class="d-flex gap-2">
         <MudButton Href="/backups">Cancel</MudButton>
         <MudSpacer />
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.SettingsBackupRestore"
+        <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.SettingsBackupRestore"
                    Disabled="@(_busy || _planning || _chosen.Count == 0 || _plans.Where(p => _chosen.Contains(p.Key)).Any(p => p.Value.Errors.Count > 0))" OnClick="StartAsync">
             Restore the cluster
-        </MudButton>
+        </MudButton></RoleGate>
     </div>
 }
 

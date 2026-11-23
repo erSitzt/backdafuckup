@@ -17,7 +17,7 @@
         <div class="d-flex gap-2 mt-4">
             <MudButton Variant="Variant.Text" OnClick="@(() => _adding = false)">Cancel</MudButton>
             <MudSpacer />
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_name))" OnClick="CreateAsync">Create install token</MudButton>
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_name))" OnClick="CreateAsync">Create install token</MudButton></RoleGate>
         </div>
     </MudPaper>
 }
@@ -184,12 +184,12 @@ else if (_proxies.Count > 0)
                 }
             </MudTd>
             <MudTd Style="text-align:right; white-space:nowrap">
-                <MudTooltip Text="A new install token; the proxy's current key stops working until it enrolls again.">
+                <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="A new install token; the proxy's current key stops working until it enrolls again.">
                     <MudIconButton Icon="@Icons.Material.Filled.Key" Size="Size.Small" OnClick="@(() => RenewAsync(context))" Disabled="_busy" />
-                </MudTooltip>
-                <MudTooltip Text="Remove">
+                </MudTooltip></RoleGate>
+                <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="Remove">
                     <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" OnClick="@(() => RemoveAsync(context))" Disabled="_busy" />
-                </MudTooltip>
+                </MudTooltip></RoleGate>
             </MudTd>
         </RowTemplate>
         <ChildRowContent>

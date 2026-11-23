@@ -226,10 +226,10 @@ else
                 <MudTd Style="white-space:nowrap; text-align:right">
                     @if (context.State == "Running")
                     {
-                        <MudTooltip Text="Move the VM to production storage while it runs">
+                        <MudTooltip Text="@(Auth.Needs(UserRoles.RestoreOperator) ?? "Move the VM to production storage while it runs")">
                             <MudIconButton Icon="@Icons.Material.Filled.DriveFileMove" aria-label="Migrate" Size="Size.Small" Color="Color.Primary" OnClick="@(() => OpenMigrateAsync(context))" Disabled="@(_busy || !Auth.Can(UserRoles.RestoreOperator))" />
                         </MudTooltip>
-                        <MudTooltip Text="Stop: power off and remove the VM, unmount the datastore">
+                        <MudTooltip Text="@(Auth.Needs(UserRoles.RestoreOperator) ?? "Stop: power off and remove the VM, unmount the datastore")">
                             <MudIconButton Icon="@Icons.Material.Filled.Stop" aria-label="Stop" Size="Size.Small" Color="Color.Error" OnClick="@(() => OpenStop(context))" Disabled="@(_busy || !Auth.Can(UserRoles.RestoreOperator))" />
                         </MudTooltip>
                     }

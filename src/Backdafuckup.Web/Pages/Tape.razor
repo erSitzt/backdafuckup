@@ -5,6 +5,7 @@
 @inject IDialogService Dialogs
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
+@inject AuthState Auth
 
 <PageTitle>Tape – backdafuckup</PageTitle>
 <PageHeader Title="Tape" Description="Tape libraries and standalone drives: their drives, slots and cartridges.">
@@ -26,7 +27,7 @@
                     <MudSelectItem T="string" Value="@host.Id">@host.Name@(host.Online ? "" : " (offline)")</MudSelectItem>
                 }
             </MudSelect>
-            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Search" OnClick="ScanAsync" Disabled="_scanning">Scan for devices</MudButton>
+            <RoleGate Min="@UserRoles.Operator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Search" OnClick="ScanAsync" Disabled="_scanning">Scan for devices</MudButton></RoleGate>
             @if (_scanning)
             {
                 <MudProgressCircular Indeterminate="true" Size="Size.Small" />
@@ -120,7 +121,7 @@
         <div class="d-flex gap-2 mt-4">
             <MudButton OnClick="@(() => _adding = false)">Cancel</MudButton>
             <MudSpacer />
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _choice is null || string.IsNullOrWhiteSpace(_name))" OnClick="AddAsync">Add</MudButton>
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _choice is null || string.IsNullOrWhiteSpace(_name))" OnClick="AddAsync">Add</MudButton></RoleGate>
         </div>
     </MudPaper>
 }
@@ -147,7 +148,7 @@ else
                         {
                             <MudTextField @bind-Value="_newName" Margin="Margin.Dense" Variant="Variant.Outlined" Style="max-width:260px" AutoFocus="true" />
                             <MudButton Size="Size.Small" OnClick="@(() => _renaming = null)">Cancel</MudButton>
-                            <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" OnClick="@(() => RenameAsync(library))">Save</MudButton>
+                            <RoleGate Min="@UserRoles.Administrator"><MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" OnClick="@(() => RenameAsync(library))">Save</MudButton></RoleGate>
                         }
                         else
                         {
@@ -159,17 +160,17 @@ else
                             @library.Media cartridge(s) · inventory @Fmt.Time(library.InventoryUtc)
                         </span>
                         <MudSpacer />
-                        <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" OnClick="@(() => InventoryAsync(library))">Inventory</MudButton>
+                        <RoleGate Min="@UserRoles.Operator"><MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" OnClick="@(() => InventoryAsync(library))">Inventory</MudButton></RoleGate>
                         <MudMenu Icon="@Icons.Material.Filled.MoreVert" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Dense="true" AriaLabel="@($"Actions for {library.Name}")">
                             @if (library.ChangerSerial is not null)
                             {
-                                <MudMenuItem Icon="@Icons.Material.Filled.MoveToInbox" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Import), "Import from the mail slots"))">Import from the mail slots</MudMenuItem>
-                                <MudMenuItem Icon="@Icons.Material.Filled.ManageSearch" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Scan), $"Scan of {library.Name}"))">Scan every element (after the door was open)</MudMenuItem>
-                                <MudMenuItem Icon="@Icons.Material.Filled.LibraryBooks" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Rebuild), $"Rebuild of the catalog from the tapes in {library.Name}"))">Rebuild the catalog from the tapes (lost database, tapes of another server)</MudMenuItem>
+                                <MudMenuItem title="@Auth.Needs(UserRoles.Operator)" Disabled="@(!Auth.Can(UserRoles.Operator))" Icon="@Icons.Material.Filled.MoveToInbox" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Import), "Import from the mail slots"))">Import from the mail slots</MudMenuItem>
+                                <MudMenuItem title="@Auth.Needs(UserRoles.Operator)" Disabled="@(!Auth.Can(UserRoles.Operator))" Icon="@Icons.Material.Filled.ManageSearch" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Scan), $"Scan of {library.Name}"))">Scan every element (after the door was open)</MudMenuItem>
+                                <MudMenuItem title="@Auth.Needs(UserRoles.Operator)" Disabled="@(!Auth.Can(UserRoles.Operator))" Icon="@Icons.Material.Filled.LibraryBooks" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Rebuild), $"Rebuild of the catalog from the tapes in {library.Name}"))">Rebuild the catalog from the tapes (lost database, tapes of another server)</MudMenuItem>
                             }
-                            <MudMenuItem Icon="@Icons.Material.Filled.Edit" OnClick="@(() => { _renaming = library.Id; _newName = library.Name; })">Rename</MudMenuItem>
+                            <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Edit" OnClick="@(() => { _renaming = library.Id; _newName = library.Name; })">Rename</MudMenuItem>
                             <MudDivider />
-                            <MudMenuItem Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="@(() => RemoveAsync(library))">Remove from the console</MudMenuItem>
+                            <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="@(() => RemoveAsync(library))">Remove from the console</MudMenuItem>
                         </MudMenu>
                     </div>
 
@@ -178,7 +179,7 @@ else
                         <MudAlert Severity="Severity.Info" Dense="true" Class="mt-3">
                             <div class="d-flex align-center gap-3">
                                 <span>@library.MailSlotsFull cartridge(s) wait in the mail slots.</span>
-                                <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Import), "Import from the mail slots"))">Import</MudButton>
+                                <RoleGate Min="@UserRoles.Operator"><MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Import), "Import from the mail slots"))">Import</MudButton></RoleGate>
                             </div>
                         </MudAlert>
                     }
@@ -211,7 +212,7 @@ else
                                         <td style="text-align:right; white-space:nowrap">
                                             @if (drive.Barcode is not null)
                                             {
-                                                <MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.Eject" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Unload, DriveId: drive.Id), $"Unload {drive.Name}"))">Unload</MudButton>
+                                                <RoleGate Min="@UserRoles.Operator"><MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.Eject" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Unload, DriveId: drive.Id), $"Unload {drive.Name}"))">Unload</MudButton></RoleGate>
                                             }
                                         </td>
                                     </tr>
@@ -265,18 +266,18 @@ else
                                     <MudSpacer />
                                     @if (chosen.Type == "Drive")
                                     {
-                                        <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Eject" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Unload, DriveId: chosen.DriveId), $"Unload {chosen.DriveName}"))">Unload</MudButton>
+                                        <RoleGate Min="@UserRoles.Operator"><MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Eject" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Unload, DriveId: chosen.DriveId), $"Unload {chosen.DriveName}"))">Unload</MudButton></RoleGate>
                                     }
                                     else if (chosen.MediumKind != "Cleaning")
                                     {
                                         @foreach (var drive in library.Drives)
                                         {
-                                            <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Login" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Load, chosen.Barcode, drive.Id), $"Load {chosen.Barcode}"))">Load into @drive.Name</MudButton>
+                                            <RoleGate Min="@UserRoles.Operator"><MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Login" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Load, chosen.Barcode, drive.Id), $"Load {chosen.Barcode}"))">Load into @drive.Name</MudButton></RoleGate>
                                         }
                                     }
                                     @if (chosen.Type != "MailSlot" && library.MailSlots > 0)
                                     {
-                                        <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Outbox" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Export, chosen.Barcode), $"Export {chosen.Barcode}"))">Export to a mail slot</MudButton>
+                                        <RoleGate Min="@UserRoles.Operator"><MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Outbox" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Export, chosen.Barcode), $"Export {chosen.Barcode}"))">Export to a mail slot</MudButton></RoleGate>
                                     }
                                     <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" aria-label="Close" OnClick="@(() => _selected = null)" />
                                 </div>
@@ -320,7 +321,7 @@ else
                         </span>
                         <MudTextField @bind-Value="_markBarcode" Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:180px" />
                         <MudButton Size="Size.Small" OnClick="@(() => _marking = null)">Cancel</MudButton>
-                        <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Warning" Disabled="@(_markBarcode != marking.Barcode)" OnClick="MarkAsync">Mark @_markState.ToLowerInvariant()</MudButton>
+                        <RoleGate Min="@UserRoles.Operator"><MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Warning" Disabled="@(_markBarcode != marking.Barcode)" OnClick="MarkAsync">Mark @_markState.ToLowerInvariant()</MudButton></RoleGate>
                     </div>
                 </MudAlert>
             }
@@ -342,24 +343,24 @@ else
                                     @if (context.Location == "Drive")
                                     {
                                         var drive = library.Drives.FirstOrDefault(d => d.Barcode == context.Barcode);
-                                        <MudMenuItem Icon="@Icons.Material.Filled.Eject" Disabled="drive is null" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Unload, DriveId: drive?.Id), $"Unload {drive?.Name}"))">Unload</MudMenuItem>
+                                        <MudMenuItem title="@Auth.Needs(UserRoles.Operator)" Icon="@Icons.Material.Filled.Eject" Disabled="@(drive is null || !Auth.Can(UserRoles.Operator))" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Unload, DriveId: drive?.Id), $"Unload {drive?.Name}"))">Unload</MudMenuItem>
                                     }
                                     else if (context.Kind != "Cleaning")
                                     {
-                                        <MudMenuItem Icon="@Icons.Material.Filled.Login" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Load, context.Barcode), $"Load {context.Barcode}"))">Load into a free drive</MudMenuItem>
+                                        <MudMenuItem title="@Auth.Needs(UserRoles.Operator)" Disabled="@(!Auth.Can(UserRoles.Operator))" Icon="@Icons.Material.Filled.Login" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Load, context.Barcode), $"Load {context.Barcode}"))">Load into a free drive</MudMenuItem>
                                     }
                                     @if (context.Location != "MailSlot" && library.MailSlots > 0)
                                     {
-                                        <MudMenuItem Icon="@Icons.Material.Filled.Outbox" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Export, context.Barcode), $"Export {context.Barcode}"))">Export to a mail slot</MudMenuItem>
+                                        <MudMenuItem title="@Auth.Needs(UserRoles.Operator)" Disabled="@(!Auth.Can(UserRoles.Operator))" Icon="@Icons.Material.Filled.Outbox" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Export, context.Barcode), $"Export {context.Barcode}"))">Export to a mail slot</MudMenuItem>
                                     }
                                     @if (context.Kind != "Cleaning")
                                     {
-                                        <MudMenuItem Icon="@Icons.Material.Filled.Label" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Identify, context.Barcode), $"Reading the label of {context.Barcode}"))">Read its label</MudMenuItem>
+                                        <MudMenuItem title="@Auth.Needs(UserRoles.Operator)" Disabled="@(!Auth.Can(UserRoles.Operator))" Icon="@Icons.Material.Filled.Label" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Identify, context.Barcode), $"Reading the label of {context.Barcode}"))">Read its label</MudMenuItem>
                                         @if (context.Kind != "Worm" && context.State is "Expired" or "Foreign" or "Full" or "Damaged" or "Unknown")
                                         {
-                                            <MudMenuItem Icon="@Icons.Material.Filled.LockOpen" OnClick="@(() => { _marking = context; _markState = "Free"; _markBarcode = string.Empty; })">Mark free…</MudMenuItem>
+                                            <MudMenuItem title="@Auth.Needs(UserRoles.Operator)" Disabled="@(!Auth.Can(UserRoles.Operator))" Icon="@Icons.Material.Filled.LockOpen" OnClick="@(() => { _marking = context; _markState = "Free"; _markBarcode = string.Empty; })">Mark free…</MudMenuItem>
                                         }
-                                        <MudMenuItem Icon="@Icons.Material.Filled.ReportProblem" OnClick="@(() => { _marking = context; _markState = "Damaged"; _markBarcode = string.Empty; })">Mark damaged…</MudMenuItem>
+                                        <MudMenuItem title="@Auth.Needs(UserRoles.Operator)" Disabled="@(!Auth.Can(UserRoles.Operator))" Icon="@Icons.Material.Filled.ReportProblem" OnClick="@(() => { _marking = context; _markState = "Damaged"; _markBarcode = string.Empty; })">Mark damaged…</MudMenuItem>
                                     }
                                 </MudMenu>
                             }
@@ -390,12 +391,12 @@ else
                         <MudTd Class="c-760">@(context.Media.Count == 0 ? "–" : string.Join(", ", context.Media.Select(m => $"{m.Value} {m.Key.ToLowerInvariant()}")))</MudTd>
                         <MudTd Style="text-align:right; white-space:nowrap">
                             <MudMenu Icon="@Icons.Material.Filled.MoreVert" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Dense="true" AriaLabel="@($"Actions for {context.Name}")">
-                                <MudMenuItem Icon="@Icons.Material.Filled.Edit" OnClick="@(() => EditPool(context))">Edit</MudMenuItem>
+                                <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Edit" OnClick="@(() => EditPool(context))">Edit</MudMenuItem>
                                 @if (context.OpenSet is not null)
                                 {
-                                    <MudMenuItem Icon="@Icons.Material.Filled.NoteAdd" OnClick="@(() => NewSetAsync(context))">Start a new set with the next run</MudMenuItem>
+                                    <MudMenuItem title="@Auth.Needs(UserRoles.Operator)" Disabled="@(!Auth.Can(UserRoles.Operator))" Icon="@Icons.Material.Filled.NoteAdd" OnClick="@(() => NewSetAsync(context))">Start a new set with the next run</MudMenuItem>
                                 }
-                                <MudMenuItem Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="@(() => DeleteAsync($"api/tape/pools/{context.Id}", $"Remove pool {context.Name}?"))">Remove</MudMenuItem>
+                                <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="@(() => DeleteAsync($"api/tape/pools/{context.Id}", $"Remove pool {context.Name}?"))">Remove</MudMenuItem>
                             </MudMenu>
                         </MudTd>
                     </RowTemplate>
@@ -463,13 +464,13 @@ else
                     <div class="d-flex gap-2 mt-4">
                         <MudButton OnClick="@(() => _poolForm = null)">Cancel</MudButton>
                         <MudSpacer />
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="SavePoolAsync">Save</MudButton>
+                        <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="SavePoolAsync">Save</MudButton></RoleGate>
                     </div>
                 </MudPaper>
             }
             else
             {
-                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" Class="mb-4" OnClick="NewPool" Disabled="@(_libraries is not { Count: > 0 })">Add media pool</MudButton>
+                <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" Class="mb-4" OnClick="NewPool" Disabled="@(_libraries is not { Count: > 0 })">Add media pool</MudButton></RoleGate>
             }
 
             <MudText Typo="Typo.subtitle1" Class="mt-2 mb-1">Keys</MudText>
@@ -487,9 +488,9 @@ else
                             <td style="text-align:right; white-space:nowrap">
                                 @if (!key.KeyFileDownloaded)
                                 {
-                                    <MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.Download" OnClick="@(() => DownloadKeyAsync(key))">Key file (once)</MudButton>
+                                    <RoleGate Min="@UserRoles.Administrator"><MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.Download" OnClick="@(() => DownloadKeyAsync(key))">Key file (once)</MudButton></RoleGate>
                                 }
-                                <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" aria-label="@($"Remove key {key.Name}")" OnClick="@(() => DeleteAsync($"api/tape/keys/{key.Id}", $"Remove key {key.Name}? Tapes encrypted with it can then only be read with its passphrase or key file."))" />
+                                <RoleGate Min="@UserRoles.Administrator"><MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" aria-label="@($"Remove key {key.Name}")" OnClick="@(() => DeleteAsync($"api/tape/keys/{key.Id}", $"Remove key {key.Name}? Tapes encrypted with it can then only be read with its passphrase or key file."))" /></RoleGate>
                             </td>
                         </tr>
                     }
@@ -505,7 +506,7 @@ else
                     <MudTextField @bind-Value="_keyName" Label="Key name" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:220px" />
                     <MudTextField @bind-Value="_passphrase" Label="Passphrase (12 characters or more)" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:280px" />
                     <MudTextField @bind-Value="_passphrase2" Label="Again" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:200px" />
-                    <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Key" Disabled="@(_busy || string.IsNullOrWhiteSpace(_keyName) || _passphrase.Length < 12 || _passphrase != _passphrase2)" OnClick="CreateKeyAsync">Create key</MudButton>
+                    <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Key" Disabled="@(_busy || string.IsNullOrWhiteSpace(_keyName) || _passphrase.Length < 12 || _passphrase != _passphrase2)" OnClick="CreateKeyAsync">Create key</MudButton></RoleGate>
                 </div>
             }
             else
@@ -518,7 +519,7 @@ else
                     <MudTextField @bind-Value="_keyName" Label="Key name" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:220px" />
                     <MudTextField @bind-Value="_passphrase" Label="Passphrase" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:240px" Disabled="@(_keyFile.Length > 0)" />
                     <MudTextField @bind-Value="_keyFile" Label="or the key file's content" Lines="2" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:360px" Class="mono" Disabled="@(_passphrase.Length > 0)" />
-                    <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Key" Class="mt-1" Disabled="@(_busy || string.IsNullOrWhiteSpace(_keyName) || (_passphrase.Length == 0 && _keyFile.Trim().Length == 0))" OnClick="AddExistingKeyAsync">Add key</MudButton>
+                    <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Key" Class="mt-1" Disabled="@(_busy || string.IsNullOrWhiteSpace(_keyName) || (_passphrase.Length == 0 && _keyFile.Trim().Length == 0))" OnClick="AddExistingKeyAsync">Add key</MudButton></RoleGate>
                 </div>
             }
         </MudTabPanel>
@@ -535,10 +536,10 @@ else
                         <MudTd Class="c-560">@RunsText(context)</MudTd>
                         <MudTd Class="c-760">@(context.LastRunUtc is null ? "–" : $"{Fmt.Time(context.LastRunUtc)} · {context.LastResult}")</MudTd>
                         <MudTd Style="text-align:right; white-space:nowrap">
-                            <MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.PlayArrow" OnClick="@(() => RunTapeJobAsync(context))">Run now</MudButton>
+                            <RoleGate Min="@UserRoles.Operator"><MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.PlayArrow" OnClick="@(() => RunTapeJobAsync(context))">Run now</MudButton></RoleGate>
                             <MudMenu Icon="@Icons.Material.Filled.MoreVert" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Dense="true" AriaLabel="@($"Actions for {context.Name}")">
-                                <MudMenuItem Icon="@Icons.Material.Filled.Edit" OnClick="@(() => EditTapeJob(context))">Edit</MudMenuItem>
-                                <MudMenuItem Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="@(() => DeleteAsync($"api/tape/jobs/{context.Id}", $"Remove tape job {context.Name}? What it copied stays on tape."))">Remove</MudMenuItem>
+                                <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Edit" OnClick="@(() => EditTapeJob(context))">Edit</MudMenuItem>
+                                <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="@(() => DeleteAsync($"api/tape/jobs/{context.Id}", $"Remove tape job {context.Name}? What it copied stays on tape."))">Remove</MudMenuItem>
                             </MudMenu>
                         </MudTd>
                     </RowTemplate>
@@ -608,13 +609,13 @@ else
                     <div class="d-flex gap-2 mt-4">
                         <MudButton OnClick="@(() => _jobForm = null)">Cancel</MudButton>
                         <MudSpacer />
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="SaveTapeJobAsync">Save</MudButton>
+                        <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="SaveTapeJobAsync">Save</MudButton></RoleGate>
                     </div>
                 </MudPaper>
             }
             else
             {
-                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" OnClick="NewTapeJob" Disabled="@(_pools is not { Count: > 0 })">Add tape job</MudButton>
+                <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" OnClick="NewTapeJob" Disabled="@(_pools is not { Count: > 0 })">Add tape job</MudButton></RoleGate>
             }
         </MudTabPanel>
 
@@ -637,9 +638,9 @@ else
                             {
                                 @if (context.ObjectKind is null or "Vm")
                                 {
-                                    <MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.Restore" Href="@($"/restore/{context.Id}?tape=true")">Restore VM…</MudButton>
+                                    <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.Restore" Href="@($"/restore/{context.Id}?tape=true")">Restore VM…</MudButton></RoleGate>
                                 }
-                                <MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.SettingsBackupRestore" OnClick="@(async () => { await LoadFormsDataAsync(); _restoring = context; })">Bring back…</MudButton>
+                                <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.SettingsBackupRestore" OnClick="@(async () => { await LoadFormsDataAsync(); _restoring = context; })">Bring back…</MudButton></RoleGate>
                             }
                         </MudTd>
                     </RowTemplate>
@@ -663,7 +664,7 @@ else
                         </MudSelect>
                         <MudSpacer />
                         <MudButton OnClick="@(() => _restoring = null)">Cancel</MudButton>
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_restoreRepository is null || _busy)" OnClick="RestoreCopyAsync">Bring back</MudButton>
+                        <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_restoreRepository is null || _busy)" OnClick="RestoreCopyAsync">Bring back</MudButton></RoleGate>
                     </div>
                 </MudPaper>
             }
@@ -694,7 +695,7 @@ else
             }
             <div class="d-flex gap-2 align-center flex-wrap mb-3">
                 <MudTextField @bind-Value="_agentName" Label="Name of a new agent (e.g. its host)" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:320px" />
-                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" Disabled="@(string.IsNullOrWhiteSpace(_agentName) || _busy)" OnClick="AddAgentAsync">Add tape agent</MudButton>
+                <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" Disabled="@(string.IsNullOrWhiteSpace(_agentName) || _busy)" OnClick="AddAgentAsync">Add tape agent</MudButton></RoleGate>
             </div>
             <div class="cq">
                 <MudTable Items="_agents ?? []" Hover="true" Dense="true" Elevation="1" Breakpoint="Breakpoint.None">
@@ -711,9 +712,9 @@ else
                         <MudTd Class="c-760">@(context.Libraries.Count == 0 ? "–" : string.Join(", ", context.Libraries))</MudTd>
                         <MudTd Style="text-align:right; white-space:nowrap">
                             <MudMenu Icon="@Icons.Material.Filled.MoreVert" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Dense="true" AriaLabel="@($"Actions for {context.Name}")">
-                                <MudMenuItem Icon="@Icons.Material.Filled.Key" OnClick="@(() => RenewAgentAsync(context))">New connect token…</MudMenuItem>
+                                <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Key" OnClick="@(() => RenewAgentAsync(context))">New connect token…</MudMenuItem>
                                 <MudDivider />
-                                <MudMenuItem Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="@(() => RemoveAgentAsync(context))">Remove</MudMenuItem>
+                                <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="@(() => RemoveAgentAsync(context))">Remove</MudMenuItem>
                             </MudMenu>
                         </MudTd>
                     </RowTemplate>

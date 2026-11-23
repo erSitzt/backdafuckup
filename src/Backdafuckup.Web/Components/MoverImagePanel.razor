@@ -110,9 +110,9 @@
 
         <div class="d-flex gap-2 mt-4">
             <MudSpacer />
-            <MudButton Variant="Variant.Outlined" Disabled="@(_busy || string.IsNullOrWhiteSpace(_registry))" OnClick="@(() => SaveAsync(push: false))">Save</MudButton>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.CloudUpload"
-                       Disabled="@(_busy || string.IsNullOrWhiteSpace(_registry) || _image.Shipped is null)" OnClick="@(() => SaveAsync(push: true))">Save and push</MudButton>
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" Disabled="@(_busy || string.IsNullOrWhiteSpace(_registry))" OnClick="@(() => SaveAsync(push: false))">Save</MudButton></RoleGate>
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.CloudUpload"
+                       Disabled="@(_busy || string.IsNullOrWhiteSpace(_registry) || _image.Shipped is null)" OnClick="@(() => SaveAsync(push: true))">Save and push</MudButton></RoleGate>
         </div>
         @if (_busy)
         {

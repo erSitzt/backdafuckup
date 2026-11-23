@@ -30,7 +30,8 @@
             </div>
             @if (item.Action is { } action)
             {
-                <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy == item)" OnClick="@(() => RunAsync(item, action))">@action.Label</MudButton>
+                @* The only action the server offers is a failed VM's retry: running its job (POST api/jobs/{id}/run). *@
+                <RoleGate Min="@UserRoles.Operator"><MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy == item)" OnClick="@(() => RunAsync(item, action))">@action.Label</MudButton></RoleGate>
             }
         </div>
     }

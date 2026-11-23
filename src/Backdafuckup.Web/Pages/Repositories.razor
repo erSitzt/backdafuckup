@@ -3,6 +3,7 @@
 @inject ISnackbar Snackbar
 @inject IDialogService Dialogs
 @inject NavigationManager Navigation
+@inject AuthState Auth
 
 <PageTitle>Repositories – backdafuckup</PageTitle>
 <PageHeader Title="Backup Repositories" Description="Where the backups are stored: deduplicated and compressed, every restore point complete on its own.">
@@ -40,7 +41,7 @@
         <div class="d-flex gap-2 mt-4">
             <MudButton OnClick="@(() => _adding = false)">Cancel</MudButton>
             <MudSpacer />
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="AddAsync">Add</MudButton>
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="AddAsync">Add</MudButton></RoleGate>
         </div>
     </MudPaper>
 }
@@ -71,7 +72,7 @@
         <div class="d-flex gap-2 mt-4">
             <MudButton OnClick="@(() => _extentFor = null)">Cancel</MudButton>
             <MudSpacer />
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="AddExtentAsync">Add extent</MudButton>
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="AddExtentAsync">Add extent</MudButton></RoleGate>
         </div>
     </MudPaper>
 }
@@ -118,22 +119,22 @@ else
                     {
                         <MudMenuItem Icon="@Icons.Material.Filled.OpenInNew" Href="@($"/infrastructure/repositories/{context.Id}")">Open: chains, rebalance, settings</MudMenuItem>
                     }
-                    <MudMenuItem Icon="@Icons.Material.Filled.AddBox" OnClick="@(() => StartExtent(context))">@(context.Kind == "ScaleOut" ? "Add extent…" : "Add extent (makes it a scale-out repository)…")</MudMenuItem>
-                    <MudMenuItem Icon="@Icons.Material.Filled.CleaningServices" OnClick="@(() => CollectGarbageAsync(context))">Remove unreferenced data now</MudMenuItem>
-                    <MudMenuItem Icon="@Icons.Material.Filled.Sync" OnClick="@(() => RescanAsync(context))">Import restore points missing in the catalog</MudMenuItem>
+                    <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.AddBox" OnClick="@(() => StartExtent(context))">@(context.Kind == "ScaleOut" ? "Add extent…" : "Add extent (makes it a scale-out repository)…")</MudMenuItem>
+                    <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.CleaningServices" OnClick="@(() => CollectGarbageAsync(context))">Remove unreferenced data now</MudMenuItem>
+                    <MudMenuItem title="@Auth.Needs(UserRoles.Operator)" Disabled="@(!Auth.Can(UserRoles.Operator))" Icon="@Icons.Material.Filled.Sync" OnClick="@(() => RescanAsync(context))">Import restore points missing in the catalog</MudMenuItem>
                     @if (context.Kind == "ScaleOut")
                     {
                     }
                     else if (context.Format == 1)
                     {
-                        <MudMenuItem Icon="@Icons.Material.Filled.Inventory2" OnClick="@(() => ConvertAsync(context))">Convert to pack files…</MudMenuItem>
+                        <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Inventory2" OnClick="@(() => ConvertAsync(context))">Convert to pack files…</MudMenuItem>
                     }
                     else if (context.PackingUnfinished)
                     {
-                        <MudMenuItem Icon="@Icons.Material.Filled.Inventory2" OnClick="@(() => ConvertAsync(context))">Continue packing old chunks</MudMenuItem>
+                        <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Inventory2" OnClick="@(() => ConvertAsync(context))">Continue packing old chunks</MudMenuItem>
                     }
                     <MudDivider />
-                    <MudMenuItem Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="@(() => RemoveAsync(context))">Remove from the console (data is kept)</MudMenuItem>
+                    <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="@(() => RemoveAsync(context))">Remove from the console (data is kept)</MudMenuItem>
                 </MudMenu>
             </MudTd>
         </RowTemplate>

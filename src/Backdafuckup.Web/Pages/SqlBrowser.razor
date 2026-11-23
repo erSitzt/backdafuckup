@@ -11,7 +11,7 @@
 @if (_error is not null)
 {
     <MudAlert Severity="Severity.Error" Class="mb-3">@_error</MudAlert>
-    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="OpenAsync" StartIcon="@AppIcons.Database">Open again</MudButton>
+    <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="OpenAsync" StartIcon="@AppIcons.Database">Open again</MudButton></RoleGate>
     <MudButton Variant="Variant.Text" Href="/backups" Class="ml-2">Back to backups</MudButton>
 }
 else if (_mount is null || _sql is null)
@@ -28,7 +28,7 @@ else
         <ConsistencyChip Consistency="@_mount.Consistency" Reason="@_mount.ConsistencyReason" Warning="@_mount.ConsistencyWarning" />
         <MudSpacer />
         <MudText Typo="Typo.caption">Closes after @_mount.IdleTimeoutMinutes minutes without use.</MudText>
-        <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="CloseAsync" StartIcon="@Icons.Material.Filled.Close">Close</MudButton>
+        <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="CloseAsync" StartIcon="@Icons.Material.Filled.Close">Close</MudButton></RoleGate>
     </MudStack>
 
     @foreach (var warning in _mount.Warnings.Concat(_sql.Warnings))
@@ -68,19 +68,19 @@ else
                             <MudText Typo="Typo.body2" Class="mud-text-secondary">@db.Instance@(instance?.Product is { } product ? $" · {product}" : "")</MudText>
                             <ConsistencyChip Consistency="@db.Consistency" Reason="@db.ConsistencyReason" />
                             <MudSpacer />
-                            <MudTooltip Text="Attach the database from the backup to an instance, without copying it, e.g. to take tables or rows out of it. Unpublish removes it again.">
+                            <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher"><MudTooltip Text="Attach the database from the backup to an instance, without copying it, e.g. to take tables or rows out of it. Unpublish removes it again.">
                                 <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Link"
                                            Disabled="@(!db.Restorable || !CanExport(db))" OnClick="@(() => OpenPublishAsync(db, restore: false))">Publish</MudButton>
-                            </MudTooltip>
-                            <MudTooltip Text="Copy the database files into a VM under new names and attach them as a new database, on the original or another instance.">
+                            </MudTooltip></RoleGate>
+                            <RoleGate Min="@UserRoles.RestoreOperator"><MudTooltip Text="Copy the database files into a VM under new names and attach them as a new database, on the original or another instance.">
                                 <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@AppIcons.Restore"
                                            Disabled="@(!db.Restorable || !CanExport(db))" OnClick="@(() => OpenPublishAsync(db, restore: true))">Restore</MudButton>
-                            </MudTooltip>
+                            </MudTooltip></RoleGate>
                             <MudTooltip Text="The database files as they are in the backup, plus a script that attaches them to an instance.">
-                                <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.FolderZip"
-                                           Disabled="@(!CanExport(db) || _preparing)" OnClick="@(() => ExportFilesAsync(db))">Export files</MudButton>
-                                <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Download"
-                                           Disabled="@(!db.Restorable || !CanExport(db))" OnClick="@(() => OpenPublishAsync(db, restore: false, export: true))">Export .bak</MudButton>
+                                <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.FolderZip"
+                                           Disabled="@(!CanExport(db) || _preparing)" OnClick="@(() => ExportFilesAsync(db))">Export files</MudButton></RoleGate>
+                                <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher"><MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Download"
+                                           Disabled="@(!db.Restorable || !CanExport(db))" OnClick="@(() => OpenPublishAsync(db, restore: false, export: true))">Export .bak</MudButton></RoleGate>
                             </MudTooltip>
                         </MudStack>
 
@@ -238,8 +238,8 @@ else
                 <MudAlert Severity="Severity.Info" Dense="true">No account yet. Add a Windows credential or a SQL Server login under <MudLink Href="/infrastructure/credentials">Credentials</MudLink>.</MudAlert>
             }
             <div>
-                <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.Cable" Disabled="@(_targetVm is null || _accountId is null || _checking)"
-                           OnClick="CheckTargetAsync">Connect</MudButton>
+                <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher"><MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.Cable" Disabled="@(_targetVm is null || _accountId is null || _checking)"
+                           OnClick="CheckTargetAsync">Connect</MudButton></RoleGate>
                 @if (_checking)
                 {
                     <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="ml-2" />
@@ -349,8 +349,9 @@ else
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="@(() => _publishOpen = false)">Cancel</MudButton>
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@(_restoreMode ? AppIcons.Restore : Icons.Material.Filled.Link)"
-                   Disabled="@(!CanPublish || _starting)" OnClick="PublishAsync">@(_exportMode ? "Export" : _restoreMode ? (_overwrite ? "Overwrite" : "Restore") : "Publish")</MudButton>
+        @* A restore needs a restore operator; publish and export a SQL publisher too (the server checks its groups). *@
+        <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@(_restoreMode ? null : UserRoles.SqlPublisher)"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@(_restoreMode ? AppIcons.Restore : Icons.Material.Filled.Link)"
+                   Disabled="@(!CanPublish || _starting)" OnClick="PublishAsync">@(_exportMode ? "Export" : _restoreMode ? (_overwrite ? "Overwrite" : "Restore") : "Publish")</MudButton></RoleGate>
     </DialogActions>
 </MudDialog>
 

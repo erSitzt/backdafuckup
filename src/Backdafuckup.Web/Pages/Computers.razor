@@ -65,7 +65,7 @@ else
                                 }
                                 else
                                 {
-                                    <MudLink Href="@($"/jobs/new?kind=computers&computer={Uri.EscapeDataString(computer.NativeId)}")" Typo="Typo.body2">New job for it</MudLink>
+                                    <RoleGate Min="@UserRoles.Administrator"><MudLink Href="@($"/jobs/new?kind=computers&computer={Uri.EscapeDataString(computer.NativeId)}")" Typo="Typo.body2">New job for it</MudLink></RoleGate>
                                 }
                             </td>
                             <td>@computer.AddedUtc.ToLocalTime().ToString("d")<div class="cell-sub">@(computer.Origin == "manual" ? "added by hand" : "discovered")</div></td>
@@ -88,7 +88,7 @@ else
                     <MudSelectItem T="Guid" Value="credential.Id">@credential.UserName</MudSelectItem>
                 }
             </MudSelect>
-            <MudButton Variant="Variant.Outlined" Color="Color.Primary" Disabled="@(HostList.Count == 0 || _credentialId == Guid.Empty || _installing)" OnClick="InstallAsync" Class="mt-1">Install</MudButton>
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" Color="Color.Primary" Disabled="@(HostList.Count == 0 || _credentialId == Guid.Empty || _installing)" OnClick="InstallAsync" Class="mt-1">Install</MudButton></RoleGate>
         </div>
         <MudText Typo="Typo.caption" Class="help-text">
             Over SMB (port 445 and the admin share ADMIN$ open to this server); for a local administrator account Windows also needs LocalAccountTokenFilterPolicy. Windows credentials are managed under
@@ -108,7 +108,7 @@ else
                         <MudSelectItem T="Guid" Value="agent.Id">@agent.HostName (@(agent.VmName ?? "no VM"))</MudSelectItem>
                     }
                 </MudSelect>
-                <MudButton Variant="Variant.Outlined" Color="Color.Primary" Disabled="@(_candidate == Guid.Empty)" OnClick="AddAsync">Add</MudButton>
+                <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" Color="Color.Primary" Disabled="@(_candidate == Guid.Empty)" OnClick="AddAsync">Add</MudButton></RoleGate>
             </div>
             <MudText Typo="Typo.caption" Class="help-text">
                 For a VM on a hypervisor this server does not back up (Hyper-V, Proxmox …), or to test computer backups with a VM. A VM of a connected pool is still backed up as a VM by its VM jobs.

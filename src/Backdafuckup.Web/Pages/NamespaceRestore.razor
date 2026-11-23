@@ -234,7 +234,7 @@ else
     <div class="d-flex gap-2">
         <MudButton Href="/backups">Cancel</MudButton>
         <MudSpacer />
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.SettingsBackupRestore" Disabled="@(_busy || !Ready || _planning || _plan?.Errors.Count > 0)" OnClick="StartAsync">Start restore</MudButton>
+        <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.SettingsBackupRestore" Disabled="@(_busy || !Ready || _planning || _plan?.Errors.Count > 0)" OnClick="StartAsync">Start restore</MudButton></RoleGate>
     </div>
 }
 

@@ -70,11 +70,11 @@ else
                     <MudTooltip Text="@(Auth.Can(UserRoles.Operator) ? "Run now (incremental)" : "Running a job needs the Operator role")"><MudIconButton Icon="@Icons.Material.Filled.PlayArrow" Color="Color.Primary" Disabled="!Auth.Can(UserRoles.Operator)" OnClick="@(() => RunAsync(context, false))" aria-label="@($"Run {context.Name} now")" /></MudTooltip>
                 }
                 <MudMenu Icon="@Icons.Material.Filled.MoreVert" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Dense="true" AriaLabel="@($"Actions for {context.Name}")">
-                    <MudMenuItem Icon="@Icons.Material.Filled.FastForward" Disabled="@(context.IsRunning || !Auth.Can(UserRoles.Operator))" OnClick="@(() => RunAsync(context, true))">Run an active full</MudMenuItem>
+                    <MudMenuItem title="@Auth.Needs(UserRoles.Operator)" Icon="@Icons.Material.Filled.FastForward" Disabled="@(context.IsRunning || !Auth.Can(UserRoles.Operator))" OnClick="@(() => RunAsync(context, true))">Run an active full</MudMenuItem>
                     <MudMenuItem Icon="@Icons.Material.Filled.Edit" Href="@($"/jobs/{context.Id}")">@(Auth.Can(UserRoles.Administrator) ? "Edit" : "Settings")</MudMenuItem>
-                    <MudMenuItem Icon="@(context.Enabled ? Icons.Material.Filled.PauseCircle : Icons.Material.Filled.PlayCircle)" Disabled="!Auth.Can(UserRoles.Operator)" OnClick="@(() => ToggleAsync(context))">@(context.Enabled ? "Disable" : "Enable")</MudMenuItem>
+                    <MudMenuItem title="@Auth.Needs(UserRoles.Operator)" Icon="@(context.Enabled ? Icons.Material.Filled.PauseCircle : Icons.Material.Filled.PlayCircle)" Disabled="!Auth.Can(UserRoles.Operator)" OnClick="@(() => ToggleAsync(context))">@(context.Enabled ? "Disable" : "Enable")</MudMenuItem>
                     <MudDivider />
-                    <MudMenuItem Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" Disabled="@(context.IsRunning || !Auth.Can(UserRoles.Administrator))" OnClick="@(() => DeleteAsync(context))">Delete</MudMenuItem>
+                    <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" Disabled="@(context.IsRunning || !Auth.Can(UserRoles.Administrator))" OnClick="@(() => DeleteAsync(context))">Delete</MudMenuItem>
                 </MudMenu>
                 </div>
             </MudTd>

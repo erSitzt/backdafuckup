@@ -141,8 +141,8 @@ else
                     <MudTd DataLabel="File" Class="mono" Style="word-break:break-all">@context.FileName</MudTd>
                     <MudTd DataLabel="Size" Style="text-align:right;white-space:nowrap">@Fmt.Bytes(context.Bytes)</MudTd>
                     <MudTd Style="text-align:right">
-                        <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Download" OnClick="@(() => DownloadAsync(context))"
-                                   aria-label="@($"Download {context.FileName}")">Download</MudButton>
+                        <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher"><MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Download" OnClick="@(() => DownloadAsync(context))"
+                                   aria-label="@($"Download {context.FileName}")">Download</MudButton></RoleGate>
                     </MudTd>
                 </RowTemplate>
             </MudTable>
@@ -218,7 +218,7 @@ else
                 <MudAlert Severity="Severity.Info" Dense="true">No account yet. Add a Windows credential or a SQL Server login under <MudLink Href="/infrastructure/credentials">Credentials</MudLink>.</MudAlert>
             }
             <div>
-                <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.Cable" Disabled="@(_targetVm is null || _accountId is null || _checking)" OnClick="CheckTargetAsync">Connect</MudButton>
+                <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher"><MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.Cable" Disabled="@(_targetVm is null || _accountId is null || _checking)" OnClick="CheckTargetAsync">Connect</MudButton></RoleGate>
                 @if (_checking)
                 {
                     <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="ml-2" />
@@ -297,8 +297,9 @@ else
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="@(() => _open = false)">Cancel</MudButton>
-        <MudButton Variant="Variant.Filled" Color="@(_overwrite ? Color.Error : Color.Primary)" Disabled="@(_target is null || _instance is null || string.IsNullOrWhiteSpace(_name) || _starting || Checks().Any(c => c.Severity == Severity.Error))"
-                   OnClick="StartAsync">@(_overwrite ? "Overwrite" : _export ? "Export" : _publish ? "Publish" : "Restore")</MudButton>
+        @* A restore needs a restore operator; publish and export a SQL publisher too (the server checks its groups). *@
+        <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@(_export || _publish ? UserRoles.SqlPublisher : null)"><MudButton Variant="Variant.Filled" Color="@(_overwrite ? Color.Error : Color.Primary)" Disabled="@(_target is null || _instance is null || string.IsNullOrWhiteSpace(_name) || _starting || Checks().Any(c => c.Severity == Severity.Error))"
+                   OnClick="StartAsync">@(_overwrite ? "Overwrite" : _export ? "Export" : _publish ? "Publish" : "Restore")</MudButton></RoleGate>
     </DialogActions>
 </MudDialog>
 

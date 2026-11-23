@@ -54,7 +54,7 @@ else
             <MudAlert Severity="Severity.Success" Class="mb-4">
                 <div class="d-flex align-center flex-wrap" style="gap: 12px">
                     <span><b>@file.FileName</b> (@Fmt.Bytes(file.SizeBytes)) is on the backup server until @Fmt.Time(file.ExpiresUtc).</span>
-                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.Download" OnClick="DownloadExportAsync">Download .bak</MudButton>
+                    <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher"><MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.Download" OnClick="DownloadExportAsync">Download .bak</MudButton></RoleGate>
                 </div>
             </MudAlert>
         }
