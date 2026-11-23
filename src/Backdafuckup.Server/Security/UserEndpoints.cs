@@ -21,16 +21,16 @@ public static class UserEndpoints
             var me = manager.GetUserId(http.User);
             var roles = await RolesByUserAsync(db, ct);
             var list = await db.Users.AsNoTracking().OrderBy(u => u.UserName).ToListAsync(ct);
-            var scoped = (await (from a in db.ScopedRoleAssignments join g in db.ObjectGroups on a.GroupId equals g.Id select new { a.UserId, a.Role, a.GroupId, g.Name }).ToListAsync(ct))
-                .GroupBy(x => x.UserId).ToDictionary(g => g.Key, g => g.OrderBy(x => x.Name).Select(x => new ScopedRoleDto(x.Role, x.GroupId, x.Name)).ToList());
+            var scoped = (await (from a in db.ScopedRoleAssignments join g in db.ObjectGroups on a.GroupId equals g.Id select new { a.UserId, a.Role, a.GroupId, g.Name, a.Source }).ToListAsync(ct))
+                .GroupBy(x => x.UserId).ToDictionary(g => g.Key, g => g.OrderBy(x => x.Name).Select(x => new ScopedRoleDto(x.Role, x.GroupId, x.Name, x.Source)).ToList());
             return Results.Ok(list.Select(u => ToDto(u, roles.GetValueOrDefault(u.Id), me, time) with { Scoped = scoped.GetValueOrDefault(u.Id) ?? [] }).ToList());
         }).WithDescription("The users with their source (local, directory, identity provider), role, roles on object groups, last sign-in and whether they are locked.");
 
         users.MapPost("/", async (CreateUserDto request, UserManager<AppUser> manager, HttpContext http, TimeProvider time, ILoggerFactory logs, CancellationToken ct) =>
         {
-            if (UserRoles.Rank(request.Role) < 0)
+            if (UserRoles.Rank(request.Role) < 0 && request.Role != UserRoles.None)
             {
-                return Results.Problem($"There is no role '{request.Role}'; choose one of {string.Join(", ", UserRoles.Ascending)}.", statusCode: StatusCodes.Status400BadRequest);
+                return Results.Problem($"There is no role '{request.Role}'; choose one of {string.Join(", ", UserRoles.Ascending)} or {UserRoles.None}.", statusCode: StatusCodes.Status400BadRequest);
             }
 
             var user = new AppUser
@@ -44,16 +44,20 @@ public static class UserEndpoints
                 return Results.ValidationProblem(created.Errors.ToDictionary(e => e.Code, e => new[] { e.Description }));
             }
 
-            await manager.AddToRoleAsync(user, request.Role);
+            if (request.Role != UserRoles.None)
+            {
+                await manager.AddToRoleAsync(user, request.Role);
+            }
+
             Log(logs, http, $"created user {user.UserName} with the role {request.Role}");
-            return Results.Ok(ToDto(user, request.Role, manager.GetUserId(http.User), time));
+            return Results.Ok(ToDto(user, request.Role == UserRoles.None ? null : request.Role, manager.GetUserId(http.User), time));
         }).WithDescription("Creates a local user with a role.");
 
         users.MapPut("/{id:guid}/role", async (Guid id, SetUserRoleDto request, UserManager<AppUser> manager, AppDbContext db, HttpContext http, ILoggerFactory logs, CancellationToken ct) =>
         {
-            if (UserRoles.Rank(request.Role) < 0)
+            if (UserRoles.Rank(request.Role) < 0 && request.Role != UserRoles.None)
             {
-                return Results.Problem($"There is no role '{request.Role}'; choose one of {string.Join(", ", UserRoles.Ascending)}.", statusCode: StatusCodes.Status400BadRequest);
+                return Results.Problem($"There is no role '{request.Role}'; choose one of {string.Join(", ", UserRoles.Ascending)} or {UserRoles.None}.", statusCode: StatusCodes.Status400BadRequest);
             }
 
             if (await manager.FindByIdAsync(id.ToString()) is not { } user)
@@ -67,11 +71,15 @@ public static class UserEndpoints
             }
 
             await manager.RemoveFromRolesAsync(user, [.. (await manager.GetRolesAsync(user)).Where(r => UserRoles.Rank(r) >= 0)]);
-            await manager.AddToRoleAsync(user, request.Role);
+            if (request.Role != UserRoles.None)
+            {
+                await manager.AddToRoleAsync(user, request.Role);
+            }
+
             await manager.UpdateSecurityStampAsync(user);
             Log(logs, http, $"set the role of {user.UserName} to {request.Role}");
             return Results.NoContent();
-        }).WithDescription("Sets a user's role (one role per user). Refused for the last local administrator.");
+        }).WithDescription("Sets a user's role (one role per user; None: roles on object groups only). Refused for the last local administrator.");
 
         users.MapPost("/{id:guid}/password", async (Guid id, ResetPasswordDto request, UserManager<AppUser> manager, HttpContext http, ILoggerFactory logs) =>
         {

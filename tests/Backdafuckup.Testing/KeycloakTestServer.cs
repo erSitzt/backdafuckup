@@ -20,7 +20,7 @@ public sealed class KeycloakTestServer : IAsyncDisposable
     private const string Realm = """
         {
           "realm": "bdfu", "enabled": true, "sslRequired": "none",
-          "groups": [ { "name": "bdfu-operators" }, { "name": "bdfu-admins" } ],
+          "groups": [ { "name": "bdfu-operators" }, { "name": "bdfu-admins" }, { "name": "bdfu-sql-publishers" } ],
           "clients": [ {
             "clientId": "backdafuckup", "enabled": true, "protocol": "openid-connect", "publicClient": false, "secret": "test-secret",
             "standardFlowEnabled": true, "directAccessGrantsEnabled": false, "redirectUris": [ "https://localhost/*" ], "webOrigins": [],
@@ -34,7 +34,9 @@ public sealed class KeycloakTestServer : IAsyncDisposable
             { "username": "olga", "enabled": true, "email": "olga@example.test", "emailVerified": true, "firstName": "Olga", "lastName": "Operator",
               "credentials": [ { "type": "password", "value": "olga-password", "temporary": false } ], "groups": [ "/bdfu-operators" ] },
             { "username": "nora", "enabled": true, "email": "nora@example.test", "emailVerified": true, "firstName": "Nora", "lastName": "Nobody",
-              "credentials": [ { "type": "password", "value": "nora-password", "temporary": false } ] }
+              "credentials": [ { "type": "password", "value": "nora-password", "temporary": false } ] },
+            { "username": "pia", "enabled": true, "email": "pia@example.test", "emailVerified": true, "firstName": "Pia", "lastName": "Publisher",
+              "credentials": [ { "type": "password", "value": "pia-password", "temporary": false } ], "groups": [ "/bdfu-sql-publishers" ] }
           ]
         }
         """;

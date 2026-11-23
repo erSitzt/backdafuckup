@@ -96,6 +96,16 @@ Each phase: tests green, admin guide (*Users, roles and audit*) and runbook upda
 - **Console:** *Users & Roles* has *Object groups* (editor with members, rules, preview) and per user *On groups*; the SQL
   database page gates restore/overwrite (Restore operator) and publish/export (also SQL publisher), offers only allowed
   VMs and instances, and has *Export .bak* (of the base restore point); *SQL Server databases* lists *My publishes*.
+- **F4 (identity provider part):** `auth.oidc` holds `ScopedValues` (claim value → scoped role on a group). At each OIDC
+  sign-in `OidcSignIn.SyncScopedAsync` sets the user's assignments with `source = oidc` to what the values give (manual
+  ones untouched); a scoped value alone signs in without a global role. The users list marks provider roles; `PUT
+  /api/users/{id}/scoped-roles` replaces only manual ones; a group referenced by a value is in use. Directory groups get
+  the same with phase D.
+- **SQL only (user's choice 2026-11-23):** a SQL publisher without a global role (`None`, or a provider value for the
+  group only) reaches only the SQL area: policy `SqlRead` (Read-only, or a SqlPublisher assignment) on the SQL databases,
+  `publish-targets`, `GET /api/agents` (filtered to the groups' VMs), the account lists, and the sessions (filtered to the
+  ones they started; the live hub adds them to the dashboard group only with a global role and lets them join their own
+  sessions only). The console shows a reduced menu and sends *Home* to the SQL databases.
 - **Fixed on the way:** `POST /api/sql/inventory` was Operator, so a restore operator could not *Connect* in the restore
   dialog; it is Restore operator now.
 

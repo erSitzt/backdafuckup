@@ -29,9 +29,15 @@ public sealed record OidcSettings
 
     public string? UserNameClaim { get; init; }
 
+    /// <summary>Claim values that give a role on an object group (F4).</summary>
+    public List<ScopedRoleValue> ScopedValues { get; init; } = [];
+
     /// <summary>Whether a sign-in can start: on, with an authority and a client.</summary>
     public bool Usable => Enabled && Authority.Length > 0 && ClientId.Length > 0;
 }
+
+/// <summary>A claim value that gives a role on an object group.</summary>
+public sealed record ScopedRoleValue(string Value, string Role, Guid GroupId);
 
 /// <summary>
 /// The identity provider's settings in the catalog (key <c>auth.oidc</c>). A change takes effect at the next sign-in: the
@@ -139,6 +145,37 @@ public static class OidcSignIn
         return UserRoles.Highest(roleValues.Where(m => m.Value.Length > 0 && values.Contains(m.Value)).Select(m => m.Key));
     }
 
+    /// <summary>The roles on object groups the claim's values give (each once).</summary>
+    public static List<(string Role, Guid GroupId)> ScopedFrom(IEnumerable<string> claimValues, IEnumerable<ScopedRoleValue> scopedValues)
+    {
+        var values = claimValues.ToHashSet(StringComparer.Ordinal);
+        return [.. scopedValues.Where(m => m.Value.Length > 0 && values.Contains(m.Value) && UserRoles.Scoped.Contains(m.Role)).Select(m => (m.Role, m.GroupId)).Distinct()];
+    }
+
+    /// <summary>
+    /// Sets the user's roles on groups that come from <paramref name="source"/> to <paramref name="wanted"/>: the ones no
+    /// longer wanted go, the missing ones come (for groups that still exist). Roles an administrator gave stay as they are.
+    /// </summary>
+    /// <returns>The roles from the source now, as "SQL publisher on dev-sql".</returns>
+    public static async Task<List<string>> SyncScopedAsync(
+        AppDbContext db, Guid userId, IReadOnlyCollection<(string Role, Guid GroupId)> wanted, string source, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        ArgumentNullException.ThrowIfNull(wanted);
+        var groupIds = wanted.Select(w => w.GroupId).ToList();
+        var groups = await db.ObjectGroups.Where(g => groupIds.Contains(g.Id)).ToDictionaryAsync(g => g.Id, g => g.Name, cancellationToken).ConfigureAwait(false);
+        var want = wanted.Where(w => groups.ContainsKey(w.GroupId)).ToList();
+        var existing = await db.ScopedRoleAssignments.Where(a => a.UserId == userId).ToListAsync(cancellationToken).ConfigureAwait(false);
+        db.ScopedRoleAssignments.RemoveRange(existing.Where(a => a.Source == source && !want.Contains((a.Role, a.GroupId))));
+        foreach (var (role, groupId) in want.Where(w => !existing.Any(a => a.Role == w.Role && a.GroupId == w.GroupId)))
+        {
+            db.ScopedRoleAssignments.Add(new ScopedRoleAssignmentEntity { UserId = userId, Role = role, GroupId = groupId, Source = source, CreatedUtc = now });
+        }
+
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return [.. want.Select(w => $"{UserRoles.Display(w.Role)} on {groups[w.GroupId]}")];
+    }
+
     /// <summary>The user name from the token: the configured claim, else preferred_username, email, upn, name, the subject.</summary>
     public static string UserNameFrom(ClaimsPrincipal principal, string? claim) =>
         new[] { claim, "preferred_username", "email", "upn", "name", "sub" }.OfType<string>().Select(c => principal.FindFirst(c)?.Value).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))
@@ -172,7 +209,10 @@ public static class OidcSignIn
             return;
         }
 
-        if (RoleFrom(values, settings.RoleValues) is not { } role)
+        // A value that only gives a role on a group signs in without a global role: a SQL publisher then sees the SQL area only.
+        var scoped = ScopedFrom(values, settings.ScopedValues);
+        var role = RoleFrom(values, settings.RoleValues);
+        if (role is null && scoped.Count == 0)
         {
             Refuse($"{userName} has none of the values that map to a backdafuckup role in the claim '{settings.RoleClaim}' (it has: {(values.Count == 0 ? "none" : string.Join(", ", values))}).");
             return;
@@ -208,11 +248,17 @@ public static class OidcSignIn
         user.LastSignInUtc = DateTimeOffset.UtcNow;
         await users.UpdateAsync(user).ConfigureAwait(false);
         var current = (await users.GetRolesAsync(user).ConfigureAwait(false)).Where(r => UserRoles.Rank(r) >= 0).ToList();
-        if (current.Count != 1 || current[0] != role)
+        if (role is null ? current.Count > 0 : current.Count != 1 || current[0] != role)
         {
             await users.RemoveFromRolesAsync(user, current).ConfigureAwait(false);
-            await users.AddToRoleAsync(user, role).ConfigureAwait(false);
+            if (role is not null)
+            {
+                await users.AddToRoleAsync(user, role).ConfigureAwait(false);
+            }
         }
+
+        var onGroups = await SyncScopedAsync(
+            services.GetRequiredService<AppDbContext>(), user.Id, scoped, ScopedRoleSources.Oidc, DateTimeOffset.UtcNow, context.HttpContext.RequestAborted).ConfigureAwait(false);
 
         // The console's cookie, as for a password sign-in.
         var signIn = services.GetRequiredService<SignInManager<AppUser>>();
@@ -222,6 +268,7 @@ public static class OidcSignIn
         {
             UserName = userName, UserId = user.Id, Role = role, Via = "oidc", Action = "auth.sign-in", Route = $"GET {CallbackPath}", TargetType = "users",
             TargetId = user.Id.ToString(), TargetName = userName, Result = AuditResults.Succeeded, RemoteAddress = Audit.Address(context.HttpContext),
+            Detail = onGroups.Count == 0 ? null : JsonSerializer.Serialize(new { onGroups }),
         });
     }
 

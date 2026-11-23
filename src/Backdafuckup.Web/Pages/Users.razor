@@ -24,7 +24,7 @@
             <MudTextField @bind-Value="_password" Label="Password" InputType="InputType.Password" Variant="Variant.Outlined" Immediate="true" Style="min-width:220px"
                           HelperText="At least 12 characters." />
             <MudSelect T="string" @bind-Value="_role" Label="Role" Variant="Variant.Outlined" Style="min-width:200px" ToStringFunc="UserRoles.Display">
-                @foreach (var role in UserRoles.Ascending)
+                @foreach (var role in UserRoles.Ascending.Append(UserRoles.None))
                 {
                     <MudSelectItem T="string" Value="@role">@UserRoles.Display(role)</MudSelectItem>
                 }
@@ -71,9 +71,9 @@ else
                 }
             </MudTd>
             <MudTd>
-                <MudSelect T="string" Value="@context.Role" ValueChanged="@(role => SetRoleAsync(context, role))" Dense="true" Variant="Variant.Text" Disabled="_busy"
+                <MudSelect T="string" Value="@(context.Role ?? UserRoles.None)" ValueChanged="@(role => SetRoleAsync(context, role))" Dense="true" Variant="Variant.Text" Disabled="_busy"
                            ToStringFunc="UserRoles.Display" Style="min-width:170px">
-                    @foreach (var role in UserRoles.Ascending)
+                    @foreach (var role in UserRoles.Ascending.Append(UserRoles.None))
                     {
                         <MudSelectItem T="string" Value="@role">@UserRoles.Display(role)</MudSelectItem>
                     }
@@ -82,9 +82,18 @@ else
             <MudTd>
                 @foreach (var scoped in context.Scoped ?? [])
                 {
-                    <MudChip T="string" Size="Size.Small" OnClose="@(_ => SetScopedAsync(context, (context.Scoped ?? []).Where(s => s != scoped).ToList()))" Disabled="_busy">
-                        @UserRoles.Display(scoped.Role) on @scoped.GroupName
-                    </MudChip>
+                    @if (scoped.Source is null or ScopedRoleSources.Manual)
+                    {
+                        <MudChip T="string" Size="Size.Small" OnClose="@(_ => SetScopedAsync(context, Manual(context).Where(s => s != scoped).ToList()))" Disabled="_busy">
+                            @UserRoles.Display(scoped.Role) on @scoped.GroupName
+                        </MudChip>
+                    }
+                    else
+                    {
+                        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" title="From the identity provider's claim: set again at each sign-in">
+                            @UserRoles.Display(scoped.Role) on @scoped.GroupName (@(_oidc?.DisplayName ?? "identity provider"))
+                        </MudChip>
+                    }
                 }
             </MudTd>
             <MudTd Class="c-560">@SourceName(context.Source)</MudTd>
@@ -127,7 +136,7 @@ else
                 </MudSelect>
                 <MudButton OnClick="@(() => _assigning = null)">Cancel</MudButton>
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _scopedGroup is null)"
-                           OnClick="@(() => SetScopedAsync(assigning, [.. assigning.Scoped ?? [], new ScopedRoleDto(_scopedRole, _scopedGroup!.Value)]))">Give</MudButton>
+                           OnClick="@(() => SetScopedAsync(assigning, [.. Manual(assigning), new ScopedRoleDto(_scopedRole, _scopedGroup!.Value)]))">Give</MudButton>
             </div>
             <MudText Typo="Typo.body2" Class="mt-2">
                 It adds to their role (@UserRoles.Display(assigning.Role)), which still decides what they see. A SQL publisher publishes databases as new
@@ -158,6 +167,8 @@ else
             OpenID Connect (Entra ID, Keycloak), code flow with PKCE. Register this callback URL at the provider: <span class="mono">@_oidc.CallbackUrl</span>.
             The role comes from a claim: with Entra ID, app roles assigned to groups (claim <span class="mono">roles</span>); with Keycloak, groups (claim <span class="mono">groups</span>).
             A user with none of the values below cannot sign in this way; with several, the highest role counts.
+            Values can also give a role on an object group (e.g. <span class="mono">backdafuckup.SqlPublisher</span> → SQL publisher on dev-sql): it is set again at each
+            sign-in. Such a value alone signs in without a global role: a SQL publisher then sees the SQL area and its own sessions only.
         </MudText>
         <div class="d-flex flex-wrap" style="gap:12px">
             <MudTextField @bind-Value="_oidcName" Label="Button text: Sign in with …" Variant="Variant.Outlined" Style="min-width:220px" />
@@ -176,6 +187,30 @@ else
                               Variant="Variant.Outlined" Style="min-width:200px" />
             }
         </div>
+        <MudText Typo="Typo.subtitle2" Class="mt-4 mb-1">Roles on object groups</MudText>
+        @foreach (var row in _oidcScoped)
+        {
+            <div class="d-flex flex-wrap align-center" style="gap:12px">
+                <MudTextField @bind-Value="row.Value" Label="Claim value" Placeholder="backdafuckup.SqlPublisher" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width:260px" />
+                <MudSelect T="string" @bind-Value="row.Role" Label="Role" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width:180px" ToStringFunc="UserRoles.Display">
+                    @foreach (var role in UserRoles.Scoped)
+                    {
+                        <MudSelectItem T="string" Value="@role">@UserRoles.Display(role)</MudSelectItem>
+                    }
+                </MudSelect>
+                <MudSelect T="Guid?" @bind-Value="row.GroupId" Label="On group" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width:200px"
+                           ToStringFunc="@(id => _groups.FirstOrDefault(g => g.Id == id)?.Name ?? string.Empty)">
+                    @foreach (var g in _groups)
+                    {
+                        <MudSelectItem T="Guid?" Value="@g.Id">@g.Name</MudSelectItem>
+                    }
+                </MudSelect>
+                <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="@(() => _oidcScoped.Remove(row))" aria-label="Remove the value" />
+            </div>
+        }
+        <MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" Disabled="@(_groups.Count == 0)" OnClick="@(() => _oidcScoped.Add(new ScopedValueRow()))">
+            @(_groups.Count == 0 ? "Add a value (needs an object group first)" : "Add a value")
+        </MudButton>
         @if (_oidcTest is { } test)
         {
             <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Warning)" Dense="true" Class="mt-3">@test.Message</MudAlert>
@@ -211,6 +246,19 @@ else
     private string? _oidcUserClaim;
     private Dictionary<string, string> _oidcValues = new(StringComparer.Ordinal);
     private OidcTestResultDto? _oidcTest;
+    private List<ScopedValueRow> _oidcScoped = [];
+
+    private sealed class ScopedValueRow
+    {
+        public string? Value { get; set; }
+
+        public string Role { get; set; } = UserRoles.SqlPublisher;
+
+        public Guid? GroupId { get; set; }
+    }
+
+    /// <summary>The roles on groups an administrator gave (the ones from the identity provider follow its claim).</summary>
+    private static IEnumerable<ScopedRoleDto> Manual(UserDto user) => (user.Scoped ?? []).Where(s => s.Source is null or ScopedRoleSources.Manual);
 
     protected override async Task OnInitializedAsync()
     {
@@ -231,11 +279,13 @@ else
         (_oidcEnabled, _oidcName, _oidcAuthority, _oidcClient, _oidcSecret, _oidcClaim, _oidcUserClaim) =
             (settings.Enabled, settings.DisplayName, settings.Authority, settings.ClientId, null, settings.RoleClaim, settings.UserNameClaim);
         _oidcValues = new Dictionary<string, string>(settings.RoleValues, StringComparer.Ordinal);
+        _oidcScoped = [.. (settings.ScopedValues ?? []).Select(v => new ScopedValueRow { Value = v.Value, Role = v.Role, GroupId = v.GroupId })];
     }
 
     private OidcSettingsDto OidcForm() => new(
         _oidcEnabled, _oidcName ?? string.Empty, _oidcAuthority ?? string.Empty, _oidcClient ?? string.Empty, _oidcSecret, false, _oidcClaim ?? string.Empty,
-        _oidcValues.Where(v => !string.IsNullOrWhiteSpace(v.Value)).ToDictionary(v => v.Key, v => v.Value), _oidcUserClaim);
+        _oidcValues.Where(v => !string.IsNullOrWhiteSpace(v.Value)).ToDictionary(v => v.Key, v => v.Value), _oidcUserClaim, null,
+        [.. _oidcScoped.Where(r => !string.IsNullOrWhiteSpace(r.Value) && r.GroupId is not null).Select(r => new ScopedRoleValueDto(r.Value!.Trim(), r.Role, r.GroupId!.Value))]);
 
     private Task TestOidcAsync() => RunAsync(async () => _oidcTest = await Api.PostAsync<OidcTestResultDto>("api/sign-in-sources/oidc/test", OidcForm()));
 

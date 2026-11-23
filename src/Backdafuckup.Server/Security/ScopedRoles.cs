@@ -59,6 +59,18 @@ public static class ScopedRoles
 /// </summary>
 public sealed class SqlPublishScope(IDbContextFactory<AppDbContext> dbFactory, ObjectGroupResolver resolver)
 {
+    /// <summary>Whether the user reads everything (a global role); without one, a SQL publisher sees the SQL area and its own sessions only.</summary>
+    public static bool ReadsAll(ClaimsPrincipal user) => AppRoles.Rank(AppRoles.Of(user)) >= AppRoles.Rank(AppRoles.ReadOnly);
+
+    /// <summary>The VMs and computers the user may publish onto (all of them, or the ones of a group with any or one instance); null for every one.</summary>
+    public async Task<HashSet<string>?> AllowedVmsAsync(ClaimsPrincipal user, CancellationToken cancellationToken)
+    {
+        var targets = await TargetsAsync(user, cancellationToken).ConfigureAwait(false);
+        return targets.All
+            ? null
+            : targets.VmNativeIds.Concat(targets.Instances.Select(i => i[..i.LastIndexOf('/')])).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
     /// <summary>Whether the user's global role allows every target, so no group is checked.</summary>
     public static bool Unlimited(ClaimsPrincipal user) => AppRoles.Rank(AppRoles.Of(user)) >= AppRoles.Rank(AppRoles.RestoreOperator);
 

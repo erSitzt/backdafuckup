@@ -280,6 +280,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
         {
             e.ToTable("scoped_role_assignments");
             e.Property(x => x.Role).HasMaxLength(32);
+            e.Property(x => x.Source).HasMaxLength(32).HasDefaultValue(Contracts.ScopedRoleSources.Manual);
             e.HasIndex(x => new { x.UserId, x.Role, x.GroupId }).IsUnique();
             e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<ObjectGroupEntity>().WithMany().HasForeignKey(x => x.GroupId).OnDelete(DeleteBehavior.Restrict);

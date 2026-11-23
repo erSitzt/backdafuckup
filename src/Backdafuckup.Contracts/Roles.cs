@@ -20,6 +20,12 @@ public static class UserRoles
     /// </summary>
     public const string SqlPublisher = "SqlPublisher";
 
+    /// <summary>
+    /// No global role: the user has roles on object groups only (a SQL publisher sees the SQL area and its own sessions).
+    /// Accepted where a role is set; stored as no role at all.
+    /// </summary>
+    public const string None = "None";
+
     /// <summary>The roles that can be given on object groups.</summary>
     public static IReadOnlyList<string> Scoped { get; } = [SqlPublisher];
 
@@ -46,6 +52,7 @@ public static class UserRoles
         Operator => "Operator",
         Administrator => "Administrator",
         SqlPublisher => "SQL publisher",
+        None => "None (roles on groups only)",
         null => "no role",
         _ => role,
     };
@@ -71,7 +78,8 @@ public sealed record UserDto(
     IReadOnlyList<ScopedRoleDto>? Scoped = null);
 
 /// <summary>A role on the objects of a group.</summary>
-public sealed record ScopedRoleDto(string Role, Guid GroupId, string? GroupName = null);
+/// <param name="Source">Who gave it (<see cref="ScopedRoleSources"/>); one from the identity provider is set again at each sign-in.</param>
+public sealed record ScopedRoleDto(string Role, Guid GroupId, string? GroupName = null, string? Source = null);
 
 /// <summary>Kinds of rules of an object group: what of a VM or computer they compare.</summary>
 public static class ObjectGroupRuleKinds
@@ -140,9 +148,26 @@ public sealed record ChangePasswordDto(string CurrentPassword, string NewPasswor
 /// <param name="HasClientSecret">Read only: a secret is stored.</param>
 /// <param name="RoleValues">The claim value per role (<see cref="UserRoles"/>); a role without one is not given through the provider.</param>
 /// <param name="UserNameClaim">The claim that names the user (default preferred_username, then email, upn).</param>
+/// <param name="ScopedValues">Claim values that give a role on an object group (spec 2026-11-23-1344, F4).</param>
 public sealed record OidcSettingsDto(
     bool Enabled, string DisplayName, string Authority, string ClientId, string? ClientSecret, bool HasClientSecret, string RoleClaim,
-    IReadOnlyDictionary<string, string> RoleValues, string? UserNameClaim = null, string? CallbackUrl = null);
+    IReadOnlyDictionary<string, string> RoleValues, string? UserNameClaim = null, string? CallbackUrl = null, IReadOnlyList<ScopedRoleValueDto>? ScopedValues = null);
+
+/// <summary>
+/// A value of the provider's role claim (or later a directory group) that gives a role on an object group: whoever has it
+/// gets the role there at each sign-in, and loses it when they no longer have it.
+/// </summary>
+public sealed record ScopedRoleValueDto(string Value, string Role, Guid GroupId, string? GroupName = null);
+
+/// <summary>Where a role on a group comes from.</summary>
+public static class ScopedRoleSources
+{
+    /// <summary>Given by an administrator on Users &amp; Roles.</summary>
+    public const string Manual = "manual";
+
+    /// <summary>From a claim value of the identity provider, set again at each sign-in.</summary>
+    public const string Oidc = "oidc";
+}
 
 /// <summary>What the console's sign-in page offers besides a password.</summary>
 /// <param name="OidcDisplayName">"Sign in with …" when an identity provider is set up and on.</param>

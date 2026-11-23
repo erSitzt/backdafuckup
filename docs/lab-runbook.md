@@ -386,6 +386,7 @@ for it under *Credentials*.
 | R3 | As them, a publish onto another instance (by API) and a restore. | 403 naming the group ("… is in none of them") and "it needs Restore operator". |
 | R4 | *Export .bak* as them onto the group's instance, then download it from the session. | The .bak is made on that instance and downloads; another user's export is refused. |
 | R5 | A token of the user repeats R3; the administrator looks at the audit log. | Same answers; the group change, the assignment, publish, unpublish, export, download and the refusals are recorded. |
+| R6 | Entra ID: an app role `backdafuckup.SqlPublisher`, mapped under *Roles on object groups* to SQL publisher on the group; a user assigned only that app role signs in with Microsoft. | Signed in without a global role, *SQL publisher on the group (Microsoft)*: the menu shows SQL Server, API Tokens and About only; *Home* leads to the SQL databases; other pages and `GET /api/jobs` are refused; *History* is not offered, their own sessions open. With the app role removed in Entra, the next sign-in is refused. |
 
 ## Results
 

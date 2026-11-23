@@ -39,6 +39,14 @@ public sealed class AuthState
     /// <summary>Whether the user has the role on an object group (SQL publisher); the server checks the object.</summary>
     public bool HasScoped(string role) => User?.ScopedRoles?.Contains(role) == true;
 
+    /// <summary>A SQL publisher without a global role: the console shows the SQL area only (the server allows no more).</summary>
+    public bool SqlOnly => User is not null && Role is null && HasScoped(UserRoles.SqlPublisher);
+
+    /// <summary>The role for the top bar: the global one, else the roles on groups.</summary>
+    public string RoleText => Role is not null ? UserRoles.Display(Role)
+        : User?.ScopedRoles is { Count: > 0 } scoped ? string.Join(", ", scoped.Select(UserRoles.Display))
+        : UserRoles.Display(null);
+
     /// <summary>The global role, or the scoped one on some group.</summary>
     public bool Can(string minimum, string? orScoped) => Can(minimum) || (orScoped is not null && HasScoped(orScoped));
 

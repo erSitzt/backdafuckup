@@ -99,10 +99,17 @@ public static class AgentEndpoints
 
         var console = app.MapGroup("/api/agents");
 
-        console.MapGet("/", async (AppDbContext db, AgentService agents, AgentRegistry registry, AgentPackages packages, CancellationToken ct) =>
+        console.MapGet("/", async (AppDbContext db, AgentService agents, AgentRegistry registry, AgentPackages packages, Security.SqlPublishScope scope, HttpContext http, CancellationToken ct) =>
         {
             var vms = await db.Inventory.AsNoTracking().Where(i => i.Kind == InventoryKind.Vm).ToListAsync(ct);
             var list = await db.Agents.AsNoTracking().OrderBy(a => a.HostName).ToListAsync(ct);
+
+            // A SQL publisher without a global role sees the agents of its groups' VMs only.
+            if (!Security.SqlPublishScope.ReadsAll(http.User) && await scope.AllowedVmsAsync(http.User, ct) is { } allowed)
+            {
+                list = [.. list.Where(a => a.VmNativeId is { } vm && allowed.Contains(vm))];
+            }
+
             return list.Select(a => a.ToDto(
                 agents.IsOnline(a.Id), vms.FirstOrDefault(v => v.NativeId == a.VmNativeId)?.Name, packages.Get(a.Build)?.FilesHash, registry.HasCapability(a.Id, AgentProtocol.CapabilityRestoreFiles),
                 registry.HasCapability(a.Id, AgentProtocol.CapabilitySqlRestore),

@@ -41,7 +41,7 @@ else
                     <MudLink Href="/about" Typo="Typo.caption" Color="Color.Inherit" Class="mr-4" Style="opacity:0.75">v@(about.Version)</MudLink>
                 </MudTooltip>
             }
-            <MudLink Href="/account" Typo="Typo.body2" Color="Color.Inherit" Class="mr-2" title="Your account and password">@Auth.User.UserName <span style="color: var(--mud-palette-text-secondary)">· @UserRoles.Display(Auth.Role)</span></MudLink>
+            <MudLink Href="/account" Typo="Typo.body2" Color="Color.Inherit" Class="mr-2" title="Your account and password">@Auth.User.UserName <span style="color: var(--mud-palette-text-secondary)">· @Auth.RoleText</span></MudLink>
             <MudTooltip Text="Sign out">
                 <MudIconButton Icon="@Icons.Material.Filled.Logout" Color="Color.Inherit" OnClick="LogoutAsync" />
             </MudTooltip>

@@ -24,13 +24,14 @@ public static class SignInSourceEndpoints
             .AllowAnonymous().WithDescription("Starts a sign-in through the identity provider (a redirect to it); it comes back to /signin-oidc.");
 
         var sources = app.MapGroup("/api/sign-in-sources");
-        sources.MapGet("/oidc", (OidcSettingsStore store, HttpContext http) => Results.Ok(ToDto(store.Current, http)))
+        sources.MapGet("/oidc", async (OidcSettingsStore store, AppDbContext db, HttpContext http, CancellationToken ct) => Results.Ok(ToDto(store.Current, http, await GroupNamesAsync(db, ct))))
             .WithDescription("The identity provider's settings (without the client secret) and the callback URL to register there.");
 
-        sources.MapPut("/oidc", async (OidcSettingsDto request, OidcSettingsStore store, CredentialProtector protector, IConfiguration configuration, HttpContext http,
+        sources.MapPut("/oidc", async (OidcSettingsDto request, OidcSettingsStore store, CredentialProtector protector, IConfiguration configuration, AppDbContext db, HttpContext http,
             CancellationToken ct) =>
         {
-            var problems = Validate(request, store.Current, configuration);
+            var groups = await GroupNamesAsync(db, ct);
+            var problems = Validate(request, store.Current, configuration, groups);
             if (problems.Count > 0)
             {
                 return Results.ValidationProblem(problems);
@@ -47,13 +48,16 @@ public static class SignInSourceEndpoints
                 RoleValues = request.RoleValues.Where(v => UserRoles.Rank(v.Key) >= 0 && !string.IsNullOrWhiteSpace(v.Value))
                     .ToDictionary(v => v.Key, v => v.Value.Trim(), StringComparer.Ordinal),
                 UserNameClaim = string.IsNullOrWhiteSpace(request.UserNameClaim) ? null : request.UserNameClaim.Trim(),
+                ScopedValues = [.. (request.ScopedValues ?? []).Where(v => !string.IsNullOrWhiteSpace(v.Value))
+                    .Select(v => new ScopedRoleValue(v.Value.Trim(), v.Role, v.GroupId)).Distinct()],
             };
             await store.SaveAsync(settings, ct);
             Audit.Detail(http, new
             {
                 settings.Enabled, settings.Authority, settings.ClientId, settings.RoleClaim, settings.RoleValues, secretChanged = !string.IsNullOrEmpty(request.ClientSecret),
+                scopedValues = settings.ScopedValues.Select(v => $"{v.Value}: {UserRoles.Display(v.Role)} on {groups.GetValueOrDefault(v.GroupId)}"),
             });
-            return Results.Ok(ToDto(settings, http));
+            return Results.Ok(ToDto(settings, http, groups));
         }).WithDescription("Saves the identity provider's settings; an empty client secret keeps the stored one. The next sign-in uses them.");
 
         sources.MapPost("/oidc/test", async (OidcSettingsDto request, IHttpClientFactory clients, CancellationToken ct) =>
@@ -83,7 +87,7 @@ public static class SignInSourceEndpoints
         }).WithDescription("Fetches the identity provider's discovery document for the given authority (through this server), to check the settings before saving them.");
     }
 
-    private static Dictionary<string, string[]> Validate(OidcSettingsDto request, OidcSettings stored, IConfiguration configuration)
+    private static Dictionary<string, string[]> Validate(OidcSettingsDto request, OidcSettings stored, IConfiguration configuration, IReadOnlyDictionary<Guid, string> groups)
     {
         var problems = new Dictionary<string, string[]>(StringComparer.Ordinal);
         var https = configuration.GetValue("Auth:OidcRequireHttpsMetadata", true);
@@ -107,15 +111,29 @@ public static class SignInSourceEndpoints
             problems["roleClaim"] = ["Name the claim that carries the roles (Entra ID app roles: roles; Keycloak groups: groups)."];
         }
 
-        if (request.Enabled && !request.RoleValues.Any(v => UserRoles.Rank(v.Key) >= 0 && !string.IsNullOrWhiteSpace(v.Value)))
+        var scoped = (request.ScopedValues ?? []).Where(v => !string.IsNullOrWhiteSpace(v.Value)).ToList();
+        if (request.Enabled && !request.RoleValues.Any(v => UserRoles.Rank(v.Key) >= 0 && !string.IsNullOrWhiteSpace(v.Value)) && scoped.Count == 0)
         {
             problems["roleValues"] = ["Map at least one role to a claim value, or nobody can sign in through the provider."];
+        }
+
+        if (scoped.FirstOrDefault(v => !UserRoles.Scoped.Contains(v.Role)) is { } wrong)
+        {
+            problems["scopedValues"] = [$"'{wrong.Role}' cannot be given on a group; one of {string.Join(", ", UserRoles.Scoped)}."];
+        }
+        else if (scoped.FirstOrDefault(v => !groups.ContainsKey(v.GroupId)) is { } missing)
+        {
+            problems["scopedValues"] = [$"The value {missing.Value} names a group that does not exist ({missing.GroupId})."];
         }
 
         return problems;
     }
 
-    private static OidcSettingsDto ToDto(OidcSettings s, HttpContext http) => new(
+    private static OidcSettingsDto ToDto(OidcSettings s, HttpContext http, IReadOnlyDictionary<Guid, string> groups) => new(
         s.Enabled, s.DisplayName, s.Authority, s.ClientId, null, s.ProtectedClientSecret is not null, s.RoleClaim, s.RoleValues, s.UserNameClaim,
-        $"{http.Request.Scheme}://{http.Request.Host}{OidcSignIn.CallbackPath}");
+        $"{http.Request.Scheme}://{http.Request.Host}{OidcSignIn.CallbackPath}",
+        [.. s.ScopedValues.Select(v => new ScopedRoleValueDto(v.Value, v.Role, v.GroupId, groups.GetValueOrDefault(v.GroupId)))]);
+
+    private static async Task<Dictionary<Guid, string>> GroupNamesAsync(AppDbContext db, CancellationToken ct) =>
+        await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ToDictionaryAsync(db.ObjectGroups, g => g.Id, g => g.Name, ct);
 }

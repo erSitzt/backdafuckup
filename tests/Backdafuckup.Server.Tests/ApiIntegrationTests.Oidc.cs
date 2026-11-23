@@ -68,6 +68,82 @@ public sealed partial class ApiIntegrationTests
         Assert.DoesNotContain(KeycloakTestServer.ClientSecret, change.Detail, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_claim_value_gives_a_role_on_an_object_group_at_each_sign_in_and_takes_it_away_again()
+    {
+        var admin = await SignedInClientAsync();
+        await using var keycloak = await KeycloakTestServer.StartAsync(Ct);
+        var dev = await Read<ObjectGroupDto>(admin.PostAsJsonAsync("/api/object-groups", new SaveObjectGroupDto("dev-sql", null, [new ObjectGroupMemberDto("vm-dev", "SQLEXPRESS")], []), Ct));
+        var qa = await Read<ObjectGroupDto>(admin.PostAsJsonAsync("/api/object-groups", new SaveObjectGroupDto("qa-sql", null, [new ObjectGroupMemberDto("vm-qa")], []), Ct));
+        OidcSettingsDto Settings(Guid group) => new(true, "Keycloak", keycloak.Authority, KeycloakTestServer.ClientId, KeycloakTestServer.ClientSecret, false, "groups",
+            new Dictionary<string, string> { [UserRoles.Operator] = "bdfu-operators" }, null, null, [new ScopedRoleValueDto("bdfu-sql-publishers", UserRoles.SqlPublisher, group)]);
+
+        // A value must name a scoped role and a group that exists.
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/sign-in-sources/oidc", Settings(Guid.NewGuid()), Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/sign-in-sources/oidc",
+            Settings(dev.Id) with { ScopedValues = [new ScopedRoleValueDto("bdfu-sql-publishers", UserRoles.Operator, dev.Id)] }, Ct)).StatusCode);
+        var saved = await Read<OidcSettingsDto>(admin.PutAsJsonAsync("/api/sign-in-sources/oidc", Settings(dev.Id), Ct));
+        Assert.Equal("dev-sql", Assert.Single(saved.ScopedValues!).GroupName);
+
+        // Pia's only group gives SQL publisher on dev-sql: she signs in without a global role, with the role there.
+        var pia = await OidcSignInAsync("pia", "pia-password");
+        Assert.Equal("/", pia.Landing);
+        var me = (await pia.Client.GetFromJsonAsync<CurrentUserDto>("/api/auth/me", Ct))!;
+        Assert.Empty(me.Roles);
+        Assert.Equal([UserRoles.SqlPublisher], me.ScopedRoles);
+
+        // So she reaches the SQL area and her own sessions, nothing else.
+        Assert.Equal(HttpStatusCode.OK, (await pia.Client.GetAsync("/api/sql/databases", Ct)).StatusCode);
+        Assert.Empty((await pia.Client.GetFromJsonAsync<List<AgentDto>>("/api/agents", Ct))!);
+        using (var jobs = await pia.Client.GetAsync("/api/jobs", Ct))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, jobs.StatusCode);
+            var refusal = await jobs.Content.ReadAsStringAsync(Ct);
+            Assert.True(refusal.Contains("Roles on object groups alone do not allow GET /api/jobs", StringComparison.Ordinal) && refusal.Contains("it needs Read-only.", StringComparison.Ordinal), refusal);
+        }
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await pia.Client.GetAsync("/api/connections", Ct)).StatusCode);
+        Guid hers, others;
+        await using (var db = await _factory!.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync(Ct))
+        {
+            var sessions = new[] { "pia", "admin" }.Select(by => new SessionEntity
+            {
+                Kind = SessionKind.SqlPublish, Name = $"publish by {by}", TriggeredBy = by, State = SessionState.Succeeded, CreatedUtc = DateTimeOffset.UtcNow,
+            }).ToList();
+            db.Sessions.AddRange(sessions);
+            await db.SaveChangesAsync(Ct);
+            (hers, others) = (sessions[0].Id, sessions[1].Id);
+        }
+
+        Assert.Equal([hers], (await pia.Client.GetFromJsonAsync<List<SessionSummaryDto>>("/api/sessions", Ct))!.Select(s => s.Id));
+        Assert.Equal(HttpStatusCode.OK, (await pia.Client.GetAsync($"/api/sessions/{hers}/log", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await pia.Client.GetAsync($"/api/sessions/{others}", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await pia.Client.GetAsync($"/api/sessions/{others}/log", Ct)).StatusCode);
+        Assert.True((await admin.GetFromJsonAsync<List<SessionSummaryDto>>("/api/sessions", Ct))!.Count >= 2);
+        Assert.Equal(["vm-dev/SQLEXPRESS"], (await pia.Client.GetFromJsonAsync<SqlPublishTargetsDto>("/api/sql/publish-targets", Ct))!.Instances);
+        var user = (await admin.GetFromJsonAsync<List<UserDto>>("/api/users", Ct))!.Single(u => u.UserName == "pia");
+        Assert.Equal(("dev-sql", ScopedRoleSources.Oidc), (Assert.Single(user.Scoped!).GroupName, user.Scoped![0].Source));
+        Assert.Null(user.Role);
+        var used = (await admin.GetFromJsonAsync<List<ObjectGroupDto>>("/api/object-groups", Ct))!.Single(g => g.Id == dev.Id).UsedBy;
+        Assert.Equal(["Keycloak value bdfu-sql-publishers: SQL publisher", "pia: SQL publisher"], used);
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.DeleteAsync($"/api/object-groups/{dev.Id}", Ct)).StatusCode);
+
+        // An administrator's change of her roles on groups leaves the provider's alone.
+        await Ok(admin.PutAsJsonAsync($"/api/users/{user.Id}/scoped-roles", new[] { new ScopedRoleDto(UserRoles.SqlPublisher, qa.Id) }, Ct));
+        user = (await admin.GetFromJsonAsync<List<UserDto>>("/api/users", Ct))!.Single(u => u.UserName == "pia");
+        Assert.Equal([("dev-sql", ScopedRoleSources.Oidc), ("qa-sql", ScopedRoleSources.Manual)], user.Scoped!.Select(s => (s.GroupName!, s.Source!)).ToArray());
+
+        // The value now points at qa-sql: at her next sign-in dev-sql goes, and qa-sql stays the administrator's.
+        await Ok(admin.PutAsJsonAsync("/api/sign-in-sources/oidc", Settings(qa.Id), Ct));
+        await OidcSignInAsync("pia", "pia-password");
+        user = (await admin.GetFromJsonAsync<List<UserDto>>("/api/users", Ct))!.Single(u => u.UserName == "pia");
+        Assert.Equal([("qa-sql", ScopedRoleSources.Manual)], user.Scoped!.Select(s => (s.GroupName!, s.Source!)).ToArray());
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"/api/object-groups/{dev.Id}", Ct)).StatusCode);
+
+        var audit = await AuditAsync(admin, page => page.Entries.Count(e => e.Action == "auth.sign-in" && e.UserName == "pia") >= 2);
+        Assert.Contains(audit, e => e.Action == "auth.sign-in" && e.UserName == "pia" && e.Detail is { } d && d.Contains("SQL publisher on dev-sql", StringComparison.Ordinal));
+    }
+
     /// <summary>
     /// A browser's sign-in: the console's start redirects to Keycloak, whose login form is filled in; Keycloak posts the
     /// code back (form_post) to the server's callback, which issues the console's cookie and redirects.

@@ -13,7 +13,7 @@ internal static class TestAuth
         services.AddSingleton(sp =>
         {
             auth = new AuthState(sp.GetRequiredService<ApiClient>());
-            auth.Use(new CurrentUserDto("tester", [role], scoped));
+            auth.Use(new CurrentUserDto("tester", role == UserRoles.None ? [] : [role], scoped));
             return auth;
         });
         return auth!;

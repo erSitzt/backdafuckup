@@ -281,9 +281,32 @@ public static class OperationEndpoints
 
     private static void MapSessions(RouteGroupBuilder sessions)
     {
-        sessions.MapGet("/", async (AppDbContext db, int? limit, string? kind, Guid? jobId, CancellationToken ct) =>
+        // A SQL publisher without a global role sees the sessions it started, nothing else.
+        sessions.AddEndpointFilter(async (context, next) =>
+        {
+            var http = context.HttpContext;
+            if (!Security.SqlPublishScope.ReadsAll(http.User) && http.Request.RouteValues.TryGetValue("id", out var raw) && Guid.TryParse(raw?.ToString(), out var sessionId))
+            {
+                var db = http.RequestServices.GetRequiredService<AppDbContext>();
+                var by = await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => s.TriggeredBy).FirstOrDefaultAsync(http.RequestAborted);
+                if (!string.Equals(by, http.User.Identity?.Name, StringComparison.Ordinal))
+                {
+                    return Results.Problem($"Your role {Security.AppRoles.Display(UserRoles.SqlPublisher)} shows only the sessions you started.", statusCode: StatusCodes.Status403Forbidden);
+                }
+            }
+
+            return await next(context);
+        });
+
+        sessions.MapGet("/", async (AppDbContext db, int? limit, string? kind, Guid? jobId, HttpContext http, CancellationToken ct) =>
         {
             var query = db.Sessions.AsQueryable();
+            if (!Security.SqlPublishScope.ReadsAll(http.User))
+            {
+                var me = http.User.Identity?.Name;
+                query = query.Where(s => s.TriggeredBy == me);
+            }
+
             if (Enum.TryParse<SessionKind>(kind, true, out var k))
             {
                 query = query.Where(s => s.Kind == k);
@@ -848,16 +871,34 @@ public static class OperationEndpoints
 }
 
 /// <summary>Live updates for the web console: for every role.</summary>
-[Authorize(Policy = Security.Policies.ReadOnly)]
-public sealed class LiveHub : Hub<ILiveClient>
+[Authorize(Policy = Security.Policies.SqlRead)]
+public sealed class LiveHub(IDbContextFactory<AppDbContext> dbFactory) : Hub<ILiveClient>
 {
+    /// <summary>Every session's updates go to users with a global role; a SQL publisher without one follows its own sessions only.</summary>
     public override async Task OnConnectedAsync()
     {
-        await Groups.AddToGroupAsync(Context.ConnectionId, LiveGroups.Dashboard);
+        if (Context.User is { } user && Security.SqlPublishScope.ReadsAll(user))
+        {
+            await Groups.AddToGroupAsync(Context.ConnectionId, LiveGroups.Dashboard);
+        }
+
         await base.OnConnectedAsync();
     }
 
-    public Task JoinSession(Guid sessionId) => Groups.AddToGroupAsync(Context.ConnectionId, LiveGroups.Session(sessionId));
+    public async Task JoinSession(Guid sessionId)
+    {
+        if (Context.User is not { } user || !Security.SqlPublishScope.ReadsAll(user))
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(Context.ConnectionAborted);
+            var by = await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => s.TriggeredBy).FirstOrDefaultAsync(Context.ConnectionAborted);
+            if (!string.Equals(by, Context.User?.Identity?.Name, StringComparison.Ordinal))
+            {
+                throw new HubException("Only the sessions you started.");
+            }
+        }
+
+        await Groups.AddToGroupAsync(Context.ConnectionId, LiveGroups.Session(sessionId));
+    }
 
     public Task LeaveSession(Guid sessionId) => Groups.RemoveFromGroupAsync(Context.ConnectionId, LiveGroups.Session(sessionId));
 }

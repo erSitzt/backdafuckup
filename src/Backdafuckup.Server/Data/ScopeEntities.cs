@@ -61,5 +61,8 @@ public sealed class ScopedRoleAssignmentEntity
 
     public Guid GroupId { get; set; }
 
+    /// <summary>Who gave it: an administrator, or a claim value of the identity provider (Backdafuckup.Contracts.ScopedRoleSources).</summary>
+    public string Source { get; set; } = Contracts.ScopedRoleSources.Manual;
+
     public DateTimeOffset CreatedUtc { get; set; }
 }

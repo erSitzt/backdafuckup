@@ -241,7 +241,7 @@ try
     app.MapHomeEndpoints();
     Backdafuckup.Server.Computers.ComputerEndpoints.MapComputerEndpoints(app);
     Backdafuckup.Server.Computers.MachineBackupEndpoints.MapMachineBackupEndpoints(app);
-    app.MapHub<LiveHub>("/hubs/live").RequireAuthorization(Policies.ReadOnly);
+    app.MapHub<LiveHub>("/hubs/live").RequireAuthorization(Policies.SqlRead);
     app.MapFallbackToFile("index.html").AllowAnonymous();
 
     // Last: every endpoint gets its role.

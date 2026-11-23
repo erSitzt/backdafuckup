@@ -46,10 +46,19 @@ public sealed class NavMenuTests : BunitContext
         Assert.Equal(shown, LinksOf(cut, "Administration").Contains("Audit Log"));
     }
 
-    private void SignIn(string role)
+    [Fact]
+    public void A_sql_publisher_without_a_global_role_gets_the_sql_area_only()
+    {
+        SignIn(UserRoles.None, UserRoles.SqlPublisher);
+        var cut = Render<NavMenu>();
+        Assert.Empty(cut.FindComponents<MudNavGroup>());
+        Assert.Equal(["SQL Server", "API Tokens", "About"], cut.FindComponents<MudNavLink>().Select(l => l.Find("a").TextContent.Trim()));
+    }
+
+    private void SignIn(string role, params string[] scoped)
     {
         Services.AddSingleton(new ApiClient(new HttpClient { BaseAddress = new Uri("https://backup.test/") }));
-        TestAuth.SignedIn(Services, role);
+        TestAuth.SignedIn(Services, role, scoped);
     }
 
     private static IRenderedComponent<MudNavGroup> Group(IRenderedComponent<NavMenu> cut, string title) =>

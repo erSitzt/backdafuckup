@@ -36,6 +36,10 @@ public sealed class UsersPageTests : BunitContext
         Assert.Contains("never", rows[1].TextContent, StringComparison.Ordinal);
         Assert.Contains("Vera Viewer", rows[1].TextContent, StringComparison.Ordinal);
         Assert.Contains("SQL publisher on dev-sql", rows[1].TextContent, StringComparison.Ordinal);
+        // A role from the identity provider says so and cannot be closed here.
+        Assert.Contains("SQL publisher on dev-sql (identity provider)", rows[0].TextContent, StringComparison.Ordinal);
+        Assert.Empty(rows[0].QuerySelectorAll(".mud-chip-close-button"));
+        Assert.Single(rows[1].QuerySelectorAll(".mud-chip-close-button"));
         Assert.Contains("vera: SQL publisher", rows[2].TextContent, StringComparison.Ordinal);
         Assert.Contains("1 VM or computer · 1 single instance · 1 rule", rows[2].TextContent, StringComparison.Ordinal);
 
@@ -101,7 +105,8 @@ public sealed class UsersPageTests : BunitContext
                 {
                     Content = JsonContent.Create(new List<UserDto>
                     {
-                        new(Guid.NewGuid(), "admin", null, UserSources.Local, UserRoles.Administrator, DateTimeOffset.Parse("2026-11-23T09:00:00Z"), false, true),
+                        new(Guid.NewGuid(), "admin", null, UserSources.Local, UserRoles.Administrator, DateTimeOffset.Parse("2026-11-23T09:00:00Z"), false, true,
+                            [new ScopedRoleDto(UserRoles.SqlPublisher, Group, "dev-sql", ScopedRoleSources.Oidc)]),
                         new(Guid.NewGuid(), "vera", "Vera Viewer", UserSources.Local, UserRoles.ReadOnly, null, true, false, [new ScopedRoleDto(UserRoles.SqlPublisher, Group, "dev-sql")]),
                     }),
                 };

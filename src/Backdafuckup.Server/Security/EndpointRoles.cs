@@ -28,7 +28,7 @@ public static class EndpointRoles
         ["GET /api/ad/explores/{id:guid}/tree"] = Security.Policies.Restore, // directory tree
         ["GET /api/ad/restore-points/{id:guid}/targets"] = Security.Policies.Restore,
         // agents
-        ["GET /api/agents"] = Security.Policies.ReadOnly,
+        ["GET /api/agents"] = Security.Policies.SqlRead,
         ["POST /api/agents/install"] = Security.Policies.Administer,
         ["GET /api/agents/package"] = Security.Policies.Administer, // setup package contains the enrollment secret
         ["GET /api/agents/settings"] = Security.Policies.Administer, // returns the agent enrollment secret
@@ -59,12 +59,12 @@ public static class EndpointRoles
         ["PUT /api/connections/{id:guid}/usage-source"] = Security.Policies.Administer,
         ["POST /api/connections/{id:guid}/usage-source/test"] = Security.Policies.Administer,
         // credentials
-        ["GET /api/credentials"] = Security.Policies.ReadOnly,
+        ["GET /api/credentials"] = Security.Policies.SqlRead,
         ["POST /api/credentials"] = Security.Policies.Administer,
         ["GET /api/credentials/linux"] = Security.Policies.ReadOnly,
         ["POST /api/credentials/linux"] = Security.Policies.Administer,
         ["DELETE /api/credentials/linux/{id:guid}"] = Security.Policies.Administer,
-        ["GET /api/credentials/sql"] = Security.Policies.ReadOnly,
+        ["GET /api/credentials/sql"] = Security.Policies.SqlRead,
         ["POST /api/credentials/sql"] = Security.Policies.Administer,
         ["DELETE /api/credentials/sql/{id:guid}"] = Security.Policies.Administer,
         ["DELETE /api/credentials/{id:guid}"] = Security.Policies.Administer,
@@ -147,11 +147,11 @@ public static class EndpointRoles
         // restores
         ["POST /api/restores"] = Security.Policies.Restore,
         // sessions
-        ["GET /api/sessions"] = Security.Policies.ReadOnly,
-        ["GET /api/sessions/{id:guid}"] = Security.Policies.ReadOnly,
-        ["GET /api/sessions/{id:guid}/log"] = Security.Policies.ReadOnly,
+        ["GET /api/sessions"] = Security.Policies.SqlRead,
+        ["GET /api/sessions/{id:guid}"] = Security.Policies.SqlRead,
+        ["GET /api/sessions/{id:guid}/log"] = Security.Policies.SqlRead,
         ["POST /api/sessions/{id:guid}/stop"] = Security.Policies.SqlPublish, // a SQL publisher its own publishes and exports, a restore operator restore kinds (the handler checks); Operator any
-        ["GET /api/sessions/{id:guid}/throughput"] = Security.Policies.ReadOnly,
+        ["GET /api/sessions/{id:guid}/throughput"] = Security.Policies.SqlRead,
         // setup
         ["POST /api/setup"] = Anonymous,
         ["GET /api/setup/status"] = Anonymous,
@@ -160,15 +160,15 @@ public static class EndpointRoles
         ["GET /api/sql/backup-runs/{id:guid}/lines"] = Security.Policies.ReadOnly,
         ["GET /api/sql/backup-sets/downloads/{token}"] = Security.Policies.SqlPublish, // downloads database backups
         ["POST /api/sql/backup-sets/{id:guid}/link"] = Security.Policies.SqlPublish, // download link for a backup set
-        ["GET /api/sql/databases"] = Security.Policies.ReadOnly,
-        ["GET /api/sql/databases/{id:guid}"] = Security.Policies.ReadOnly,
-        ["GET /api/sql/databases/{id:guid}/plan"] = Security.Policies.ReadOnly,
+        ["GET /api/sql/databases"] = Security.Policies.SqlRead,
+        ["GET /api/sql/databases/{id:guid}"] = Security.Policies.SqlRead,
+        ["GET /api/sql/databases/{id:guid}/plan"] = Security.Policies.SqlRead,
         ["POST /api/sql/exports"] = Security.Policies.SqlPublish, // database backup files out of the repository
         ["GET /api/sql/exports/downloads/{token}"] = Security.Policies.SqlPublish, // downloads database backups
         ["GET /api/sql/exports/{sessionId:guid}"] = Security.Policies.SqlPublish,
         ["POST /api/sql/exports/{sessionId:guid}/link"] = Security.Policies.SqlPublish, // download link for exported backups
         ["POST /api/sql/inventory"] = Security.Policies.SqlPublish, // a SQL publisher: VMs of its groups, their allowed instances only
-        ["GET /api/sql/publish-targets"] = Security.Policies.ReadOnly,
+        ["GET /api/sql/publish-targets"] = Security.Policies.SqlRead,
         ["POST /api/sql/publishes"] = Security.Policies.SqlPublish,
         ["POST /api/sql/restores"] = Security.Policies.Restore,
         ["GET /api/sql/schedules"] = Security.Policies.ReadOnly,

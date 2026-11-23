@@ -2,6 +2,8 @@
 @implements IAsyncDisposable
 @inject ApiClient Api
 @inject LiveConnection Live
+@inject AuthState Auth
+@inject NavigationManager Navigation
 
 <PageTitle>Home – backdafuckup</PageTitle>
 <PageHeader Title="Home" Description="@Description">
@@ -84,6 +86,13 @@ else
 
     protected override async Task OnInitializedAsync()
     {
+        // A SQL publisher without a global role has no home page: its start is the SQL area.
+        if (Auth.SqlOnly)
+        {
+            Navigation.NavigateTo("/sql/databases", replace: true);
+            return;
+        }
+
         try
         {
             _layout = await Api.GetAsync<HomeLayoutStateDto>("api/home/layout");
