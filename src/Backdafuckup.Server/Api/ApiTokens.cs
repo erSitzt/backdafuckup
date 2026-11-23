@@ -189,7 +189,7 @@ public sealed class ApiTokenAuthenticationHandler(
             {
                 UserName = found.User.UserName ?? string.Empty, UserId = found.User.Id, Role = Security.AppRoles.Of(new ClaimsPrincipal(new ClaimsIdentity(claims))),
                 Via = $"token {found.Token.Prefix}", Action = "tokens.use", TargetType = "tokens", TargetId = found.Token.Id.ToString(), TargetName = found.Token.Name,
-                Result = Security.AuditResults.Succeeded, RemoteAddress = Context.Connection.RemoteIpAddress?.ToString(),
+                Result = Security.AuditResults.Succeeded, RemoteAddress = Security.Audit.Address(Context),
             });
         }
 

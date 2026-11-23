@@ -216,6 +216,13 @@ public static class Audit
         http.Items[SessionKey] = sessionId;
     }
 
+    /// <summary>The client's address, an IPv4 address as such (not mapped into IPv6).</summary>
+    public static string? Address(HttpContext http)
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        return http.Connection.RemoteIpAddress is { } ip ? (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString() : null;
+    }
+
     /// <summary>console, token with its prefix.</summary>
     public static string Via(ClaimsPrincipal user) =>
         user.FindFirst(ApiTokens.PrefixClaim)?.Value is { } prefix ? $"token {prefix}" : user.IsTokenRequest() ? "token" : "console";
@@ -248,7 +255,7 @@ public static class Audit
             Result = result,
             StatusCode = statusCode,
             Detail = http.Items[DetailKey] as string,
-            RemoteAddress = http.Connection.RemoteIpAddress?.ToString(),
+            RemoteAddress = Address(http),
             SessionId = http.Items[SessionKey] as Guid?,
         };
     }

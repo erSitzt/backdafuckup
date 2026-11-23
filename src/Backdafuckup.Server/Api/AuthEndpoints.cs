@@ -119,7 +119,7 @@ public static class AuthEndpoints
             {
                 UserName = user.UserName ?? string.Empty, UserId = user.Id, Role = AdministratorRole, Via = "console", Action = "setup.create", Route = "POST /api/setup",
                 TargetType = "users", TargetId = user.Id.ToString(), TargetName = user.UserName, Result = Security.AuditResults.Succeeded,
-                RemoteAddress = http.Connection.RemoteIpAddress?.ToString(),
+                RemoteAddress = Security.Audit.Address(http),
             });
             return Results.NoContent();
         });
@@ -142,7 +142,7 @@ public static class AuthEndpoints
                 Via = "console", Action = "auth.sign-in", Route = "POST /api/auth/login", TargetType = "users", TargetId = user?.Id.ToString(), TargetName = request.UserName,
                 Result = result.Succeeded ? Security.AuditResults.Succeeded : Security.AuditResults.Failed,
                 Detail = result.Succeeded ? null : System.Text.Json.JsonSerializer.Serialize(new { reason = result.IsLockedOut ? "locked out" : user is null ? "unknown user" : "wrong password" }),
-                RemoteAddress = http.Connection.RemoteIpAddress?.ToString(),
+                RemoteAddress = Security.Audit.Address(http),
             });
 
             return result.Succeeded ? Results.NoContent()
