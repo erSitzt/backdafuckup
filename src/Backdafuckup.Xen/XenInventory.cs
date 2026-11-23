@@ -127,6 +127,8 @@ internal static class XenInventory
                 ["diskBytes"] = disks.Sum(d => d!.Long("virtual_size")).ToString(CultureInfo.InvariantCulture),
                 ["cbtEnabled"] = (disks.Count > 0 && disks.All(d => d!.Bool("cbt_enabled"))).ToString(),
                 ["description"] = vm.Str("name_description"),
+                // The VM's tags (Xen Orchestra shows them), for object groups' rules.
+                ["tags"] = string.Join(',', vm.Set("tags")),
             }));
         }
 

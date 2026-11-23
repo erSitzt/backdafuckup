@@ -783,6 +783,9 @@ public static class EngineServiceCollectionExtensions
         services.AddHostedService(sp => sp.GetRequiredService<Sql.SqlBackupService>());
         services.Configure<Sql.SqlRestoreOptions>(configuration.GetSection("SqlRestore"));
         services.AddSingleton<Sql.SqlPublishSessionRunner>();
+        // Scoped roles (spec 2026-11-23-1344): object groups, and the SQL publisher's targets (checked by the sessions too).
+        services.AddSingleton<Security.ObjectGroupResolver>();
+        services.AddSingleton<Security.SqlPublishScope>();
         services.AddSingleton<Sql.SqlRestoreSessionRunner>();
         services.AddSingleton<Publishing.DiskPublishes>();
         services.TryAddSingleton<Backdafuckup.Smb.ISmbShareConnector, Backdafuckup.Smb.SmbShareConnector>();

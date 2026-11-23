@@ -51,11 +51,14 @@ public static class Policies
 
     public const string Administer = "Administer";
 
+    /// <summary>Restore operator and above, or a SQL publisher on an object group (the endpoint checks the target).</summary>
+    public const string SqlPublish = "SqlPublish";
+
     /// <summary>The role a policy needs at least; null for <see cref="SignedIn"/> and other policies.</summary>
     public static string? MinimumRole(string? policy) => policy switch
     {
         ReadOnly => AppRoles.ReadOnly,
-        Restore => AppRoles.RestoreOperator,
+        Restore or SqlPublish => AppRoles.RestoreOperator,
         Operate => AppRoles.Operator,
         Administer => AppRoles.Administrator,
         _ => null,
@@ -71,6 +74,7 @@ public static class Policies
             builder.AddPolicy(policy, Base().RequireRole(AppRoles.AtLeast(MinimumRole(policy)!)).Build());
         }
 
+        builder.AddPolicy(SqlPublish, Base().AddRequirements(new ScopedRoleRequirement(UserRoles.SqlPublisher, AppRoles.RestoreOperator)).Build());
         var administer = Base().RequireRole(AppRoles.Administrator).Build();
         return builder.SetDefaultPolicy(administer).SetFallbackPolicy(administer);
 

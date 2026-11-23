@@ -36,6 +36,12 @@ public sealed class AuthState
     /// <summary>Whether the user's role is <paramref name="minimum"/> or above.</summary>
     public bool Can(string minimum) => UserRoles.Rank(Role) >= UserRoles.Rank(minimum);
 
+    /// <summary>Whether the user has the role on an object group (SQL publisher); the server checks the object.</summary>
+    public bool HasScoped(string role) => User?.ScopedRoles?.Contains(role) == true;
+
+    /// <summary>The global role, or the scoped one on some group.</summary>
+    public bool Can(string minimum, string? orScoped) => Can(minimum) || (orScoped is not null && HasScoped(orScoped));
+
     /// <summary>Sets the signed-in user without asking the server (component tests).</summary>
     internal void Use(CurrentUserDto? user)
     {

@@ -1398,6 +1398,107 @@ namespace Backdafuckup.Server.Data.Migrations
                     b.ToTable("media_sets", (string)null);
                 });
 
+            modelBuilder.Entity("Backdafuckup.Server.Data.ObjectGroupEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_utc");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("description");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("name");
+
+                    b.Property<DateTimeOffset>("UpdatedUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_utc");
+
+                    b.HasKey("Id")
+                        .HasName("pk_object_groups");
+
+                    b.HasIndex("Name")
+                        .IsUnique()
+                        .HasDatabaseName("ix_object_groups_name");
+
+                    b.ToTable("object_groups", (string)null);
+                });
+
+            modelBuilder.Entity("Backdafuckup.Server.Data.ObjectGroupMemberEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("group_id");
+
+                    b.Property<string>("Instance")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("instance");
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("NativeId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("native_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_object_group_members");
+
+                    b.HasIndex("GroupId")
+                        .HasDatabaseName("ix_object_group_members_group_id");
+
+                    b.ToTable("object_group_members", (string)null);
+                });
+
+            modelBuilder.Entity("Backdafuckup.Server.Data.ObjectGroupRuleEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("group_id");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("value");
+
+                    b.HasKey("Id")
+                        .HasName("pk_object_group_rules");
+
+                    b.HasIndex("GroupId")
+                        .HasDatabaseName("ix_object_group_rules_group_id");
+
+                    b.ToTable("object_group_rules", (string)null);
+                });
+
             modelBuilder.Entity("Backdafuckup.Server.Data.ProviderArtifactEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1882,6 +1983,43 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasDatabaseName("ix_restore_points_repository_id_job_id_vm_native_id_created_utc");
 
                     b.ToTable("restore_points", (string)null);
+                });
+
+            modelBuilder.Entity("Backdafuckup.Server.Data.ScopedRoleAssignmentEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_utc");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("group_id");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("role");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_scoped_role_assignments");
+
+                    b.HasIndex("GroupId")
+                        .HasDatabaseName("ix_scoped_role_assignments_group_id");
+
+                    b.HasIndex("UserId", "Role", "GroupId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_scoped_role_assignments_user_id_role_group_id");
+
+                    b.ToTable("scoped_role_assignments", (string)null);
                 });
 
             modelBuilder.Entity("Backdafuckup.Server.Data.SessionEntity", b =>
@@ -4033,6 +4171,26 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasConstraintName("fk_media_sets_media_pools_pool_id");
                 });
 
+            modelBuilder.Entity("Backdafuckup.Server.Data.ObjectGroupMemberEntity", b =>
+                {
+                    b.HasOne("Backdafuckup.Server.Data.ObjectGroupEntity", null)
+                        .WithMany("Members")
+                        .HasForeignKey("GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_object_group_members_object_groups_group_id");
+                });
+
+            modelBuilder.Entity("Backdafuckup.Server.Data.ObjectGroupRuleEntity", b =>
+                {
+                    b.HasOne("Backdafuckup.Server.Data.ObjectGroupEntity", null)
+                        .WithMany("Rules")
+                        .HasForeignKey("GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_object_group_rules_object_groups_group_id");
+                });
+
             modelBuilder.Entity("Backdafuckup.Server.Data.RepositorySpaceSampleEntity", b =>
                 {
                     b.HasOne("Backdafuckup.Server.Data.BackupRepositoryEntity", null)
@@ -4051,6 +4209,23 @@ namespace Backdafuckup.Server.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_restore_point_disks_restore_points_restore_point_id");
+                });
+
+            modelBuilder.Entity("Backdafuckup.Server.Data.ScopedRoleAssignmentEntity", b =>
+                {
+                    b.HasOne("Backdafuckup.Server.Data.ObjectGroupEntity", null)
+                        .WithMany()
+                        .HasForeignKey("GroupId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_scoped_role_assignments_object_groups_group_id");
+
+                    b.HasOne("Backdafuckup.Server.Data.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_scoped_role_assignments_asp_net_users_user_id");
                 });
 
             modelBuilder.Entity("Backdafuckup.Server.Data.SessionLogEntry", b =>
@@ -4313,6 +4488,13 @@ namespace Backdafuckup.Server.Data.Migrations
             modelBuilder.Entity("Backdafuckup.Server.Data.InstantRecoveryEntity", b =>
                 {
                     b.Navigation("Vms");
+                });
+
+            modelBuilder.Entity("Backdafuckup.Server.Data.ObjectGroupEntity", b =>
+                {
+                    b.Navigation("Members");
+
+                    b.Navigation("Rules");
                 });
 
             modelBuilder.Entity("Backdafuckup.Server.Data.RestorePointEntity", b =>

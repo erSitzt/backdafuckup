@@ -374,6 +374,19 @@ The vCenter of section V, a host whose VMkernel addresses reach the backup serve
 | J11 | A write limit of 1 GiB; write 2 GiB in the VM. | Writes beyond it fail with "no space", the VM pauses with a question in vCenter; `BackdafuckupInstantRecoveryOverlayAlmostFull` fired before. |
 | J12 | Windows server with the role *Server for NFS* installed (a separate test machine). | The NFS server cannot bind 111/2049; the log and the console name the program holding the port. |
 
+### R. Scoped roles and the SQL publisher
+
+Needs: the lab SQL server with an agent and a restore point with the SQL Server snapshot, a SQL login or Windows account
+for it under *Credentials*.
+
+| # | Step | Expected |
+|---|---|---|
+| R1 | *Users & Roles → Object groups → New group*: the lab SQL server chosen by hand with one instance, plus a name rule; *Preview*. | The preview lists the VM ("chosen by hand", instance only) and what the rule matches ("name matches …"). Saved, the list shows what it holds. |
+| R2 | A local user with Read-only, *Give a role on a group*: SQL publisher on that group. Sign in as them, open the database on *SQL Server databases*, *Publish* onto the instance. | Restore and overwrite are greyed ("Needs the Restore operator role"); the dialog offers only the group's VM and, after *Connect*, only that instance. The database attaches; *My publishes* lists it; *Unpublish* removes it. |
+| R3 | As them, a publish onto another instance (by API) and a restore. | 403 naming the group ("… is in none of them") and "it needs Restore operator". |
+| R4 | *Export .bak* as them onto the group's instance, then download it from the session. | The .bak is made on that instance and downloads; another user's export is refused. |
+| R5 | A token of the user repeats R3; the administrator looks at the audit log. | Same answers; the group change, the assignment, publish, unpublish, export, download and the refusals are recorded. |
+
 ## Results
 
 | Check | Date | Server / agent version | Result | Notes |

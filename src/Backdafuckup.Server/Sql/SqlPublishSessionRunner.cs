@@ -36,7 +36,8 @@ public sealed class SqlPublishSessionRunner(
     IHostApplicationLifetime lifetime,
     IOptions<AgentOptions> agentOptions,
     IOptions<SqlRestoreOptions> options,
-    TimeProvider time)
+    TimeProvider time,
+    Security.SqlPublishScope scope)
 {
     private static readonly TimeSpan WatchInterval = TimeSpan.FromSeconds(10);
 
@@ -44,6 +45,12 @@ public sealed class SqlPublishSessionRunner(
     {
         var request = JsonSerializer.Deserialize<SqlPublishRequestDto>(session.Parameters ?? "null")
             ?? throw new InvalidOperationException("The publish session has no parameters.");
+
+        // Checked again at the start: the user's groups may have changed since it was queued.
+        if (await scope.RefusalAsync(session.TriggeredBy, request.TargetVmNativeId, request.TargetInstance, cancellationToken).ConfigureAwait(false) is { } refusal)
+        {
+            return (SessionState.Failed, refusal);
+        }
         SqlRestoreSessionRunner.ChainChoice? chain = null;
         if (request.SqlDatabaseId is { } databaseId)
         {
@@ -277,6 +284,10 @@ public sealed class SqlPublishSessionRunner(
     {
         var export = JsonSerializer.Deserialize<SqlExportRequestDto>(session.Parameters ?? "null")
             ?? throw new InvalidOperationException("The export session has no parameters.");
+        if (await scope.RefusalAsync(session.TriggeredBy, export.TargetVmNativeId, export.TargetInstance, cancellationToken).ConfigureAwait(false) is { } refusal)
+        {
+            return (SessionState.Failed, refusal);
+        }
         RestorePointEntity point;
         await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
         {

@@ -102,10 +102,17 @@ else
                     @(plan.StopAtLocal is { } stop ? $"up to {plan.ReachedUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss} (STOPAT {stop.Replace('T', ' ')[..19]} in SQL Server's time)" : plan.Logs == 0 ? string.Empty : "to the end of the last one") — the state of @plan.ReachedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture).
                 </MudText>
                 <div class="d-flex gap-2 flex-wrap">
-                    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@AppIcons.Restore" OnClick="@(() => OpenAsync(false))">Restore as a new database</MudButton>
-                    <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@AppIcons.Restore" OnClick="@(() => OpenAsync(true))">Overwrite the original</MudButton>
+                    <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@AppIcons.Restore" OnClick="@(() => OpenAsync(false))">Restore as a new database</MudButton></RoleGate>
+                    <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@AppIcons.Restore" OnClick="@(() => OpenAsync(true))">Overwrite the original</MudButton></RoleGate>
                     <MudTooltip Text="@(plan.RestorePointId is null ? $"Publishing needs a restore point as the base; this time starts from a full backup. {PublishableText()}" : "Attach it in a VM from the backup without copying the files; the log backups are applied in a temporary overlay.")">
-                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Publish" Disabled="@(plan.RestorePointId is null)" OnClick="@(() => OpenAsync(false, true))">Publish</MudButton>
+                        <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher">
+                            <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Publish" Disabled="@(plan.RestorePointId is null)" OnClick="@(() => OpenAsync(false, true))">Publish</MudButton>
+                        </RoleGate>
+                    </MudTooltip>
+                    <MudTooltip Text="@(plan.RestorePointId is null ? "An export needs a restore point as the base; this time starts from a full backup." : $"A copy-only .bak of the restore point of {Fmt.Time(plan.BaseUtc)} (without the log backups after it), made on an instance you choose and downloaded to the backup server.")">
+                        <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher">
+                            <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Download" Disabled="@(plan.RestorePointId is null)" OnClick="@(() => OpenAsync(false, export: true))">Export .bak</MudButton>
+                        </RoleGate>
                     </MudTooltip>
                 </div>
             }
@@ -145,8 +152,8 @@ else
 
 <MudDialog @bind-Visible="_open" Options="@(new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseOnEscapeKey = true })">
     <TitleContent>
-        <MudText Typo="Typo.h6">@(_overwrite ? $"Overwrite {_detail?.Database.Name}" : _publish ? $"Publish {_detail?.Database.Name}" : $"Restore {_detail?.Database.Name} as a new database")</MudText>
-        <MudText Typo="Typo.body2">@_detail?.Database.Instance on @_detail?.Database.VmName, @(_plan is null ? "" : $"state of {Fmt.Time(_plan.ReachedUtc)}")</MudText>
+        <MudText Typo="Typo.h6">@(_overwrite ? $"Overwrite {_detail?.Database.Name}" : _export ? $"Export {_detail?.Database.Name} as .bak" : _publish ? $"Publish {_detail?.Database.Name}" : $"Restore {_detail?.Database.Name} as a new database")</MudText>
+        <MudText Typo="Typo.body2">@_detail?.Database.Instance on @_detail?.Database.VmName, @(_plan is null ? "" : _export ? $"restore point of {Fmt.Time(_plan.BaseUtc)}" : $"state of {Fmt.Time(_plan.ReachedUtc)}")</MudText>
     </TitleContent>
     <DialogContent>
         <MudStack Spacing="3">
@@ -159,6 +166,14 @@ else
                     online with the restored files, it gets its own back.
                 </MudAlert>
             }
+            else if (_export)
+            {
+                <MudText Typo="Typo.body2">
+                    The database of the restore point is published on the instance you choose (nothing is copied), backed up from there copy-only
+                    with checksums and verified, then unpublished again. The .bak is downloaded to the backup server; download it from the session
+                    page within 24 hours.
+                </MudText>
+            }
             else if (_publish)
             {
                 <MudText Typo="Typo.body2">
@@ -170,7 +185,7 @@ else
             <MudGrid Spacing="2">
                 <MudItem xs="12" md="6">
                     <MudSelect T="string" Value="_targetVm" ValueChanged="OnTargetVmChanged" Label="Target VM" Variant="Variant.Outlined" Dense="true" Disabled="_overwrite" ToStringFunc="VmLabel"
-                               HelperText="@(_publish ? "VMs whose agent can publish SQL Server databases." : "VMs whose agent can restore SQL Server databases.")">
+                               HelperText="@(_publish ? (_targets is { All: false } ? $"VMs of your groups ({string.Join(", ", _targets.Groups)}) whose agent can publish SQL Server databases." : "VMs whose agent can publish SQL Server databases.") : "VMs whose agent can restore SQL Server databases.")">
                         @foreach (var a in _agents)
                         {
                             <MudSelectItem T="string" Value="@a.VmNativeId">@($"{a.VmName ?? a.HostName} ({a.HostName}{(a.Online ? "" : ", offline")})")</MudSelectItem>
@@ -189,7 +204,14 @@ else
             </MudGrid>
             @if (_agents.Count == 0)
             {
-                <MudAlert Severity="Severity.Info" Dense="true">No VM has an agent that can @(_publish ? "publish" : "restore") SQL Server databases. Install the agent under Guest Agents; agents update themselves after a server update.</MudAlert>
+                @if (_targets is { All: false })
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true">None of the VMs of your groups (@(_targets.Groups.Count == 0 ? "none yet" : string.Join(", ", _targets.Groups))) has an agent that can publish SQL Server databases. An administrator adds instances to your groups under Users &amp; Roles.</MudAlert>
+                }
+                else
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true">No VM has an agent that can @(_publish ? "publish" : "restore") SQL Server databases. Install the agent under Guest Agents; agents update themselves after a server update.</MudAlert>
+                }
             }
             @if (_accounts.Count == 0)
             {
@@ -218,11 +240,14 @@ else
                             }
                         </MudSelect>
                     </MudItem>
-                    <MudItem xs="12" md="6">
-                        <MudTextField T="string" @bind-Value="_name" Label="Database name" Variant="Variant.Outlined" Immediate="true" Margin="Margin.Dense" Disabled="_overwrite" />
-                    </MudItem>
+                    @if (!_export)
+                    {
+                        <MudItem xs="12" md="6">
+                            <MudTextField T="string" @bind-Value="_name" Label="Database name" Variant="Variant.Outlined" Immediate="true" Margin="Margin.Dense" Disabled="_overwrite" />
+                        </MudItem>
+                    }
                 </MudGrid>
-                @if (_publish)
+                @if (_publish && !_export)
                 {
                     <MudSelect T="int" @bind-Value="_publishHours" Label="Unpublish automatically after" Variant="Variant.Outlined" Dense="true"
                                HelperText="Or earlier with Unpublish in the session." Style="max-width:320px">
@@ -236,7 +261,7 @@ else
                 {
                     <MudCheckBox T="bool" @bind-Value="_keepReplaced" Color="Color.Primary" Label="Keep the previous files (as *.bdfu-replaced beside the database's files)" />
                 }
-                else
+                else if (!_publish)
                 {
                     <MudRadioGroup T="string" @bind-Value="_fileLocation">
                         <MudRadio T="string" Value="@SqlRestoreFiles.Original" Color="Color.Primary">The folders of the files in the backup</MudRadio>
@@ -273,7 +298,7 @@ else
     <DialogActions>
         <MudButton OnClick="@(() => _open = false)">Cancel</MudButton>
         <MudButton Variant="Variant.Filled" Color="@(_overwrite ? Color.Error : Color.Primary)" Disabled="@(_target is null || _instance is null || string.IsNullOrWhiteSpace(_name) || _starting || Checks().Any(c => c.Severity == Severity.Error))"
-                   OnClick="StartAsync">@(_overwrite ? "Overwrite" : _publish ? "Publish" : "Restore")</MudButton>
+                   OnClick="StartAsync">@(_overwrite ? "Overwrite" : _export ? "Export" : _publish ? "Publish" : "Restore")</MudButton>
     </DialogActions>
 </MudDialog>
 
@@ -295,6 +320,8 @@ else
     private bool _overwrite;
     private bool _keepReplaced;
     private bool _publish;
+    private bool _export;
+    private SqlPublishTargetsDto? _targets;
     private int _publishHours = 8;
     private List<AgentDto> _agents = [];
     private List<(Guid Id, string Text)> _accounts = [];
@@ -481,22 +508,32 @@ else
         }
     }
 
-    private async Task OpenAsync(bool overwrite, bool publish = false)
+    private async Task OpenAsync(bool overwrite, bool publish = false, bool export = false)
     {
         if (_detail is null)
         {
             return;
         }
 
+        // An export publishes on a staging instance too: the same targets as a publish.
         _overwrite = overwrite;
-        _publish = publish;
+        _export = export;
+        _publish = publish || export;
         _target = null;
         _checkError = null;
         _instance = overwrite ? _detail.Database.Instance : null;
-        _name = overwrite ? _detail.Database.Name : publish ? $"{_detail.Database.Name}_published" : $"{_detail.Database.Name}_restored";
+        _name = overwrite || export ? _detail.Database.Name : publish ? $"{_detail.Database.Name}_published" : $"{_detail.Database.Name}_restored";
         try
         {
-            _agents = [.. (await Api.GetAsync<List<AgentDto>>("api/agents")).Where(a => (publish ? a.CanPublishSql : a.CanRestoreSql) && a.VmNativeId is not null).OrderBy(a => a.VmName ?? a.HostName)];
+            _agents = [.. (await Api.GetAsync<List<AgentDto>>("api/agents")).Where(a => (_publish ? a.CanPublishSql : a.CanRestoreSql) && a.VmNativeId is not null).OrderBy(a => a.VmName ?? a.HostName)];
+            _targets = _publish ? await Api.GetAsync<SqlPublishTargetsDto>("api/sql/publish-targets") : null;
+            if (_targets is { All: false } targets)
+            {
+                // A SQL publisher: the VMs of its groups only (all their instances, or single ones).
+                var vms = targets.VmNativeIds.Concat(targets.Instances.Select(i => i[..i.LastIndexOf('/')])).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                _agents = [.. _agents.Where(a => vms.Contains(a.VmNativeId!))];
+            }
+
             var windows = await Api.GetAsync<List<WindowsCredentialDto>>("api/credentials");
             var logins = await Api.GetAsync<List<SqlCredentialDto>>("api/credentials/sql");
             _accounts = [.. windows.Select(c => (c.Id, $"{c.UserName} (Windows)")), .. logins.Select(c => (c.Id, $"{c.UserName} (SQL login)"))];
@@ -548,10 +585,14 @@ else
             return checks;
         }
 
-        var mode = _publish ? SqlTargetMode.Publish : _overwrite ? SqlTargetMode.Overwrite : SqlTargetMode.Restore;
+        var mode = _export ? SqlTargetMode.Export : _publish ? SqlTargetMode.Publish : _overwrite ? SqlTargetMode.Overwrite : SqlTargetMode.Restore;
         checks.AddRange(SqlTargetChecks.Rights(target, instance, mode));
         var name = _name.Trim();
-        if (_overwrite)
+        if (_export)
+        {
+            // Staged under its own name if that is free there, else as name_bdfu_export: no name to check.
+        }
+        else if (_overwrite)
         {
             if (!instance.Databases.Any(d => string.Equals(d.Name, _detail.Database.Name, StringComparison.OrdinalIgnoreCase)))
             {
@@ -645,7 +686,10 @@ else
         _starting = true;
         try
         {
-            var started = _publish
+            var started = _export
+                ? await Api.PostAsync<StartedDto>("api/sql/exports", new SqlExportRequestDto(
+                    _plan?.RestorePointId ?? Guid.Empty, _detail.Database.Instance, _detail.Database.Name, _targetVm, _instance, _accountId.Value, null, true))
+                : _publish
                 ? await Api.PostAsync<StartedDto>("api/sql/publishes", new SqlPublishRequestDto(
                     Guid.Empty, _detail.Database.Instance, _detail.Database.Name, _targetVm, _instance, _accountId.Value, _name.Trim(), _publishHours * 60,
                     Id, _latest ? null : _pointInTime))

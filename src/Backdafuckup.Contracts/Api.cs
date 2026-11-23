@@ -13,7 +13,8 @@ public sealed record SetupRequestDto(string SetupToken, string UserName, string 
 
 public sealed record LoginRequestDto(string UserName, string Password);
 
-public sealed record CurrentUserDto(string UserName, IReadOnlyList<string> Roles);
+/// <param name="ScopedRoles">Roles the user has on object groups only (SqlPublisher).</param>
+public sealed record CurrentUserDto(string UserName, IReadOnlyList<string> Roles, IReadOnlyList<string>? ScopedRoles = null);
 
 /// <summary>What an API token may do.</summary>
 public static class ApiTokenScopes

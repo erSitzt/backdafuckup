@@ -334,6 +334,18 @@ public static class OperationEndpoints
 
         sessions.MapPost("/{id:guid}/stop", async (Guid id, SessionQueue queue, AppDbContext db, HttpContext http, CancellationToken ct) =>
         {
+            // A SQL publisher (below Restore operator) unpublishes its own publishes and stops its own exports, nothing else.
+            if (!Security.SqlPublishScope.Unlimited(http.User))
+            {
+                var mine = await db.Sessions.AsNoTracking().Where(s => s.Id == id).Select(s => new { s.Kind, s.TriggeredBy }).FirstOrDefaultAsync(ct);
+                if (mine is null || mine.Kind is not (SessionKind.SqlPublish or SessionKind.SqlExport) || !string.Equals(mine.TriggeredBy, http.User.Identity?.Name, StringComparison.Ordinal))
+                {
+                    return Results.Problem(
+                        $"Your role {Security.AppRoles.Display(Contracts.UserRoles.SqlPublisher)} stops only the publishes and exports you started.",
+                        statusCode: StatusCodes.Status403Forbidden);
+                }
+            }
+
             // A restore operator stops restores of any kind, nothing else.
             if (Security.AppRoles.Rank(Security.AppRoles.Of(http.User)) < Security.AppRoles.Rank(Security.AppRoles.Operator)
                 && await db.Sessions.AsNoTracking().Where(s => s.Id == id).Select(s => (SessionKind?)s.Kind).FirstOrDefaultAsync(ct) is { } kind && !IsRestoreKind(kind))

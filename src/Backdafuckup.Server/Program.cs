@@ -110,6 +110,8 @@ try
         .AddRolePolicies()
         .AddPolicy(MetricsEndpoint.Policy, policy => policy.RequireAuthenticatedUser());
     builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler, RoleForbiddenResultHandler>();
+    // Scoped roles (spec 2026-11-23-1344): a SQL publisher passes the SqlPublish policy; the groups are engine services.
+    builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationHandler, ScopedRoleHandler>();
     builder.Services.Configure<AuditOptions>(builder.Configuration.GetSection("Audit"));
     builder.Services.AddSingleton<AuditLog>();
     builder.Services.AddSingleton<IAuditLog>(sp => sp.GetRequiredService<AuditLog>());
@@ -215,6 +217,7 @@ try
     app.MapAuthEndpoints();
     app.MapApiTokenEndpoints();
     app.MapUserEndpoints();
+    app.MapObjectGroupEndpoints();
     app.MapAuditEndpoints();
     app.MapSignInSourceEndpoints();
     app.MapInfrastructureEndpoints();

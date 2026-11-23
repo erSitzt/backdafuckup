@@ -21,8 +21,10 @@ public static class UserEndpoints
             var me = manager.GetUserId(http.User);
             var roles = await RolesByUserAsync(db, ct);
             var list = await db.Users.AsNoTracking().OrderBy(u => u.UserName).ToListAsync(ct);
-            return Results.Ok(list.Select(u => ToDto(u, roles.GetValueOrDefault(u.Id), me, time)).ToList());
-        }).WithDescription("The users with their source (local, directory, identity provider), role, last sign-in and whether they are locked.");
+            var scoped = (await (from a in db.ScopedRoleAssignments join g in db.ObjectGroups on a.GroupId equals g.Id select new { a.UserId, a.Role, a.GroupId, g.Name }).ToListAsync(ct))
+                .GroupBy(x => x.UserId).ToDictionary(g => g.Key, g => g.OrderBy(x => x.Name).Select(x => new ScopedRoleDto(x.Role, x.GroupId, x.Name)).ToList());
+            return Results.Ok(list.Select(u => ToDto(u, roles.GetValueOrDefault(u.Id), me, time) with { Scoped = scoped.GetValueOrDefault(u.Id) ?? [] }).ToList());
+        }).WithDescription("The users with their source (local, directory, identity provider), role, roles on object groups, last sign-in and whether they are locked.");
 
         users.MapPost("/", async (CreateUserDto request, UserManager<AppUser> manager, HttpContext http, TimeProvider time, ILoggerFactory logs, CancellationToken ct) =>
         {

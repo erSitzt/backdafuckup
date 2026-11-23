@@ -103,6 +103,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
 
     public DbSet<AuditEventEntity> AuditEvents => Set<AuditEventEntity>();
 
+    public DbSet<ObjectGroupEntity> ObjectGroups => Set<ObjectGroupEntity>();
+
+    public DbSet<ScopedRoleAssignmentEntity> ScopedRoleAssignments => Set<ScopedRoleAssignmentEntity>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -245,6 +249,40 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.Property(x => x.AgentVersion).HasMaxLength(64);
             e.Property(x => x.LastAddress).HasMaxLength(64);
             e.HasIndex(x => x.Name).IsUnique();
+        });
+
+        builder.Entity<ObjectGroupEntity>(e =>
+        {
+            e.ToTable("object_groups");
+            e.Property(x => x.Name).HasMaxLength(100);
+            e.Property(x => x.Description).HasMaxLength(500);
+            e.HasIndex(x => x.Name).IsUnique();
+            e.HasMany(x => x.Members).WithOne().HasForeignKey(x => x.GroupId).OnDelete(DeleteBehavior.Cascade);
+            e.HasMany(x => x.Rules).WithOne().HasForeignKey(x => x.GroupId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<ObjectGroupMemberEntity>(e =>
+        {
+            e.ToTable("object_group_members");
+            e.Property(x => x.NativeId).HasMaxLength(128);
+            e.Property(x => x.Instance).HasMaxLength(128);
+            e.Property(x => x.Name).HasMaxLength(256);
+        });
+
+        builder.Entity<ObjectGroupRuleEntity>(e =>
+        {
+            e.ToTable("object_group_rules");
+            e.Property(x => x.Kind).HasMaxLength(32);
+            e.Property(x => x.Value).HasMaxLength(256);
+        });
+
+        builder.Entity<ScopedRoleAssignmentEntity>(e =>
+        {
+            e.ToTable("scoped_role_assignments");
+            e.Property(x => x.Role).HasMaxLength(32);
+            e.HasIndex(x => new { x.UserId, x.Role, x.GroupId }).IsUnique();
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<ObjectGroupEntity>().WithMany().HasForeignKey(x => x.GroupId).OnDelete(DeleteBehavior.Restrict);
         });
 
         builder.Entity<AuditEventEntity>(e =>

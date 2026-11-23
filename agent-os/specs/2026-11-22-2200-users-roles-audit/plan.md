@@ -28,7 +28,7 @@ Four fixed roles, global (no object scoping), each including the rights of the o
 |---|---|
 | **Read-only** (`ReadOnly`) | See everything that is not a secret or restored data: jobs, sessions and their logs, restore points, inventory, infrastructure, SQL catalog, tape catalog, instant recoveries, metrics, the live updates. |
 | **Restore operator** (`RestoreOperator`) | Plus every kind of restore: whole VM, namespace, cluster, computer as VM, files (browse, download, restore), SQL Server (restore, publish, export, download), Active Directory objects, from tape, instant recovery (start, migrate, stop); stop its own kinds of sessions. |
-| **Operator** (`Operator`) | Plus running things: start jobs and tape jobs, enable or pause jobs, stop any session, verify restore points, rescans and tests, tape library actions and media states, SQL inventory refresh. |
+| **Operator** (`Operator`) | Plus running things: start jobs and tape jobs, enable or pause jobs, stop any session, verify restore points, rescans and tests, tape library actions and media states. |
 | **Administrator** (`Administrator`) | Plus every change: jobs, connections, repositories, credentials, proxies, agents, storage systems, tape setup, settings, users and roles, sign-in sources, the shared home layout, deleting restore points; reading secrets (enrollment secret, setup manifests). |
 
 - A user has **one** role. A directory user in several mapped groups gets the highest.
@@ -195,7 +195,7 @@ The full list (machine-key endpoints left out):
 | sql | `GET /api/sql/exports/downloads/{token}` | Restore operator | downloads database backups |
 | sql | `GET /api/sql/exports/{sessionId:guid}` | Restore operator |  |
 | sql | `POST /api/sql/exports/{sessionId:guid}/link` | Restore operator | download link for exported backups |
-| sql | `POST /api/sql/inventory` | Operator |  |
+| sql | `POST /api/sql/inventory` | Restore operator | the restore and publish dialogs' *Connect*; a SQL publisher too, for the VMs of its groups (spec 2026-11-23-1344) |
 | sql | `POST /api/sql/publishes` | Restore operator |  |
 | sql | `POST /api/sql/restores` | Restore operator |  |
 | sql | `GET /api/sql/schedules` | Read-only |  |

@@ -1,0 +1,330 @@
+@* Object groups (spec 2026-11-23-1344): the VMs, computers and SQL instances a role on a group holds on. Members by hand
+   and rules against the inventory, with a preview of what a group holds before it is saved. *@
+@inject ApiClient Api
+@inject ISnackbar Snackbar
+@inject IDialogService Dialogs
+
+<MudPaper Class="pa-4 mt-4" Elevation="1">
+    <div class="d-flex align-center mb-2" style="gap:12px">
+        <MudText Typo="Typo.h6">Object groups</MudText>
+        <MudSpacer />
+        <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" Disabled="@(_editing is not null)" OnClick="@(() => EditAsync(null))">New group</MudButton>
+    </div>
+    <MudText Typo="Typo.body2" Class="mb-3">
+        VMs, computers and SQL instances that a role on a group holds on: a SQL publisher publishes onto the instances of its groups only.
+        Members are chosen by hand or found by rules (name pattern, XCP-ng tag, vSphere folder, every VM of a connection, every computer),
+        which match the inventory as the Infrastructure page shows it.
+    </MudText>
+    @if (Groups.Count > 0)
+    {
+        <MudSimpleTable Dense="true" Elevation="0">
+            <thead><tr><th>Group</th><th>Holds</th><th class="c-560">Roles on it</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var g in Groups)
+                {
+                    <tr>
+                        <td><b>@g.Name</b>@if (g.Description is { } description) { <span class="cell-sub">@description</span> }</td>
+                        <td>@Holds(g)</td>
+                        <td class="c-560">@(g.UsedBy.Count == 0 ? "none" : string.Join(", ", g.UsedBy))</td>
+                        <td style="text-align:right; white-space:nowrap">
+                            <MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" Disabled="@(_editing is not null)" OnClick="@(() => EditAsync(g))" aria-label="@($"Edit {g.Name}")" />
+                            <span title="@(g.UsedBy.Count > 0 ? "In use: take the roles on it away first" : $"Delete {g.Name}")">
+                                <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" Disabled="@(g.UsedBy.Count > 0 || _busy)" OnClick="@(() => DeleteAsync(g))" aria-label="@($"Delete {g.Name}")" />
+                            </span>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+    }
+    else if (_editing is null)
+    {
+        <MudText Typo="Typo.body2">No group yet.</MudText>
+    }
+
+    @if (_editing is { } e)
+    {
+        <MudPaper Class="pa-3 mt-3" Outlined="true">
+            <MudText Typo="Typo.subtitle1" Class="mb-2">@(e.Id is null ? "New group" : $"Edit {e.OriginalName}")</MudText>
+            <div class="d-flex flex-wrap" style="gap:12px">
+                <MudTextField @bind-Value="e.Name" Label="Name" Variant="Variant.Outlined" Immediate="true" Style="min-width:220px" MaxLength="100" />
+                <MudTextField @bind-Value="e.Description" Label="Description (optional)" Variant="Variant.Outlined" Style="min-width:320px" MaxLength="500" />
+            </div>
+
+            <MudText Typo="Typo.subtitle2" Class="mt-4 mb-1">Chosen by hand</MudText>
+            @if (e.Members.Count == 0)
+            {
+                <MudText Typo="Typo.body2" Class="mb-1">None.</MudText>
+            }
+            @foreach (var m in e.Members)
+            {
+                <div class="d-flex align-center flex-wrap" style="gap:12px">
+                    <span style="min-width:260px"><b>@m.Name</b><span class="cell-sub">@(Candidate(m.NativeId)?.Connection ?? m.NativeId)</span></span>
+                    <MudTextField @bind-Value="m.Instance" Label="Only this SQL instance (optional)" Placeholder="all instances" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:260px" />
+                    <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="@(() => e.Members.Remove(m))" aria-label="@($"Remove {m.Name}")" />
+                </div>
+            }
+            <div class="d-flex align-center flex-wrap mt-1" style="gap:12px">
+                <MudTextField @bind-Value="_find" Placeholder="Find a VM or computer to add" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search"
+                              Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:360px" />
+            </div>
+            @if (Found() is { Count: > 0 } found)
+            {
+                <div class="d-flex flex-wrap mt-1" style="gap:6px">
+                    @foreach (var c in found)
+                    {
+                        <MudChip T="string" Size="Size.Small" Icon="@Icons.Material.Filled.Add" OnClick="@(() => Add(c))">@c.Name · @c.Connection</MudChip>
+                    }
+                </div>
+            }
+
+            <MudText Typo="Typo.subtitle2" Class="mt-4 mb-1">Rules</MudText>
+            @if (e.Rules.Count == 0)
+            {
+                <MudText Typo="Typo.body2" Class="mb-1">None.</MudText>
+            }
+            @foreach (var r in e.Rules)
+            {
+                <div class="d-flex align-center flex-wrap" style="gap:12px">
+                    <MudSelect T="string" @bind-Value="r.Kind" Label="Rule" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:240px" ToStringFunc="RuleName">
+                        @foreach (var kind in ObjectGroupRuleKinds.All)
+                        {
+                            <MudSelectItem T="string" Value="@kind">@RuleName(kind)</MudSelectItem>
+                        }
+                    </MudSelect>
+                    @if (r.Kind == ObjectGroupRuleKinds.Connection)
+                    {
+                        <MudSelect T="string" @bind-Value="r.Value" Label="Connection" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:320px"
+                                   ToStringFunc="@(v => _connections.FirstOrDefault(c => c.Id.ToString() == v)?.DisplayName ?? v)">
+                            @foreach (var c in _connections)
+                            {
+                                <MudSelectItem T="string" Value="@c.Id.ToString()">@c.DisplayName</MudSelectItem>
+                            }
+                        </MudSelect>
+                    }
+                    else if (r.Kind != ObjectGroupRuleKinds.Computers)
+                    {
+                        <MudTextField @bind-Value="r.Value" Label="@RuleValueLabel(r.Kind)" Placeholder="@RulePlaceholder(r.Kind)" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:320px" />
+                    }
+                    <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="@(() => e.Rules.Remove(r))" aria-label="Remove the rule" />
+                </div>
+            }
+            <MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" Class="mt-1" OnClick="@(() => e.Rules.Add(new RuleRow { Kind = ObjectGroupRuleKinds.Name }))">Add a rule</MudButton>
+
+            <div class="d-flex mt-4" style="gap:8px">
+                <MudButton OnClick="@(() => { _editing = null; _preview = null; })">Cancel</MudButton>
+                <MudSpacer />
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Visibility" Disabled="_busy" OnClick="PreviewAsync">Preview</MudButton>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(e.Name))" OnClick="SaveAsync">Save</MudButton>
+            </div>
+            @if (_preview is { } p)
+            {
+                @foreach (var warning in p.Warnings)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@warning</MudAlert>
+                }
+                <MudText Typo="Typo.body2" Class="mt-3 mb-1">@(p.Objects.Count == 0 ? "The group holds nothing now." : $"The group holds {Count(p.Objects)} now (the inventory was rescanned):")</MudText>
+                @if (p.Objects.Count > 0)
+                {
+                    <MudSimpleTable Dense="true" Elevation="0">
+                        <thead><tr><th>VM or computer</th><th class="c-560">Where</th><th>Why</th></tr></thead>
+                        <tbody>
+                            @foreach (var o in p.Objects)
+                            {
+                                <tr>
+                                    <td><b>@o.Name</b>@if (o.Instance is { } instance) { <span class="cell-sub">instance @instance only</span> }</td>
+                                    <td class="c-560">@o.Connection</td>
+                                    <td>@o.Why</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </MudSimpleTable>
+                }
+            }
+        </MudPaper>
+    }
+</MudPaper>
+
+@code {
+    /// <summary>The groups (the page loads them, for the role assignments too).</summary>
+    [Parameter, EditorRequired] public List<ObjectGroupDto> Groups { get; set; } = [];
+
+    /// <summary>A group was saved or deleted: the page loads groups and users again.</summary>
+    [Parameter] public EventCallback Changed { get; set; }
+
+    private Editing? _editing;
+    private ObjectGroupPreviewDto? _preview;
+    private List<GroupObjectDto> _candidates = [];
+    private List<ConnectionDto> _connections = [];
+    private string? _find;
+    private bool _busy;
+
+    private sealed class Editing
+    {
+        public Guid? Id { get; init; }
+
+        public string? OriginalName { get; init; }
+
+        public string? Name { get; set; }
+
+        public string? Description { get; set; }
+
+        public List<MemberRow> Members { get; } = [];
+
+        public List<RuleRow> Rules { get; } = [];
+    }
+
+    private sealed class MemberRow
+    {
+        public required string NativeId { get; init; }
+
+        public string? Name { get; init; }
+
+        public string? Instance { get; set; }
+    }
+
+    private sealed class RuleRow
+    {
+        public string Kind { get; set; } = ObjectGroupRuleKinds.Name;
+
+        public string? Value { get; set; }
+    }
+
+    private async Task EditAsync(ObjectGroupDto? group)
+    {
+        try
+        {
+            _candidates = await Api.GetAsync<List<GroupObjectDto>>("api/object-groups/candidates");
+            _connections = [.. (await Api.GetAsync<List<ConnectionDto>>("api/connections")).Where(c => c.Kind is "XenServer" or "VSphere")];
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+            return;
+        }
+
+        var editing = new Editing { Id = group?.Id, OriginalName = group?.Name, Name = group?.Name, Description = group?.Description };
+        foreach (var m in group?.Members ?? [])
+        {
+            editing.Members.Add(new MemberRow { NativeId = m.NativeId, Name = Candidate(m.NativeId)?.Name ?? m.Name ?? m.NativeId, Instance = m.Instance });
+        }
+
+        foreach (var r in group?.Rules ?? [])
+        {
+            editing.Rules.Add(new RuleRow { Kind = r.Kind, Value = r.Value });
+        }
+
+        (_editing, _preview, _find) = (editing, null, null);
+    }
+
+    private GroupObjectDto? Candidate(string nativeId) => _candidates.FirstOrDefault(c => string.Equals(c.NativeId, nativeId, StringComparison.OrdinalIgnoreCase));
+
+    private List<GroupObjectDto> Found() => string.IsNullOrWhiteSpace(_find) || _editing is null
+        ? []
+        : [.. _candidates.Where(c => $"{c.Name} {c.Connection}".Contains(_find.Trim(), StringComparison.OrdinalIgnoreCase)
+                                     && !_editing.Members.Any(m => m.NativeId == c.NativeId && m.Instance is null)).Take(12)];
+
+    private void Add(GroupObjectDto candidate)
+    {
+        _editing?.Members.Add(new MemberRow { NativeId = candidate.NativeId, Name = candidate.Name });
+        _find = null;
+    }
+
+    private SaveObjectGroupDto Form() => new(
+        _editing!.Name?.Trim() ?? string.Empty, _editing.Description,
+        [.. _editing.Members.Select(m => new ObjectGroupMemberDto(m.NativeId, string.IsNullOrWhiteSpace(m.Instance) ? null : m.Instance.Trim(), m.Name))],
+        [.. _editing.Rules.Select(r => new ObjectGroupRuleDto(r.Kind, r.Kind == ObjectGroupRuleKinds.Computers ? string.Empty : r.Value?.Trim() ?? string.Empty))]);
+
+    private Task PreviewAsync() => RunAsync(async () => _preview = await Api.PostAsync<ObjectGroupPreviewDto>("api/object-groups/preview", Form()));
+
+    private Task SaveAsync() => RunAsync(async () =>
+    {
+        var form = Form();
+        var saved = _editing!.Id is { } id
+            ? await Api.PutAsync<ObjectGroupDto>($"api/object-groups/{id}", form)
+            : await Api.PostAsync<ObjectGroupDto>("api/object-groups", form);
+        Snackbar.Add($"{saved.Name} is saved.", Severity.Success);
+        (_editing, _preview) = (null, null);
+        await Changed.InvokeAsync();
+    });
+
+    private async Task DeleteAsync(ObjectGroupDto group)
+    {
+        if (await Dialogs.ShowMessageBoxAsync("Delete group", $"Delete the group {group.Name}?", yesText: "Delete", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            await Api.DeleteAsync($"api/object-groups/{group.Id}");
+            Snackbar.Add($"{group.Name} is deleted.", Severity.Success);
+            await Changed.InvokeAsync();
+        });
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        _busy = true;
+        try
+        {
+            await action();
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string Holds(ObjectGroupDto g)
+    {
+        var parts = new List<string> { g.ObjectCount == 1 ? "1 VM or computer" : $"{g.ObjectCount} VMs and computers" };
+        if (g.Members.Count(m => m.Instance is not null) is > 0 and var instances)
+        {
+            parts.Add(instances == 1 ? "1 single instance" : $"{instances} single instances");
+        }
+
+        if (g.Rules.Count > 0)
+        {
+            parts.Add(g.Rules.Count == 1 ? "1 rule" : $"{g.Rules.Count} rules");
+        }
+
+        return string.Join(" · ", parts);
+    }
+
+    private static string Count(IReadOnlyList<GroupObjectDto> objects)
+    {
+        var n = objects.Select(o => o.NativeId).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        return n == 1 ? "1 VM or computer" : $"{n} VMs and computers";
+    }
+
+    internal static string RuleName(string? kind) => kind switch
+    {
+        ObjectGroupRuleKinds.Name => "Name matches",
+        ObjectGroupRuleKinds.XenTag => "XCP-ng tag",
+        ObjectGroupRuleKinds.VSphereFolder => "vSphere folder",
+        ObjectGroupRuleKinds.Connection => "Every VM of a connection",
+        ObjectGroupRuleKinds.Computers => "Every computer",
+        _ => kind ?? string.Empty,
+    };
+
+    private static string RuleValueLabel(string kind) => kind switch
+    {
+        ObjectGroupRuleKinds.Name => "Pattern (* and ?)",
+        ObjectGroupRuleKinds.XenTag => "Tag",
+        ObjectGroupRuleKinds.VSphereFolder => "Folder path (with its subfolders)",
+        _ => "Value",
+    };
+
+    private static string RulePlaceholder(string kind) => kind switch
+    {
+        ObjectGroupRuleKinds.Name => "dev-sql-*",
+        ObjectGroupRuleKinds.XenTag => "dev",
+        ObjectGroupRuleKinds.VSphereFolder => "Datacenter/vm/dev",
+        _ => string.Empty,
+    };
+}

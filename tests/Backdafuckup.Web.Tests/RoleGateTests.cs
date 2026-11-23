@@ -32,6 +32,24 @@ public sealed class RoleGateTests : BunitContext
     }
 
     [Fact]
+    public void A_scoped_role_opens_an_action_that_allows_it_and_no_other()
+    {
+        Services.AddSingleton(new ApiClient(new HttpClient { BaseAddress = new Uri("https://backup.test/") }));
+        TestAuth.SignedIn(Services, UserRoles.ReadOnly, UserRoles.SqlPublisher);
+        var publish = Render<RoleGate>(p => p.Add(g => g.Min, UserRoles.RestoreOperator).Add(g => g.OrScoped, UserRoles.SqlPublisher).AddChildContent("<button id=\"publish\">Publish</button>"));
+        Assert.Empty(publish.FindAll("span.role-gate"));
+        var restore = Render<RoleGate>(p => p.Add(g => g.Min, UserRoles.RestoreOperator).AddChildContent("<button id=\"restore\">Restore</button>"));
+        Assert.Equal("Needs the Restore operator role", restore.Find("span.role-gate").GetAttribute("title"));
+
+        var viewer = new AuthState(new ApiClient(new HttpClient { BaseAddress = new Uri("https://backup.test/") }));
+        viewer.Use(new CurrentUserDto("viewer", [UserRoles.ReadOnly]));
+        Assert.False(viewer.Can(UserRoles.RestoreOperator, UserRoles.SqlPublisher));
+        var dev = new AuthState(new ApiClient(new HttpClient { BaseAddress = new Uri("https://backup.test/") }));
+        dev.Use(new CurrentUserDto("dev", [UserRoles.ReadOnly], [UserRoles.SqlPublisher]));
+        Assert.Equal((UserRoles.ReadOnly, true, false), (dev.Role, dev.Can(UserRoles.RestoreOperator, UserRoles.SqlPublisher), dev.Can(UserRoles.RestoreOperator)));
+    }
+
+    [Fact]
     public void The_role_comes_from_the_signed_in_users_roles_the_highest_one()
     {
         var auth = new AuthState(new ApiClient(new HttpClient { BaseAddress = new Uri("https://backup.test/") }));

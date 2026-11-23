@@ -150,7 +150,7 @@ public static class EndpointRoles
         ["GET /api/sessions"] = Security.Policies.ReadOnly,
         ["GET /api/sessions/{id:guid}"] = Security.Policies.ReadOnly,
         ["GET /api/sessions/{id:guid}/log"] = Security.Policies.ReadOnly,
-        ["POST /api/sessions/{id:guid}/stop"] = Security.Policies.Restore, // a restore operator only restore kinds (the handler checks); Operator any
+        ["POST /api/sessions/{id:guid}/stop"] = Security.Policies.SqlPublish, // a SQL publisher its own publishes and exports, a restore operator restore kinds (the handler checks); Operator any
         ["GET /api/sessions/{id:guid}/throughput"] = Security.Policies.ReadOnly,
         // setup
         ["POST /api/setup"] = Anonymous,
@@ -158,17 +158,18 @@ public static class EndpointRoles
         // sql
         ["GET /api/sql/backup-days/{sessionId:guid}"] = Security.Policies.ReadOnly,
         ["GET /api/sql/backup-runs/{id:guid}/lines"] = Security.Policies.ReadOnly,
-        ["GET /api/sql/backup-sets/downloads/{token}"] = Security.Policies.Restore, // downloads database backups
-        ["POST /api/sql/backup-sets/{id:guid}/link"] = Security.Policies.Restore, // download link for a backup set
+        ["GET /api/sql/backup-sets/downloads/{token}"] = Security.Policies.SqlPublish, // downloads database backups
+        ["POST /api/sql/backup-sets/{id:guid}/link"] = Security.Policies.SqlPublish, // download link for a backup set
         ["GET /api/sql/databases"] = Security.Policies.ReadOnly,
         ["GET /api/sql/databases/{id:guid}"] = Security.Policies.ReadOnly,
         ["GET /api/sql/databases/{id:guid}/plan"] = Security.Policies.ReadOnly,
-        ["POST /api/sql/exports"] = Security.Policies.Restore, // database backup files out of the repository
-        ["GET /api/sql/exports/downloads/{token}"] = Security.Policies.Restore, // downloads database backups
-        ["GET /api/sql/exports/{sessionId:guid}"] = Security.Policies.Restore,
-        ["POST /api/sql/exports/{sessionId:guid}/link"] = Security.Policies.Restore, // download link for exported backups
-        ["POST /api/sql/inventory"] = Security.Policies.Operate,
-        ["POST /api/sql/publishes"] = Security.Policies.Restore,
+        ["POST /api/sql/exports"] = Security.Policies.SqlPublish, // database backup files out of the repository
+        ["GET /api/sql/exports/downloads/{token}"] = Security.Policies.SqlPublish, // downloads database backups
+        ["GET /api/sql/exports/{sessionId:guid}"] = Security.Policies.SqlPublish,
+        ["POST /api/sql/exports/{sessionId:guid}/link"] = Security.Policies.SqlPublish, // download link for exported backups
+        ["POST /api/sql/inventory"] = Security.Policies.SqlPublish, // a SQL publisher: VMs of its groups, their allowed instances only
+        ["GET /api/sql/publish-targets"] = Security.Policies.ReadOnly,
+        ["POST /api/sql/publishes"] = Security.Policies.SqlPublish,
         ["POST /api/sql/restores"] = Security.Policies.Restore,
         ["GET /api/sql/schedules"] = Security.Policies.ReadOnly,
         // ssh-host-keys
@@ -246,6 +247,16 @@ public static class EndpointRoles
         ["POST /api/users/{id:guid}/lock"] = Security.Policies.Administer,
         ["POST /api/users/{id:guid}/unlock"] = Security.Policies.Administer,
         ["DELETE /api/users/{id:guid}"] = Security.Policies.Administer,
+        ["PUT /api/users/{id:guid}/scoped-roles"] = Security.Policies.Administer,
+
+        // object groups (spec 2026-11-23-1344)
+        ["GET /api/object-groups"] = Security.Policies.Administer,
+        ["POST /api/object-groups"] = Security.Policies.Administer,
+        ["POST /api/object-groups/preview"] = Security.Policies.Administer,
+        ["GET /api/object-groups/candidates"] = Security.Policies.Administer,
+        ["PUT /api/object-groups/{id:guid}"] = Security.Policies.Administer,
+        ["DELETE /api/object-groups/{id:guid}"] = Security.Policies.Administer,
+        ["GET /api/object-groups/{id:guid}/objects"] = Security.Policies.Administer,
         ["POST /api/auth/password"] = Security.Policies.SignedIn, // the signed-in local user's own password
 
         // tokens

@@ -80,6 +80,25 @@ only. Decisions: `shape.md`.
 
 Each phase: tests green, admin guide (*Users, roles and audit*) and runbook updated, commit and deploy.
 
+## As built (F1–F3, 2026-11-23)
+
+- **Global role unchanged:** the four roles stay ASP.NET Identity roles (one per user). Scoped roles are a separate table
+  `scoped_role_assignments` (user, role, group); `role_assignments` with principals and a migration of the global role
+  waits for F4/F5, where directory groups become principals.
+- **Permissions in code:** one more policy, `SqlPublish` = Restore operator and above, or a `SqlPublisher` assignment on any
+  group (`ScopedRoleHandler`). The endpoints on it check the object: `SqlPublishScope` (publish, export, the SQL inventory,
+  `GET /api/sql/publish-targets`), own sessions only for stop and export downloads; `SqlPublishSessionRunner` checks again
+  at the start of a publish or export.
+- **Groups** (`object_groups`, `object_group_members` with an optional instance, `object_group_rules`) resolve against the
+  stored inventory (`inventory` table, the Infrastructure page's) plus the computers; preview and a miss rescan the
+  connections (at most every two minutes). Rules built: name pattern, XCP-ng tag (now in the inventory as `tags`),
+  vSphere folder with subfolders, every VM of a connection, every computer. vSphere tags need the tagging REST API: later.
+- **Console:** *Users & Roles* has *Object groups* (editor with members, rules, preview) and per user *On groups*; the SQL
+  database page gates restore/overwrite (Restore operator) and publish/export (also SQL publisher), offers only allowed
+  VMs and instances, and has *Export .bak* (of the base restore point); *SQL Server databases* lists *My publishes*.
+- **Fixed on the way:** `POST /api/sql/inventory` was Operator, so a restore operator could not *Connect* in the restore
+  dialog; it is Restore operator now.
+
 ## 6. Risks
 
 | Risk | Meaning | Mitigation |

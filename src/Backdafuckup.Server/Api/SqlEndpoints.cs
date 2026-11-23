@@ -73,10 +73,11 @@ public static class SqlEndpoints
         app.MapGet("/api/sql/backup-sets/downloads/{token}", DownloadBackupAsync);
 
         // The .bak of an export session on the server: its name and size, a one-time link, the download.
-        app.MapGet("/api/sql/exports/{sessionId:guid}", (Guid sessionId, SqlExportFiles files) =>
-            files.Find(sessionId) is { } file ? Results.Ok(file) : Results.NotFound());
-        app.MapPost("/api/sql/exports/{sessionId:guid}/link", (Guid sessionId, SqlExportFiles files, HttpContext http) =>
-            files.Find(sessionId) is { } file && files.IssueLink(sessionId, http.User.Identity?.Name ?? string.Empty) is { } url
+        app.MapGet("/api/sql/exports/{sessionId:guid}", async (Guid sessionId, SqlExportFiles files, AppDbContext db, HttpContext http, CancellationToken ct) =>
+            await NotYoursAsync(db, http, sessionId, ct) is { } refused ? refused : files.Find(sessionId) is { } file ? Results.Ok(file) : Results.NotFound());
+        app.MapPost("/api/sql/exports/{sessionId:guid}/link", async (Guid sessionId, SqlExportFiles files, AppDbContext db, HttpContext http, CancellationToken ct) =>
+            await NotYoursAsync(db, http, sessionId, ct) is { } refused ? refused
+            : files.Find(sessionId) is { } file && files.IssueLink(sessionId, http.User.Identity?.Name ?? string.Empty) is { } url
                 ? Results.Ok(new FileDownloadTicketDto(url, file.FileName, 60))
                 : Results.Problem("The .bak of this export is not on the backup server (not downloaded, or older than 24 hours).", statusCode: StatusCodes.Status404NotFound));
         app.MapGet("/api/sql/exports/downloads/{token}", (string token, SqlExportFiles files, HttpContext http) =>
@@ -84,9 +85,20 @@ public static class SqlEndpoints
                 ? Results.File(file.Path, "application/octet-stream", file.Name, enableRangeProcessing: true)
                 : Results.Problem("This download link has expired or was used already. Start the download again on the session page.", statusCode: StatusCodes.Status404NotFound));
 
+        app.MapGet("/api/sql/publish-targets", (Security.SqlPublishScope scope, HttpContext http, CancellationToken ct) => scope.TargetsAsync(http.User, ct))
+            .WithDescription("Where the signed-in user may publish SQL Server databases: everywhere (Restore operator and above) or the VMs, computers and instances of their groups (SQL publisher).");
+
         app.MapPost("/api/sql/inventory", async (
-            SqlInventoryRequestDto request, AgentService agents, AgentRegistry registry, SqlJobs jobs, IDbContextFactory<AppDbContext> dbFactory, CredentialProtector protector, CancellationToken ct) =>
+            SqlInventoryRequestDto request, AgentService agents, AgentRegistry registry, SqlJobs jobs, IDbContextFactory<AppDbContext> dbFactory, CredentialProtector protector,
+            Security.SqlPublishScope scope, HttpContext http, CancellationToken ct) =>
         {
+            // A SQL publisher (below Operator) lists the VMs of its groups only, and sees the instances it may publish to.
+            var limited = Security.AppRoles.Rank(Security.AppRoles.Of(http.User)) < Security.AppRoles.Rank(Security.AppRoles.Operator);
+            if (limited && await scope.RefusalAsync(http.User, request.VmNativeId, request.Instance, ct) is { } refusal)
+            {
+                return Results.Problem(refusal, statusCode: StatusCodes.Status403Forbidden);
+            }
+
             try
             {
                 var agent = await SqlAgentAsync(request.VmNativeId, agents, registry, ct);
@@ -97,7 +109,22 @@ public static class SqlEndpoints
                     return Results.Problem($"The agent in {agent.HostName} could not list SQL Server: {result.Error ?? "no answer"}", statusCode: StatusCodes.Status409Conflict);
                 }
 
-                return Results.Ok(ToDto(agent, account, result.Inventory));
+                var target = ToDto(agent, account, result.Inventory);
+                if (limited && !Security.SqlPublishScope.Unlimited(http.User))
+                {
+                    var allowed = new List<SqlTargetInstanceDto>();
+                    foreach (var instance in target.Instances)
+                    {
+                        if (await scope.RefusalAsync(http.User, request.VmNativeId, instance.Name, ct) is null)
+                        {
+                            allowed.Add(instance);
+                        }
+                    }
+
+                    target = target with { Instances = allowed };
+                }
+
+                return Results.Ok(target);
             }
             catch (InvalidOperationException ex)
             {
@@ -110,12 +137,27 @@ public static class SqlEndpoints
         });
     }
 
+    /// <summary>A SQL publisher (below Restore operator) reaches only the exports it started; null if this one is theirs or the role sees all.</summary>
+    internal static async Task<IResult?> NotYoursAsync(AppDbContext db, HttpContext http, Guid sessionId, CancellationToken ct)
+    {
+        if (Security.SqlPublishScope.Unlimited(http.User))
+        {
+            return null;
+        }
+
+        var by = await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => s.TriggeredBy).FirstOrDefaultAsync(ct);
+        return string.Equals(by, http.User.Identity?.Name, StringComparison.Ordinal)
+            ? null
+            : Results.Problem($"Your role {Security.AppRoles.Display(Contracts.UserRoles.SqlPublisher)} reaches only the exports you started.", statusCode: StatusCodes.Status403Forbidden);
+    }
+
     /// <summary>
     /// Starts a publish session. Checked here so that the wizard gets the reason at once: the restore point, the name,
     /// the time, the account and an agent that can publish; the agent checks the name on the instance once more.
     /// </summary>
     private static async Task<IResult> StartPublishAsync(
-        SqlPublishRequestDto request, AppDbContext db, AgentService agents, AgentRegistry registry, SessionQueue queue, Microsoft.Extensions.Options.IOptions<SqlRestoreOptions> options, HttpContext http, CancellationToken ct)
+        SqlPublishRequestDto request, AppDbContext db, AgentService agents, AgentRegistry registry, SessionQueue queue, Microsoft.Extensions.Options.IOptions<SqlRestoreOptions> options,
+        Security.SqlPublishScope scope, HttpContext http, CancellationToken ct)
     {
         if (request.SqlDatabaseId is { } databaseId)
         {
@@ -163,6 +205,11 @@ public static class SqlEndpoints
             return Results.Problem("Choose the instance to publish to.", statusCode: StatusCodes.Status400BadRequest);
         }
 
+        if (await scope.RefusalAsync(http.User, request.TargetVmNativeId, request.TargetInstance, ct) is { } refusal)
+        {
+            return Results.Problem(refusal, statusCode: StatusCodes.Status403Forbidden);
+        }
+
         if (!await db.Credentials.AnyAsync(c => c.Id == request.CredentialId && (c.Kind == CredentialKind.Windows || c.Kind == CredentialKind.SqlServer), ct))
         {
             return Results.Problem("The account no longer exists. Choose another one under Credentials.", statusCode: StatusCodes.Status400BadRequest);
@@ -193,7 +240,7 @@ public static class SqlEndpoints
     /// that can publish and back up; the session checks the instance with the account.
     /// </summary>
     private static async Task<IResult> StartExportAsync(
-        SqlExportRequestDto request, AppDbContext db, AgentService agents, AgentRegistry registry, SessionQueue queue, HttpContext http, CancellationToken ct)
+        SqlExportRequestDto request, AppDbContext db, AgentService agents, AgentRegistry registry, SessionQueue queue, Security.SqlPublishScope scope, HttpContext http, CancellationToken ct)
     {
         var point = await db.RestorePoints.AsNoTracking().FirstOrDefaultAsync(r => r.Id == request.RestorePointId, ct);
         if (point is null || point.State != RestorePointState.Available)
@@ -204,6 +251,12 @@ public static class SqlEndpoints
         if (string.IsNullOrWhiteSpace(request.TargetInstance))
         {
             return Results.Problem("Choose the instance that makes the backup.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        // The export stages the database on that instance: for a SQL publisher, one of its groups.
+        if (await scope.RefusalAsync(http.User, request.TargetVmNativeId, request.TargetInstance, ct) is { } refusal)
+        {
+            return Results.Problem(refusal, statusCode: StatusCodes.Status403Forbidden);
         }
 
         var folder = request.Folder?.Trim();

@@ -154,10 +154,12 @@ public static class AuthEndpoints
             await signIn.SignOutAsync();
             return Results.NoContent();
         });
-        auth.MapGet("/me", async (HttpContext http, UserManager<AppUser> users) =>
+        auth.MapGet("/me", async (HttpContext http, UserManager<AppUser> users, AppDbContext db, CancellationToken ct) =>
         {
             var user = await users.GetUserAsync(http.User);
-            return user is null ? Results.Unauthorized() : Results.Ok(new CurrentUserDto(user.UserName ?? string.Empty, (await users.GetRolesAsync(user)).ToList()));
+            return user is null
+                ? Results.Unauthorized()
+                : Results.Ok(new CurrentUserDto(user.UserName ?? string.Empty, (await users.GetRolesAsync(user)).ToList(), await Security.ScopedRoles.OfAsync(db, user.Id, ct)));
         });
     }
 }
