@@ -227,6 +227,10 @@ public static class EndpointRoles
         ["POST /api/tape/pools/{id:guid}/new-set"] = Security.Policies.Operate,
         ["GET /api/tape/requests"] = Security.Policies.ReadOnly,
         ["GET /api/tape/sets"] = Security.Policies.ReadOnly,
+        // audit (phase C)
+        ["GET /api/audit"] = Security.Policies.Administer,
+        ["GET /api/audit/export.csv"] = Security.Policies.Administer,
+
         // users (phase B)
         ["GET /api/users"] = Security.Policies.Administer,
         ["POST /api/users"] = Security.Policies.Administer,

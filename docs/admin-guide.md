@@ -1634,7 +1634,14 @@ Every user has one of four roles. Each includes the rights of the one before:
 - **The last local Administrator** that can sign in cannot get another role, be locked or be deleted: it is the way in when a directory or identity provider is down.
 - **Your own password:** click your name in the top bar (*Your account*). Your other sign-ins end.
 - **All administrators lost:** on the server host, `backdafuckup reset-admin <name>` (Linux: `sudo -u backdafuckup /opt/backdafuckup/backdafuckup reset-admin <name>`; Windows: `backdafuckup.exe reset-admin <name>` in the installation folder, as an administrator) creates that local user or resets it, unlocks it and makes it an Administrator; it prints the new password once and ends. It needs the server's configuration, like the setup token.
-- Sign-in through Active Directory and an identity provider, and the audit log, follow.
+- Sign-in through Active Directory and an identity provider follows.
+
+**Audit log** (*Administration → Audit Log*, Administrators only): who did what, when, from where, and whether it worked.
+- **What is recorded:** every sign-in (also failed ones, with the reason: unknown user, wrong password, locked out; never the password), the setup, every request that changes something (any method but GET: jobs, connections, repositories, credentials (names only), users and roles, restores of every kind, instant recoveries, job runs, session stops, deletes, …), every GET that hands out restored data or a secret (file and database downloads, directory and Kubernetes objects, the agent setup package and enrollment secret, the Kubernetes setup manifest), every refused request (403, with the role it needed), an API token's first use per hour, and `reset-admin` on the host.
+- **Each event:** time, user and their role, via what (console, `token bdfu_…`, cli), an action code from the route (`jobs.create`, `jobs.run`, `restores.create`, `auth.sign-in`, `users.update`, …), the request (`POST /api/jobs/{id:guid}/run`), the target (type, id, name where known), the result (succeeded, failed, denied) with the HTTP status, the client's address, and details a handler adds. Request bodies are never recorded.
+- **The page** filters by time, user, action (a prefix such as `auth` or `jobs.run`), result and text, shows the newest first, opens a row's details, and exports the filtered view as CSV (`GET /api/audit/export.csv`).
+- **Loki:** each event is also a JSON line in `logs/audit-<date>.json` next to the server log (Linux `/var/log/backdafuckup/`, Windows `%ProgramData%\backdafuckup\logs\`), one object per line with every field as a property; point a log collector at it with the labels `app="backdafuckup"`, `stream="audit"`. The same events are in the server log under the category `Backdafuckup.Audit` (event id 9000).
+- **Retention:** `"Audit": { "RetentionDays": 365 }`; older events are pruned twice a day. No endpoint changes or deletes an event.
 
 ## API and API tokens
 

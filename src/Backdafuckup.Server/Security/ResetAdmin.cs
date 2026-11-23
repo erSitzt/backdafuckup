@@ -48,6 +48,13 @@ public static class ResetAdmin
         await users.AddToRoleAsync(user, UserRoles.Administrator);
         await users.UpdateSecurityStampAsync(user);
         logger.LogWarning("reset-admin on the server host: {User} is a local Administrator with a new password", user.UserName);
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        db.AuditEvents.Add(new AuditEventEntity
+        {
+            TimeUtc = DateTimeOffset.UtcNow, UserId = user.Id, UserName = Environment.UserName, Via = "cli", Action = "users.reset-admin", TargetType = "users",
+            TargetId = user.Id.ToString(), TargetName = user.UserName, Result = AuditResults.Succeeded, RemoteAddress = Environment.MachineName,
+        });
+        await db.SaveChangesAsync();
         Console.WriteLine($"{user.UserName} is a local Administrator. Its new password (shown once): {password}");
         return 0;
     }

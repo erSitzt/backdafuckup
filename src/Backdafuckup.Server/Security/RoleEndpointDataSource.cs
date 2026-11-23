@@ -105,6 +105,8 @@ public sealed class RoleForbiddenResultHandler : IAuthorizationMiddlewareResultH
             var needed = endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>().Select(a => Policies.MinimumRole(a.Policy)).OfType<string>()
                 .OrderByDescending(AppRoles.Rank).FirstOrDefault() ?? AppRoles.Administrator;
             var route = endpoint is RouteEndpoint { RoutePattern.RawText: { } pattern } ? pattern : context.Request.Path.Value;
+            context.RequestServices.GetService<IAuditLog>()?.Record(
+                Audit.ForRequest(context, AuditResults.Denied, StatusCodes.Status403Forbidden) with { Detail = System.Text.Json.JsonSerializer.Serialize(new { needs = needed }) });
             await Results.Problem(
                 $"Your role {AppRoles.Display(AppRoles.Of(context.User))} does not allow {context.Request.Method} {route}; it needs {AppRoles.Display(needed)}.",
                 statusCode: StatusCodes.Status403Forbidden).ExecuteAsync(context).ConfigureAwait(false);

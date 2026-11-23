@@ -1,0 +1,157 @@
+@page "/administration/audit"
+@inject ApiClient Api
+@inject ISnackbar Snackbar
+
+<PageTitle>Audit log – backdafuckup</PageTitle>
+<PageHeader Title="Audit Log"
+            Description="Who did what, when, from where, and whether it worked: sign-ins, every change, restores, downloads, refused requests. Kept for a year; nothing here can be changed or deleted.">
+    <Actions>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Download" Href="@($"api/audit/export.csv{Query(false)}")" Target="_blank">Export CSV</MudButton>
+    </Actions>
+</PageHeader>
+
+<MudPaper Class="pa-3 mb-3" Elevation="1">
+    <div class="d-flex flex-wrap align-end" style="gap:12px">
+        <MudSelect T="string" Value="_range" ValueChanged="@(async v => { _range = v; await ReloadAsync(); })" Label="Time" Variant="Variant.Outlined" Dense="true" Style="min-width:150px">
+            <MudSelectItem T="string" Value="@("24h")">Last 24 hours</MudSelectItem>
+            <MudSelectItem T="string" Value="@("7d")">Last 7 days</MudSelectItem>
+            <MudSelectItem T="string" Value="@("30d")">Last 30 days</MudSelectItem>
+            <MudSelectItem T="string" Value="@("all")">All</MudSelectItem>
+        </MudSelect>
+        <MudTextField @bind-Value="_user" Label="User" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width:150px" Clearable="true"
+                      OnKeyUp="@(e => e.Key == "Enter" ? ReloadAsync() : Task.CompletedTask)" OnClearButtonClick="ReloadAsync" />
+        <MudTextField @bind-Value="_action" Label="Action" Placeholder="e.g. auth, jobs.run" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width:170px" Clearable="true"
+                      OnKeyUp="@(e => e.Key == "Enter" ? ReloadAsync() : Task.CompletedTask)" OnClearButtonClick="ReloadAsync" />
+        <MudSelect T="string" Value="_result" ValueChanged="@(async v => { _result = v; await ReloadAsync(); })" Label="Result" Variant="Variant.Outlined" Dense="true" Style="min-width:140px" Clearable="true">
+            <MudSelectItem T="string" Value="@("succeeded")">succeeded</MudSelectItem>
+            <MudSelectItem T="string" Value="@("failed")">failed</MudSelectItem>
+            <MudSelectItem T="string" Value="@("denied")">denied</MudSelectItem>
+        </MudSelect>
+        <MudTextField @bind-Value="_text" Label="Search" Placeholder="target, route, address" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width:200px" Clearable="true"
+                      OnKeyUp="@(e => e.Key == "Enter" ? ReloadAsync() : Task.CompletedTask)" OnClearButtonClick="ReloadAsync" />
+        <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Search" OnClick="ReloadAsync">Search</MudButton>
+    </div>
+</MudPaper>
+
+@if (_page is null)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else if (_page.Total == 0)
+{
+    <MudAlert Severity="Severity.Info">Nothing matches.</MudAlert>
+}
+else
+{
+    <div class="cq mb-2">
+    <MudTable Items="_page.Entries" Dense="true" Hover="true" Elevation="1" Breakpoint="Breakpoint.None" OnRowClick="@((TableRowClickEventArgs<AuditEventDto> e) => _open = _open == e.Item!.Id ? null : e.Item.Id)" RowStyle="cursor:pointer">
+        <HeaderContent>
+            <MudTh>Time</MudTh>
+            <MudTh>User</MudTh>
+            <MudTh>Action</MudTh>
+            <MudTh Class="c-760">Target</MudTh>
+            <MudTh>Result</MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd Class="nowrap">@Fmt.Time(context.TimeUtc)</MudTd>
+            <MudTd>@context.UserName<span class="cell-sub">@UserRoles.Display(context.Role) · @context.Via</span></MudTd>
+            <MudTd><span class="mono">@context.Action</span><span class="cell-sub n-760">@(context.TargetName ?? context.TargetId)</span></MudTd>
+            <MudTd Class="c-760">@(context.TargetName ?? context.TargetId)<span class="cell-sub">@context.TargetType</span></MudTd>
+            <MudTd><span class="mini-chip @(context.Result switch { "succeeded" => "success", "denied" => "warning", _ => "error" })">@context.Result</span></MudTd>
+        </RowTemplate>
+        <ChildRowContent>
+            @if (_open == context.Id)
+            {
+                <tr><td colspan="5" class="pa-3">
+                    <div><b>Request:</b> <span class="mono">@(context.Route ?? "–")</span> @(context.StatusCode is { } code ? $"→ {code}" : string.Empty)</div>
+                    <div><b>From:</b> @(context.RemoteAddress ?? "–") via @context.Via</div>
+                    @if (context.TargetId is { } id)
+                    {
+                        <div><b>Target id:</b> <span class="mono">@id</span></div>
+                    }
+                    @if (context.SessionId is { } session)
+                    {
+                        <div><b>Session:</b> <MudLink Href="@($"/sessions/{session}")">@session</MudLink></div>
+                    }
+                    @if (context.Detail is { } detail)
+                    {
+                        <div><b>Detail:</b> <span class="mono">@detail</span></div>
+                    }
+                </td></tr>
+            }
+        </ChildRowContent>
+    </MudTable>
+    </div>
+    <div class="d-flex align-center" style="gap:8px">
+        <MudText Typo="Typo.caption">@(_page.Offset + 1)–@(_page.Offset + _page.Entries.Count) of @_page.Total</MudText>
+        <MudSpacer />
+        <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="@(_page.Offset == 0)" OnClick="@(() => PageAsync(-PageSize))">Newer</MudButton>
+        <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="@(_page.Offset + _page.Entries.Count >= _page.Total)" OnClick="@(() => PageAsync(PageSize))">Older</MudButton>
+    </div>
+}
+
+@code {
+    private const int PageSize = 100;
+    private AuditPageDto? _page;
+    private string _range = "7d";
+    private string? _user;
+    private string? _action;
+    private string? _result;
+    private string? _text;
+    private int _offset;
+    private Guid? _open;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private Task ReloadAsync()
+    {
+        _offset = 0;
+        return LoadAsync();
+    }
+
+    private Task PageAsync(int delta)
+    {
+        _offset = Math.Max(0, _offset + delta);
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _page = await Api.GetAsync<AuditPageDto>($"api/audit{Query(true)}");
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+            _page = new AuditPageDto(0, 0, []);
+        }
+    }
+
+    /// <summary>The filter as a query string; with paging for the list, without for the export.</summary>
+    private string Query(bool paged)
+    {
+        var parts = new List<string>();
+        if (_range != "all")
+        {
+            var from = DateTimeOffset.UtcNow - (_range switch { "24h" => TimeSpan.FromHours(24), "30d" => TimeSpan.FromDays(30), _ => TimeSpan.FromDays(7) });
+            parts.Add($"from={Uri.EscapeDataString(from.ToString("o", System.Globalization.CultureInfo.InvariantCulture))}");
+        }
+
+        foreach (var (key, value) in new[] { ("user", _user), ("action", _action), ("result", _result), ("text", _text) })
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                parts.Add($"{key}={Uri.EscapeDataString(value.Trim())}");
+            }
+        }
+
+        if (paged)
+        {
+            parts.Add($"offset={_offset}");
+            parts.Add($"limit={PageSize}");
+        }
+
+        return parts.Count == 0 ? string.Empty : "?" + string.Join('&', parts);
+    }
+}

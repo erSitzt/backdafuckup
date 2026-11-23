@@ -46,7 +46,15 @@ try
             rollingInterval: RollingInterval.Day,
             retainedFileCountLimit: 30,
             fileSizeLimitBytes: 50 * 1024 * 1024,
-            rollOnFileSizeLimit: true));
+            rollOnFileSizeLimit: true)
+        // The audit log also as JSON lines, one event per line, for a collector that ships it to Loki.
+        .WriteTo.Logger(audit => audit
+            .Filter.ByIncludingOnly(Serilog.Filters.Matching.FromSource(AuditLog.Category))
+            .WriteTo.File(
+                new Serilog.Formatting.Compact.RenderedCompactJsonFormatter(),
+                Path.Combine(paths.LogDirectory, "audit-.json"),
+                rollingInterval: RollingInterval.Day,
+                retainedFileCountLimit: 400)));
 
     builder.WebHost.ConfigureServerKestrel(builder.Configuration, paths);
 
@@ -97,6 +105,10 @@ try
         .AddRolePolicies()
         .AddPolicy(MetricsEndpoint.Policy, policy => policy.RequireAuthenticatedUser());
     builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler, RoleForbiddenResultHandler>();
+    builder.Services.Configure<AuditOptions>(builder.Configuration.GetSection("Audit"));
+    builder.Services.AddSingleton<AuditLog>();
+    builder.Services.AddSingleton<IAuditLog>(sp => sp.GetRequiredService<AuditLog>());
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<AuditLog>());
 
     // Prometheus metrics, pulled from /metrics: nothing is sent anywhere.
     var metricsEnabled = builder.Configuration.GetValue("Metrics:Enabled", true);
@@ -166,6 +178,7 @@ try
     app.UseAuthentication();
     app.UseAuthorization();
     app.UseMiddleware<CsrfHeaderMiddleware>();
+    app.UseMiddleware<AuditMiddleware>();
 
     // The web console from the static web asset manifest: names without fingerprint (blazor.webassembly.js,
     // dotnet.js) map to the fingerprinted files, with compression and caching. Needed before the login.
@@ -197,6 +210,7 @@ try
     app.MapAuthEndpoints();
     app.MapApiTokenEndpoints();
     app.MapUserEndpoints();
+    app.MapAuditEndpoints();
     app.MapInfrastructureEndpoints();
     app.MapScaleOutEndpoints();
     app.MapOperationEndpoints();

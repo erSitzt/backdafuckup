@@ -31,6 +31,9 @@ public static class ApiTokens
     /// <summary>The token's scope (<see cref="ApiTokenScopes"/>).</summary>
     public const string ScopeClaim = "bdfu:token-scope";
 
+    /// <summary>The token's prefix (<c>bdfu_ab12cd34</c>): which token a request came with, for the audit log.</summary>
+    public const string PrefixClaim = "bdfu:token-prefix";
+
     public static string NewToken() => Prefix + Base64Url(RandomNumberGenerator.GetBytes(32));
 
     public static string Hash(string token) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
@@ -175,8 +178,20 @@ public sealed class ApiTokenAuthenticationHandler(
             new(ClaimTypes.Name, found.User.UserName ?? string.Empty),
             new(ApiTokens.TokenClaim, found.Token.Id.ToString()),
             new(ApiTokens.ScopeClaim, found.Token.Scope),
+            new(ApiTokens.PrefixClaim, found.Token.Prefix),
         };
         claims.AddRange(roles.OfType<string>().Select(r => new Claim(ClaimTypes.Role, r)));
+
+        // The audit log notes a token's first use per hour, not every request.
+        if (found.Token.Scope != ApiTokenScopes.Metrics && (found.Token.LastUsedUtc is not { } used || now - used > TimeSpan.FromHours(1)))
+        {
+            Context.RequestServices.GetService<Security.IAuditLog>()?.Record(new Security.AuditEntry
+            {
+                UserName = found.User.UserName ?? string.Empty, UserId = found.User.Id, Role = Security.AppRoles.Of(new ClaimsPrincipal(new ClaimsIdentity(claims))),
+                Via = $"token {found.Token.Prefix}", Action = "tokens.use", TargetType = "tokens", TargetId = found.Token.Id.ToString(), TargetName = found.Token.Name,
+                Result = Security.AuditResults.Succeeded, RemoteAddress = Context.Connection.RemoteIpAddress?.ToString(),
+            });
+        }
 
         if (found.Token.LastUsedUtc is not { } last || now - last > LastUsedPrecision)
         {

@@ -101,6 +101,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
 
     public DbSet<TapeOperatorRequestEntity> TapeOperatorRequests => Set<TapeOperatorRequestEntity>();
 
+    public DbSet<AuditEventEntity> AuditEvents => Set<AuditEventEntity>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -243,6 +245,25 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.Property(x => x.AgentVersion).HasMaxLength(64);
             e.Property(x => x.LastAddress).HasMaxLength(64);
             e.HasIndex(x => x.Name).IsUnique();
+        });
+
+        builder.Entity<AuditEventEntity>(e =>
+        {
+            e.ToTable("audit_events");
+            e.Property(x => x.UserName).HasMaxLength(256);
+            e.Property(x => x.Role).HasMaxLength(32);
+            e.Property(x => x.Via).HasMaxLength(64);
+            e.Property(x => x.Action).HasMaxLength(128);
+            e.Property(x => x.Route).HasMaxLength(256);
+            e.Property(x => x.TargetType).HasMaxLength(64);
+            e.Property(x => x.TargetId).HasMaxLength(128);
+            e.Property(x => x.TargetName).HasMaxLength(256);
+            e.Property(x => x.Result).HasMaxLength(16);
+            e.Property(x => x.Detail).HasColumnType("jsonb");
+            e.Property(x => x.RemoteAddress).HasMaxLength(64);
+            e.HasIndex(x => x.TimeUtc);
+            e.HasIndex(x => new { x.UserName, x.TimeUtc });
+            e.HasIndex(x => new { x.Action, x.TimeUtc });
         });
 
         builder.Entity<ApiTokenEntity>(e =>

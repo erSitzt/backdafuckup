@@ -43,6 +43,7 @@ public sealed class NavMenuTests : BunitContext
         SignIn(role);
         var cut = Render<NavMenu>();
         Assert.Equal(shown, LinksOf(cut, "Administration").Contains("Users & Roles"));
+        Assert.Equal(shown, LinksOf(cut, "Administration").Contains("Audit Log"));
     }
 
     private void SignIn(string role)

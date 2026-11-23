@@ -87,7 +87,7 @@ public static class AuthEndpoints
     {
         var setup = app.MapGroup("/api/setup").AllowAnonymous();
         setup.MapGet("/status", async (AppDbContext db, CancellationToken ct) => new SetupStatusDto(!await db.Users.AnyAsync(ct)));
-        setup.MapPost("/", async (SetupRequestDto request, AppDbContext db, UserManager<AppUser> users, RoleManager<IdentityRole<Guid>> roles, SetupTokenService tokens, CancellationToken ct) =>
+        setup.MapPost("/", async (SetupRequestDto request, AppDbContext db, UserManager<AppUser> users, RoleManager<IdentityRole<Guid>> roles, SetupTokenService tokens, HttpContext http, CancellationToken ct) =>
         {
             using var gate = await tokens.EnterSetupAsync(ct);
             if (await db.Users.AnyAsync(ct))
@@ -115,18 +115,35 @@ public static class AuthEndpoints
 
             await users.AddToRoleAsync(user, AdministratorRole);
             tokens.Invalidate();
+            http.RequestServices.GetRequiredService<Security.IAuditLog>().Record(new Security.AuditEntry
+            {
+                UserName = user.UserName ?? string.Empty, UserId = user.Id, Role = AdministratorRole, Via = "console", Action = "setup.create", Route = "POST /api/setup",
+                TargetType = "users", TargetId = user.Id.ToString(), TargetName = user.UserName, Result = Security.AuditResults.Succeeded,
+                RemoteAddress = http.Connection.RemoteIpAddress?.ToString(),
+            });
             return Results.NoContent();
         });
 
         var auth = app.MapGroup("/api/auth");
-        auth.MapPost("/login", async (LoginRequestDto request, SignInManager<AppUser> signIn, UserManager<AppUser> users, TimeProvider time) =>
+        auth.MapPost("/login", async (LoginRequestDto request, SignInManager<AppUser> signIn, UserManager<AppUser> users, TimeProvider time, Security.IAuditLog audit, HttpContext http) =>
         {
             var result = await signIn.PasswordSignInAsync(request.UserName, request.Password, isPersistent: true, lockoutOnFailure: true);
-            if (result.Succeeded && await users.FindByNameAsync(request.UserName) is { } user)
+            var user = await users.FindByNameAsync(request.UserName ?? string.Empty);
+            if (result.Succeeded && user is not null)
             {
                 user.LastSignInUtc = time.GetUtcNow();
                 await users.UpdateAsync(user);
             }
+
+            // Every attempt, with the reason; never the password.
+            audit.Record(new Security.AuditEntry
+            {
+                UserName = request.UserName ?? string.Empty, UserId = user?.Id, Role = user is null ? null : Backdafuckup.Contracts.UserRoles.Highest(await users.GetRolesAsync(user)),
+                Via = "console", Action = "auth.sign-in", Route = "POST /api/auth/login", TargetType = "users", TargetId = user?.Id.ToString(), TargetName = request.UserName,
+                Result = result.Succeeded ? Security.AuditResults.Succeeded : Security.AuditResults.Failed,
+                Detail = result.Succeeded ? null : System.Text.Json.JsonSerializer.Serialize(new { reason = result.IsLockedOut ? "locked out" : user is null ? "unknown user" : "wrong password" }),
+                RemoteAddress = http.Connection.RemoteIpAddress?.ToString(),
+            });
 
             return result.Succeeded ? Results.NoContent()
                 : result.IsLockedOut ? Results.Problem("Too many failed attempts. Try again in 15 minutes.", statusCode: StatusCodes.Status423Locked)
