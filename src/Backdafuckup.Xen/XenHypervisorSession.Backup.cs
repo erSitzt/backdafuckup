@@ -42,6 +42,10 @@ internal sealed partial class XenHypervisorSession
             case XenArtifactKinds.RestoredVm:
                 await DestroyVmByUuidAsync(Xapi, artifact.NativeId, log, cancellationToken).ConfigureAwait(false);
                 break;
+            case XenArtifactKinds.InstantRecoveryVm:
+            case XenArtifactKinds.InstantRecoverySr:
+                await Instant.CleanupAsync(artifact, log, cancellationToken).ConfigureAwait(false);
+                break;
             default:
                 log.Warning($"Unknown artifact kind '{artifact.Kind}' ({artifact.NativeId}) was not cleaned up.");
                 break;

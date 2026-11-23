@@ -53,8 +53,8 @@ else
                     @if (!FromTape)
                     {
                         <MudAlert Severity="Severity.Normal" Dense="true" Class="mb-3" Icon="@Icons.Material.Filled.Bolt">
-                            Needed right now? <MudLink Href="@($"/instant-recovery?point={Id}")">Instant recovery</MudLink> runs @_point.VmName as a VM on vSphere within minutes, from a
-                            datastore this backup server serves, and moves it to production storage later while it runs.
+                            Needed right now? <MudLink Href="@($"/instant-recovery?point={Id}")">Instant recovery</MudLink> runs @_point.VmName as a VM on vSphere or XCP-ng within minutes,
+                            from a datastore (SR) this backup server serves, and moves it to production storage later while it runs.
                         </MudAlert>
                     }
                     <MudText Typo="Typo.subtitle1" Class="mb-2">Hardware of the VM</MudText>
@@ -126,11 +126,11 @@ else
                         </span>
                     }
                 </MudText>
-                @if (SourceIsVsphere && !FromTape)
+                @if (SourceKind is "VSphere" or "XenServer" && !FromTape)
                 {
                     <MudAlert Severity="Severity.Normal" Dense="true" Class="mt-2 mb-2" Icon="@Icons.Material.Filled.Bolt">
                         Needed right now? <MudLink Href="@($"/instant-recovery?point={Id}")">Instant recovery</MudLink> runs @_point.VmName from this restore point within minutes,
-                        from a datastore this backup server serves, and moves it to production storage later while it runs.
+                        from a @(SourceIsVsphere ? "datastore" : "storage repository (SR)") this backup server serves, and moves it to production storage later while it runs.
                     </MudAlert>
                 }
                 @if (_mode == RestoreModeDto.OriginalLocation && SourceIsVsphere)

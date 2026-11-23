@@ -39,6 +39,11 @@ public sealed partial class EngineIntegrationTests
             fs.CreateBaseFile("ir-vm/disk0-flat.vmdk", InstantRecoverySessionRunner.BaseKey(point.Id, disk.DiskKey), disk.CapacityBytes);
         }
 
+        // The VM of the instant recovery in the pool, its disk on the instant recovery's SR (as the start left them).
+        var (irVm, _) = _pool.AddVm("ir-vm (instant)", 4096);
+        var srUuid = Backdafuckup.Xen.XenInstantRecoveryNames.SrUuid("bdfu-ir-test");
+        _pool.PutDisksOnNewSr(irVm, srUuid, "bdfu-ir-test");
+
         Guid sessionId, artifactId;
         await using (var db = await DbAsync())
         {
@@ -51,14 +56,14 @@ public sealed partial class EngineIntegrationTests
             db.Sessions.Add(session);
             db.InstantRecoveries.Add(new InstantRecoveryEntity
             {
-                SessionId = session.Id, ConnectionId = connectionId, HostId = "host-1", HostName = "esx01", DatastoreName = "bdfu-ir-test", DatastoreId = "datastore-9",
+                SessionId = session.Id, ConnectionId = connectionId, HostId = "host-1", HostName = "xcp-host-1", DatastoreName = "bdfu-ir-test", DatastoreId = srUuid,
                 ExportPath = IrExportPath, ExportId = exportId, AllowedClients = ["127.0.0.1"], OverlayDirectory = overlay, State = InstantRecoveryState.Running,
                 CreatedUtc = DateTimeOffset.UtcNow, UpdatedUtc = DateTimeOffset.UtcNow,
-                Vms = [new InstantRecoveryVmEntity { RestorePointId = point.Id, Name = "ir-vm (instant)", Directory = "ir-vm", VmId = "vm-77", DiskFiles = new() { [disk.DiskKey] = "ir-vm/disk0.vmdk" } }],
+                Vms = [new InstantRecoveryVmEntity { RestorePointId = point.Id, Name = "ir-vm (instant)", Directory = "ir-vm", VmId = irVm, DiskFiles = new() { [disk.DiskKey] = "ir-vm/disk0.vmdk" } }],
             });
             var artifact = new ProviderArtifactEntity
             {
-                ConnectionId = connectionId, SessionId = session.Id, Kind = "vsphere.nas-datastore", NativeId = "datastore-9", State = ArtifactState.Active,
+                ConnectionId = connectionId, SessionId = session.Id, Kind = "InstantRecoverySr", NativeId = srUuid, State = ArtifactState.Active,
                 CreatedUtc = DateTimeOffset.UtcNow, UpdatedUtc = DateTimeOffset.UtcNow.AddHours(-1),
             };
             db.Artifacts.Add(artifact);

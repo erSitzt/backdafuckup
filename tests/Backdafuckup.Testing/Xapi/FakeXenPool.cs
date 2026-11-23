@@ -519,6 +519,36 @@ public sealed class FakeXenPool : IAsyncDisposable
         return vbdRef;
     }
 
+    /// <summary>Moves the VM's disks onto a new, unshared NFS SR of this UUID and name, as an instant recovery's SR holds them.</summary>
+    public void PutDisksOnNewSr(string vmUuid, string srUuid, string name)
+    {
+        lock (_lock)
+        {
+            var srRef = Add("SR", new JsonObject
+            {
+                ["uuid"] = srUuid, ["name_label"] = name, ["type"] = "nfs", ["content_type"] = "user", ["shared"] = false, ["physical_size"] = 0L,
+                ["physical_utilisation"] = 0L, ["PBDs"] = new JsonArray(), ["other_config"] = new JsonObject(), ["sm_config"] = new JsonObject(),
+            });
+            foreach (var vbdRef in ((JsonArray)Get("VM", RefByUuid("VM", vmUuid))["VBDs"]!).Select(n => n!.GetValue<string>()))
+            {
+                var vbd = Get("VBD", vbdRef);
+                if (vbd["type"]?.GetValue<string>() == "Disk" && vbd["VDI"]?.GetValue<string>() is { } vdiRef && _tables["VDI"].ContainsKey(vdiRef))
+                {
+                    Get("VDI", vdiRef)["SR"] = srRef;
+                }
+            }
+        }
+    }
+
+    /// <summary>The reference of a record by its UUID.</summary>
+    public string RefOf(string table, string uuid)
+    {
+        lock (_lock)
+        {
+            return RefByUuid(table, uuid);
+        }
+    }
+
     private string RefByUuid(string table, string uuid) =>
         _tables[table].FirstOrDefault(kv => kv.Value["uuid"]!.GetValue<string>() == uuid).Key ?? throw new FakeXapiError("UUID_INVALID", table, uuid);
 
@@ -563,6 +593,17 @@ public sealed class FakeXenPool : IAsyncDisposable
             ("session", "logout") => Logout(S(0)),
             (_, "get_all_records") => new JsonObject(_tables[table].Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value.DeepClone()))),
             ("VDI", "get_record") => VdiRecord(S(1)),
+            ("SR", "get_record") => SrRecord(S(1)),
+            ("SR", "introduce") => IntroduceSr(S(1), S(2), S(3), S(4), S(5), p[6]!.GetValue<bool>()),
+            ("SR", "scan") => ScanSr(S(1)),
+            ("SR", "forget") => ForgetSr(S(1)),
+            ("PBD", "create") => CreatePbd((JsonObject)p[1]!),
+            ("PBD", "plug") => PlugPbd(S(1), plug: true),
+            ("PBD", "unplug") => PlugPbd(S(1), plug: false),
+            ("PBD", "destroy") => DestroyPbd(S(1)),
+            ("VDI", "set_name_label") => Set(Get("VDI", S(1)), "name_label", S(2)),
+            ("VDI", "set_name_description") => Set(Get("VDI", S(1)), "name_description", S(2)),
+            ("VDI", "pool_migrate") => PoolMigrate(S(1), S(2)),
             (_, "get_record") => Get(table, S(1)).DeepClone(),
             (_, "get_by_uuid") => RefByUuid(table, S(1)),
             (_, "add_to_other_config") => SetMap(Get(table, S(1)), "other_config", S(2), S(3)),
@@ -573,7 +614,8 @@ public sealed class FakeXenPool : IAsyncDisposable
             ("VM", "destroy") => DestroyVm(S(1)),
             ("VM", "set_name_label") => Set(Get("VM", S(1)), "name_label", S(2)),
             ("VM", "set_affinity") => Set(Get("VM", S(1)), "affinity", S(2)),
-            ("VM", "start" or "start_on") => Set(Get("VM", S(1)), "power_state", "Running"),
+            ("VM", "set_ha_restart_priority") => Set(Get("VM", S(1)), "ha_restart_priority", S(2)),
+            ("VM", "start" or "start_on") => Start(S(1), call == "start_on" ? S(2) : HostRef),
             ("VM", "clean_shutdown" or "hard_shutdown") => Shutdown(S(1)),
             ("VM", "resume" or "resume_on") => Resume(S(1)),
             ("VM", "set_is_a_template") => Set(Get("VM", S(1)), "is_a_template", p[2]!.GetValue<bool>()),
@@ -789,7 +831,188 @@ public sealed class FakeXenPool : IAsyncDisposable
         }
 
         vm["power_state"] = "Halted";
+        vm["resident_on"] = "OpaqueRef:NULL";
         return null;
+    }
+
+    private JsonNode? Start(string vmRef, string hostRef)
+    {
+        var vm = Get("VM", vmRef);
+        vm["power_state"] = "Running";
+        vm["resident_on"] = hostRef;
+        return null;
+    }
+
+    /// <summary>
+    /// SR.scan of an NFS SR: the VHD files where its PBD points (uuid, virtual size), e.g. read through the backup server's
+    /// NFS export. Each becomes a VDI unless it is one already.
+    /// </summary>
+    public Func<string, IReadOnlyDictionary<string, string>, IReadOnlyList<(string Uuid, long VirtualSize)>>? ScanNfsSr { get; set; }
+
+    /// <summary>PBD.plug of an NFS SR fails with this storage manager message (as when the host cannot mount the export).</summary>
+    public string? NfsAttachFails { get; set; }
+
+    /// <summary>What happened to SRs (introduce, plug, scan, unplug, forget) and disks (pool_migrate), in order.</summary>
+    public List<string> StorageEvents { get; } = [];
+
+    private JsonNode SrRecord(string srRef)
+    {
+        var record = Get("SR", srRef).DeepClone().AsObject();
+        record["VDIs"] = new JsonArray(_tables["VDI"].Where(v => v.Value["SR"]?.GetValue<string>() == srRef).Select(v => (JsonNode?)v.Key).ToArray());
+        record["other_config"] ??= new JsonObject();
+        return record;
+    }
+
+    private JsonNode IntroduceSr(string uuid, string name, string description, string type, string contentType, bool shared)
+    {
+        if (_tables["SR"].Values.Any(s => s["uuid"]?.GetValue<string>() == uuid))
+        {
+            throw new FakeXapiError("SR_UUID_EXISTS", uuid);
+        }
+
+        var srRef = Add("SR", new JsonObject
+        {
+            ["uuid"] = uuid,
+            ["name_label"] = name,
+            ["name_description"] = description,
+            ["type"] = type,
+            ["content_type"] = contentType,
+            ["shared"] = shared,
+            ["physical_size"] = 0L,
+            ["physical_utilisation"] = 0L,
+            ["PBDs"] = new JsonArray(),
+            ["other_config"] = new JsonObject(),
+            ["sm_config"] = new JsonObject(),
+        });
+        StorageEvents.Add($"introduce {name} ({uuid})");
+        return srRef;
+    }
+
+    private JsonNode CreatePbd(JsonObject record)
+    {
+        var srRef = record["SR"]!.GetValue<string>();
+        var pbdRef = Add("PBD", new JsonObject
+        {
+            ["host"] = record["host"]!.DeepClone(),
+            ["SR"] = srRef,
+            ["device_config"] = record["device_config"]?.DeepClone() ?? new JsonObject(),
+            ["other_config"] = record["other_config"]?.DeepClone() ?? new JsonObject(),
+            ["currently_attached"] = false,
+        });
+        ((JsonArray)Get("SR", srRef)["PBDs"]!).Add(pbdRef);
+        return pbdRef;
+    }
+
+    private JsonNode? PlugPbd(string pbdRef, bool plug)
+    {
+        var pbd = Get("PBD", pbdRef);
+        var sr = Get("SR", pbd["SR"]!.GetValue<string>());
+        var config = pbd["device_config"] as JsonObject ?? [];
+        if (plug && sr["type"]!.GetValue<string>() == "nfs" && NfsAttachFails is { } failure)
+        {
+            throw new FakeXapiError("SR_BACKEND_FAILURE_73", string.Empty, $"NFS mount error [opterr={failure}]", string.Empty);
+        }
+
+        pbd["currently_attached"] = plug;
+        StorageEvents.Add(plug ? $"plug {config["server"]}:{config["serverpath"]}" : $"unplug {sr["name_label"]}");
+        return null;
+    }
+
+    private JsonNode? DestroyPbd(string pbdRef)
+    {
+        var pbd = Get("PBD", pbdRef);
+        if (pbd["currently_attached"]!.GetValue<bool>())
+        {
+            throw new FakeXapiError("OPERATION_NOT_ALLOWED", "PBD is currently attached");
+        }
+
+        var list = (JsonArray)Get("SR", pbd["SR"]!.GetValue<string>())["PBDs"]!;
+        list.Remove(list.First(n => n!.GetValue<string>() == pbdRef));
+        _tables["PBD"].Remove(pbdRef);
+        return null;
+    }
+
+    private JsonNode? ScanSr(string srRef)
+    {
+        var sr = Get("SR", srRef);
+        var pbd = ((JsonArray)sr["PBDs"]!).Select(n => Get("PBD", n!.GetValue<string>())).FirstOrDefault(b => b["currently_attached"]!.GetValue<bool>())
+            ?? throw new FakeXapiError("SR_HAS_NO_PBDS", srRef);
+        var config = (pbd["device_config"] as JsonObject ?? []).ToDictionary(kv => kv.Key, kv => kv.Value?.ToString() ?? string.Empty, StringComparer.Ordinal);
+        var files = sr["type"]!.GetValue<string>() == "nfs" ? ScanNfsSr?.Invoke(sr["uuid"]!.GetValue<string>(), config) ?? [] : [];
+        foreach (var (uuid, size) in files.Where(f => !_tables["VDI"].Values.Any(v => v["uuid"]?.GetValue<string>() == f.Uuid)))
+        {
+            Add("VDI", new JsonObject
+            {
+                ["uuid"] = uuid,
+                ["name_label"] = string.Empty,
+                ["virtual_size"] = size,
+                ["SR"] = srRef,
+                ["cbt_enabled"] = false,
+                ["type"] = "user",
+                ["managed"] = true,
+                ["is_a_snapshot"] = false,
+                ["snapshot_of"] = "OpaqueRef:NULL",
+                ["other_config"] = new JsonObject(),
+            });
+        }
+
+        StorageEvents.Add($"scan {sr["name_label"]}: {files.Count} disk(s)");
+        return null;
+    }
+
+    private JsonNode? ForgetSr(string srRef)
+    {
+        var sr = Get("SR", srRef);
+        if (((JsonArray)sr["PBDs"]!).Count > 0)
+        {
+            throw new FakeXapiError("SR_HAS_PBD", srRef);
+        }
+
+        foreach (var vdi in _tables["VDI"].Where(v => v.Value["SR"]?.GetValue<string>() == srRef).Select(v => v.Key).ToList())
+        {
+            _tables["VDI"].Remove(vdi);
+            _data.Remove(vdi);
+        }
+
+        _tables["SR"].Remove(srRef);
+        StorageEvents.Add($"forget {sr["name_label"]}");
+        return null;
+    }
+
+    /// <summary>Live storage migration of a running VM's disk: a new VDI on the target SR takes over the VBDs; the old one goes.</summary>
+    private JsonNode PoolMigrate(string vdiRef, string srRef)
+    {
+        var vdi = Get("VDI", vdiRef);
+        var target = Get("SR", srRef);
+        var vbds = _tables["VBD"].Where(v => v.Value["VDI"]?.GetValue<string>() == vdiRef).ToList();
+        if (vbds.Any(v => Get("VM", v.Value["VM"]!.GetValue<string>())["power_state"]!.GetValue<string>() != "Running"))
+        {
+            throw new FakeXapiError("VM_BAD_POWER_STATE", "the VM is not running");
+        }
+
+        var size = vdi["virtual_size"]!.GetValue<long>();
+        var copyRef = Add("VDI", new JsonObject
+        {
+            ["name_label"] = vdi["name_label"]!.DeepClone(),
+            ["virtual_size"] = size,
+            ["SR"] = srRef,
+            ["cbt_enabled"] = false,
+            ["type"] = "user",
+            ["managed"] = true,
+            ["is_a_snapshot"] = false,
+            ["snapshot_of"] = "OpaqueRef:NULL",
+            ["other_config"] = vdi["other_config"]?.DeepClone() ?? new JsonObject(),
+        });
+        _data[copyRef] = _data.TryGetValue(vdiRef, out var data) ? data : new byte[size];
+        foreach (var (_, vbd) in vbds)
+        {
+            vbd["VDI"] = copyRef;
+        }
+
+        _tables["VDI"].Remove(vdiRef);
+        _data.Remove(vdiRef);
+        StorageEvents.Add($"pool_migrate {vdi["uuid"]} to {target["name_label"]}");
+        return copyRef;
     }
 
     private void DropSuspendImage(JsonObject vm)

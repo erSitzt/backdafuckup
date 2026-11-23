@@ -17,12 +17,13 @@ namespace Backdafuckup.Server.InstantRecovery;
 /// <summary>
 /// Runs an instant recovery session for as long as it lives:
 /// <list type="bullet">
-/// <item><b>Start:</b> checks the host, plans each VM's files, builds the namespace (descriptors, the restore point
-/// disks as flat files), serves the export to the host's VMkernel addresses only, mounts it as a datastore, registers
-/// the VMs and powers them on. A failure removes what the start made, from its ledger rows.</item>
-/// <item><b>Watch:</b> notices VMs that were migrated or removed in vCenter by hand, and warns by age.</item>
-/// <item><b>Migrate</b> (asked through <see cref="InstantRecoveryControl"/>): Storage vMotion of each VM, then the
-/// datastore goes. <b>Stop:</b> each VM powered off and unregistered, then the datastore goes.</item>
+/// <item><b>Start:</b> checks the host, plans each VM's files, builds the namespace (vSphere: descriptors and the restore
+/// point disks as flat files; XCP-ng: an SR directory with the disks as fixed VHDs), serves the export to the host's
+/// addresses only, mounts it as a datastore (an SR), creates the VMs and powers them on. A failure removes what the start
+/// made, from its ledger rows.</item>
+/// <item><b>Watch:</b> notices VMs that were migrated or removed by hand (vCenter, the XCP-ng pool), and warns by age.</item>
+/// <item><b>Migrate</b> (asked through <see cref="InstantRecoveryControl"/>): Storage vMotion (XCP-ng: storage migration) of
+/// each VM, then the datastore goes. <b>Stop:</b> each VM powered off and removed, then the datastore goes.</item>
 /// </list>
 /// After a restart of the server it resumes: the restore points are pinned again, the namespace journal replayed, and the
 /// export comes back with the same file handles, so the host's datastore reconnects and the VMs carry on. A shutdown of the
@@ -205,7 +206,7 @@ public sealed class InstantRecoverySessionRunner(
         }
 
         throw new InvalidOperationException(
-            $"No address of this backup server routes to ESXi host {hostName}'s VMkernel addresses ({string.Join(", ", hostAddresses)}); set InstantRecovery:AdvertiseAddress.");
+            $"No address of this backup server routes to host {hostName}'s NFS addresses ({string.Join(", ", hostAddresses)}); set InstantRecovery:AdvertiseAddress.");
     }
 
     private static HashSet<IPAddress>? Allowlist(InstantRecoveryEntity recovery) =>
@@ -243,7 +244,7 @@ public sealed class InstantRecoverySessionRunner(
             var fixups = new Dictionary<Guid, (string DiskKey, IReadOnlyList<(long Offset, byte[] Data)> Patches)>();
             foreach (var vm in recovery.Vms)
             {
-                var (manifest, metadata, machine, fixup) = await ReadPointAsync(vm, log, cancellationToken).ConfigureAwait(false);
+                var (manifest, metadata, machine, fixup) = await ReadPointAsync(vm, log, platform.XenGuests, cancellationToken).ConfigureAwait(false);
                 if (machine?.Nics.FirstOrDefault(n => !(vm.NetworkMap ?? []).ContainsKey(n.Key)) is { } unmapped)
                 {
                     throw new InvalidOperationException($"{vm.Name}: choose a network for the computer's NIC {unmapped.Name} ({unmapped.Key}).");
@@ -254,7 +255,7 @@ public sealed class InstantRecoverySessionRunner(
                     fixups[vm.Id] = patches;
                 }
 
-                var layout = platform.PlanVm(manifest, metadata, recovery.KeepDiskIdentity, machine);
+                var layout = platform.PlanVm(manifest, metadata, recovery.KeepDiskIdentity, machine, recovery.DatastoreName);
                 foreach (var warning in layout.Warnings)
                 {
                     log.Warning($"{vm.Name}: {warning}");
@@ -277,7 +278,9 @@ public sealed class InstantRecoverySessionRunner(
                 r.RemoteHost = remoteHost;
                 foreach (var vm in r.Vms)
                 {
-                    vm.DiskFiles = layouts[vm.Id].Layout.Disks.ToDictionary(d => d.DiskKey, d => $"{vm.Directory}/{d.Descriptor}", StringComparer.Ordinal);
+                    var directory = layouts[vm.Id].Layout.Directory ?? vm.Directory;
+                    vm.DiskFiles = layouts[vm.Id].Layout.Disks.ToDictionary(
+                        d => d.DiskKey, d => $"{directory}/{(d.Descriptor.Length > 0 ? d.Descriptor : d.FlatFile)}", StringComparer.Ordinal);
                 }
             }, cancellationToken).ConfigureAwait(false);
 
@@ -288,23 +291,43 @@ public sealed class InstantRecoverySessionRunner(
             {
                 foreach (var vm in recovery.Vms)
                 {
-                    fileSystem.CreateDirectory(vm.Directory);
-                    foreach (var disk in layouts[vm.Id].Layout.Disks)
+                    var layout = layouts[vm.Id].Layout;
+                    var directory = layout.Directory ?? vm.Directory;
+                    fileSystem.CreateDirectory(directory);
+                    foreach (var (name, content) in layout.Files ?? new Dictionary<string, byte[]>())
                     {
-                        fileSystem.CreateBaseFile($"{vm.Directory}/{disk.FlatFile}",
-                            disk.Empty ? EmptyBasePrefix + disk.CapacityBytes.ToString(CultureInfo.InvariantCulture) : BaseKey(vm.RestorePointId, disk.DiskKey), disk.CapacityBytes);
-                        fileSystem.CreateFile($"{vm.Directory}/{disk.Descriptor}", disk.DescriptorContent);
+                        fileSystem.CreateFile($"{directory}/{name}", content);
+                    }
+
+                    foreach (var disk in layout.Disks)
+                    {
+                        // The disk, then what follows it in the data file (a fixed VHD's footer).
+                        var flat = $"{directory}/{disk.FlatFile}";
+                        var trailer = disk.Trailer ?? [];
+                        fileSystem.CreateBaseFile(flat,
+                            disk.Empty ? EmptyBasePrefix + disk.CapacityBytes.ToString(CultureInfo.InvariantCulture) : BaseKey(vm.RestorePointId, disk.DiskKey),
+                            disk.CapacityBytes + trailer.Length);
+                        if (trailer.Length > 0)
+                        {
+                            fileSystem.WriteFile(flat, disk.CapacityBytes, trailer);
+                        }
+
+                        if (disk.Descriptor.Length > 0)
+                        {
+                            fileSystem.CreateFile($"{directory}/{disk.Descriptor}", disk.DescriptorContent);
+                        }
+
                         if (fixups.TryGetValue(vm.Id, out var fixup) && fixup.DiskKey == disk.DiskKey)
                         {
                             foreach (var (offset, data) in fixup.Patches)
                             {
-                                fileSystem.WriteFile($"{vm.Directory}/{disk.FlatFile}", offset, data);
+                                fileSystem.WriteFile(flat, offset, data);
                             }
                         }
                     }
                 }
             }, cancellationToken).ConfigureAwait(false);
-            log.Info($"Serving {recovery.ExportPath} over NFS 3 from {remoteHost} to ESXi host {host.Name} ({string.Join(", ", host.Addresses)}) only: " +
+            log.Info($"Serving {recovery.ExportPath} over NFS 3 from {remoteHost} to {platform.HostKind} {host.Name} ({string.Join(", ", host.Addresses)}) only: " +
                      $"{string.Join(", ", recovery.Vms.Select(v => $"{v.Name} ({layouts[v.Id].Layout.Disks.Count} disk(s))"))}.");
 
             var ledger = new DbArtifactLedger(dbFactory, recovery.ConnectionId, sessionId, null, time);
@@ -328,7 +351,7 @@ public sealed class InstantRecoverySessionRunner(
                     HostId = host.Id,
                     DatastoreId = datastoreId,
                     DatastoreName = recovery.DatastoreName,
-                    Directory = vm.Directory,
+                    Directory = layout.Directory ?? vm.Directory,
                     Manifest = manifest,
                     Metadata = metadata,
                     Disks = layout.Disks,
@@ -360,7 +383,7 @@ public sealed class InstantRecoverySessionRunner(
                         "Raise the write limit, free space on the overlay volume, or give the host a swap datastore.", ex);
                 }
 
-                log.Info($"Powered on VM {vm.Name} on ESXi host {host.Name}.");
+                log.Info($"Powered on VM {vm.Name} on {platform.HostKind} {host.Name}.");
             }
 
             await UpdateAsync(sessionId, r =>
@@ -369,7 +392,7 @@ public sealed class InstantRecoverySessionRunner(
                 r.Message = null;
             }, cancellationToken).ConfigureAwait(false);
             log.Info($"Instant recovery running: {string.Join(", ", recovery.Vms.Select(v => v.Name))} {(recovery.Vms.Count == 1 ? "runs" : "run")} from datastore {recovery.DatastoreName} ({remoteHost}:{recovery.ExportPath}) " +
-                     $"on ESXi host {host.Name}. Migrate {(recovery.Vms.Count == 1 ? "it" : "them")} to production storage, or stop the instant recovery, in the backup console.");
+                     $"on {platform.HostKind} {host.Name}. Migrate {(recovery.Vms.Count == 1 ? "it" : "them")} to production storage, or stop the instant recovery, in the backup console.");
             return ((SessionState.Running, string.Empty), served);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && lifetime.ApplicationStopping.IsCancellationRequested)
@@ -449,8 +472,9 @@ public sealed class InstantRecoverySessionRunner(
     /// The restore point's manifest and VM configuration; for a computer also the VM built from its facts and the boot
     /// fixup of its Windows (patches into the disk that holds it).
     /// </summary>
+    /// <param name="xen">The VM runs on Xen: the boot fixup keeps Windows' Xen drivers.</param>
     private async Task<(RestorePointManifest Manifest, VmMetadataBlob Metadata, MachineVmSpec? Machine, (string DiskKey, IReadOnlyList<(long Offset, byte[] Data)> Patches)? Fixup)> ReadPointAsync(
-        InstantRecoveryVmEntity vm, IOperationLog log, CancellationToken cancellationToken)
+        InstantRecoveryVmEntity vm, IOperationLog log, bool xen, CancellationToken cancellationToken)
     {
         RestorePointEntity point;
         await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
@@ -474,8 +498,9 @@ public sealed class InstantRecoverySessionRunner(
         var descriptor = Computers.MachineRestore.Descriptor(metadata);
         var machine = Computers.MachineRestore.Spec(manifest, descriptor, null);
         log.Info($"{vm.Name}: the computer {manifest.Vm.Name} runs as a VM with {machine.Cpus} CPUs, {machine.MemoryBytes / (1L << 20)} MiB memory, " +
-                 $"{machine.Firmware.ToUpperInvariant()}, LSI Logic SAS and E1000E (Windows has their drivers).");
-        var fixup = await Computers.MachineRestore.BootFixupAsync(opened.Reader, fileCache, descriptor, targetIsXen: false, log, cancellationToken).ConfigureAwait(false);
+                 $"{machine.Firmware.ToUpperInvariant()}, " +
+                 (xen ? "built from the pool's template for its Windows (emulated disk controller and NIC until the guest tools are installed)." : "LSI Logic SAS and E1000E (Windows has their drivers)."));
+        var fixup = await Computers.MachineRestore.BootFixupAsync(opened.Reader, fileCache, descriptor, targetIsXen: xen, log, cancellationToken).ConfigureAwait(false);
         return (manifest, metadata, machine, fixup);
     }
 
@@ -492,6 +517,16 @@ public sealed class InstantRecoverySessionRunner(
         var token = cancellationToken;
         var watch = new WatchState();
         await using var handle = new PlatformHandle(connections, (await LoadAsync(sessionId, token).ConfigureAwait(false))!.ConnectionId);
+        try
+        {
+            watch.Manager = (await handle.GetAsync(token).ConfigureAwait(false)).ManagerName;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Unreachable now: the watch says so and tries again.
+            await handle.ResetAsync().ConfigureAwait(false);
+        }
+
         while (true)
         {
             try
@@ -520,7 +555,7 @@ public sealed class InstantRecoverySessionRunner(
                 // service ends the loop, so that a refused stop keeps the VMs' datastore served.
                 token = lifetime.ApplicationStopping;
                 log.Info(await control.RequestStopAsync(sessionId, token).ConfigureAwait(false)
-                    ? "The session was stopped: the instant recovery stops (its VMs are powered off and removed from vCenter, then its datastore)."
+                    ? $"The session was stopped: the instant recovery stops (its VMs are powered off and removed from {watch.Manager}, then its datastore)."
                     : "The session was stopped while the instant recovery is migrating or stopping already; that goes on.");
             }
         }
@@ -540,6 +575,7 @@ public sealed class InstantRecoverySessionRunner(
         try
         {
             var platform = await handle.GetAsync(cancellationToken).ConfigureAwait(false);
+            watch.Manager = platform.ManagerName;
             var settled = 0;
             foreach (var vm in recovery.Vms.Where(v => v.VmId is not null))
             {
@@ -549,7 +585,7 @@ public sealed class InstantRecoverySessionRunner(
                     settled++;
                     if (watch.Gone.Add(vm.Id))
                     {
-                        log.Warning($"VM {vm.Name} ({vm.VmId}) was removed from vCenter outside the backup server.");
+                        log.Warning($"VM {vm.Name} ({vm.VmId}) was removed from {watch.Manager} outside the backup server.");
                     }
                 }
                 else if (state.FilesOnDatastore.Count == 0)
@@ -557,7 +593,7 @@ public sealed class InstantRecoverySessionRunner(
                     settled++;
                     if (watch.Moved.Add(vm.Id))
                     {
-                        log.Info($"VM {vm.Name} was migrated off datastore {recovery.DatastoreName} in vCenter: it now runs from {Datastores(state.FilesElsewhere)}.");
+                        log.Info($"VM {vm.Name} was migrated off datastore {recovery.DatastoreName} in {watch.Manager}: it now runs from {Datastores(state.FilesElsewhere)}.");
                     }
                 }
 
@@ -576,7 +612,7 @@ public sealed class InstantRecoverySessionRunner(
 
             if (watch.Unreachable is not null)
             {
-                log.Info($"vCenter answers again ({watch.Unreachable}).");
+                log.Info($"{Capital(watch.Manager)} answers again ({watch.Unreachable}).");
                 watch.Unreachable = null;
             }
 
@@ -588,7 +624,7 @@ public sealed class InstantRecoverySessionRunner(
         {
             if (watch.Unreachable is null)
             {
-                log.Warning($"Cannot look at the VMs in vCenter: {ex.Message} The VMs keep running; tried again every {Interval.TotalSeconds.ToString("0", CultureInfo.InvariantCulture)} s.");
+                log.Warning($"Cannot look at the VMs in {watch.Manager}: {ex.Message} The VMs keep running; tried again every {Interval.TotalSeconds.ToString("0", CultureInfo.InvariantCulture)} s.");
                 watch.Unreachable = ex.Message;
             }
 
@@ -604,7 +640,7 @@ public sealed class InstantRecoverySessionRunner(
         if (!watch.StopLogged)
         {
             watch.StopLogged = true;
-            log.Info($"Stopping the instant recovery: {string.Join(", ", recovery.Vms.Select(v => v.Name))} {(recovery.Vms.Count == 1 ? "is" : "are")} powered off and removed from vCenter " +
+            log.Info($"Stopping the instant recovery: {string.Join(", ", recovery.Vms.Select(v => v.Name))} {(recovery.Vms.Count == 1 ? "is" : "are")} powered off and removed from {watch.Manager} " +
                      $"(no file is deleted), then datastore {recovery.DatastoreName} is unmounted.");
         }
 
@@ -644,7 +680,10 @@ public sealed class InstantRecoverySessionRunner(
         return await FinishAsync(recovery, served, handle, log, watch, migrated: false, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Migrating: Storage vMotion of each VM still on the datastore (one after the other), then the datastore goes.</summary>
+    /// <summary>
+    /// Migrating: Storage vMotion of each VM still on the datastore (one after the other; on XCP-ng one disk per task, so the
+    /// next starts while files are left and each step left fewer), then the datastore goes.
+    /// </summary>
     private async Task<(SessionState, string)?> MigrateAsync(
         InstantRecoveryEntity recovery, ServedRecovery served, PlatformHandle handle, IOperationLog log, WatchState watch, CancellationToken cancellationToken)
     {
@@ -673,18 +712,22 @@ public sealed class InstantRecoverySessionRunner(
                     continue;
                 }
 
-                var task = await platform.StartMigrationAsync(vm.VmId!, target, log, cancellationToken).ConfigureAwait(false);
-                await UpdateAsync(recovery.SessionId, r => r.MigrateTaskId = task, cancellationToken).ConfigureAwait(false);
-                if (await WaitTaskAsync(recovery.SessionId, platform, task, vm.Name, log, cancellationToken).ConfigureAwait(false) is { } error)
+                while (state.FilesOnDatastore.Count > 0)
                 {
-                    throw new InvalidOperationException(error);
-                }
+                    var left = state.FilesOnDatastore.Count;
+                    var task = await platform.StartMigrationAsync(vm.VmId!, target, log, cancellationToken).ConfigureAwait(false);
+                    await UpdateAsync(recovery.SessionId, r => r.MigrateTaskId = task, cancellationToken).ConfigureAwait(false);
+                    if (await WaitTaskAsync(recovery.SessionId, platform, task, vm.Name, log, cancellationToken).ConfigureAwait(false) is { } error)
+                    {
+                        throw new InvalidOperationException(error);
+                    }
 
-                await UpdateAsync(recovery.SessionId, r => r.MigrateTaskId = null, cancellationToken).ConfigureAwait(false);
-                state = await platform.GetVmStateAsync(vm.VmId!, recovery.DatastoreName, cancellationToken).ConfigureAwait(false);
-                if (state.FilesOnDatastore.Count > 0)
-                {
-                    throw new InvalidOperationException($"files of it are still on datastore {recovery.DatastoreName}: {string.Join(", ", state.FilesOnDatastore)}");
+                    await UpdateAsync(recovery.SessionId, r => r.MigrateTaskId = null, cancellationToken).ConfigureAwait(false);
+                    state = await platform.GetVmStateAsync(vm.VmId!, recovery.DatastoreName, cancellationToken).ConfigureAwait(false);
+                    if (state.FilesOnDatastore.Count >= left)
+                    {
+                        throw new InvalidOperationException($"files of it are still on datastore {recovery.DatastoreName}: {string.Join(", ", state.FilesOnDatastore)}");
+                    }
                 }
 
                 log.Info($"VM {vm.Name} now runs from {Datastores(state.FilesElsewhere)}.");
@@ -857,7 +900,7 @@ public sealed class InstantRecoverySessionRunner(
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                log.Warning($"vCenter cannot be reached to remove what the start made ({ex.Message}); it is removed automatically later.");
+                log.Warning($"The virtualization platform cannot be reached to remove what the start made ({ex.Message}); it is removed automatically later.");
             }
 
             await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
@@ -909,6 +952,8 @@ public sealed class InstantRecoverySessionRunner(
         return (await LoadAsync(sessionId, cancellationToken).ConfigureAwait(false))!;
     }
 
+    private static string Capital(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
+
     /// <summary>Logs a held-up step once per distinct message, not every interval.</summary>
     private static void Once(WatchState watch, IOperationLog log, string message)
     {
@@ -951,6 +996,9 @@ public sealed class InstantRecoverySessionRunner(
     /// <summary>What the watch has said already (each thing once) and what it has seen.</summary>
     private sealed class WatchState
     {
+        /// <summary>What messages call the platform's manager (vCenter, the XCP-ng pool), once it was reached.</summary>
+        public string Manager { get; set; } = "vCenter";
+
         public HashSet<Guid> Gone { get; } = [];
 
         public HashSet<Guid> Moved { get; } = [];

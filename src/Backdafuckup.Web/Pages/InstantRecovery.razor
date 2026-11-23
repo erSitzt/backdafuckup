@@ -6,13 +6,13 @@
 
 <PageTitle>Instant recovery – backdafuckup</PageTitle>
 <PageHeader Title="Instant Recovery"
-            Description="A vSphere VM, or a physical computer as a VM, runs straight from its restore point within minutes, from an NFS datastore this backup server serves. Move it to production storage while it runs (Migrate), or stop it." />
+            Description="A vSphere or XCP-ng VM, or a physical computer as a VM, runs straight from its restore point within minutes, from an NFS datastore (on XCP-ng an SR) this backup server serves. Move it to production storage while it runs (Migrate), or stop it." />
 
 @if (_server is { Enabled: false })
 {
     <MudAlert Severity="Severity.Warning" Class="mb-4">
         Instant recovery is off on this backup server. Set <span class="mono">InstantRecovery:Enabled</span> to true in its configuration and restart the service, and let
-        the ESXi hosts' VMkernel addresses reach this server on TCP/UDP 111, TCP 2049 and TCP/UDP 20048 (admin guide, "The NFS server for instant recovery").
+        the hosts' NFS addresses (ESXi VMkernel NICs, XCP-ng host interfaces) reach this server on TCP/UDP 111, TCP 2049 and TCP/UDP 20048 (admin guide, "The NFS server for instant recovery").
     </MudAlert>
 }
 else if (_server is { Listening: false })
@@ -38,20 +38,33 @@ else if (_server is { Listening: false })
             @if (IsComputer)
             {
                 <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
-                    A physical computer: it runs as a VM built from its facts (its CPUs, memory and firmware, LSI Logic SAS and E1000E, which Windows has drivers for). Its Windows is
-                    adapted to boot on that controller in the overlay before the VM starts; the backup is not changed. Each of its network adapters needs a network here.
+                    @if (Xen)
+                    {
+                        <span>
+                            A physical computer: it runs as a VM built from its facts (its CPUs, memory and firmware) and the pool's template for its Windows, with an emulated disk
+                            controller and network adapter until the guest tools are installed. Its Windows is adapted to boot there in the overlay before the VM starts; the backup is
+                            not changed. Each of its network adapters needs a network here.
+                        </span>
+                    }
+                    else
+                    {
+                        <span>
+                            A physical computer: it runs as a VM built from its facts (its CPUs, memory and firmware, LSI Logic SAS and E1000E, which Windows has drivers for). Its
+                            Windows is adapted to boot on that controller in the overlay before the VM starts; the backup is not changed. Each of its network adapters needs a network here.
+                        </span>
+                    }
                 </MudAlert>
             }
 
-            <MudSelect T="Guid" Value="_connection" ValueChanged="OnConnectionChangedAsync" Label="vCenter" Variant="Variant.Outlined" Class="mb-3"
+            <MudSelect T="Guid" Value="_connection" ValueChanged="OnConnectionChangedAsync" Label="vCenter or XCP-ng pool" Variant="Variant.Outlined" Class="mb-3"
                        ToStringFunc="@(id => _connections.FirstOrDefault(c => c.Id == id)?.DisplayName ?? string.Empty)">
                 @foreach (var connection in _connections)
                 {
                     <MudSelectItem T="Guid" Value="@connection.Id">@connection.DisplayName</MudSelectItem>
                 }
             </MudSelect>
-            <MudSelect T="string" Value="_host" ValueChanged="OnHostChangedAsync" Label="ESXi host" Variant="Variant.Outlined" Class="mb-3" ToStringFunc="InventoryName"
-                       HelperText="Mounts the instant recovery's datastore and runs the VM; Migrate can move it to another host later.">
+            <MudSelect T="string" Value="_host" ValueChanged="OnHostChangedAsync" Label="@(Xen ? "XCP-ng host" : "ESXi host")" Variant="Variant.Outlined" Class="mb-3" ToStringFunc="InventoryName"
+                       HelperText="@(Xen ? "Attaches the instant recovery's SR (for this host only) and runs the VM." : "Mounts the instant recovery's datastore and runs the VM; Migrate can move it to another host later.")">
                 @foreach (var host in _inventory.Where(i => i.Kind == "Host").OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase))
                 {
                     <MudSelectItem T="string" Value="@host.NativeId">@host.Name</MudSelectItem>
@@ -60,16 +73,30 @@ else if (_server is { Listening: false })
             @if (_hostCheck is { } check)
             {
                 <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
-                    @check.Name mounts the datastore from @(check.MountFrom ?? "–") with its VMkernel address(es) @string.Join(", ", check.Addresses)
-                    (@check.NfsMounts of @(check.NfsMountLimit?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "?") NFS datastores mounted now).
-                    This server's firewall must let them in on TCP/UDP @check.PortmapperPort (portmapper), TCP @check.NfsPort (NFS) and TCP/UDP @check.MountPort (MOUNT).
-                    @(check.SwapDatastore is { } swap
-                        ? $"Swap files go to its own datastore {swap}."
-                        : $"It has no swap datastore of its own, so the VM's swap file ({Fmt.Bytes(_point.MemoryBytes)}, its memory) goes into the instant recovery's datastore.")
+                    @if (Xen)
+                    {
+                        <span>
+                            @check.Name attaches the SR from @(check.MountFrom ?? "–") with one of its address(es) @string.Join(", ", check.Addresses) (@check.NfsMounts NFS SRs attached now).
+                            This server's firewall must let them in on TCP/UDP @check.PortmapperPort (portmapper), TCP @check.NfsPort (NFS) and TCP/UDP @check.MountPort (MOUNT).
+                        </span>
+                    }
+                    else
+                    {
+                        <span>
+                            @check.Name mounts the datastore from @(check.MountFrom ?? "–") with its VMkernel address(es) @string.Join(", ", check.Addresses)
+                            (@check.NfsMounts of @(check.NfsMountLimit?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "?") NFS datastores mounted now).
+                            This server's firewall must let them in on TCP/UDP @check.PortmapperPort (portmapper), TCP @check.NfsPort (NFS) and TCP/UDP @check.MountPort (MOUNT).
+                            @(check.SwapDatastore is { } swap
+                                ? $"Swap files go to its own datastore {swap}."
+                                : $"It has no swap datastore of its own, so the VM's swap file ({Fmt.Bytes(_point.MemoryBytes)}, its memory) goes into the instant recovery's datastore.")
+                        </span>
+                    }
                 </MudAlert>
             }
             <MudTextField @bind-Value="_name" Label="VM name" Variant="Variant.Outlined" Class="mb-3" Immediate="true"
                           HelperText="A new VM next to the original, which is not touched." />
+            @if (!Xen)
+            {
             <div class="d-flex gap-3">
                 <MudSelect T="string" @bind-Value="_folder" Label="VM folder" Variant="Variant.Outlined" Class="mb-3" Clearable="true" ToStringFunc="InventoryName"
                            HelperText="Empty: the datacenter's VM folder.">
@@ -86,6 +113,7 @@ else if (_server is { Listening: false })
                     }
                 </MudSelect>
             </div>
+            }
 
             @foreach (var nic in _point.Nics)
             {
@@ -101,7 +129,9 @@ else if (_server is { Listening: false })
             <MudText Typo="Typo.caption" Class="d-block mb-3">
                 @(_connectNics
                     ? "The VM comes up on its networks with its own settings (IP addresses, host name). Only if the original is off or gone, or the network is isolated."
-                    : "The NICs start disconnected (new MAC addresses): the original may still run with the same addresses. Connect them in vCenter once that is sorted out.")
+                    : Xen
+                        ? "The NICs pass no traffic (new MAC addresses, locking mode 'disabled'): the original may still run with the same addresses. Switch them on in Xen Orchestra once that is sorted out."
+                        : "The NICs start disconnected (new MAC addresses): the original may still run with the same addresses. Connect them in vCenter once that is sorted out.")
             </MudText>
             <MudNumericField T="int?" @bind-Value="_overlayLimitGiB" Label="Limit for what the VM writes (GiB)" Variant="Variant.Outlined" Min="1" Clearable="true" Class="mb-3"
                              HelperText="Empty: the free space of this server's overlay volume. Beyond the limit the VM's writes fail with &quot;no space&quot;." />
@@ -112,7 +142,14 @@ else if (_server is { Listening: false })
             }
 
             <MudText Typo="Typo.body2" Class="mb-3">
-                @if (_host is not null)
+                @if (_host is not null && Xen)
+                {
+                    <span>
+                        <b>@Name</b> starts on @InventoryName(_host) from SR <span class="mono">bdfu-ir-…</span>, which the host attaches from this server over NFS 3 (its disks are VHD files
+                        there). Then migrate it to production storage, or stop it (powered off and removed; the SR is detached, nothing on other storage is deleted).
+                    </span>
+                }
+                else if (_host is not null)
                 {
                     <span>
                         <b>@Name</b> starts on @InventoryName(_host) from datastore <span class="mono">bdfu-ir-…</span>, which the host mounts from this server over NFS 3,
@@ -137,7 +174,7 @@ else if (_server is { Listening: false })
 else if (_recoveries.Count == 0)
 {
     <MudAlert Severity="Severity.Info">
-        No instant recovery runs. Start one from a vSphere VM's restore point: Backups &amp; Restore → the VM → Restore → "Instant recovery".
+        No instant recovery runs. Start one from the restore point of a vSphere or XCP-ng VM (Backups &amp; Restore → the VM → Restore → "Instant recovery"), or of a computer.
     </MudAlert>
 }
 else
@@ -188,7 +225,7 @@ else
                 <MudTd Style="white-space:nowrap; text-align:right">
                     @if (context.State == "Running")
                     {
-                        <MudTooltip Text="Move the VM to production storage while it runs (Storage vMotion)">
+                        <MudTooltip Text="Move the VM to production storage while it runs">
                             <MudIconButton Icon="@Icons.Material.Filled.DriveFileMove" aria-label="Migrate" Size="Size.Small" Color="Color.Primary" OnClick="@(() => OpenMigrateAsync(context))" Disabled="_busy" />
                         </MudTooltip>
                         <MudTooltip Text="Stop: power off and remove the VM, unmount the datastore">
@@ -242,14 +279,26 @@ else
     <MudPaper Class="pa-4 mt-4" Elevation="2">
         <MudText Typo="Typo.h6" Class="mb-2">Migrate @string.Join(", ", migrating.Vms.Select(v => v.Name)) to production storage</MudText>
         <MudText Typo="Typo.body2" Class="mb-3">
-            Storage vMotion copies the VM's disks and files to the datastore while it runs; then datastore @migrating.DatastoreName is unmounted and what the VM wrote here is deleted.
+            @if (KindOf(migrating.ConnectionId) == "XenServer")
+            {
+                <span>
+                    XCP-ng moves the VM's disks to the SR one after the other while it runs (live storage migration); then SR @migrating.DatastoreName is detached and what the
+                    VM wrote here is deleted. The SR must be attached to the host the VM runs on (a shared SR, or one of that host).
+                </span>
+            }
+            else
+            {
+                <span>Storage vMotion copies the VM's disks and files to the datastore while it runs; then datastore @migrating.DatastoreName is unmounted and what the VM wrote here is deleted.</span>
+            }
         </MudText>
-        <MudSelect T="string" @bind-Value="_targetDatastore" Label="Datastore" Variant="Variant.Outlined" Class="mb-3" ToStringFunc="MigrateName">
+        <MudSelect T="string" @bind-Value="_targetDatastore" Label="@(KindOf(migrating.ConnectionId) == "XenServer" ? "SR" : "Datastore")" Variant="Variant.Outlined" Class="mb-3" ToStringFunc="MigrateName">
             @foreach (var datastore in _migrateInventory.Where(i => i.Kind == "Storage" && !i.Name.StartsWith("bdfu-ir-", StringComparison.Ordinal)).OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase))
             {
                 <MudSelectItem T="string" Value="@datastore.NativeId">@MigrateName(datastore.NativeId)</MudSelectItem>
             }
         </MudSelect>
+        @if (KindOf(migrating.ConnectionId) != "XenServer")
+        {
         <MudSelect T="string" @bind-Value="_targetHost" Label="Host" Variant="Variant.Outlined" Class="mb-3" Clearable="true" ToStringFunc="MigrateName"
                    HelperText="@($"Empty: stays on {migrating.HostName ?? migrating.HostId}.")">
             @foreach (var host in _migrateInventory.Where(i => i.Kind == "Host").OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase))
@@ -261,6 +310,7 @@ else
             <MudRadio T="bool" Value="true">Thin disks</MudRadio>
             <MudRadio T="bool" Value="false">Thick disks (lazy zeroed)</MudRadio>
         </MudRadioGroup>
+        }
         <div class="d-flex gap-2 mt-3">
             <MudButton Variant="Variant.Text" OnClick="@(() => _migrate = null)">Cancel</MudButton>
             <MudSpacer />
@@ -274,9 +324,9 @@ else
     <MudPaper Class="pa-4 mt-4" Elevation="2">
         <MudText Typo="Typo.h6" Class="mb-2">Stop the instant recovery of @StopName</MudText>
         <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
-            @StopName is powered off and removed from vCenter, and datastore @stopping.DatastoreName is unmounted. <b>What the VM wrote since it started is lost</b>
-            (@(stopping.OverlayBytes is { } written ? Fmt.Bytes(written) : "unknown")); migrate it instead to keep it. No file on vCenter is deleted; a VM that has a disk
-            on another datastore is not stopped.
+            @StopName is powered off and removed from @(KindOf(stopping.ConnectionId) == "XenServer" ? "the XCP-ng pool, and SR" : "vCenter, and datastore") @stopping.DatastoreName
+            is unmounted. <b>What the VM wrote since it started is lost</b> (@(stopping.OverlayBytes is { } written ? Fmt.Bytes(written) : "unknown")); migrate it instead to keep it.
+            Nothing on other storage is deleted; a VM that has a disk on another datastore (SR) is not stopped.
         </MudAlert>
         <MudTextField @bind-Value="_stopConfirm" Label="@($"Type {StopName} to confirm")" Variant="Variant.Outlined" Immediate="true" />
         <div class="d-flex gap-2 mt-3">
@@ -293,6 +343,9 @@ else
     private List<InstantRecoveryDto>? _recoveries;
     private RestorePointDto? _point;
     private List<ConnectionDto>? _connections;
+
+    /// <summary>Every connection, for the platform of each instant recovery.</summary>
+    private List<ConnectionDto> _allConnections = [];
     private List<InventoryItemDto> _inventory = [];
     private readonly Dictionary<string, string?> _networks = new(StringComparer.Ordinal);
     private Guid _connection;
@@ -315,6 +368,11 @@ else
     /// <summary>The restore point to start an instant recovery of.</summary>
     [SupplyParameterFromQuery(Name = "point")] public Guid? Point { get; set; }
 
+    /// <summary>The chosen target is an XCP-ng pool.</summary>
+    private bool Xen => KindOf(_connection) == "XenServer";
+
+    private string? KindOf(Guid connectionId) => _allConnections.FirstOrDefault(c => c.Id == connectionId)?.Kind;
+
     /// <summary>The restore point is a physical computer's.</summary>
     private bool IsComputer => _point?.ObjectKind == RestorePointObjectKinds.Computer;
 
@@ -334,12 +392,14 @@ else
 
             if (_connections is { Count: 0 })
             {
-                yield return "No vCenter is connected. Add one under Sources → Virtualization.";
+                yield return IsComputer
+                    ? "No vCenter or XCP-ng pool is connected. Add one under Sources → Virtualization."
+                    : "No vCenter or XCP-ng pool of the platform this VM comes from is connected. Add one under Sources → Virtualization.";
             }
 
             if (_host is null)
             {
-                yield return "Choose the ESXi host that runs the VM.";
+                yield return $"Choose the {(Xen ? "XCP-ng" : "ESXi")} host that runs the VM.";
             }
 
             foreach (var problem in _hostCheck?.Problems ?? [])
@@ -348,7 +408,7 @@ else
             }
 
             // Without a swap datastore of the host, ESXi powers the VM on only if its swap file fits into the datastore.
-            if (_hostCheck is { SwapDatastore: null } && _point is { MemoryBytes: > 0 } point)
+            if (!Xen && _hostCheck is { SwapDatastore: null } && _point is { MemoryBytes: > 0 } point)
             {
                 var needed = point.MemoryBytes + (1L << 30);
                 if (_overlayLimitGiB is > 0 and var gib && gib * (1L << 30) < needed)
@@ -367,7 +427,7 @@ else
                 {
                     yield return IsComputer
                         ? $"Choose a network for the computer's NIC {nic.NetworkName} ({nic.Device})."
-                        : $"Choose a network for NIC {nic.Device}: this vCenter has none named {nic.NetworkName}.";
+                        : $"Choose a network for NIC {nic.Device}: the target has none named {nic.NetworkName}.";
                 }
             }
         }
@@ -389,7 +449,10 @@ else
         try
         {
             _point = await Api.GetAsync<RestorePointDto>($"api/restore-points/{id}");
-            _connections = (await Api.GetAsync<List<ConnectionDto>>("api/connections")).Where(c => c.Kind == "VSphere").ToList();
+            _allConnections = await Api.GetAsync<List<ConnectionDto>>("api/connections");
+            // A VM runs on the kind of platform it comes from; a computer on either.
+            var source = _allConnections.FirstOrDefault(c => c.Id == _point.ConnectionId)?.Kind;
+            _connections = _allConnections.Where(c => c.Kind is "VSphere" or "XenServer" && (IsComputer || source is null || c.Kind == source)).ToList();
             _name = $"{_point.VmName} (instant)";
             _connection = _connections.FirstOrDefault(c => c.Id == _point.ConnectionId)?.Id ?? _connections.FirstOrDefault()?.Id ?? Guid.Empty;
             await LoadInventoryAsync();
@@ -406,6 +469,10 @@ else
         {
             _server = await Api.GetAsync<InstantRecoveryServerDto>("api/instant-recoveries/server");
             _recoveries = await Api.GetAsync<List<InstantRecoveryDto>>("api/instant-recoveries");
+            if (_recoveries.Any(r => _allConnections.All(c => c.Id != r.ConnectionId)))
+            {
+                _allConnections = await Api.GetAsync<List<ConnectionDto>>("api/connections");
+            }
         }
         catch (ApiException ex)
         {
@@ -543,7 +610,8 @@ else
 
         await RunAsync(async () =>
         {
-            await Api.PostAsync($"api/instant-recoveries/{recovery.SessionId}/migrate", new MigrateInstantRecoveryDto(_targetDatastore, _targetHost, null, _thin));
+            var xen = KindOf(recovery.ConnectionId) == "XenServer";
+            await Api.PostAsync($"api/instant-recoveries/{recovery.SessionId}/migrate", new MigrateInstantRecoveryDto(_targetDatastore, xen ? null : _targetHost, null, _thin));
             Snackbar.Add($"Migrating {string.Join(", ", recovery.Vms.Select(v => v.Name))} to {MigrateName(_targetDatastore)}; the session log shows its progress.", Severity.Info);
             _migrate = null;
         });

@@ -182,14 +182,32 @@ public sealed class VhdImageWriter
         }
     }
 
-    private static byte[] Footer(long capacity, uint timestamp, Guid uniqueId)
+    /// <summary>The largest disk a VHD on XCP-ng holds (tapdisk's limit).</summary>
+    public const long MaxVhdBytes = 2040L << 30;
+
+    /// <summary>
+    /// The 512-byte footer that makes a raw image of <paramref name="capacity"/> bytes (a multiple of 512) a fixed VHD when
+    /// it follows the image: no dynamic header, every sector at its own offset.
+    /// </summary>
+    public static byte[] FixedFooter(long capacity, Guid uniqueId, DateTimeOffset timestamp)
+    {
+        if (capacity <= 0 || capacity % Sector != 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(capacity), $"A fixed VHD holds a multiple of {Sector} bytes, not {capacity}.");
+        }
+
+        var seconds = (uint)Math.Clamp((timestamp - VhdEpoch).TotalSeconds, 0, uint.MaxValue);
+        return Footer(capacity, seconds, uniqueId, fixedDisk: true);
+    }
+
+    private static byte[] Footer(long capacity, uint timestamp, Guid uniqueId, bool fixedDisk = false)
     {
         var footer = new byte[Sector];
         var span = footer.AsSpan();
         "conectix"u8.CopyTo(span);
         BinaryPrimitives.WriteUInt32BigEndian(span[8..], 0x00000002); // features: reserved bit, always set
         BinaryPrimitives.WriteUInt32BigEndian(span[12..], 0x00010000); // file format version 1.0
-        BinaryPrimitives.WriteUInt64BigEndian(span[16..], HeaderOffset); // data offset: the dynamic header
+        BinaryPrimitives.WriteUInt64BigEndian(span[16..], fixedDisk ? ulong.MaxValue : HeaderOffset); // data offset: the dynamic header, none when fixed
         BinaryPrimitives.WriteUInt32BigEndian(span[24..], timestamp);
         "bdfu"u8.CopyTo(span[28..]); // creator application
         BinaryPrimitives.WriteUInt32BigEndian(span[32..], 0x00010000); // creator version
@@ -200,7 +218,7 @@ public sealed class VhdImageWriter
         BinaryPrimitives.WriteUInt16BigEndian(span[56..], cylinders);
         span[58] = heads;
         span[59] = sectorsPerTrack;
-        BinaryPrimitives.WriteUInt32BigEndian(span[60..], 3); // disk type: dynamic
+        BinaryPrimitives.WriteUInt32BigEndian(span[60..], fixedDisk ? 2u : 3u); // disk type: fixed or dynamic
         uniqueId.TryWriteBytes(span[68..84], bigEndian: true, out _);
         BinaryPrimitives.WriteUInt32BigEndian(span[64..], Checksum(span));
         return footer;

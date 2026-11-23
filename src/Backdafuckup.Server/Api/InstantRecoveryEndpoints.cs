@@ -57,7 +57,7 @@ public static class InstantRecoveryEndpoints
             {
                 if (session is not IInstantRecoveryPlatform platform)
                 {
-                    return Results.Problem($"{session.Platform.ProductName} '{session.Platform.PlatformName}' cannot run instant recoveries; only vCenter can.", statusCode: StatusCodes.Status400BadRequest);
+                    return Results.Problem($"{session.Platform.ProductName} '{session.Platform.PlatformName}' cannot run instant recoveries; vCenter and XCP-ng pools can.", statusCode: StatusCodes.Status400BadRequest);
                 }
 
                 InstantRecoveryHost host;
@@ -95,8 +95,8 @@ public static class InstantRecoveryEndpoints
                     host.Id, host.Name, host.Addresses, host.NfsMounts, host.NfsMountLimit, mountFrom, status.NfsPort, status.MountPort, status.PortmapperPort, problems,
                     host.SwapDatastore, free));
             }
-        }).WithDescription("Checks an ESXi host for an instant recovery: its VMkernel addresses (the NFS clients this server's firewall must let in), its NFS mount " +
-                           "limit, the address of this server it would mount from, and what keeps it from taking one now.");
+        }).WithDescription("Checks an ESXi or XCP-ng host for an instant recovery: its NFS addresses (VMkernel NICs, or the host's interfaces: the clients this " +
+                           "server's firewall must let in), its NFS mount limit, the address of this server it would mount from, and what keeps it from taking one now.");
 
         group.MapPost("/", async (StartInstantRecoveryDto request, AppDbContext db, InstantRecoveryControl control, IOptions<InstantRecoveryOptions> options, HttpContext http, CancellationToken ct) =>
         {
@@ -104,13 +104,13 @@ public static class InstantRecoveryEndpoints
             if (!o.Enabled)
             {
                 return Results.Problem(
-                    "Instant recovery is off on this backup server: set InstantRecovery:Enabled to true in its configuration, restart the service, and let the ESXi hosts' " +
-                    "VMkernel addresses reach it on TCP/UDP 111, TCP 2049 and TCP/UDP 20048 (see the admin guide).", statusCode: StatusCodes.Status409Conflict);
+                    "Instant recovery is off on this backup server: set InstantRecovery:Enabled to true in its configuration, restart the service, and let the hosts' " +
+                    "NFS addresses (ESXi VMkernel NICs, XCP-ng host interfaces) reach it on TCP/UDP 111, TCP 2049 and TCP/UDP 20048 (see the admin guide).", statusCode: StatusCodes.Status409Conflict);
             }
 
             if (request.Vms.Count == 0 || string.IsNullOrWhiteSpace(request.HostId))
             {
-                return Results.Problem("Choose the ESXi host and at least one restore point.", statusCode: StatusCodes.Status400BadRequest);
+                return Results.Problem("Choose the host and at least one restore point.", statusCode: StatusCodes.Status400BadRequest);
             }
 
             if (await db.Connections.AsNoTracking().FirstOrDefaultAsync(c => c.Id == request.ConnectionId, ct) is not { } connection)
@@ -118,9 +118,10 @@ public static class InstantRecoveryEndpoints
                 return Results.Problem($"Connection {request.ConnectionId} does not exist.", statusCode: StatusCodes.Status404NotFound);
             }
 
-            if (connection.Kind != HypervisorKind.VSphere)
+            if (connection.Kind is not (HypervisorKind.VSphere or HypervisorKind.XenServer))
             {
-                return Results.Problem($"'{connection.DisplayName}' is {Engine.ConnectionKinds.Platform(connection.Kind)}: instant recovery runs VMs on vSphere only.", statusCode: StatusCodes.Status400BadRequest);
+                return Results.Problem($"'{connection.DisplayName}' is {Engine.ConnectionKinds.Platform(connection.Kind)}: instant recovery runs VMs on vSphere and XCP-ng only.",
+                    statusCode: StatusCodes.Status400BadRequest);
             }
 
             var ids = request.Vms.Select(v => v.RestorePointId).ToList();
@@ -138,11 +139,13 @@ public static class InstantRecoveryEndpoints
                     return Results.Problem($"The restore point of {point.VmName} from {point.CreatedUtc:yyyy-MM-dd HH:mm} UTC is {point.State}, not available.", statusCode: StatusCodes.Status409Conflict);
                 }
 
-                // vSphere VMs, and physical computers (as a VM built from their facts).
+                // VMs of the same platform, and physical computers (as a VM built from their facts) on either.
                 if (point.ObjectKind != RestorePointObjectKinds.Computer && (point.ObjectKind != RestorePointObjectKinds.Vm
-                    || (point.ConnectionId is { } source && await db.Connections.AsNoTracking().FirstOrDefaultAsync(c => c.Id == source, ct) is { Kind: not HypervisorKind.VSphere } from)))
+                    || (point.ConnectionId is { } source && await db.Connections.AsNoTracking().FirstOrDefaultAsync(c => c.Id == source, ct) is { } from && from.Kind != connection.Kind)))
                 {
-                    return Results.Problem($"{point.VmName} was not backed up from vSphere: instant recovery runs vSphere VMs and computers only.", statusCode: StatusCodes.Status400BadRequest);
+                    return Results.Problem(
+                        $"{point.VmName} was not backed up from {Engine.ConnectionKinds.Platform(connection.Kind)}: an instant recovery runs VMs on the platform they come from, and computers.",
+                        statusCode: StatusCodes.Status400BadRequest);
                 }
 
                 if (point.ObjectKind == RestorePointObjectKinds.Computer && !await db.RestorePoints.Where(r => r.Id == point.Id).SelectMany(r => r.Disks).AnyAsync(d => d.Kind == RestorePointDiskKinds.Disk, ct))
@@ -187,14 +190,15 @@ public static class InstantRecoveryEndpoints
             {
                 return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
             }
-        }).WithDescription("Starts an instant recovery of vSphere restore points on an ESXi host; returns its session. The VMs' NICs start disconnected unless asked.");
+        }).WithDescription("Starts an instant recovery of restore points on an ESXi or XCP-ng host (VMs of that platform, and computers); returns its session. " +
+                           "The VMs' NICs start disconnected (XCP-ng: without traffic) unless asked.");
 
         group.MapPost("/{sessionId:guid}/stop", async (Guid sessionId, InstantRecoveryControl control, AppDbContext db, CancellationToken ct) =>
             await control.RequestStopAsync(sessionId, ct)
                 ? Results.Accepted()
                 : await NotRunningAsync(db, sessionId, "stopped", ct))
-            .WithDescription("Stops a running instant recovery: its VMs are powered off and removed from vCenter (no file is deleted), then its datastore is unmounted. " +
-                             "Refused while a VM has files on another datastore.");
+            .WithDescription("Stops a running instant recovery: its VMs are powered off and removed from vCenter or the XCP-ng pool (no file is deleted), then its " +
+                             "datastore (SR) is unmounted. Refused while a VM has files on another datastore.");
 
         group.MapPost("/{sessionId:guid}/migrate", async (Guid sessionId, MigrateInstantRecoveryDto request, InstantRecoveryControl control, AppDbContext db, CancellationToken ct) =>
         {
@@ -211,7 +215,8 @@ public static class InstantRecoveryEndpoints
             return await control.RequestMigrationAsync(sessionId, new InstantRecoveryMigration(request.DatastoreId, request.HostId, request.ResourcePoolId, request.Thin), ct)
                 ? Results.Accepted()
                 : await NotRunningAsync(db, sessionId, "migrated", ct);
-        }).WithDescription("Moves the VMs of a running instant recovery to production storage by Storage vMotion; then its datastore goes.");
+        }).WithDescription("Moves the VMs of a running instant recovery to production storage (vSphere: Storage vMotion; XCP-ng: live storage migration of each " +
+                           "disk to the SR given as DatastoreId); then its datastore goes.");
     }
 
     private static async Task<IResult> NotRunningAsync(AppDbContext db, Guid sessionId, string verb, CancellationToken ct) =>

@@ -94,6 +94,12 @@ public static class XenArtifactKinds
     /// disk marked [NOBAK] that a checkpoint captured anyway. Destroyed on commit and on cleanup.
     /// </summary>
     public const string DiscardedVdi = "DiscardedVdi";
+
+    /// <summary>The VM of an instant recovery (its uuid); destroyed on cleanup, its disks stay on the SR.</summary>
+    public const string InstantRecoveryVm = "InstantRecoveryVm";
+
+    /// <summary>The NFS SR of an instant recovery (its uuid; data: the datastore); unplugged and forgotten on cleanup.</summary>
+    public const string InstantRecoverySr = "InstantRecoverySr";
 }
 
 public static class XenTags
@@ -103,6 +109,9 @@ public static class XenTags
     public const string RestorePoint = "backdafuckup.restorepoint";
     public const string ChangeTokenKind = "xen-cbt";
     public const string MetadataFormat = "xapi-export-metadata";
+
+    /// <summary>other_config key on an instant recovery's SR and VMs: the datastore's name. Only those are ever removed.</summary>
+    public const string InstantRecovery = "backdafuckup.instant-recovery";
 
     /// <summary>
     /// Disks with this text in their name are left out of snapshots and backups. The same marker as in Xen Orchestra, so

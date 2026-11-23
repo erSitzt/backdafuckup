@@ -124,7 +124,7 @@
             }
             @if (point.ObjectKind == RestorePointObjectKinds.Computer && point.HasDisks)
             {
-                <MudMenuItem Icon="@Icons.Material.Filled.Bolt" Href="@($"/instant-recovery?point={point.Id}")">Instant recovery as a VM (vSphere)</MudMenuItem>
+                <MudMenuItem Icon="@Icons.Material.Filled.Bolt" Href="@($"/instant-recovery?point={point.Id}")">Instant recovery as a VM (vSphere or XCP-ng)</MudMenuItem>
             }
             <MudMenuItem Icon="@AppIcons.Files" Href="@($"/files/{point.Id}")">Files and folders</MudMenuItem>
             @if (point.SqlDatabaseCount > 0)

@@ -11,6 +11,15 @@ namespace Backdafuckup.Core.Hypervisor;
 /// </summary>
 public interface IInstantRecoveryPlatform
 {
+    /// <summary>What messages call the platform's manager: "vCenter" or "the XCP-ng pool".</summary>
+    string ManagerName => "vCenter";
+
+    /// <summary>What messages call its hosts: "ESXi host" or "XCP-ng host".</summary>
+    string HostKind => "ESXi host";
+
+    /// <summary>The VMs run on Xen: a computer's Windows keeps its Xen drivers in the boot fixup.</summary>
+    bool XenGuests => false;
+
     /// <summary>The host that would mount the datastore: its NFS addresses, mount limit, and why it cannot (if so).</summary>
     Task<InstantRecoveryHost> GetHostAsync(string hostId, CancellationToken cancellationToken);
 
@@ -19,7 +28,8 @@ public interface IInstantRecoveryPlatform
     /// is the restore point's disk. Problems refuse the VM; warnings are logged.
     /// </summary>
     /// <param name="machine">A physical computer's restore point: the VM is built from this, not from <paramref name="metadata"/>.</param>
-    InstantRecoveryVmLayout PlanVm(RestorePointManifest manifest, VmMetadataBlob metadata, bool keepDiskIdentity, MachineVmSpec? machine = null);
+    /// <param name="datastoreName">The instant recovery's datastore (XCP-ng: its SR's identity follows from it).</param>
+    InstantRecoveryVmLayout PlanVm(RestorePointManifest manifest, VmMetadataBlob metadata, bool keepDiskIdentity, MachineVmSpec? machine = null, string? datastoreName = null);
 
     /// <summary>Mounts the export as an NFS datastore on the host (a ledger row first) and returns the datastore's id.</summary>
     Task<string> MountDatastoreAsync(string hostId, InstantRecoveryDatastore datastore, IArtifactLedger ledger, IOperationLog log, CancellationToken cancellationToken);
@@ -68,14 +78,22 @@ public sealed record InstantRecoveryHost(
 /// <summary>A disk of an instant recovery VM in its directory of the datastore.</summary>
 /// <param name="DiskKey">The restore point's disk key.</param>
 /// <param name="SourceDiskId">The disk's id at backup time (the VM configuration names its disks by it).</param>
-/// <param name="Descriptor">The descriptor's file name, e.g. <c>disk0.vmdk</c>.</param>
-/// <param name="FlatFile">The data file's name, e.g. <c>disk0-flat.vmdk</c>: the restore point's disk plus what the VM writes.</param>
+/// <param name="Descriptor">The descriptor's file name, e.g. <c>disk0.vmdk</c>; empty when the disk has none (XCP-ng).</param>
+/// <param name="FlatFile">
+/// The data file's name, e.g. <c>disk0-flat.vmdk</c> or <c>&lt;vdi-uuid&gt;.vhd</c>: the restore point's disk plus what the VM
+/// writes.
+/// </param>
 /// <param name="Empty">The disk was left out of the backup: its data file starts empty (zeros).</param>
+/// <param name="Trailer">Bytes after the disk in its data file (a fixed VHD's footer); written into the overlay at the start.</param>
 public sealed record InstantRecoveryDiskLayout(
-    string DiskKey, string SourceDiskId, string Name, long CapacityBytes, string Descriptor, string FlatFile, byte[] DescriptorContent, bool Empty = false);
+    string DiskKey, string SourceDiskId, string Name, long CapacityBytes, string Descriptor, string FlatFile, byte[] DescriptorContent, bool Empty = false, byte[]? Trailer = null);
 
-/// <param name="MemoryBytes">The VM's memory: the size of its swap file.</param>
-public sealed record InstantRecoveryVmLayout(IReadOnlyList<InstantRecoveryDiskLayout> Disks, IReadOnlyList<string> Problems, IReadOnlyList<string> Warnings, long MemoryBytes = 0);
+/// <param name="MemoryBytes">The VM's memory: the size of its swap file (0: the platform makes none on the datastore).</param>
+/// <param name="Directory">Where the VM's files go in the datastore; null: a directory of its own (XCP-ng: the SR's directory, shared).</param>
+/// <param name="Files">Further files in that directory, by name (XCP-ng: the SR's settings).</param>
+public sealed record InstantRecoveryVmLayout(
+    IReadOnlyList<InstantRecoveryDiskLayout> Disks, IReadOnlyList<string> Problems, IReadOnlyList<string> Warnings, long MemoryBytes = 0, string? Directory = null,
+    IReadOnlyDictionary<string, byte[]>? Files = null);
 
 /// <summary>The VM to register around the files of an instant recovery.</summary>
 public sealed record InstantRecoveryVmSpec
@@ -130,7 +148,10 @@ public sealed record InstantRecoveryVmState(
     public static InstantRecoveryVmState Gone { get; } = new(false, null, null, null, [], []);
 }
 
-/// <summary>Where a migration moves the VM: the datastore, optionally another host and resource pool, thin or thick disks.</summary>
+/// <summary>
+/// Where a migration moves the VM: the datastore (XCP-ng: the SR's UUID), optionally another host and resource pool, thin or
+/// thick disks (vSphere).
+/// </summary>
 public sealed record InstantRecoveryMigration(string DatastoreId, string? HostId = null, string? ResourcePoolId = null, bool Thin = true);
 
 /// <summary>A platform task: "queued", "running", "success" or "error", with its progress and error.</summary>
