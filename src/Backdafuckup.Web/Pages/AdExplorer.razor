@@ -31,7 +31,7 @@
         }
         @if (_explore is not null)
         {
-            <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.Close" OnClick="CloseAsync" Disabled="_busy">Close</MudButton></RoleGate>
+            <RoleGate Min="@UserRoles.RestoreOperator" On="@_point?.VmNativeId"><MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.Close" OnClick="CloseAsync" Disabled="_busy">Close</MudButton></RoleGate>
         }
     </Actions>
 </PageHeader>
@@ -85,7 +85,7 @@ else if (_explore is null)
                 }
             </MudItem>
         </MudGrid>
-        <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Class="mt-3" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@AppIcons.ActiveDirectory"
+        <RoleGate Min="@UserRoles.RestoreOperator" On="@_point?.VmNativeId"><MudButton Class="mt-3" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@AppIcons.ActiveDirectory"
                    Disabled="@(_agentId is null || _credentialId is null || _busy)" OnClick="OpenAsync">Open</MudButton></RoleGate>
     </MudPaper>
 }
@@ -108,7 +108,7 @@ else if (_explore.State == "Opening")
 else if (_explore.State != "Ready")
 {
     <MudAlert Severity="Severity.Error" Class="mb-3">@(_explore.Error ?? "The explore session is closed.")</MudAlert>
-    <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Refresh" OnClick="StartOverAsync">Open again</MudButton></RoleGate>
+    <RoleGate Min="@UserRoles.RestoreOperator" On="@_point?.VmNativeId"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Refresh" OnClick="StartOverAsync">Open again</MudButton></RoleGate>
 }
 else
 {
@@ -142,9 +142,9 @@ else
                                 <MudSelectItem T="string" Value="@("changed")">Changed since the backup</MudSelectItem>
                                 <MudSelectItem T="string" Value="@("all")">All</MudSelectItem>
                             </MudSelect>
-                            <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Search" OnClick="SearchAsync" Disabled="_searching">Search</MudButton></RoleGate>
+                            <RoleGate Min="@UserRoles.RestoreOperator" On="@_point?.VmNativeId"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Search" OnClick="SearchAsync" Disabled="_searching">Search</MudButton></RoleGate>
                             <MudSpacer />
-                            <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@AppIcons.Restore"
+                            <RoleGate Min="@UserRoles.RestoreOperator" On="@_point?.VmNativeId"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@AppIcons.Restore"
                                        Disabled="@(_selected.Count == 0)" OnClick="RestoreSelectedAsync">Restore… @(_selected.Count > 0 ? $"({_selected.Count})" : string.Empty)</MudButton></RoleGate>
                         </MudStack>
                         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Wrap="Wrap.Wrap" Class="mb-1">
@@ -153,7 +153,7 @@ else
                             <MudText Typo="Typo.caption">@(_subtree ? "and below" : "(this container only)")</MudText>
                             @if (_baseDn is not null)
                             {
-                                <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Size="Size.Small" Variant="Variant.Text" OnClick="WholeDomainAsync">Whole domain</MudButton></RoleGate>
+                                <RoleGate Min="@UserRoles.RestoreOperator" On="@_point?.VmNativeId"><MudButton Size="Size.Small" Variant="Variant.Text" OnClick="WholeDomainAsync">Whole domain</MudButton></RoleGate>
                             }
                         </MudStack>
                         @if (_searching)
@@ -194,7 +194,7 @@ else
                             <MudText Typo="Typo.caption">@_entries.Count shown, @_scanned object(s) of the backup checked</MudText>
                             @if (_cookie is not null)
                             {
-                                <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="MoreAsync" Disabled="_searching">Search further</MudButton></RoleGate>
+                                <RoleGate Min="@UserRoles.RestoreOperator" On="@_point?.VmNativeId"><MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="MoreAsync" Disabled="_searching">Search further</MudButton></RoleGate>
                             }
                         </MudStack>
                     </MudPaper>
@@ -207,7 +207,7 @@ else
                     <MudText Typo="Typo.body2">A restore brings back a policy's files in SYSVOL and its container, raises its version so that clients apply it again, and adds its links back if chosen.</MudText>
                     <MudSpacer />
                     <MudSwitch T="bool" @bind-Value="_gpoLinks" Color="Color.Primary" Label="Add the links back" />
-                    <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@AppIcons.Restore"
+                    <RoleGate Min="@UserRoles.RestoreOperator" On="@_point?.VmNativeId"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@AppIcons.Restore"
                                Disabled="@(_selectedGpos.Count == 0)" OnClick="RestoreGposAsync">Restore… @(_selectedGpos.Count > 0 ? $"({_selectedGpos.Count})" : string.Empty)</MudButton></RoleGate>
                 </MudStack>
                 <MudTable T="AdEntryDto" Items="_gpos" Dense="true" Hover="true" Elevation="0" MultiSelection="true" @bind-SelectedItems="_selectedGpos" Loading="_gposLoading" Breakpoint="Breakpoint.Sm">
@@ -321,7 +321,7 @@ else
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="@(() => _objectOpen = false)">Close</MudButton>
-        <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@AppIcons.Restore"
+        <RoleGate Min="@UserRoles.RestoreOperator" On="@_point?.VmNativeId"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@AppIcons.Restore"
                    Disabled="@(_object is null || (_object.State is "changed" && _attributes.Count == 0) || _object.State == "unchanged")" OnClick="RestoreObjectAsync">Restore…</MudButton></RoleGate>
     </DialogActions>
 </MudDialog>
@@ -352,7 +352,7 @@ else
             }
             <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
                 <MudText Typo="Typo.subtitle1" Class="section-title">Preview</MudText>
-                <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Refresh" OnClick="PlanAsync" Disabled="_planning">Update</MudButton></RoleGate>
+                <RoleGate Min="@UserRoles.RestoreOperator" On="@_point?.VmNativeId"><MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Refresh" OnClick="PlanAsync" Disabled="_planning">Update</MudButton></RoleGate>
                 <MudSpacer />
                 @if (_plan is not null)
                 {
@@ -403,7 +403,7 @@ else
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="@(() => _restoreOpen = false)">Cancel</MudButton>
-        <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Error" StartIcon="@AppIcons.Restore" OnClick="StartRestoreAsync"
+        <RoleGate Min="@UserRoles.RestoreOperator" On="@_point?.VmNativeId"><MudButton Variant="Variant.Filled" Color="Color.Error" StartIcon="@AppIcons.Restore" OnClick="StartRestoreAsync"
                    Disabled="@(_plan is null || _starting || !string.Equals(_confirm?.Trim(), _plan.LiveDomain, StringComparison.OrdinalIgnoreCase) || _plan.Items.All(i => i.Outcome != "planned"))">Restore</MudButton></RoleGate>
     </DialogActions>
 </MudDialog>

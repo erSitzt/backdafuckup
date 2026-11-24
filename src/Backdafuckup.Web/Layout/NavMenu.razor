@@ -12,6 +12,22 @@
         <MudNavLink Href="/about" Icon="@AppIcons.About">About</MudNavLink>
     </MudNavMenu>
 }
+else if (Auth.ScopedOnly)
+{
+    @* Roles on object groups only: the pages of the groups' VMs and computers (the infrastructure pages are for global roles). *@
+    <MudNavMenu Class="pt-2">
+        <MudNavLink Href="/jobs" Icon="@AppIcons.Job">Backup Jobs</MudNavLink>
+        <MudNavLink Href="/sessions" Icon="@AppIcons.History">History</MudNavLink>
+        <MudNavLink Href="/backups" Icon="@AppIcons.Backups">Backups &amp; Restore</MudNavLink>
+        @if (Auth.HasScopedAtLeast(UserRoles.RestoreOperator))
+        {
+            <MudNavLink Href="/instant-recovery" Icon="@Icons.Material.Filled.Bolt">Instant Recovery</MudNavLink>
+        }
+        <MudNavLink Href="/sql/databases" Icon="@AppIcons.Database">SQL Server</MudNavLink>
+        <MudNavLink Href="/api-tokens" Icon="@AppIcons.ApiToken">API Tokens</MudNavLink>
+        <MudNavLink Href="/about" Icon="@AppIcons.About">About</MudNavLink>
+    </MudNavMenu>
+}
 else
 {
     <MudNavMenu Class="pt-2">

@@ -3,9 +3,16 @@
 @inject ApiClient Api
 @inject ISnackbar Snackbar
 @inject NavigationManager Navigation
+@inject AuthState Auth
 
 <PageTitle>@(Id is null ? "New job" : "Edit job") – backdafuckup</PageTitle>
 <PageHeader Title="@(Id is null ? "New Backup Job" : $"Edit {_name}")" Back="/jobs" />
+@if (_hiddenObjects > 0)
+{
+    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+        The job backs up @_hiddenObjects more @(_hiddenObjects == 1 ? "VM or computer" : "VMs and computers") of other teams, which your roles on object groups do not show.
+    </MudAlert>
+}
 
 @if (_pools is null || _repositories is null)
 {
@@ -804,6 +811,10 @@ else
     private bool IsComputers => _kind == KindComputers;
 
     private Guid _computersConnection;
+
+    /// <summary>VMs and computers of the job that the user's roles on object groups do not show (<see cref="JobDto.HiddenObjects"/>).</summary>
+    private int _hiddenObjects;
+
     private bool _computerCopyOnly = true;
     private bool _computerNoUsb = true;
     private bool _computerLowPriority = true;
@@ -986,11 +997,15 @@ else
         _repositories = [.. (await Api.GetAsync<List<RepositoryDto>>("api/repositories")).Where(r => r.ScaleOutId is null)];
         _credentials = await Api.GetAsync<List<WindowsCredentialDto>>("api/credentials");
         var logins = await Api.GetAsync<List<SqlCredentialDto>>("api/credentials/sql");
-        _computersConnection = (await Api.GetAsync<ComputerConnectionDto>("api/computers/connection")).ConnectionId;
+        // The computers' connection is listed for roles on object groups only when it holds one of their computers.
+        _computersConnection = Auth.Can(UserRoles.ReadOnly)
+            ? (await Api.GetAsync<ComputerConnectionDto>("api/computers/connection")).ConnectionId
+            : (await Api.GetAsync<List<ConnectionDto>>("api/connections?kind=Computers")).FirstOrDefault()?.Id ?? Guid.Empty;
         _sqlAccounts = [.. _credentials.Select(c => (c.Id, $"{c.UserName} (Windows)")), .. logins.Select(c => (c.Id, $"{c.UserName} (SQL login)"))];
         if (Id is { } id)
         {
             var job = await Api.GetAsync<JobDto>($"api/jobs/{id}");
+            _hiddenObjects = job.HiddenObjects;
             _name = job.Name;
             _description = job.Description;
             _connectionId = job.ConnectionId;
@@ -1101,7 +1116,10 @@ else
     }
 
     private async Task LoadVmsAsync() =>
-        _vms = IsComputers
+        _vms = IsComputers && !Auth.Can(UserRoles.ReadOnly)
+            // The computers list is for global roles: roles on object groups see the job's computers of their groups.
+            ? [.. _selected.Select(s => new InventoryItemDto("Computer", s.Key, s.Value, null, new Dictionary<string, string>()))]
+            : IsComputers
             ? [.. (await Api.GetAsync<List<ComputerDto>>("api/computers")).Select(c => new InventoryItemDto("Computer", c.NativeId, c.Name, null, new Dictionary<string, string>
             {
                 ["os"] = c.OsName ?? string.Empty,

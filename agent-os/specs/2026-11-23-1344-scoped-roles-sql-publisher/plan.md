@@ -75,7 +75,7 @@ only. Decisions: `shape.md`.
    instance, is refused for another (403 naming the groups), cannot restore, unpublishes own but not others' publishes,
    exports and downloads; a token of a publisher behaves the same.
 4. **F4 — mapping:** AD groups and OIDC values to scoped assignments.
-5. **F5 — scoped standard roles** (e.g. Restore operator on a team's VMs): restore points and lists filtered by scope,
+5. **F5 — scoped standard roles** (built 2026-11-24, see *As built (F5)*) (e.g. Restore operator on a team's VMs): restore points and lists filtered by scope,
    object checks on restores, runs and changes.
 
 Each phase: tests green, admin guide (*Users, roles and audit*) and runbook updated, commit and deploy.
@@ -108,6 +108,36 @@ Each phase: tests green, admin guide (*Users, roles and audit*) and runbook upda
   sessions only). The console shows a reduced menu and sends *Home* to the SQL databases.
 - **Fixed on the way:** `POST /api/sql/inventory` was Operator, so a restore operator could not *Connect* in the restore
   dialog; it is Restore operator now.
+
+## As built (F5, 2026-11-24)
+
+Decisions (user, 2026-11-24): Read-only, Restore operator and Operator can be given on groups (Administrator stays global);
+a restore operator on a group restores a VM of the group over itself or as a new VM into its own pool or vCenter; a job
+with VMs of several teams is listed with the user's VMs only and can be run, paused or stopped only by an operator whose
+groups hold every VM of it.
+
+- **No role_assignments table:** the global role stays an Identity role and `scoped_role_assignments` takes the new roles
+  (`UserRoles.Scoped`). `Security/ObjectScope` builds a per-request `UserScope`: the global rank, and per VM or computer the
+  best rank of the groups that hold it (members with a single SQL instance count for SQL publishing only; VMs that replaced
+  a group's VM by a restore to the original location count too, via `vm_replacements`).
+- **Policies:** `ScopedRead` (Read-only, or any role on a group; replaces `SqlRead`), `ScopedRestore` (Restore operator, or
+  Restore operator/Operator on a group), `ScopedOperate` (Operator, or Operator on a group), `SqlPublish` (also Restore
+  operator/Operator on a group). Endpoints keep default deny: only the ones moved to a scoped policy are reachable through
+  groups, and each checks the object (`ScopeChecks.PointRefusal`, `RestoreRefusal`, `ScopeQueries`).
+- **Filtered for users without a global role:** restore points and VM rows, jobs (`JobDto.HiddenObjects`), sessions
+  (`SessionScope`: own, jobs with a visible object, tasks of a visible object, instant recoveries of visible points; tasks
+  and log lines trimmed in mixed sessions; live updates only for sessions whose objects are all visible), instant
+  recoveries, connections and their inventory (targets plus own VMs), agents (also computers), the SQL catalog (unless a
+  SQL publisher, whose sources are any restore point).
+- **Checked:** whole-VM restore (VM or computer of the group; computers and Kubernetes need the global role; target
+  connection = source), file browse and restore (agent target in the groups only), AD explores (backup and live DC), SQL
+  restores (source and target), instant recovery start/stop/migrate, job run/pause/resume and backup stop (every object of
+  the job), verify.
+- **Closed on the way:** `GET /api/home` needs a global role (its cards show every VM; it was any signed-in user), and so
+  does `/metrics` (any signed-in user before; metrics tokens unchanged).
+- **Console:** `GET /api/auth/scope` (native id → highest role) feeds `AuthState.CanOn`/`CanOnAll` and `RoleGate On/OnAll`;
+  users without a global role get a reduced menu, and *Home* sends them to *Backups & Restore*.
+- **Not in F5:** Kubernetes namespaces in groups, tape restores, computers as VMs, job editing by scoped users.
 
 ## 6. Risks
 

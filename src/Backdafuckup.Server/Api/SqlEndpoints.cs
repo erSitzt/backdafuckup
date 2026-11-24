@@ -3,6 +3,7 @@ using Backdafuckup.Contracts;
 using Backdafuckup.Server.Agents;
 using Backdafuckup.Server.Data;
 using Backdafuckup.Server.Engine;
+using Backdafuckup.Server.Security;
 using Backdafuckup.Server.Sql;
 using Microsoft.EntityFrameworkCore;
 
@@ -341,6 +342,14 @@ public static class SqlEndpoints
             return Results.Problem("Choose the instance to restore to.", statusCode: StatusCodes.Status400BadRequest);
         }
 
+        // Roles on object groups: a database of the groups' VMs, into one of them.
+        var scope = await http.ScopeAsync();
+        if (!scope.Unlimited(UserRoles.RestoreOperator)
+            && (!scope.Allows(UserRoles.RestoreOperator, point.VmNativeId) || !scope.Allows(UserRoles.RestoreOperator, request.TargetVmNativeId)))
+        {
+            return ObjectScopeExtensions.Forbidden(scope.Refusal(UserRoles.RestoreOperator, $"restore {request.Database} of {point.VmName}"));
+        }
+
         try
         {
             // The folders are checked with placeholders for the instance defaults (only the agent knows them).
@@ -469,20 +478,40 @@ public static class SqlEndpoints
         });
     }
 
+    /// <summary>
+    /// The scope the SQL catalog is filtered by, or null for all of it: a global role, or a SQL publisher (its sources are any
+    /// restore point) read everything; other roles on object groups the databases of their groups' VMs.
+    /// </summary>
+    private static async Task<UserScope?> CatalogScopeAsync(SqlPublishScope publish, HttpContext http, CancellationToken ct)
+    {
+        var scope = await http.ScopeAsync();
+        return scope.ReadsAll || await publish.IsPublisherAsync(http.User, ct) ? null : scope;
+    }
+
     /// <summary>The databases of the SQL catalog with their chain state and the span of time they can be restored to.</summary>
-    private static async Task<IResult> ListDatabasesAsync(AppDbContext db, CancellationToken ct)
+    private static async Task<IResult> ListDatabasesAsync(AppDbContext db, SqlPublishScope publish, HttpContext http, CancellationToken ct)
     {
         var databases = await db.SqlDatabases.AsNoTracking().OrderBy(d => d.VmName).ThenBy(d => d.Instance).ThenBy(d => d.Name).ToListAsync(ct);
+        if (await CatalogScopeAsync(publish, http, ct) is { } scope)
+        {
+            databases = [.. databases.Where(d => scope.Sees(d.VmNativeId))];
+        }
+
         var sets = (await SqlRestoreSessionRunner.UsableSetsAsync(db, [.. databases.Select(d => d.Id)], ct)).ToLookup(s => s.SqlDatabaseId);
         return Results.Ok(databases.Select(d => ToDto(d, new SqlChain(sets[d.Id].Select(SqlChainSet.From)).Coverage().Spans)).ToList());
     }
 
-    private static async Task<IResult> DatabaseAsync(Guid id, AppDbContext db, CancellationToken ct)
+    private static async Task<IResult> DatabaseAsync(Guid id, AppDbContext db, SqlPublishScope publish, HttpContext http, CancellationToken ct)
     {
         var database = await db.SqlDatabases.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id, ct);
         if (database is null)
         {
             return Results.NotFound();
+        }
+
+        if (await CatalogScopeAsync(publish, http, ct) is { } scope && !scope.Sees(database.VmNativeId))
+        {
+            return ObjectScopeExtensions.Forbidden(scope.Refusal(UserRoles.ReadOnly, $"see the databases of {database.VmName}"));
         }
 
         var sets = await SqlRestoreSessionRunner.UsableSetsAsync(db, [id], ct);
@@ -550,8 +579,14 @@ public static class SqlEndpoints
     }
 
     /// <summary>What a restore to <paramref name="at"/> (null: the latest point) applies; 400 with the reason if nothing reaches it.</summary>
-    private static async Task<IResult> PlanAsync(Guid id, DateTimeOffset? at, AppDbContext db, RestorePointAccess access, CancellationToken ct)
+    private static async Task<IResult> PlanAsync(Guid id, DateTimeOffset? at, AppDbContext db, RestorePointAccess access, SqlPublishScope publish, HttpContext http, CancellationToken ct)
     {
+        if (await CatalogScopeAsync(publish, http, ct) is { } scope
+            && await db.SqlDatabases.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id, ct) is { } database && !scope.Sees(database.VmNativeId))
+        {
+            return ObjectScopeExtensions.Forbidden(scope.Refusal(UserRoles.ReadOnly, $"see the databases of {database.VmName}"));
+        }
+
         SqlRestoreSessionRunner.ChainChoice chain;
         try
         {

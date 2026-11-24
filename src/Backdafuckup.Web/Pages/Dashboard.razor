@@ -86,10 +86,17 @@ else
 
     protected override async Task OnInitializedAsync()
     {
-        // A SQL publisher without a global role has no home page: its start is the SQL area.
+        // Roles on object groups only have no home page (its cards cover every VM and job, api/home refuses them): a SQL
+        // publisher starts in the SQL area, the other roles on groups with their backups.
         if (Auth.SqlOnly)
         {
             Navigation.NavigateTo("/sql/databases", replace: true);
+            return;
+        }
+
+        if (Auth.ScopedOnly)
+        {
+            Navigation.NavigateTo("/backups", replace: true);
             return;
         }
 

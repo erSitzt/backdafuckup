@@ -104,10 +104,14 @@ public static class AgentEndpoints
             var vms = await db.Inventory.AsNoTracking().Where(i => i.Kind == InventoryKind.Vm).ToListAsync(ct);
             var list = await db.Agents.AsNoTracking().OrderBy(a => a.HostName).ToListAsync(ct);
 
-            // A SQL publisher without a global role sees the agents of its groups' VMs only.
-            if (!Security.SqlPublishScope.ReadsAll(http.User) && await scope.AllowedVmsAsync(http.User, ct) is { } allowed)
+            // Without a global role: the agents of the VMs and computers of the user's groups (a SQL publisher's targets too).
+            if (!Security.SqlPublishScope.ReadsAll(http.User))
             {
-                list = [.. list.Where(a => a.VmNativeId is { } vm && allowed.Contains(vm))];
+                var allowed = await scope.AllowedVmsAsync(http.User, ct) ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                allowed.UnionWith((await Security.ObjectScopeExtensions.ScopeAsync(http)).Visible);
+                var computers = await db.Computers.AsNoTracking().ToDictionaryAsync(c => c.Id, c => c.NativeId, ct);
+                list = [.. list.Where(a => (a.VmNativeId is { } vm && allowed.Contains(vm))
+                                           || (a.ComputerId is { } computer && computers.TryGetValue(computer, out var id) && allowed.Contains(id)))];
             }
 
             return list.Select(a => a.ToDto(

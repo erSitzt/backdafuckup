@@ -73,7 +73,7 @@ public sealed partial class ApiIntegrationTests
         using (var refused = await viewer.PostAsJsonAsync($"/api/jobs/{nobody}/run", new RunJobDto(), Ct))
         {
             Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
-            Assert.Contains("Your role Read-only does not allow POST /api/jobs/{id:guid}/run; it needs Operator.", await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+            Assert.Contains("Your role Read-only does not allow POST /api/jobs/{id:guid}/run; it needs Operator (or Operator on an object group).", await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         }
 
         Assert.Equal(HttpStatusCode.Forbidden, (await restorer.PostAsJsonAsync($"/api/jobs/{nobody}/run", new RunJobDto(), Ct)).StatusCode);

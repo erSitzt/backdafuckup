@@ -8,10 +8,10 @@ using Microsoft.EntityFrameworkCore;
 namespace Backdafuckup.Server.Security;
 
 /// <summary>
-/// An endpoint that a global role of at least <see cref="MinimumGlobal"/> may use, or a user with <see cref="Role"/> on an
-/// object group (spec 2026-11-23-1344). The endpoint then checks the object: a scoped role holds on its groups only.
+/// An endpoint that a global role of at least <see cref="MinimumGlobal"/> may use, or a user with one of <see cref="Roles"/>
+/// on an object group (spec 2026-11-23-1344). The endpoint then checks the object: a scoped role holds on its groups only.
 /// </summary>
-public sealed record ScopedRoleRequirement(string Role, string MinimumGlobal) : IAuthorizationRequirement;
+public sealed record ScopedRoleRequirement(IReadOnlyList<string> Roles, string MinimumGlobal) : IAuthorizationRequirement;
 
 /// <summary>Grants <see cref="ScopedRoleRequirement"/>: the global role, else a scoped assignment of the role in the catalog.</summary>
 public sealed class ScopedRoleHandler(IDbContextFactory<AppDbContext> dbFactory) : AuthorizationHandler<ScopedRoleRequirement>
@@ -34,7 +34,8 @@ public sealed class ScopedRoleHandler(IDbContextFactory<AppDbContext> dbFactory)
         if (ScopedRoles.UserId(context.User) is { } id)
         {
             await using var db = await dbFactory.CreateDbContextAsync().ConfigureAwait(false);
-            if (await db.ScopedRoleAssignments.AnyAsync(a => a.UserId == id && a.Role == requirement.Role).ConfigureAwait(false))
+            var roles = requirement.Roles.ToList();
+            if (await db.ScopedRoleAssignments.AnyAsync(a => a.UserId == id && roles.Contains(a.Role)).ConfigureAwait(false))
             {
                 context.Succeed(requirement);
             }
@@ -54,7 +55,7 @@ public static class ScopedRoles
 
 /// <summary>
 /// Where a user may publish SQL Server databases (and stage exports): everywhere with a global role of Restore operator or
-/// above; with the SQL publisher role only onto the instances of its groups. Checked by the endpoints and again by the
+/// above; with SQL publisher, Restore operator or Operator on object groups only onto the instances of those groups. Checked by the endpoints and again by the
 /// session when it starts (a group may have changed in between).
 /// </summary>
 public sealed class SqlPublishScope(IDbContextFactory<AppDbContext> dbFactory, ObjectGroupResolver resolver)
@@ -82,7 +83,7 @@ public sealed class SqlPublishScope(IDbContextFactory<AppDbContext> dbFactory, O
             return new SqlPublishTargetsDto(true, [], [], []);
         }
 
-        var groups = await GroupsAsync(ScopedRoles.UserId(user), cancellationToken).ConfigureAwait(false);
+        var groups = (await GroupsAsync(ScopedRoles.UserId(user), cancellationToken).ConfigureAwait(false)).Select(g => g.Group).DistinctBy(g => g.Id).ToList();
         var vms = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var instances = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var group in groups)
@@ -137,7 +138,7 @@ public sealed class SqlPublishScope(IDbContextFactory<AppDbContext> dbFactory, O
     private async Task<string?> RefusalAsync(Guid? userId, string vmNativeId, string? instance, CancellationToken cancellationToken)
     {
         var groups = await GroupsAsync(userId, cancellationToken).ConfigureAwait(false);
-        foreach (var group in groups)
+        foreach (var (_, group) in groups)
         {
             if (await resolver.ContainsAsync(group.Id, vmNativeId, instance, cancellationToken).ConfigureAwait(false))
             {
@@ -148,12 +149,16 @@ public sealed class SqlPublishScope(IDbContextFactory<AppDbContext> dbFactory, O
         var (objects, _) = await resolver.ObjectsAsync(rescan: false, cancellationToken).ConfigureAwait(false);
         var name = objects.FirstOrDefault(o => string.Equals(o.NativeId, vmNativeId, StringComparison.OrdinalIgnoreCase))?.Name ?? vmNativeId;
         var what = instance is null ? name : $"{name}, instance {instance}";
+        var roles = string.Join(" and ", groups.Select(g => AppRoles.Display(g.Role)).Distinct());
         return groups.Count == 0
             ? $"Your role {AppRoles.Display(UserRoles.SqlPublisher)} has no object group: an administrator gives it one under Users & Roles."
-            : $"Your role {AppRoles.Display(UserRoles.SqlPublisher)} allows publishing to the instances of the group{(groups.Count == 1 ? string.Empty : "s")} {string.Join(", ", groups.Select(g => g.Name))}; {what} is in none of them.";
+            : $"Your role {roles} allows publishing to the instances of the group{(groups.Count == 1 ? string.Empty : "s")} {string.Join(", ", groups.Select(g => g.Group.Name).Distinct())}; {what} is in none of them.";
     }
 
-    private async Task<List<ObjectGroupEntity>> GroupsAsync(Guid? userId, CancellationToken cancellationToken)
+    /// <summary>The roles on groups that publish onto the groups' instances: SQL publisher, and Restore operator and Operator (as their global roles do).</summary>
+    public static readonly string[] PublishRoles = [UserRoles.SqlPublisher, UserRoles.RestoreOperator, UserRoles.Operator];
+
+    private async Task<List<(string Role, ObjectGroupEntity Group)>> GroupsAsync(Guid? userId, CancellationToken cancellationToken)
     {
         if (userId is not { } id)
         {
@@ -161,9 +166,24 @@ public sealed class SqlPublishScope(IDbContextFactory<AppDbContext> dbFactory, O
         }
 
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
-        var groupIds = await db.ScopedRoleAssignments.AsNoTracking().Where(a => a.UserId == id && a.Role == UserRoles.SqlPublisher).Select(a => a.GroupId).ToListAsync(cancellationToken).ConfigureAwait(false);
-        return await db.ObjectGroups.AsNoTracking().Include(g => g.Members).Include(g => g.Rules).Where(g => groupIds.Contains(g.Id)).OrderBy(g => g.Name)
+        var rows = await db.ScopedRoleAssignments.AsNoTracking().Where(a => a.UserId == id && PublishRoles.Contains(a.Role)).Select(a => new { a.Role, a.GroupId })
             .ToListAsync(cancellationToken).ConfigureAwait(false);
+        var groupIds = rows.Select(r => r.GroupId).Distinct().ToList();
+        var groups = await db.ObjectGroups.AsNoTracking().Include(g => g.Members).Include(g => g.Rules).Where(g => groupIds.Contains(g.Id))
+            .ToDictionaryAsync(g => g.Id, cancellationToken).ConfigureAwait(false);
+        return [.. rows.Where(r => groups.ContainsKey(r.GroupId)).Select(r => (r.Role, groups[r.GroupId])).OrderBy(r => r.Item2.Name, StringComparer.OrdinalIgnoreCase)];
+    }
+
+    /// <summary>Whether the user has a SQL publisher role on some group: it reads the whole SQL catalog (its sources are any restore point).</summary>
+    public async Task<bool> IsPublisherAsync(ClaimsPrincipal user, CancellationToken cancellationToken)
+    {
+        if (ScopedRoles.UserId(user) is not { } id)
+        {
+            return false;
+        }
+
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        return await db.ScopedRoleAssignments.AnyAsync(a => a.UserId == id && a.Role == UserRoles.SqlPublisher, cancellationToken).ConfigureAwait(false);
     }
 
     internal static List<ObjectGroupMemberDto> Members(ObjectGroupEntity group) => [.. group.Members.Select(m => new ObjectGroupMemberDto(m.NativeId, m.Instance, m.Name))];

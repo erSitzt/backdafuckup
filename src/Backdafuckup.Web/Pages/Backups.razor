@@ -119,22 +119,27 @@
         }
         else if (_menuPoint is { } point)
         {
+            @* A VM's or computer's: a role on a group that holds it counts too (the server checks the target as well). *@
+            var needs = Auth.NeedsOn(UserRoles.RestoreOperator, _menuVm);
+            var computer = point.ObjectKind == RestorePointObjectKinds.Computer;
             @if (point.HasDisks)
             {
-                <MudMenuItem title="@Auth.Needs(UserRoles.RestoreOperator)" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Vm" Href="@($"/restore/{point.Id}")">@(point.ObjectKind == RestorePointObjectKinds.Computer ? "As a VM (XCP-ng or vSphere)" : "Entire VM")</MudMenuItem>
+                @* A computer as a VM goes into a pool or vCenter of the user's choice: the global role only. *@
+                var asVm = computer ? Auth.NeedsComputerAsVm() : needs;
+                <MudMenuItem title="@asVm" Disabled="@(asVm is not null)" Icon="@AppIcons.Vm" Href="@($"/restore/{point.Id}")">@(computer ? "As a VM (XCP-ng or vSphere)" : "Entire VM")</MudMenuItem>
             }
-            @if (point.ObjectKind == RestorePointObjectKinds.Computer && point.HasDisks)
+            @if (computer && point.HasDisks)
             {
-                <MudMenuItem title="@Auth.Needs(UserRoles.RestoreOperator)" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@Icons.Material.Filled.Bolt" Href="@($"/instant-recovery?point={point.Id}")">Instant recovery as a VM (vSphere or XCP-ng)</MudMenuItem>
+                <MudMenuItem title="@Auth.NeedsComputerAsVm()" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@Icons.Material.Filled.Bolt" Href="@($"/instant-recovery?point={point.Id}")">Instant recovery as a VM (vSphere or XCP-ng)</MudMenuItem>
             }
-            <MudMenuItem title="@Auth.Needs(UserRoles.RestoreOperator)" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Files" Href="@($"/files/{point.Id}")">Files and folders</MudMenuItem>
+            <MudMenuItem title="@needs" Disabled="@(needs is not null)" Icon="@AppIcons.Files" Href="@($"/files/{point.Id}")">Files and folders</MudMenuItem>
             @if (point.SqlDatabaseCount > 0)
             {
-                <MudMenuItem title="@Auth.Needs(UserRoles.RestoreOperator)" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Database" Href="@($"/sql/{point.Id}")">SQL Server databases</MudMenuItem>
+                <MudMenuItem title="@needs" Disabled="@(needs is not null)" Icon="@AppIcons.Database" Href="@($"/sql/{point.Id}")">SQL Server databases</MudMenuItem>
             }
             @if (point.DomainController)
             {
-                <MudMenuItem title="@Auth.Needs(UserRoles.RestoreOperator)" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.ActiveDirectory" Href="@($"/ad/{point.Id}")">Active Directory objects</MudMenuItem>
+                <MudMenuItem title="@needs" Disabled="@(needs is not null)" Icon="@AppIcons.ActiveDirectory" Href="@($"/ad/{point.Id}")">Active Directory objects</MudMenuItem>
             }
         }
     </ChildContent>
@@ -505,9 +510,13 @@ else
     private MudMenu? _restoreMenu;
     private BackupVmPointDto? _menuPoint;
 
-    private async Task OpenRestoreMenuAsync((MouseEventArgs Args, BackupVmPointDto Point) click)
+    /// <summary>The native id of the menu's VM or computer: a role on a group that holds it allows its restores.</summary>
+    private string? _menuVm;
+
+    private async Task OpenRestoreMenuAsync((MouseEventArgs Args, BackupVmPointDto Point, string VmNativeId) click)
     {
         _menuPoint = click.Point;
+        _menuVm = click.VmNativeId;
         await _restoreMenu!.OpenMenuAsync(click.Args);
     }
 

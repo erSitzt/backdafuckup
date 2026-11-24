@@ -162,7 +162,9 @@ else if (_server is { Listening: false })
             <div class="d-flex gap-2">
                 <MudButton Variant="Variant.Text" OnClick="@(() => Navigation.NavigateTo("/instant-recovery"))">Cancel</MudButton>
                 <MudSpacer />
-                <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Bolt" Disabled="@(_busy || Problems.Any())" OnClick="StartAsync">Start instant recovery</MudButton></RoleGate>
+                @* VMs of the user's groups with a role on them (in their own pool or vCenter); a computer as a VM with the global role only. *@
+                <RoleGate Min="@UserRoles.RestoreOperator" OnAll="@(new[] { _point.VmNativeId })" Allow="@(IsComputer ? Auth.Can(UserRoles.RestoreOperator) : null)"
+                          Title="@(IsComputer ? RoleNeeds.ComputerAsVmText : null)"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Bolt" Disabled="@(_busy || Problems.Any())" OnClick="StartAsync">Start instant recovery</MudButton></RoleGate>
             </div>
         }
     </MudPaper>
@@ -226,11 +228,11 @@ else
                 <MudTd Style="white-space:nowrap; text-align:right">
                     @if (context.State == "Running")
                     {
-                        <MudTooltip Text="@(Auth.Needs(UserRoles.RestoreOperator) ?? "Move the VM to production storage while it runs")">
-                            <MudIconButton Icon="@Icons.Material.Filled.DriveFileMove" aria-label="Migrate" Size="Size.Small" Color="Color.Primary" OnClick="@(() => OpenMigrateAsync(context))" Disabled="@(_busy || !Auth.Can(UserRoles.RestoreOperator))" />
+                        <MudTooltip Text="@(ControlNeeds ?? "Move the VM to production storage while it runs")">
+                            <MudIconButton Icon="@Icons.Material.Filled.DriveFileMove" aria-label="Migrate" Size="Size.Small" Color="Color.Primary" OnClick="@(() => OpenMigrateAsync(context))" Disabled="@(_busy || !CanControl)" />
                         </MudTooltip>
-                        <MudTooltip Text="@(Auth.Needs(UserRoles.RestoreOperator) ?? "Stop: power off and remove the VM, unmount the datastore")">
-                            <MudIconButton Icon="@Icons.Material.Filled.Stop" aria-label="Stop" Size="Size.Small" Color="Color.Error" OnClick="@(() => OpenStop(context))" Disabled="@(_busy || !Auth.Can(UserRoles.RestoreOperator))" />
+                        <MudTooltip Text="@(ControlNeeds ?? "Stop: power off and remove the VM, unmount the datastore")">
+                            <MudIconButton Icon="@Icons.Material.Filled.Stop" aria-label="Stop" Size="Size.Small" Color="Color.Error" OnClick="@(() => OpenStop(context))" Disabled="@(_busy || !CanControl)" />
                         </MudTooltip>
                     }
                     <MudTooltip Text="Session log">
@@ -315,7 +317,7 @@ else
         <div class="d-flex gap-2 mt-3">
             <MudButton Variant="Variant.Text" OnClick="@(() => _migrate = null)">Cancel</MudButton>
             <MudSpacer />
-            <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _targetDatastore is null)" OnClick="MigrateAsync">Migrate</MudButton></RoleGate>
+            <RoleGate Min="@UserRoles.RestoreOperator" Allow="@CanControl" Title="@ControlNeeds"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _targetDatastore is null)" OnClick="MigrateAsync">Migrate</MudButton></RoleGate>
         </div>
     </MudPaper>
 }
@@ -333,7 +335,7 @@ else
         <div class="d-flex gap-2 mt-3">
             <MudButton Variant="Variant.Text" OnClick="@(() => _stop = null)">Cancel</MudButton>
             <MudSpacer />
-            <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Error" Disabled="@(_busy || _stopConfirm?.Trim() != StopName)" OnClick="StopAsync">Stop</MudButton></RoleGate>
+            <RoleGate Min="@UserRoles.RestoreOperator" Allow="@CanControl" Title="@ControlNeeds"><MudButton Variant="Variant.Filled" Color="Color.Error" Disabled="@(_busy || _stopConfirm?.Trim() != StopName)" OnClick="StopAsync">Stop</MudButton></RoleGate>
         </div>
     </MudPaper>
 }
@@ -381,6 +383,17 @@ else
 
     private string StopName => _stop?.Vms.FirstOrDefault()?.Name ?? string.Empty;
 
+    /// <summary>
+    /// Migrate and stop: Restore operator, or it on an object group (the server allows the user's own instant recoveries and
+    /// those whose VMs are all in its groups, and says why not otherwise).
+    /// </summary>
+    private bool CanControl => Auth.Can(UserRoles.RestoreOperator) || Auth.HasScopedAtLeast(UserRoles.RestoreOperator);
+
+    private string? ControlNeeds => CanControl ? null : RoleNeeds.TextOn(UserRoles.RestoreOperator);
+
+    /// <summary>A role on an object group runs a VM in the pool or vCenter it was backed up from only; the global role anywhere.</summary>
+    private bool OwnConnectionOnly => !Auth.Can(UserRoles.RestoreOperator) && !IsComputer;
+
     /// <summary>What keeps the start from going (shown, and the button disabled).</summary>
     private IEnumerable<string> Problems
     {
@@ -391,7 +404,17 @@ else
                 yield return "Instant recovery is off on this backup server (see above).";
             }
 
-            if (_connections is { Count: 0 })
+            if (IsComputer && !Auth.Can(UserRoles.RestoreOperator))
+            {
+                yield return $"Running a computer as a VM needs the global role {UserRoles.Display(UserRoles.RestoreOperator)}: it goes into a pool or vCenter of your choice, "
+                             + "which a role on an object group does not reach. Its files come back through Files and folders.";
+            }
+
+            if (_connections is { Count: 0 } && OwnConnectionOnly)
+            {
+                yield return "The pool or vCenter this VM was backed up from is not connected: with a role on an object group, it runs there only.";
+            }
+            else if (_connections is { Count: 0 })
             {
                 yield return IsComputer
                     ? "No vCenter or XCP-ng pool is connected. Add one under Sources → Virtualization."
@@ -451,9 +474,11 @@ else
         {
             _point = await Api.GetAsync<RestorePointDto>($"api/restore-points/{id}");
             _allConnections = await Api.GetAsync<List<ConnectionDto>>("api/connections");
-            // A VM runs on the kind of platform it comes from; a computer on either.
+            // A VM runs on the kind of platform it comes from, with a role on an object group in its own pool or vCenter only
+            // (the server refuses any other); a computer on either.
             var source = _allConnections.FirstOrDefault(c => c.Id == _point.ConnectionId)?.Kind;
-            _connections = _allConnections.Where(c => c.Kind is "VSphere" or "XenServer" && (IsComputer || source is null || c.Kind == source)).ToList();
+            _connections = _allConnections.Where(c => c.Kind is "VSphere" or "XenServer" && (IsComputer || source is null || c.Kind == source)
+                                                      && (!OwnConnectionOnly || c.Id == _point.ConnectionId)).ToList();
             _name = $"{_point.VmName} (instant)";
             _connection = _connections.FirstOrDefault(c => c.Id == _point.ConnectionId)?.Id ?? _connections.FirstOrDefault()?.Id ?? Guid.Empty;
             await LoadInventoryAsync();

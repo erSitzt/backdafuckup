@@ -81,7 +81,7 @@ public sealed partial class ApiIntegrationTests
         // A value must name a scoped role and a group that exists.
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/sign-in-sources/oidc", Settings(Guid.NewGuid()), Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/sign-in-sources/oidc",
-            Settings(dev.Id) with { ScopedValues = [new ScopedRoleValueDto("bdfu-sql-publishers", UserRoles.Operator, dev.Id)] }, Ct)).StatusCode);
+            Settings(dev.Id) with { ScopedValues = [new ScopedRoleValueDto("bdfu-sql-publishers", UserRoles.Administrator, dev.Id)] }, Ct)).StatusCode);
         var saved = await Read<OidcSettingsDto>(admin.PutAsJsonAsync("/api/sign-in-sources/oidc", Settings(dev.Id), Ct));
         Assert.Equal("dev-sql", Assert.Single(saved.ScopedValues!).GroupName);
 
@@ -95,14 +95,16 @@ public sealed partial class ApiIntegrationTests
         // So she reaches the SQL area and her own sessions, nothing else.
         Assert.Equal(HttpStatusCode.OK, (await pia.Client.GetAsync("/api/sql/databases", Ct)).StatusCode);
         Assert.Empty((await pia.Client.GetFromJsonAsync<List<AgentDto>>("/api/agents", Ct))!);
-        using (var jobs = await pia.Client.GetAsync("/api/jobs", Ct))
+        using (var proxies = await pia.Client.GetAsync("/api/proxies", Ct))
         {
-            Assert.Equal(HttpStatusCode.Forbidden, jobs.StatusCode);
-            var refusal = await jobs.Content.ReadAsStringAsync(Ct);
-            Assert.True(refusal.Contains("Roles on object groups alone do not allow GET /api/jobs", StringComparison.Ordinal) && refusal.Contains("it needs Read-only.", StringComparison.Ordinal), refusal);
+            Assert.Equal(HttpStatusCode.Forbidden, proxies.StatusCode);
+            var refusal = await proxies.Content.ReadAsStringAsync(Ct);
+            Assert.True(refusal.Contains("Roles on object groups alone do not allow GET /api/proxies", StringComparison.Ordinal) && refusal.Contains("it needs Read-only.", StringComparison.Ordinal), refusal);
         }
 
-        Assert.Equal(HttpStatusCode.Forbidden, (await pia.Client.GetAsync("/api/connections", Ct)).StatusCode);
+        // Lists open to roles on groups show the groups' VMs only: a SQL publisher's role reaches none of them.
+        Assert.Empty((await pia.Client.GetFromJsonAsync<List<JobDto>>("/api/jobs", Ct))!);
+        Assert.Empty((await pia.Client.GetFromJsonAsync<List<ConnectionDto>>("/api/connections", Ct))!);
         Guid hers, others;
         await using (var db = await _factory!.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync(Ct))
         {

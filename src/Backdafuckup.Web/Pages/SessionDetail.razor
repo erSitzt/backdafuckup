@@ -25,15 +25,21 @@ else
         <Actions>
         @if (_session.State is "Running" or "Queued" && _session.Kind != "SqlBackup")
         {
+            @* A restore of any kind needs Restore operator, anything else (a backup) Operator; also as a role on an object group, where the
+               server checks that the session is the user's own or of its groups' VMs. A SQL publisher stops its own publishes and exports. *@
+            var stopMin = IsRestoreKind(_session.Kind) ? UserRoles.RestoreOperator : UserRoles.Operator;
+            var sqlPublisher = _session.Kind is "SqlPublish" or "SqlExport" ? UserRoles.SqlPublisher : null;
+            var canStop = Auth.Can(stopMin, sqlPublisher) || Auth.HasScopedAtLeast(stopMin);
+            var stopNeeds = sqlPublisher is not null && !Auth.HasScopedAtLeast(UserRoles.ReadOnly) ? RoleNeeds.Text(stopMin, sqlPublisher) : RoleNeeds.TextOn(stopMin);
             @if (_session.Kind == "SqlPublish")
             {
                 <MudTooltip Text="Removes the database from the instance and the backup's volumes from the VM; changes made to the published database are discarded.">
-                    <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher"><MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.LinkOff" OnClick="StopAsync">Unpublish</MudButton></RoleGate>
+                    <RoleGate Min="@stopMin" OrScoped="@sqlPublisher" Allow="@canStop" Title="@stopNeeds"><MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.LinkOff" OnClick="StopAsync">Unpublish</MudButton></RoleGate>
                 </MudTooltip>
             }
             else
             {
-                <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@(_session?.Kind is "SqlExport" ? UserRoles.SqlPublisher : null)"><MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Stop" OnClick="StopAsync">Stop</MudButton></RoleGate>
+                <RoleGate Min="@stopMin" OrScoped="@sqlPublisher" Allow="@canStop" Title="@stopNeeds"><MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Stop" OnClick="StopAsync">Stop</MudButton></RoleGate>
             }
         }
         </Actions>
@@ -447,6 +453,10 @@ else
         }
     }
 
+    /// <summary>The kinds of session a restore operator may stop (as the server has them): restores of every kind, file and directory browsing, instant recovery.</summary>
+    private static bool IsRestoreKind(string? kind) => kind is "Restore" or "FileBrowse" or "FileRestore" or "SqlPublish" or "SqlRestore" or "SqlExport"
+        or "AdExplore" or "AdRestore" or "TapeRestore" or "InstantRecovery";
+
     private static IEnumerable<(string Label, long Bytes, string Css)> Breakdown(TransferMetricsDto m) =>
     [
         ("Unchanged", m.UnchangedBytes, "seg-unchanged"),
@@ -512,7 +522,8 @@ else
     /// <summary>What the runs of a "SQL Server backups" day session backed up, per VM, and the databases of its VMs.</summary>
     private async Task LoadDayAsync()
     {
-        if (_session?.Kind != "SqlBackup")
+        // The day's details are for global roles (roles on object groups see the session, its tasks and log).
+        if (_session?.Kind != "SqlBackup" || !Auth.Can(UserRoles.ReadOnly))
         {
             return;
         }

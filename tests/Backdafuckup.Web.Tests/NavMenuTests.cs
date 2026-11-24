@@ -56,6 +56,35 @@ public sealed class NavMenuTests : BunitContext
         Assert.Equal(["SQL Server", "API Tokens", "About"], cut.FindComponents<MudNavLink>().Select(l => l.Find("a").TextContent.Trim()));
     }
 
+    [Fact]
+    public void A_restore_operator_on_a_group_without_a_global_role_gets_the_pages_of_its_objects()
+    {
+        SignIn(UserRoles.None, UserRoles.RestoreOperator);
+        var cut = Render<NavMenu>();
+        Assert.Empty(cut.FindComponents<MudNavGroup>());
+        Assert.Equal(["Backup Jobs", "History", "Backups & Restore", "Instant Recovery", "SQL Server", "API Tokens", "About"],
+            cut.FindComponents<MudNavLink>().Select(l => l.Find("a").TextContent.Trim()));
+    }
+
+    [Fact]
+    public void Read_only_on_a_group_has_no_instant_recovery_and_a_sql_publisher_besides_it_no_sql_only_menu()
+    {
+        SignIn(UserRoles.None, UserRoles.ReadOnly, UserRoles.SqlPublisher);
+        var cut = Render<NavMenu>();
+        Assert.Empty(cut.FindComponents<MudNavGroup>());
+        Assert.Equal(["Backup Jobs", "History", "Backups & Restore", "SQL Server", "API Tokens", "About"],
+            cut.FindComponents<MudNavLink>().Select(l => l.Find("a").TextContent.Trim()));
+    }
+
+    [Fact]
+    public void A_global_role_keeps_the_full_menu_next_to_roles_on_groups()
+    {
+        SignIn(UserRoles.ReadOnly, UserRoles.Operator);
+        var cut = Render<NavMenu>();
+        Assert.Contains("Sources", cut.FindComponents<MudNavGroup>().Select(g => g.Instance.Title));
+        Assert.Contains("Home", cut.FindComponents<MudNavLink>().Select(l => l.Find("a").TextContent.Trim()));
+    }
+
     private void SignIn(string role, params string[] scoped)
     {
         Services.AddSingleton(new ApiClient(new HttpClient { BaseAddress = new Uri("https://backup.test/") }));

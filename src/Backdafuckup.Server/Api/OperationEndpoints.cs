@@ -3,6 +3,7 @@ using Backdafuckup.Core.Hypervisor;
 using Backdafuckup.Core.Repository;
 using Backdafuckup.Server.Data;
 using Backdafuckup.Server.Engine;
+using Backdafuckup.Server.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
@@ -33,6 +34,11 @@ public static class OperationEndpoints
             if (point is not { State: RestorePointState.Available })
             {
                 return Results.Problem("The restore point does not exist or is not available.", statusCode: StatusCodes.Status404NotFound);
+            }
+
+            if ((await http.ScopeAsync()).RestoreRefusal(point, request.TargetConnectionId) is { } refusal)
+            {
+                return ObjectScopeExtensions.Forbidden(refusal);
             }
 
             if (request.Mode == RestoreModeDto.OriginalLocation && request.TargetConnectionId is { } target && target != point.ConnectionId)
@@ -174,17 +180,26 @@ public static class OperationEndpoints
 
     private static void MapJobs(RouteGroupBuilder jobs)
     {
-        jobs.MapGet("/", async (AppDbContext db, CancellationToken ct) =>
+        jobs.MapGet("/", async (AppDbContext db, HttpContext http, CancellationToken ct) =>
         {
             var running = await RunningJobIdsAsync(db, ct);
             var sqlNext = await SqlNextRunsAsync(db, null, ct);
-            return (await JobQuery(db).OrderBy(j => j.Name).ToListAsync(ct)).Select(j => j.ToDto(running.Contains(j.Id), sqlNext.GetValueOrDefault(j.Id)));
+            var scope = await http.ScopeAsync();
+            return (await JobQuery(db).OrderBy(j => j.Name).ToListAsync(ct)).Select(j => Shape(scope, j.ToDto(running.Contains(j.Id), sqlNext.GetValueOrDefault(j.Id)))).OfType<JobDto>();
         });
 
-        jobs.MapGet("/{id:guid}", async (Guid id, AppDbContext db, CancellationToken ct) =>
-            await JobQuery(db).FirstOrDefaultAsync(j => j.Id == id, ct) is { } job
-                ? Results.Ok(job.ToDto((await RunningJobIdsAsync(db, ct)).Contains(id), (await SqlNextRunsAsync(db, id, ct)).GetValueOrDefault(id)))
-                : Results.NotFound());
+        jobs.MapGet("/{id:guid}", async (Guid id, AppDbContext db, HttpContext http, CancellationToken ct) =>
+        {
+            if (await JobQuery(db).FirstOrDefaultAsync(j => j.Id == id, ct) is not { } job)
+            {
+                return Results.NotFound();
+            }
+
+            var scope = await http.ScopeAsync();
+            return Shape(scope, job.ToDto((await RunningJobIdsAsync(db, ct)).Contains(id), (await SqlNextRunsAsync(db, id, ct)).GetValueOrDefault(id))) is { } dto
+                ? Results.Ok(dto)
+                : ObjectScopeExtensions.Forbidden(scope.Refusal(UserRoles.ReadOnly, $"see the job {job.Name}"));
+        });
 
         jobs.MapPost("/", async (SaveJobDto request, AppDbContext db, TimeProvider time, CancellationToken ct) =>
         {
@@ -246,8 +261,13 @@ public static class OperationEndpoints
             return Results.NoContent();
         });
 
-        jobs.MapPost("/{id:guid}/run", async (Guid id, RunJobDto request, SessionQueue queue, HttpContext http, CancellationToken ct) =>
+        jobs.MapPost("/{id:guid}/run", async (Guid id, RunJobDto request, SessionQueue queue, AppDbContext db, HttpContext http, CancellationToken ct) =>
         {
+            if (await OperateRefusalAsync(db, await http.ScopeAsync(), id, "run", ct) is { } refusal)
+            {
+                return refusal;
+            }
+
             try
             {
                 var sessionId = await queue.EnqueueBackupAsync(id, request.ActiveFull ? SessionRunMode.ActiveFull : SessionRunMode.Incremental, http.User.Identity?.Name ?? "user", ct,
@@ -264,12 +284,17 @@ public static class OperationEndpoints
             }
         });
 
-        jobs.MapPost("/{id:guid}/enabled/{enabled:bool}", async (Guid id, bool enabled, AppDbContext db, TimeProvider time, CancellationToken ct) =>
+        jobs.MapPost("/{id:guid}/enabled/{enabled:bool}", async (Guid id, bool enabled, AppDbContext db, TimeProvider time, HttpContext http, CancellationToken ct) =>
         {
             var job = await db.Jobs.FindAsync([id], ct);
             if (job is null)
             {
                 return Results.NotFound();
+            }
+
+            if (await OperateRefusalAsync(db, await http.ScopeAsync(), id, enabled ? "resume" : "pause", ct) is { } refusal)
+            {
+                return refusal;
             }
 
             job.Enabled = enabled;
@@ -279,19 +304,55 @@ public static class OperationEndpoints
         });
     }
 
+    /// <summary>
+    /// A job as the user may see it: whole with a global role; with roles on object groups only if one of its objects is in
+    /// a group, and with only those objects listed (<see cref="JobDto.HiddenObjects"/> counts the others); else null.
+    /// </summary>
+    internal static JobDto? Shape(UserScope scope, JobDto job)
+    {
+        if (scope.ReadsAll)
+        {
+            return job;
+        }
+
+        var visible = job.Objects.Where(o => scope.Sees(o.NativeId)).ToList();
+        return visible.Count == 0 ? null : job with { Objects = visible, HiddenObjects = job.Objects.Count - visible.Count };
+    }
+
+    /// <summary>A 404 or 403 when the user may not run, pause or resume the job: Operator, or Operator on groups that hold every object of the job.</summary>
+    private static async Task<IResult?> OperateRefusalAsync(AppDbContext db, UserScope scope, Guid jobId, string action, CancellationToken ct)
+    {
+        if (scope.Unlimited(UserRoles.Operator))
+        {
+            return null;
+        }
+
+        if (await db.Jobs.AsNoTracking().Include(j => j.Objects).FirstOrDefaultAsync(j => j.Id == jobId, ct) is not { } job)
+        {
+            return Results.NotFound();
+        }
+
+        return scope.AllowsAll(UserRoles.Operator, job.Objects.Select(o => o.NativeId))
+            ? null
+            : ObjectScopeExtensions.Forbidden(scope.Refusal(UserRoles.Operator, $"{action} the job {job.Name}"));
+    }
+
     private static void MapSessions(RouteGroupBuilder sessions)
     {
-        // A SQL publisher without a global role sees the sessions it started, nothing else.
+        // Without a global role a user sees the sessions it started and, with a role on an object group, the sessions of
+        // the groups' VMs and computers (SessionScope).
         sessions.AddEndpointFilter(async (context, next) =>
         {
             var http = context.HttpContext;
-            if (!Security.SqlPublishScope.ReadsAll(http.User) && http.Request.RouteValues.TryGetValue("id", out var raw) && Guid.TryParse(raw?.ToString(), out var sessionId))
+            if (http.Request.RouteValues.TryGetValue("id", out var raw) && Guid.TryParse(raw?.ToString(), out var sessionId))
             {
+                var scope = await http.ScopeAsync();
                 var db = http.RequestServices.GetRequiredService<AppDbContext>();
-                var by = await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => s.TriggeredBy).FirstOrDefaultAsync(http.RequestAborted);
-                if (!string.Equals(by, http.User.Identity?.Name, StringComparison.Ordinal))
+                if (!scope.ReadsAll && !await SessionScope.SeesAsync(db, scope, http.User.Identity?.Name, sessionId, http.RequestAborted))
                 {
-                    return Results.Problem($"Your role {Security.AppRoles.Display(UserRoles.SqlPublisher)} shows only the sessions you started.", statusCode: StatusCodes.Status403Forbidden);
+                    return scope.HasScoped(UserRoles.ReadOnly)
+                        ? ObjectScopeExtensions.Forbidden("This session is not one of the VMs and computers of your groups, nor one you started.")
+                        : Results.Problem($"Your role {Security.AppRoles.Display(UserRoles.SqlPublisher)} shows only the sessions you started.", statusCode: StatusCodes.Status403Forbidden);
                 }
             }
 
@@ -300,12 +361,7 @@ public static class OperationEndpoints
 
         sessions.MapGet("/", async (AppDbContext db, int? limit, string? kind, Guid? jobId, HttpContext http, CancellationToken ct) =>
         {
-            var query = db.Sessions.AsQueryable();
-            if (!Security.SqlPublishScope.ReadsAll(http.User))
-            {
-                var me = http.User.Identity?.Name;
-                query = query.Where(s => s.TriggeredBy == me);
-            }
+            var query = await SessionScope.VisibleAsync(db, await http.ScopeAsync(), http.User.Identity?.Name, ct);
 
             if (Enum.TryParse<SessionKind>(kind, true, out var k))
             {
@@ -322,10 +378,18 @@ public static class OperationEndpoints
                 .Take(Math.Clamp(limit ?? 100, 1, 1000)).ToListAsync(ct)).Select(s => s.ToDto());
         });
 
-        sessions.MapGet("/{id:guid}", async (Guid id, AppDbContext db, CancellationToken ct) =>
-            await db.Sessions.Include(s => s.Tasks).FirstOrDefaultAsync(s => s.Id == id, ct) is { } session
-                ? Results.Ok(new SessionDetailDto(session.ToDto(), session.Tasks.OrderBy(t => t.ObjectName).Select(t => t.ToDto()).ToList()))
-                : Results.NotFound());
+        sessions.MapGet("/{id:guid}", async (Guid id, AppDbContext db, HttpContext http, CancellationToken ct) =>
+        {
+            if (await db.Sessions.Include(s => s.Tasks).FirstOrDefaultAsync(s => s.Id == id, ct) is not { } session)
+            {
+                return Results.NotFound();
+            }
+
+            // A job of several teams: the tasks of the user's VMs only.
+            var scope = await http.ScopeAsync();
+            var tasks = SessionScope.Trims(scope, session, http.User.Identity?.Name) ? session.Tasks.Where(t => scope.Sees(t.ObjectNativeId)) : session.Tasks;
+            return Results.Ok(new SessionDetailDto(session.ToDto(), tasks.OrderBy(t => t.ObjectName).Select(t => t.ToDto()).ToList()));
+        });
 
         sessions.MapGet("/{id:guid}/throughput", async (Guid id, AppDbContext db, TimeProvider time, CancellationToken ct) =>
         {
@@ -352,34 +416,75 @@ public static class OperationEndpoints
             return Results.Ok(new SessionThroughputDto(started, seconds, bucket, points));
         }).WithDescription("The session's throughput over its run time (bytes per second processed, read and stored), from counters sampled every 10 s while it ran.");
 
-        sessions.MapGet("/{id:guid}/log", async (Guid id, long? afterId, AppDbContext db, CancellationToken ct) =>
-            (await db.SessionLog.Where(l => l.SessionId == id && l.Id > (afterId ?? 0)).OrderBy(l => l.Id).Take(5000).ToListAsync(ct)).Select(l => l.ToDto()));
+        sessions.MapGet("/{id:guid}/log", async (Guid id, long? afterId, AppDbContext db, HttpContext http, CancellationToken ct) =>
+        {
+            var lines = await db.SessionLog.Where(l => l.SessionId == id && l.Id > (afterId ?? 0)).OrderBy(l => l.Id).Take(5000).ToListAsync(ct);
+            var scope = await http.ScopeAsync();
+            if (await db.Sessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == id, ct) is { } session && SessionScope.Trims(scope, session, http.User.Identity?.Name))
+            {
+                // The session's own lines, and the lines of the tasks of the user's VMs.
+                var visible = (await db.SessionTasks.AsNoTracking().Where(t => t.SessionId == id).Select(t => new { t.Id, t.ObjectNativeId }).ToListAsync(ct))
+                    .Where(t => scope.Sees(t.ObjectNativeId)).Select(t => t.Id).ToHashSet();
+                lines = [.. lines.Where(l => l.TaskId is not { } task || visible.Contains(task))];
+            }
+
+            return lines.Select(l => l.ToDto());
+        });
 
         sessions.MapPost("/{id:guid}/stop", async (Guid id, SessionQueue queue, AppDbContext db, HttpContext http, CancellationToken ct) =>
         {
-            // A SQL publisher (below Restore operator) unpublishes its own publishes and stops its own exports, nothing else.
-            if (!Security.SqlPublishScope.Unlimited(http.User))
+            if (await db.Sessions.AsNoTracking().Include(s => s.Tasks).FirstOrDefaultAsync(s => s.Id == id, ct) is not { } session)
             {
-                var mine = await db.Sessions.AsNoTracking().Where(s => s.Id == id).Select(s => new { s.Kind, s.TriggeredBy }).FirstOrDefaultAsync(ct);
-                if (mine is null || mine.Kind is not (SessionKind.SqlPublish or SessionKind.SqlExport) || !string.Equals(mine.TriggeredBy, http.User.Identity?.Name, StringComparison.Ordinal))
-                {
-                    return Results.Problem(
-                        $"Your role {Security.AppRoles.Display(Contracts.UserRoles.SqlPublisher)} stops only the publishes and exports you started.",
-                        statusCode: StatusCodes.Status403Forbidden);
-                }
+                return Results.NotFound();
             }
 
-            // A restore operator stops restores of any kind, nothing else.
-            if (Security.AppRoles.Rank(Security.AppRoles.Of(http.User)) < Security.AppRoles.Rank(Security.AppRoles.Operator)
-                && await db.Sessions.AsNoTracking().Where(s => s.Id == id).Select(s => (SessionKind?)s.Kind).FirstOrDefaultAsync(ct) is { } kind && !IsRestoreKind(kind))
+            var scope = await http.ScopeAsync();
+            if (StopRefusal(scope, session, http.User.Identity?.Name,
+                    session.JobId is { } jobId ? await db.JobObjects.AsNoTracking().Where(o => o.JobId == jobId).Select(o => o.NativeId).ToListAsync(ct) : []) is { } refusal)
             {
-                return Results.Problem(
-                    $"Your role {Security.AppRoles.Display(Security.AppRoles.Of(http.User))} stops restore sessions only; this is a {kind} session, which needs Operator.",
-                    statusCode: StatusCodes.Status403Forbidden);
+                return ObjectScopeExtensions.Forbidden(refusal);
             }
 
             return await queue.RequestStopAsync(id, ct) ? Results.NoContent() : Results.Problem("The session is not running.", statusCode: StatusCodes.Status409Conflict);
         });
+    }
+
+    /// <summary>
+    /// Why the user may not stop the session, or null. Operator stops everything; Restore operator restores of every kind; a
+    /// role on an object group restores of the group's VMs (and its own) as Restore operator, backups of jobs whose VMs are all
+    /// in its groups as Operator; a SQL publisher its own publishes and exports.
+    /// </summary>
+    internal static string? StopRefusal(UserScope scope, SessionEntity session, string? me, IReadOnlyList<string> jobObjects)
+    {
+        if (scope.Unlimited(UserRoles.Operator))
+        {
+            return null;
+        }
+
+        var own = string.Equals(session.TriggeredBy, me, StringComparison.Ordinal);
+        var ownPublish = own && session.Kind is SessionKind.SqlPublish or SessionKind.SqlExport;
+
+        // A SQL publisher (with no other role reaching restores) stops its own publishes and exports only.
+        if (!scope.Unlimited(UserRoles.RestoreOperator) && !scope.HasScoped(UserRoles.ReadOnly))
+        {
+            return ownPublish ? null : $"Your role {Security.AppRoles.Display(UserRoles.SqlPublisher)} stops only the publishes and exports you started.";
+        }
+
+        if (IsRestoreKind(session.Kind))
+        {
+            return scope.Unlimited(UserRoles.RestoreOperator) || ownPublish
+                   || (scope.HasScoped(UserRoles.RestoreOperator) && (own || scope.AllowsAll(UserRoles.RestoreOperator, session.Tasks.Select(t => t.ObjectNativeId))))
+                ? null
+                : scope.Refusal(UserRoles.RestoreOperator, $"stop {session.Name}");
+        }
+
+        if (scope.HasScoped(UserRoles.Operator))
+        {
+            return scope.AllowsAll(UserRoles.Operator, jobObjects) ? null : scope.Refusal(UserRoles.Operator, $"stop {session.Name}");
+        }
+
+        return $"{(scope.Global is { } global ? $"Your role {Security.AppRoles.Display(global)} stops" : "Your roles on object groups stop")} restore sessions only; " +
+               $"this is a {session.Kind} session, which needs Operator.";
     }
 
     /// <summary>The kinds of session a restore operator may stop: restores of every kind, file and directory browsing, instant recovery.</summary>
@@ -537,9 +642,17 @@ public static class OperationEndpoints
             return Results.Ok(new KubernetesObjectDetailDto(kind, name, Backdafuckup.Kubernetes.KubernetesCompare.Show(content!, kind, name), current));
         }).WithDescription("An object of a namespace's restore point as stored and (live=true) as the cluster has it now; Secrets show their keys, never their values.");
 
-        points.MapGet("/", async (AppDbContext db, Guid? jobId, string? vmId, string? platformId, CancellationToken ct) =>
+        points.MapGet("/", async (AppDbContext db, Guid? jobId, string? vmId, string? platformId, HttpContext http, CancellationToken ct) =>
         {
             var query = db.RestorePoints.Include(r => r.Disks).Where(r => r.State == RestorePointState.Available);
+            var scope = await http.ScopeAsync();
+            if (!scope.ReadsAll)
+            {
+                // Roles on object groups: the VMs and computers of the groups.
+                var visible = scope.Visible.ToList();
+                query = query.Where(r => visible.Contains(r.VmNativeId) && (r.ObjectKind == RestorePointObjectKinds.Vm || r.ObjectKind == RestorePointObjectKinds.Computer));
+            }
+
             if (jobId is { } job)
             {
                 query = query.Where(r => r.JobId == job);
@@ -567,20 +680,30 @@ public static class OperationEndpoints
         });
 
         points.MapGet("/vms", async (AppDbContext db, TimeProvider time, string? q, Guid[]? jobId, Guid? repositoryId, string[]? content, string? consistency,
-            string[]? state, int? olderThanDays, CancellationToken ct) =>
+            string[]? state, int? olderThanDays, HttpContext http, CancellationToken ct) =>
         {
             var filter = new BackupVms.Filter(q, jobId, repositoryId, content, consistency, state, olderThanDays);
-            return BackupVms.Validate(filter) is { } problem
-                ? Results.Problem(problem, statusCode: StatusCodes.Status400BadRequest)
-                : Results.Ok(await BackupVms.ListAsync(db, filter, time.GetUtcNow(), ct));
+            if (BackupVms.Validate(filter) is { } problem)
+            {
+                return Results.Problem(problem, statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            var scope = await http.ScopeAsync();
+            var rows = await BackupVms.ListAsync(db, filter, time.GetUtcNow(), ct);
+            return Results.Ok(scope.ReadsAll ? rows : rows.Where(r => r.PlatformId is null && scope.Sees(r.VmNativeId)).ToList());
         }).WithSummary("One row per VM: its jobs, the newest restore point in each and whether it missed a scheduled run")
           .WithDescription("Filters (all optional, repeatable where noted): q (part of the VM's or a job's name), jobId (repeatable; 00000000-0000-0000-0000-000000000000 = restore points without a job, i.e. of a deleted job), repositoryId, content (repeatable: ad, sql), consistency (application, crash, warning), state (repeatable: stale, nopoint, ok), olderThanDays. A VM keeps only the jobs that match. The restore points of a VM: GET /api/restore-points?vmId=…&jobId=… (for a namespace also &platformId=… of its row).");
 
-        points.MapGet("/{id:guid}", async (Guid id, AppDbContext db, CancellationToken ct) =>
+        points.MapGet("/{id:guid}", async (Guid id, AppDbContext db, HttpContext http, CancellationToken ct) =>
         {
             if (await db.RestorePoints.Include(r => r.Disks).FirstOrDefaultAsync(r => r.Id == id, ct) is not { } point)
             {
                 return Results.NotFound();
+            }
+
+            if ((await http.ScopeAsync()).PointRefusal(point, UserRoles.ReadOnly, $"see the restore points of {point.VmName}") is { } refusal)
+            {
+                return ObjectScopeExtensions.Forbidden(refusal);
             }
 
             // A restore point with memory has no guest details: the wizard must still know a DC, which never resumes.
@@ -589,12 +712,17 @@ public static class OperationEndpoints
                 : point.ToDto());
         });
 
-        points.MapPost("/{id:guid}/verify", async (Guid id, bool? full, AppDbContext db, RestorePointAccess access, CancellationToken ct) =>
+        points.MapPost("/{id:guid}/verify", async (Guid id, bool? full, AppDbContext db, RestorePointAccess access, HttpContext http, CancellationToken ct) =>
         {
             var point = await db.RestorePoints.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id, ct);
             if (point is null)
             {
                 return Results.NotFound();
+            }
+
+            if ((await http.ScopeAsync()).PointRefusal(point, UserRoles.Operator, $"verify a restore point of {point.VmName}") is { } refusal)
+            {
+                return ObjectScopeExtensions.Forbidden(refusal);
             }
 
             try
@@ -871,29 +999,55 @@ public static class OperationEndpoints
 }
 
 /// <summary>Live updates for the web console: for every role.</summary>
-[Authorize(Policy = Security.Policies.SqlRead)]
-public sealed class LiveHub(IDbContextFactory<AppDbContext> dbFactory) : Hub<ILiveClient>
+[Authorize(Policy = Security.Policies.ScopedRead)]
+public sealed class LiveHub(IDbContextFactory<AppDbContext> dbFactory, ObjectScope scopes, LiveAudience audience) : Hub<ILiveClient>
 {
-    /// <summary>Every session's updates go to users with a global role; a SQL publisher without one follows its own sessions only.</summary>
+    /// <summary>
+    /// Every session's updates go to users with a global role. Without one, a user gets the updates of the sessions it may
+    /// see (<see cref="LiveAudience"/>), and follows single sessions: its own, and with a role on an object group the
+    /// sessions whose VMs are all in its groups (their task and log updates carry every task, so a session of several teams
+    /// shows its tasks as at load time instead).
+    /// </summary>
     public override async Task OnConnectedAsync()
     {
-        if (Context.User is { } user && Security.SqlPublishScope.ReadsAll(user))
+        if (Context.User is { } user && SqlPublishScope.ReadsAll(user))
         {
             await Groups.AddToGroupAsync(Context.ConnectionId, LiveGroups.Dashboard);
+        }
+        else if (Context.User is { } limited)
+        {
+            await audience.AddAsync(Context.ConnectionId, limited, Context.ConnectionAborted);
         }
 
         await base.OnConnectedAsync();
     }
 
+    public override Task OnDisconnectedAsync(Exception? exception)
+    {
+        audience.Remove(Context.ConnectionId);
+        return base.OnDisconnectedAsync(exception);
+    }
+
     public async Task JoinSession(Guid sessionId)
     {
-        if (Context.User is not { } user || !Security.SqlPublishScope.ReadsAll(user))
+        if (Context.User is not { } user || !SqlPublishScope.ReadsAll(user))
         {
             await using var db = await dbFactory.CreateDbContextAsync(Context.ConnectionAborted);
-            var by = await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => s.TriggeredBy).FirstOrDefaultAsync(Context.ConnectionAborted);
-            if (!string.Equals(by, Context.User?.Identity?.Name, StringComparison.Ordinal))
+            var session = await db.Sessions.AsNoTracking().Include(s => s.Tasks).FirstOrDefaultAsync(s => s.Id == sessionId, Context.ConnectionAborted);
+            var own = session is not null && string.Equals(session.TriggeredBy, Context.User?.Identity?.Name, StringComparison.Ordinal);
+            if (!own)
             {
-                throw new HubException("Only the sessions you started.");
+                var scope = await scopes.ForAsync(Context.User ?? new System.Security.Claims.ClaimsPrincipal(), Context.ConnectionAborted);
+                var objects = session is null ? [] : session.Tasks.Select(t => t.ObjectNativeId).ToList();
+                if (session?.JobId is { } jobId)
+                {
+                    objects.AddRange(await db.JobObjects.AsNoTracking().Where(o => o.JobId == jobId).Select(o => o.NativeId).ToListAsync(Context.ConnectionAborted));
+                }
+
+                if (session is null || !scope.HasScoped(UserRoles.ReadOnly) || !scope.AllowsAll(UserRoles.ReadOnly, objects))
+                {
+                    throw new HubException("Only the sessions you started, or whose VMs are all in your groups.");
+                }
             }
         }
 
@@ -903,10 +1057,29 @@ public sealed class LiveHub(IDbContextFactory<AppDbContext> dbFactory) : Hub<ILi
     public Task LeaveSession(Guid sessionId) => Groups.RemoveFromGroupAsync(Context.ConnectionId, LiveGroups.Session(sessionId));
 }
 
-public sealed class SignalRLiveNotifier(IHubContext<LiveHub, ILiveClient> hub) : ILiveNotifier
+public sealed class SignalRLiveNotifier(IHubContext<LiveHub, ILiveClient> hub, LiveAudience audience, ILogger<SignalRLiveNotifier> logger) : ILiveNotifier
 {
-    public Task SessionUpdatedAsync(SessionSummaryDto session) =>
-        Task.WhenAll(hub.Clients.Group(LiveGroups.Dashboard).SessionUpdated(session), hub.Clients.Group(LiveGroups.Session(session.Id)).SessionUpdated(session));
+    public async Task SessionUpdatedAsync(SessionSummaryDto session)
+    {
+        var sends = new List<Task> { hub.Clients.Group(LiveGroups.Dashboard).SessionUpdated(session), hub.Clients.Group(LiveGroups.Session(session.Id)).SessionUpdated(session) };
+        if (!audience.IsEmpty)
+        {
+            try
+            {
+                // Users without a global role: the sessions they may see.
+                if (await audience.ForAsync(session.Id, session.TriggeredBy, session.JobId, CancellationToken.None) is { Count: > 0 } connections)
+                {
+                    sends.Add(hub.Clients.Clients(connections).SessionUpdated(session));
+                }
+            }
+            catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException or Npgsql.NpgsqlException or TimeoutException)
+            {
+                logger.LogWarning(ex, "Live update of session {Session} for users with roles on object groups not sent", session.Id);
+            }
+        }
+
+        await Task.WhenAll(sends);
+    }
 
     public Task TaskUpdatedAsync(SessionTaskDto task) => hub.Clients.Group(LiveGroups.Session(task.SessionId)).TaskUpdated(task);
 

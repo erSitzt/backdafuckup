@@ -39,8 +39,33 @@ public sealed class AuthState
     /// <summary>Whether the user has the role on an object group (SQL publisher); the server checks the object.</summary>
     public bool HasScoped(string role) => User?.ScopedRoles?.Contains(role) == true;
 
-    /// <summary>A SQL publisher without a global role: the console shows the SQL area only (the server allows no more).</summary>
-    public bool SqlOnly => User is not null && Role is null && HasScoped(UserRoles.SqlPublisher);
+    /// <summary>Roles on object groups only, no global role: the console shows the pages of the groups' objects (the server allows no more).</summary>
+    public bool ScopedOnly => User is not null && Role is null && User.ScopedRoles is { Count: > 0 };
+
+    /// <summary>A SQL publisher without a global role and no other role on groups: the console shows the SQL area only.</summary>
+    public bool SqlOnly => ScopedOnly && User!.ScopedRoles!.All(r => r == UserRoles.SqlPublisher);
+
+    /// <summary>The VMs and computers the user's roles on object groups reach, with the highest role on each (spec 2026-11-23-1344, F5).</summary>
+    public IReadOnlyDictionary<string, string> Scope { get; private set; } = new Dictionary<string, string>();
+
+    /// <summary>Whether some role on an object group (Read-only, Restore operator, Operator) is at least <paramref name="minimum"/>; the server checks the objects.</summary>
+    public bool HasScopedAtLeast(string minimum) => User?.ScopedRoles?.Any(r => UserRoles.Rank(r) >= UserRoles.Rank(minimum)) == true;
+
+    /// <summary>The global role, or a role on a group that holds the VM or computer, is at least <paramref name="minimum"/>.</summary>
+    public bool CanOn(string minimum, string? nativeId) =>
+        Can(minimum) || (nativeId is not null && Scope.TryGetValue(nativeId, out var role) && UserRoles.Rank(role) >= UserRoles.Rank(minimum));
+
+    /// <summary><see cref="CanOn"/> for every object (and at least one, unless the global role allows it anyway).</summary>
+    public bool CanOnAll(string minimum, IEnumerable<string> nativeIds)
+    {
+        if (Can(minimum))
+        {
+            return true;
+        }
+
+        var ids = nativeIds.ToList();
+        return ids.Count > 0 && ids.All(id => CanOn(minimum, id));
+    }
 
     /// <summary>The role for the top bar: the global one, else the roles on groups.</summary>
     public string RoleText => Role is not null ? UserRoles.Display(Role)
@@ -51,9 +76,10 @@ public sealed class AuthState
     public bool Can(string minimum, string? orScoped) => Can(minimum) || (orScoped is not null && HasScoped(orScoped));
 
     /// <summary>Sets the signed-in user without asking the server (component tests).</summary>
-    internal void Use(CurrentUserDto? user)
+    internal void Use(CurrentUserDto? user, IReadOnlyDictionary<string, string>? scope = null)
     {
         User = user;
+        Scope = scope ?? new Dictionary<string, string>();
         Initialized = true;
         Changed?.Invoke();
     }
@@ -67,6 +93,9 @@ public sealed class AuthState
             try
             {
                 User = await _api.GetAsync<CurrentUserDto>("api/auth/me");
+                Scope = User.ScopedRoles?.Any(r => UserRoles.Rank(r) >= 0) == true
+                    ? (await _api.GetAsync<UserScopeDto>("api/auth/scope")).Objects
+                    : new Dictionary<string, string>();
             }
             catch (ApiException)
             {

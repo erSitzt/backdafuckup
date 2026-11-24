@@ -89,6 +89,18 @@ public sealed class HomeTests : BunitContext
         }
     }
 
+    [Theory]
+    [InlineData(UserRoles.RestoreOperator, "/backups")]
+    [InlineData(UserRoles.SqlPublisher, "/sql/databases")]
+    public void Roles_on_groups_only_start_on_their_own_page_without_asking_for_the_home_cards(string scoped, string start)
+    {
+        // The home cards cover every VM and job: the server refuses them to roles on object groups.
+        TestAuth.SignedIn(Services, UserRoles.None, scoped);
+        Render<Dashboard>();
+        Assert.EndsWith(start, Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().Uri, StringComparison.Ordinal);
+        Assert.DoesNotContain(_api.Gets, g => g.StartsWith("api/home", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void An_attention_items_action_calls_the_api()
     {

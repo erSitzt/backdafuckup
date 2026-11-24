@@ -3,6 +3,7 @@ using Backdafuckup.Core.Hypervisor;
 using Backdafuckup.Core.Repository;
 using Backdafuckup.Server.Data;
 using Backdafuckup.Server.Engine;
+using Backdafuckup.Server.Security;
 using Backdafuckup.Storage;
 using Microsoft.EntityFrameworkCore;
 
@@ -15,9 +16,17 @@ public static class InfrastructureEndpoints
         var connections = app.MapGroup("/api/connections");
         Clusters.KubernetesUsageSources.Map(connections);
 
-        connections.MapGet("/", async (AppDbContext db, Clusters.ClusterAgents agents, string? kind, CancellationToken ct) =>
+        connections.MapGet("/", async (AppDbContext db, Clusters.ClusterAgents agents, string? kind, HttpContext http, CancellationToken ct) =>
         {
             var query = db.Connections.Include(c => c.Credential).Include(c => c.Hosts).AsQueryable();
+
+            // Roles on object groups: the pools and vCenters of the groups' VMs (restore targets).
+            if (await ScopeQueries.ConnectionsAsync(db, await http.ScopeAsync(), ct) is { } mine)
+            {
+                var ids = mine.ToList();
+                query = query.Where(c => ids.Contains(c.Id));
+            }
+
             if (!ConnectionKinds.TryParseList(kind, out var kinds, out var error))
             {
                 return Results.Problem(error, statusCode: StatusCodes.Status400BadRequest);
@@ -258,8 +267,25 @@ public static class InfrastructureEndpoints
             return Results.NoContent();
         });
 
-        connections.MapGet("/{id:guid}/inventory", async (Guid id, AppDbContext db, CancellationToken ct) =>
-            (await db.Inventory.Where(i => i.ConnectionId == id).OrderBy(i => i.Kind).ThenBy(i => i.Name).ToListAsync(ct)).Select(i => i.ToDto()));
+        connections.MapGet("/{id:guid}/inventory", async (Guid id, AppDbContext db, HttpContext http, CancellationToken ct) =>
+        {
+            var items = await db.Inventory.Where(i => i.ConnectionId == id).OrderBy(i => i.Kind).ThenBy(i => i.Name).ToListAsync(ct);
+            var scope = await http.ScopeAsync();
+            if (await ScopeQueries.ConnectionsAsync(db, scope, ct) is { } mine)
+            {
+                // Roles on object groups: in the pools and vCenters of the groups' VMs, the hosts, storage, networks and
+                // folders (restore targets) and the groups' VMs; no other VM, no Kubernetes objects.
+                if (!mine.Contains(id))
+                {
+                    return Results.Ok(Array.Empty<InventoryItemDto>());
+                }
+
+                items = [.. items.Where(i => i.Kind is InventoryKind.Host or InventoryKind.Storage or InventoryKind.Network or InventoryKind.Folder or InventoryKind.ResourcePool
+                                             || (i.Kind == InventoryKind.Vm && scope.Sees(i.NativeId)))];
+            }
+
+            return Results.Ok(items.Select(i => i.ToDto()));
+        });
 
         // The platform catalog, for setting a cluster's platforms by hand.
         app.MapGet("/api/kubernetes/platforms", () => Backdafuckup.Kubernetes.KubernetesPlatformCatalog.Builtin.Profiles.Where(p => !p.Always).Select(KubernetesPlatformMapping.ToDto));

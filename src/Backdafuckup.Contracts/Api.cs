@@ -16,6 +16,9 @@ public sealed record LoginRequestDto(string UserName, string Password);
 /// <param name="ScopedRoles">Roles the user has on object groups only (SqlPublisher).</param>
 public sealed record CurrentUserDto(string UserName, IReadOnlyList<string> Roles, IReadOnlyList<string>? ScopedRoles = null);
 
+/// <summary>What the user's roles on object groups reach: native id of a VM or computer → the highest role on it (Read-only, Restore operator, Operator).</summary>
+public sealed record UserScopeDto(IReadOnlyDictionary<string, string> Objects);
+
 /// <summary>What an API token may do.</summary>
 public static class ApiTokenScopes
 {
@@ -252,7 +255,8 @@ public sealed record JobDto(
     bool FromStorageSnapshots = false,
     int? MaxVmsPerArraySnapshot = null,
     bool FailoverToStandardBackup = true,
-    ComputerBackupSettingsDto? Computer = null);
+    ComputerBackupSettingsDto? Computer = null,
+    int HiddenObjects = 0);
 
 /// <summary>
 /// SQL Server backups the agent runs in the job's VMs (the log chain): transaction log backups every

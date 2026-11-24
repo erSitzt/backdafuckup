@@ -52,7 +52,7 @@
         @if (Latest is not null)
         {
             @* The page has one menu for all rows, opened at the click: a menu per row costs a popover each. *@
-            <RoleGate Min="@UserRoles.RestoreOperator"><button type="button" class="mud-button-root mud-button mud-button-outlined mud-button-outlined-primary mud-button-outlined-size-small"
+            <RoleGate Min="@UserRoles.RestoreOperator" On="@(Row.IsNamespace ? null : Row.Vm.VmNativeId)"><button type="button" class="mud-button-root mud-button mud-button-outlined mud-button-outlined-primary mud-button-outlined-size-small"
                     @onclick="RestoreAsync" title="@($"From the newest restore point ({Fmt.Time(Latest.CreatedUtc)})")"><span class="mud-button-label">Restore</span></button></RoleGate>
         }
     </td>
@@ -90,7 +90,8 @@
 
     [Parameter] public EventCallback<BackupRow> Toggle { get; set; }
 
-    [Parameter] public EventCallback<(MouseEventArgs Args, BackupVmPointDto Point)> Restore { get; set; }
+    /// <summary>The restore menu for the newest restore point, with the VM's native id (a role on a group may hold it).</summary>
+    [Parameter] public EventCallback<(MouseEventArgs Args, BackupVmPointDto Point, string VmNativeId)> Restore { get; set; }
 
     /// <summary>A restore point of the VM was deleted.</summary>
     [Parameter] public EventCallback<BackupRow> Deleted { get; set; }
@@ -116,7 +117,7 @@
 
     private Task ToggleAsync() => Toggle.InvokeAsync(Row);
 
-    private Task RestoreAsync(MouseEventArgs args) => Restore.InvokeAsync((args, Latest!));
+    private Task RestoreAsync(MouseEventArgs args) => Restore.InvokeAsync((args, Latest!, Row.Vm.VmNativeId));
 
     private static string Ago(DateTimeOffset time) => Fmt.Span(DateTimeOffset.UtcNow - time) + " ago";
 }

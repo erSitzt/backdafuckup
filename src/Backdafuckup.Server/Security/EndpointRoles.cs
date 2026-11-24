@@ -17,18 +17,18 @@ public static class EndpointRoles
         // about
         ["GET /api/about"] = Security.Policies.SignedIn,
         // ad
-        ["GET /api/ad/explores"] = Security.Policies.Restore,
-        ["POST /api/ad/explores"] = Security.Policies.Restore, // opens a directory backup
-        ["DELETE /api/ad/explores/{id:guid}"] = Security.Policies.Restore,
-        ["GET /api/ad/explores/{id:guid}"] = Security.Policies.Restore,
-        ["GET /api/ad/explores/{id:guid}/objects/{guid:guid}"] = Security.Policies.Restore, // directory object attributes
-        ["POST /api/ad/explores/{id:guid}/restore"] = Security.Policies.Restore,
-        ["POST /api/ad/explores/{id:guid}/restore/plan"] = Security.Policies.Restore,
-        ["POST /api/ad/explores/{id:guid}/search"] = Security.Policies.Restore, // directory search
-        ["GET /api/ad/explores/{id:guid}/tree"] = Security.Policies.Restore, // directory tree
-        ["GET /api/ad/restore-points/{id:guid}/targets"] = Security.Policies.Restore,
+        ["GET /api/ad/explores"] = Security.Policies.ScopedRestore,
+        ["POST /api/ad/explores"] = Security.Policies.ScopedRestore, // opens a directory backup
+        ["DELETE /api/ad/explores/{id:guid}"] = Security.Policies.ScopedRestore,
+        ["GET /api/ad/explores/{id:guid}"] = Security.Policies.ScopedRestore,
+        ["GET /api/ad/explores/{id:guid}/objects/{guid:guid}"] = Security.Policies.ScopedRestore, // directory object attributes
+        ["POST /api/ad/explores/{id:guid}/restore"] = Security.Policies.ScopedRestore,
+        ["POST /api/ad/explores/{id:guid}/restore/plan"] = Security.Policies.ScopedRestore,
+        ["POST /api/ad/explores/{id:guid}/search"] = Security.Policies.ScopedRestore, // directory search
+        ["GET /api/ad/explores/{id:guid}/tree"] = Security.Policies.ScopedRestore, // directory tree
+        ["GET /api/ad/restore-points/{id:guid}/targets"] = Security.Policies.ScopedRestore,
         // agents
-        ["GET /api/agents"] = Security.Policies.SqlRead,
+        ["GET /api/agents"] = Security.Policies.ScopedRead,
         ["POST /api/agents/install"] = Security.Policies.Administer,
         ["GET /api/agents/package"] = Security.Policies.Administer, // setup package contains the enrollment secret
         ["GET /api/agents/settings"] = Security.Policies.Administer, // returns the agent enrollment secret
@@ -40,70 +40,71 @@ public static class EndpointRoles
         ["POST /api/auth/login"] = Anonymous,
         ["POST /api/auth/logout"] = Security.Policies.SignedIn,
         ["GET /api/auth/me"] = Security.Policies.SignedIn,
+        ["GET /api/auth/scope"] = Security.Policies.SignedIn, // the caller's own roles on object groups
         // computers
         ["GET /api/computers"] = Security.Policies.ReadOnly,
         ["POST /api/computers"] = Security.Policies.Administer,
         ["GET /api/computers/connection"] = Security.Policies.ReadOnly,
         // connections
-        ["GET /api/connections"] = Security.Policies.ReadOnly,
+        ["GET /api/connections"] = Security.Policies.ScopedRead,
         ["POST /api/connections"] = Security.Policies.Administer,
         ["POST /api/connections/probe"] = Security.Policies.Administer,
         ["GET /api/connections/usage-queries"] = Security.Policies.ReadOnly,
         ["DELETE /api/connections/{id:guid}"] = Security.Policies.Administer,
         ["GET /api/connections/{id:guid}"] = Security.Policies.ReadOnly,
         ["POST /api/connections/{id:guid}/agent"] = Security.Policies.Administer,
-        ["GET /api/connections/{id:guid}/inventory"] = Security.Policies.ReadOnly,
+        ["GET /api/connections/{id:guid}/inventory"] = Security.Policies.ScopedRead,
         ["PUT /api/connections/{id:guid}/platforms"] = Security.Policies.Administer,
         ["POST /api/connections/{id:guid}/rescan"] = Security.Policies.Operate,
         ["DELETE /api/connections/{id:guid}/usage-source"] = Security.Policies.Administer,
         ["PUT /api/connections/{id:guid}/usage-source"] = Security.Policies.Administer,
         ["POST /api/connections/{id:guid}/usage-source/test"] = Security.Policies.Administer,
         // credentials
-        ["GET /api/credentials"] = Security.Policies.SqlRead,
+        ["GET /api/credentials"] = Security.Policies.ScopedRead,
         ["POST /api/credentials"] = Security.Policies.Administer,
         ["GET /api/credentials/linux"] = Security.Policies.ReadOnly,
         ["POST /api/credentials/linux"] = Security.Policies.Administer,
         ["DELETE /api/credentials/linux/{id:guid}"] = Security.Policies.Administer,
-        ["GET /api/credentials/sql"] = Security.Policies.SqlRead,
+        ["GET /api/credentials/sql"] = Security.Policies.ScopedRead,
         ["POST /api/credentials/sql"] = Security.Policies.Administer,
         ["DELETE /api/credentials/sql/{id:guid}"] = Security.Policies.Administer,
         ["DELETE /api/credentials/{id:guid}"] = Security.Policies.Administer,
         // dashboard
         ["GET /api/dashboard"] = Security.Policies.ReadOnly,
         // file-restore
-        ["GET /api/file-restore/downloads/{token}"] = Security.Policies.Restore, // zip of files from a restore point
-        ["GET /api/file-restore/mounts"] = Security.Policies.Restore,
-        ["POST /api/file-restore/mounts"] = Security.Policies.Restore, // opens a restore point for browsing
-        ["DELETE /api/file-restore/mounts/{id:guid}"] = Security.Policies.Restore,
-        ["GET /api/file-restore/mounts/{id:guid}"] = Security.Policies.Restore,
-        ["POST /api/file-restore/mounts/{id:guid}/downloads"] = Security.Policies.Restore, // zip of files from a restore point
-        ["GET /api/file-restore/mounts/{id:guid}/entries"] = Security.Policies.Restore, // file and folder names of a guest
-        ["GET /api/file-restore/mounts/{id:guid}/file"] = Security.Policies.Restore, // file content from a restore point
-        ["GET /api/file-restore/mounts/{id:guid}/sql"] = Security.Policies.Restore,
-        ["POST /api/file-restore/mounts/{id:guid}/sql/downloads"] = Security.Policies.Restore, // database files from a restore point
-        ["POST /api/file-restore/restores"] = Security.Policies.Restore,
+        ["GET /api/file-restore/downloads/{token}"] = Security.Policies.ScopedRestore, // zip of files from a restore point
+        ["GET /api/file-restore/mounts"] = Security.Policies.ScopedRestore,
+        ["POST /api/file-restore/mounts"] = Security.Policies.ScopedRestore, // opens a restore point for browsing
+        ["DELETE /api/file-restore/mounts/{id:guid}"] = Security.Policies.ScopedRestore,
+        ["GET /api/file-restore/mounts/{id:guid}"] = Security.Policies.ScopedRestore,
+        ["POST /api/file-restore/mounts/{id:guid}/downloads"] = Security.Policies.ScopedRestore, // zip of files from a restore point
+        ["GET /api/file-restore/mounts/{id:guid}/entries"] = Security.Policies.ScopedRestore, // file and folder names of a guest
+        ["GET /api/file-restore/mounts/{id:guid}/file"] = Security.Policies.ScopedRestore, // file content from a restore point
+        ["GET /api/file-restore/mounts/{id:guid}/sql"] = Security.Policies.ScopedRestore,
+        ["POST /api/file-restore/mounts/{id:guid}/sql/downloads"] = Security.Policies.ScopedRestore, // database files from a restore point
+        ["POST /api/file-restore/restores"] = Security.Policies.ScopedRestore,
         // home
-        ["GET /api/home"] = Security.Policies.SignedIn, // the caller's own home screen
+        ["GET /api/home"] = Security.Policies.ReadOnly, // the home screen's cards (every VM and job; roles on groups only get their own pages)
         ["DELETE /api/home/layout"] = Security.Policies.SignedIn, // the caller's own home screen
         ["GET /api/home/layout"] = Security.Policies.SignedIn, // the caller's own home screen
         ["PUT /api/home/layout"] = Security.Policies.SignedIn, // the caller's own home screen
         ["PUT /api/home/layout/default"] = Security.Policies.Administer,
         // instant-recoveries
-        ["GET /api/instant-recoveries"] = Security.Policies.ReadOnly,
-        ["POST /api/instant-recoveries"] = Security.Policies.Restore,
-        ["GET /api/instant-recoveries/host"] = Security.Policies.ReadOnly,
-        ["GET /api/instant-recoveries/server"] = Security.Policies.ReadOnly,
-        ["GET /api/instant-recoveries/{sessionId:guid}"] = Security.Policies.ReadOnly,
-        ["POST /api/instant-recoveries/{sessionId:guid}/migrate"] = Security.Policies.Restore,
-        ["POST /api/instant-recoveries/{sessionId:guid}/stop"] = Security.Policies.Restore,
+        ["GET /api/instant-recoveries"] = Security.Policies.ScopedRead,
+        ["POST /api/instant-recoveries"] = Security.Policies.ScopedRestore,
+        ["GET /api/instant-recoveries/host"] = Security.Policies.ScopedRead,
+        ["GET /api/instant-recoveries/server"] = Security.Policies.ScopedRead,
+        ["GET /api/instant-recoveries/{sessionId:guid}"] = Security.Policies.ScopedRead,
+        ["POST /api/instant-recoveries/{sessionId:guid}/migrate"] = Security.Policies.ScopedRestore,
+        ["POST /api/instant-recoveries/{sessionId:guid}/stop"] = Security.Policies.ScopedRestore,
         // jobs
-        ["GET /api/jobs"] = Security.Policies.ReadOnly,
+        ["GET /api/jobs"] = Security.Policies.ScopedRead,
         ["POST /api/jobs"] = Security.Policies.Administer,
         ["DELETE /api/jobs/{id:guid}"] = Security.Policies.Administer,
-        ["GET /api/jobs/{id:guid}"] = Security.Policies.ReadOnly,
+        ["GET /api/jobs/{id:guid}"] = Security.Policies.ScopedRead,
         ["PUT /api/jobs/{id:guid}"] = Security.Policies.Administer,
-        ["POST /api/jobs/{id:guid}/enabled/{enabled:bool}"] = Security.Policies.Operate,
-        ["POST /api/jobs/{id:guid}/run"] = Security.Policies.Operate,
+        ["POST /api/jobs/{id:guid}/enabled/{enabled:bool}"] = Security.Policies.ScopedOperate,
+        ["POST /api/jobs/{id:guid}/run"] = Security.Policies.ScopedOperate,
         // kubernetes
         ["POST /api/kubernetes/cluster-restores"] = Security.Policies.Restore,
         ["GET /api/kubernetes/cluster-runs/{sessionId:guid}"] = Security.Policies.ReadOnly,
@@ -120,7 +121,7 @@ public static class EndpointRoles
         ["DELETE /api/proxies/{id:guid}"] = Security.Policies.Administer,
         ["POST /api/proxies/{id:guid}/renew"] = Security.Policies.Administer,
         // repositories
-        ["GET /api/repositories"] = Security.Policies.ReadOnly,
+        ["GET /api/repositories"] = Security.Policies.ScopedRead,
         ["POST /api/repositories"] = Security.Policies.Administer,
         ["DELETE /api/repositories/{id:guid}"] = Security.Policies.Administer,
         ["GET /api/repositories/{id:guid}/chains"] = Security.Policies.ReadOnly,
@@ -135,23 +136,23 @@ public static class EndpointRoles
         ["POST /api/repositories/{id:guid}/rescan"] = Security.Policies.Operate,
         ["PUT /api/repositories/{id:guid}/settings"] = Security.Policies.Administer,
         // restore-points
-        ["GET /api/restore-points"] = Security.Policies.ReadOnly,
-        ["GET /api/restore-points/vms"] = Security.Policies.ReadOnly,
+        ["GET /api/restore-points"] = Security.Policies.ScopedRead,
+        ["GET /api/restore-points/vms"] = Security.Policies.ScopedRead,
         ["DELETE /api/restore-points/{id:guid}"] = Security.Policies.Administer,
-        ["GET /api/restore-points/{id:guid}"] = Security.Policies.ReadOnly,
+        ["GET /api/restore-points/{id:guid}"] = Security.Policies.ScopedRead,
         ["GET /api/restore-points/{id:guid}/kubernetes"] = Security.Policies.ReadOnly,
         ["GET /api/restore-points/{id:guid}/kubernetes/compare"] = Security.Policies.Restore, // backed-up vs live objects, Secrets included
         ["GET /api/restore-points/{id:guid}/kubernetes/object"] = Security.Policies.Restore, // object as backed up, Secrets included
         ["POST /api/restore-points/{id:guid}/kubernetes/restore-plan"] = Security.Policies.Restore,
-        ["POST /api/restore-points/{id:guid}/verify"] = Security.Policies.Operate,
+        ["POST /api/restore-points/{id:guid}/verify"] = Security.Policies.ScopedOperate,
         // restores
-        ["POST /api/restores"] = Security.Policies.Restore,
+        ["POST /api/restores"] = Security.Policies.ScopedRestore,
         // sessions
-        ["GET /api/sessions"] = Security.Policies.SqlRead,
-        ["GET /api/sessions/{id:guid}"] = Security.Policies.SqlRead,
-        ["GET /api/sessions/{id:guid}/log"] = Security.Policies.SqlRead,
+        ["GET /api/sessions"] = Security.Policies.ScopedRead,
+        ["GET /api/sessions/{id:guid}"] = Security.Policies.ScopedRead,
+        ["GET /api/sessions/{id:guid}/log"] = Security.Policies.ScopedRead,
         ["POST /api/sessions/{id:guid}/stop"] = Security.Policies.SqlPublish, // a SQL publisher its own publishes and exports, a restore operator restore kinds (the handler checks); Operator any
-        ["GET /api/sessions/{id:guid}/throughput"] = Security.Policies.SqlRead,
+        ["GET /api/sessions/{id:guid}/throughput"] = Security.Policies.ScopedRead,
         // setup
         ["POST /api/setup"] = Anonymous,
         ["GET /api/setup/status"] = Anonymous,
@@ -160,17 +161,17 @@ public static class EndpointRoles
         ["GET /api/sql/backup-runs/{id:guid}/lines"] = Security.Policies.ReadOnly,
         ["GET /api/sql/backup-sets/downloads/{token}"] = Security.Policies.SqlPublish, // downloads database backups
         ["POST /api/sql/backup-sets/{id:guid}/link"] = Security.Policies.SqlPublish, // download link for a backup set
-        ["GET /api/sql/databases"] = Security.Policies.SqlRead,
-        ["GET /api/sql/databases/{id:guid}"] = Security.Policies.SqlRead,
-        ["GET /api/sql/databases/{id:guid}/plan"] = Security.Policies.SqlRead,
+        ["GET /api/sql/databases"] = Security.Policies.ScopedRead,
+        ["GET /api/sql/databases/{id:guid}"] = Security.Policies.ScopedRead,
+        ["GET /api/sql/databases/{id:guid}/plan"] = Security.Policies.ScopedRead,
         ["POST /api/sql/exports"] = Security.Policies.SqlPublish, // database backup files out of the repository
         ["GET /api/sql/exports/downloads/{token}"] = Security.Policies.SqlPublish, // downloads database backups
         ["GET /api/sql/exports/{sessionId:guid}"] = Security.Policies.SqlPublish,
         ["POST /api/sql/exports/{sessionId:guid}/link"] = Security.Policies.SqlPublish, // download link for exported backups
         ["POST /api/sql/inventory"] = Security.Policies.SqlPublish, // a SQL publisher: VMs of its groups, their allowed instances only
-        ["GET /api/sql/publish-targets"] = Security.Policies.SqlRead,
+        ["GET /api/sql/publish-targets"] = Security.Policies.ScopedRead,
         ["POST /api/sql/publishes"] = Security.Policies.SqlPublish,
-        ["POST /api/sql/restores"] = Security.Policies.Restore,
+        ["POST /api/sql/restores"] = Security.Policies.ScopedRestore,
         ["GET /api/sql/schedules"] = Security.Policies.ReadOnly,
         // ssh-host-keys
         ["GET /api/ssh-host-keys"] = Security.Policies.ReadOnly,

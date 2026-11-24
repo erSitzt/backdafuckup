@@ -6,7 +6,7 @@
 
 <PageTitle>Users &amp; roles – backdafuckup</PageTitle>
 <PageHeader Title="Users &amp; Roles"
-            Description="Who signs in, and with which role: Read-only sees everything that is not a secret or restored data, a Restore operator also restores, an Operator also runs jobs, an Administrator also changes everything. Roles on object groups add to that: a SQL publisher publishes and exports databases onto the instances of its groups.">
+            Description="Who signs in, and with which role: Read-only sees everything that is not a secret or restored data, a Restore operator also restores, an Operator also runs jobs, an Administrator also changes everything. Roles on object groups add to that: Read-only, Restore operator and Operator on a group hold on its VMs and computers only, a SQL publisher publishes and exports databases onto the instances of its groups.">
     <Actions>
         <RoleGate Min="@UserRoles.Administrator">
             <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PersonAdd" OnClick="@(() => _adding = true)" Disabled="_adding">Add user</MudButton>
@@ -141,8 +141,21 @@ else
                            OnClick="@(() => SetScopedAsync(assigning, [.. Manual(assigning), new ScopedRoleDto(_scopedRole, _scopedGroup!.Value)]))">Give</MudButton>
             </div>
             <MudText Typo="Typo.body2" Class="mt-2">
-                It adds to their role (@UserRoles.Display(assigning.Role)), which still decides what they see. A SQL publisher publishes databases as new
-                databases and exports .bak files, onto the instances of the group only; it never restores over a database.
+                @if (_scopedRole == UserRoles.SqlPublisher)
+                {
+                    <span>
+                        It adds to their role (@UserRoles.Display(assigning.Role)), which still decides what they see. A SQL publisher publishes databases as new
+                        databases and exports .bak files, onto the instances of the group only; it never restores over a database.
+                    </span>
+                }
+                else
+                {
+                    <span>
+                        @UserRoles.Display(_scopedRole) on a group holds on the group's VMs and computers only, in addition to their global role
+                        (@UserRoles.Display(assigning.Role)). Without a global role they see only those VMs and computers: their backups, the jobs and
+                        sessions that hold them. @ScopedRoleText(_scopedRole)
+                    </span>
+                }
             </MudText>
         </MudPaper>
     }
@@ -227,6 +240,16 @@ else
         await Api.PutAsync($"api/users/{user.Id}/role", new SetUserRoleDto(role));
         Snackbar.Add($"{user.UserName} is {UserRoles.Display(role)} now (their open console sessions follow within a minute).", Severity.Success);
     });
+
+    /// <summary>What a standard role on a group allows on the group's VMs and computers (as the server checks it).</summary>
+    private static string ScopedRoleText(string role) => role switch
+    {
+        UserRoles.ReadOnly => "Read-only shows them, nothing more.",
+        UserRoles.RestoreOperator => "A Restore operator also restores them: over themselves or as new VMs into the pool or vCenter they came from, their files back into them "
+                                     + "through the agent, their SQL databases; instant recovery in their own pool or vCenter. Not computers as VMs, Kubernetes or tape.",
+        UserRoles.Operator => "An Operator also restores them, verifies their restore points, and runs, pauses and resumes the jobs whose VMs are all in its groups.",
+        _ => string.Empty,
+    };
 
     private void StartAssigning(UserDto user) => (_assigning, _scopedRole, _scopedGroup) = (user, UserRoles.SqlPublisher, _groups.Count == 1 ? _groups[0].Id : null);
 

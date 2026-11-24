@@ -32,7 +32,7 @@ else
                 @if (!context.Enabled) { <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Icon="@Icons.Material.Filled.PauseCircle">disabled</MudChip> }
                 <span class="cell-sub n-560">@Describe(context.Schedule) · next @Fmt.Time(context.NextRunUtc)@(SqlLine(context) is { } sql ? $" · {sql}" : "")</span>
             </MudTd>
-            <MudTd Class="c-760">@BacksUp(context)<span class="cell-sub">@(IsCluster(context) ? "cluster" : _vcenters.Contains(context.ConnectionId) ? "vCenter" : "pool") @context.ConnectionName</span></MudTd>
+            <MudTd Class="c-760">@BacksUp(context)<span class="cell-sub">@(IsCluster(context) ? "cluster" : _vcenters.Contains(context.ConnectionId) ? "vCenter" : "pool") @context.ConnectionName</span>@if (context.HiddenObjects > 0) {<span class="cell-sub" title="The job backs up VMs of other teams too, which your roles on object groups do not show.">and @context.HiddenObjects more of other teams</span>}</MudTd>
             <MudTd Class="c-950 nowrap">@context.RepositoryName</MudTd>
             <MudTd Class="c-560 nowrap">
                 @Describe(context.Schedule)
@@ -67,12 +67,12 @@ else
                 }
                 else
                 {
-                    <MudTooltip Text="@(Auth.Can(UserRoles.Operator) ? "Run now (incremental)" : "Running a job needs the Operator role")"><MudIconButton Icon="@Icons.Material.Filled.PlayArrow" Color="Color.Primary" Disabled="!Auth.Can(UserRoles.Operator)" OnClick="@(() => RunAsync(context, false))" aria-label="@($"Run {context.Name} now")" /></MudTooltip>
+                    <MudTooltip Text="@(OperateNeeds(context) ?? "Run now (incremental)")"><MudIconButton Icon="@Icons.Material.Filled.PlayArrow" Color="Color.Primary" Disabled="!CanOperate(context)" OnClick="@(() => RunAsync(context, false))" aria-label="@($"Run {context.Name} now")" /></MudTooltip>
                 }
                 <MudMenu Icon="@Icons.Material.Filled.MoreVert" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Dense="true" AriaLabel="@($"Actions for {context.Name}")">
-                    <MudMenuItem title="@Auth.Needs(UserRoles.Operator)" Icon="@Icons.Material.Filled.FastForward" Disabled="@(context.IsRunning || !Auth.Can(UserRoles.Operator))" OnClick="@(() => RunAsync(context, true))">Run an active full</MudMenuItem>
+                    <MudMenuItem title="@OperateNeeds(context)" Icon="@Icons.Material.Filled.FastForward" Disabled="@(context.IsRunning || !CanOperate(context))" OnClick="@(() => RunAsync(context, true))">Run an active full</MudMenuItem>
                     <MudMenuItem Icon="@Icons.Material.Filled.Edit" Href="@($"/jobs/{context.Id}")">@(Auth.Can(UserRoles.Administrator) ? "Edit" : "Settings")</MudMenuItem>
-                    <MudMenuItem title="@Auth.Needs(UserRoles.Operator)" Icon="@(context.Enabled ? Icons.Material.Filled.PauseCircle : Icons.Material.Filled.PlayCircle)" Disabled="!Auth.Can(UserRoles.Operator)" OnClick="@(() => ToggleAsync(context))">@(context.Enabled ? "Disable" : "Enable")</MudMenuItem>
+                    <MudMenuItem title="@OperateNeeds(context)" Icon="@(context.Enabled ? Icons.Material.Filled.PauseCircle : Icons.Material.Filled.PlayCircle)" Disabled="!CanOperate(context)" OnClick="@(() => ToggleAsync(context))">@(context.Enabled ? "Disable" : "Enable")</MudMenuItem>
                     <MudDivider />
                     <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" Disabled="@(context.IsRunning || !Auth.Can(UserRoles.Administrator))" OnClick="@(() => DeleteAsync(context))">Delete</MudMenuItem>
                 </MudMenu>
@@ -178,6 +178,17 @@ else
 
     private bool IsCluster(JobDto job) => _clusters.Contains(job.ConnectionId);
 
+    /// <summary>
+    /// Run, pause or resume: Operator, or Operator on object groups that hold every VM of the job (the server checks the same;
+    /// a job with VMs of other teams, which the user does not see, never).
+    /// </summary>
+    private bool CanOperate(JobDto job) =>
+        Auth.Can(UserRoles.Operator) || (job.HiddenObjects == 0 && Auth.CanOnAll(UserRoles.Operator, job.Objects.Select(o => o.NativeId)));
+
+    /// <summary>The tooltip of running, pausing or resuming a job the user may not; null when it may.</summary>
+    private string? OperateNeeds(JobDto job) =>
+        CanOperate(job) ? null : $"Needs the {UserRoles.Display(UserRoles.Operator)} role, or it on groups that hold every VM of the job";
+
     /// <summary>What a job backs up: the whole cluster, its namespaces (and those chosen by labels), or its VMs.</summary>
     private string BacksUp(JobDto job)
     {
@@ -204,9 +215,11 @@ else
 
     private async Task LoadAsync()
     {
-        _tapeJobs = await Api.GetAsync<List<TapeJobDto>>("api/tape/jobs");
+        // Tape jobs and the SQL schedules are for global roles: roles on object groups get their jobs only.
+        var global = Auth.Can(UserRoles.ReadOnly);
+        _tapeJobs = global ? await Api.GetAsync<List<TapeJobDto>>("api/tape/jobs") : [];
         _jobs = await Api.GetAsync<List<JobDto>>("api/jobs");
-        _sqlSchedules = await Api.GetAsync<List<SqlScheduleDto>>("api/sql/schedules");
+        _sqlSchedules = global ? await Api.GetAsync<List<SqlScheduleDto>>("api/sql/schedules") : [];
         var connections = await Api.GetAsync<List<ConnectionDto>>("api/connections?kind=Kubernetes,VSphere");
         _clusters = [.. connections.Where(c => c.Kind == "Kubernetes").Select(c => c.Id)];
         _vcenters = [.. connections.Where(c => c.Kind == "VSphere").Select(c => c.Id)];

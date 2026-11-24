@@ -6,6 +6,7 @@ using Backdafuckup.Server.Agents;
 using Backdafuckup.Server.Data;
 using Backdafuckup.Server.Engine;
 using Backdafuckup.Server.FileRestore;
+using Backdafuckup.Server.Security;
 using Backdafuckup.Smb;
 using Microsoft.EntityFrameworkCore;
 
@@ -18,8 +19,17 @@ public static class FileRestoreEndpoints
     {
         var group = app.MapGroup("/api/file-restore");
 
-        group.MapPost("/mounts", async (OpenFileMountRequestDto request, FileRestoreMounts mounts, HttpContext http, CancellationToken ct) =>
-            await Handle(async () => Results.Ok(mounts.ToDto(await mounts.OpenAsync(request.RestorePointId, User(http), ct)))));
+        group.MapPost("/mounts", async (OpenFileMountRequestDto request, FileRestoreMounts mounts, AppDbContext db, HttpContext http, CancellationToken ct) =>
+        {
+            // Roles on object groups: the restore points of the groups' VMs and computers.
+            if (await db.RestorePoints.AsNoTracking().FirstOrDefaultAsync(r => r.Id == request.RestorePointId, ct) is { } point
+                && (await http.ScopeAsync()).PointRefusal(point, UserRoles.RestoreOperator, $"browse the files of {point.VmName}") is { } refusal)
+            {
+                return ObjectScopeExtensions.Forbidden(refusal);
+            }
+
+            return await Handle(async () => Results.Ok(mounts.ToDto(await mounts.OpenAsync(request.RestorePointId, User(http), ct))));
+        });
 
         group.MapGet("/mounts", (FileRestoreMounts mounts, HttpContext http) =>
             Results.Ok(mounts.ForUser(User(http)).Select(mounts.ToDto).ToList()));
@@ -75,6 +85,27 @@ public static class FileRestoreEndpoints
                 if (point.State != RestorePointState.Available)
                 {
                     throw new InvalidOperationException($"The restore point of {point.VmName} is not available ({point.State}).");
+                }
+
+                // Roles on object groups: files of the groups' VMs and computers, back into one of them through its agent.
+                var scope = await http.ScopeAsync();
+                if (scope.PointRefusal(point, UserRoles.RestoreOperator, $"restore files of {point.VmName}") is { } refusal)
+                {
+                    return ObjectScopeExtensions.Forbidden(refusal);
+                }
+
+                if (!scope.Unlimited(UserRoles.RestoreOperator))
+                {
+                    if (request.Target.Kind != FileRestoreTargetKindDto.Agent)
+                    {
+                        return ObjectScopeExtensions.Forbidden(
+                            "With roles on object groups, files go back into a VM or computer of your groups through its agent, or are downloaded; a share or an SSH target needs the role Restore operator.");
+                    }
+
+                    if (!scope.Allows(UserRoles.RestoreOperator, request.Target.VmNativeId ?? point.VmNativeId))
+                    {
+                        return ObjectScopeExtensions.Forbidden(scope.Refusal(UserRoles.RestoreOperator, $"restore files into that VM"));
+                    }
                 }
 
                 // Started from the browser: check the selection now (404) and record the restore in its log.

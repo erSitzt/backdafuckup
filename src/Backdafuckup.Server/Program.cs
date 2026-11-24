@@ -61,6 +61,7 @@ try
     // Catalog database, credentials, engine.
     builder.Services.AddSingleton(TimeProvider.System);
     builder.Services.AddCatalog(builder.Configuration, paths);
+    builder.Services.AddSingleton<LiveAudience>();
     builder.Services.AddSingleton<ILiveNotifier, SignalRLiveNotifier>();
     builder.Services.AddBackupEngine(builder.Configuration);
     builder.Services.AddSingleton<SetupTokenService>();
@@ -108,9 +109,11 @@ try
     // (the scrape token) reads /metrics and nothing else.
     builder.Services.AddAuthorizationBuilder()
         .AddRolePolicies()
-        .AddPolicy(MetricsEndpoint.Policy, policy => policy.RequireAuthenticatedUser());
+        .AddPolicy(MetricsEndpoint.Policy, policy => policy.RequireAuthenticatedUser()
+            .RequireAssertion(c => c.User.IsMetricsToken() || AppRoles.Rank(AppRoles.Of(c.User)) >= AppRoles.Rank(AppRoles.ReadOnly)));
     builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler, RoleForbiddenResultHandler>();
-    // Scoped roles (spec 2026-11-23-1344): a SQL publisher passes the SqlPublish policy; the groups are engine services.
+    // Scoped roles (spec 2026-11-23-1344): a role on an object group passes the scoped policies; the endpoints check the
+    // objects through ObjectScope (an engine service, with the groups).
     builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationHandler, ScopedRoleHandler>();
 
     // Sign-in through Active Directory (phase D), and the limits on sign-in attempts: per user name (LoginThrottle) and
@@ -258,7 +261,7 @@ try
     app.MapHomeEndpoints();
     Backdafuckup.Server.Computers.ComputerEndpoints.MapComputerEndpoints(app);
     Backdafuckup.Server.Computers.MachineBackupEndpoints.MapMachineBackupEndpoints(app);
-    app.MapHub<LiveHub>("/hubs/live").RequireAuthorization(Policies.SqlRead);
+    app.MapHub<LiveHub>("/hubs/live").RequireAuthorization(Policies.ScopedRead);
     app.MapFallbackToFile("index.html").AllowAnonymous();
 
     // Last: every endpoint gets its role.

@@ -27,7 +27,7 @@ public static class UserRoles
     public const string None = "None";
 
     /// <summary>The roles that can be given on object groups.</summary>
-    public static IReadOnlyList<string> Scoped { get; } = [SqlPublisher];
+    public static IReadOnlyList<string> Scoped { get; } = [ReadOnly, RestoreOperator, Operator, SqlPublisher];
 
     /// <summary>From the fewest rights to the most.</summary>
     public static IReadOnlyList<string> Ascending { get; } = [ReadOnly, RestoreOperator, Operator, Administrator];

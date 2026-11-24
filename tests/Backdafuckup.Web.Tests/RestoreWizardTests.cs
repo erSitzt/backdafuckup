@@ -165,6 +165,43 @@ public sealed class RestoreWizardTests : BunitContext
         Assert.Equal((8, 16L << 30, "auto", "auto", true), (posted.Machine!.Cpus, posted.Machine.MemoryBytes, posted.Machine.Controller, posted.Machine.NicModel, posted.Machine.ApplyBootFixups));
     }
 
+    [Fact]
+    public async Task A_restore_operator_on_a_group_restores_a_vm_of_it_into_the_vcenter_it_came_from_only()
+    {
+        TestAuth.SignedIn(Services, UserRoles.None, new Dictionary<string, string> { ["5003ab12-original"] = UserRoles.RestoreOperator }, UserRoles.RestoreOperator);
+        var cut = RenderWizard();
+        cut.WaitForAssertion(() => Assert.Contains("app-template", cut.Markup, StringComparison.Ordinal));
+        Assert.Empty(cut.FindAll("span.role-gate"));
+        NextButton(cut).Click();
+        cut.WaitForAssertion(() => Assert.Contains("With a role on an object group, a VM goes back into the vCenter it was backed up from", cut.Markup, StringComparison.Ordinal));
+
+        var select = cut.FindComponents<MudSelect<Guid>>().Single();
+        await cut.InvokeAsync(select.Instance.OpenMenu);
+        cut.WaitForAssertion(() => Assert.Equal([VcenterId], cut.FindComponents<MudSelectItem<Guid>>().Select(i => i.Instance.Value).Distinct()));
+    }
+
+    [Fact]
+    public void A_computer_as_a_vm_needs_the_global_role_even_with_it_on_a_group()
+    {
+        TestAuth.SignedIn(Services, UserRoles.None, new Dictionary<string, string> { ["computer-0193aa"] = UserRoles.RestoreOperator }, UserRoles.RestoreOperator);
+        _api.Point = new RestorePointDto(
+            PointId, Guid.NewGuid(), Guid.NewGuid(), "Office PCs", Guid.NewGuid(), "computer-0193aa", "PC-07", DateTimeOffset.Parse("2026-11-22T08:53:00Z"), "Full", "Available",
+            100L << 30, 70L << 30, [new RestorePointDiskDto("disk0", "#0 NVMe", 512L << 30, null, null, "Full", null, 0, 0)], [], 8, 16L << 30, "uefi")
+        { ObjectKind = RestorePointObjectKinds.Computer };
+        var cut = Render(builder =>
+        {
+            builder.OpenComponent<MudPopoverProvider>(0);
+            builder.CloseComponent();
+            builder.OpenComponent<RestoreWizard>(1);
+            builder.AddAttribute(2, nameof(RestoreWizard.Id), PointId);
+            builder.CloseComponent();
+        });
+
+        cut.WaitForAssertion(() => Assert.Contains("Restoring a computer as a VM needs the global role Restore operator", cut.Markup, StringComparison.Ordinal));
+        // The instant recovery link is greyed out with the reason as well.
+        Assert.Equal(RoleNeeds.ComputerAsVmText, cut.Find("span.role-gate").GetAttribute("title"));
+    }
+
     private IRenderedComponent<IComponent> RenderWizard()
     {
         _api.Point = new RestorePointDto(

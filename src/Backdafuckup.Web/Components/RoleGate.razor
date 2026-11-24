@@ -2,13 +2,13 @@
    (the server refuses it anyway), or left out with Hide. *@
 @inject AuthState Auth
 
-@if (Auth.Can(Min, OrScoped))
+@if (Allowed)
 {
     @ChildContent
 }
 else if (!Hide)
 {
-    <span class="role-gate" title="@RoleNeeds.Text(Min, OrScoped)" aria-disabled="true">
+    <span class="role-gate" title="@(Title ?? (On is not null || OnAll is not null ? RoleNeeds.TextOn(Min) : RoleNeeds.Text(Min, OrScoped)))" aria-disabled="true">
         @* inert: not reachable with the keyboard either; hovering falls through to the title above. *@
         <span class="role-gate-inner" inert>@ChildContent</span>
     </span>
@@ -21,8 +21,25 @@ else if (!Hide)
     /// <summary>A role on object groups that allows the action too (SqlPublisher); the server checks the object.</summary>
     [Parameter] public string? OrScoped { get; set; }
 
+    /// <summary>The VM or computer (native id) the action is on: a role on a group that holds it counts too.</summary>
+    [Parameter] public string? On { get; set; }
+
+    /// <summary>The objects the action is on (a job's VMs): a role on groups that hold every one counts too.</summary>
+    [Parameter] public IEnumerable<string>? OnAll { get; set; }
+
+    /// <summary>
+    /// Whether the action is allowed, when the page decides beyond the parameters above (a role on some group, where the
+    /// server checks the objects); <see cref="Min"/> still names the role in the tooltip.
+    /// </summary>
+    [Parameter] public bool? Allow { get; set; }
+
+    /// <summary>The tooltip of the greyed-out action, instead of the one built from <see cref="Min"/>.</summary>
+    [Parameter] public string? Title { get; set; }
+
     /// <summary>Leave the action out instead of showing it disabled.</summary>
     [Parameter] public bool Hide { get; set; }
 
     [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private bool Allowed => Allow ?? (OnAll is not null ? Auth.CanOnAll(Min, OnAll) : On is not null ? Auth.CanOn(Min, On) : Auth.Can(Min, OrScoped));
 }

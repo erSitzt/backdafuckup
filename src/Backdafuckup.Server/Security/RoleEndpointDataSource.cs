@@ -105,9 +105,7 @@ public sealed class RoleForbiddenResultHandler : IAuthorizationMiddlewareResultH
             var needed = endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>().Select(a => Policies.MinimumRole(a.Policy)).OfType<string>()
                 .OrderByDescending(AppRoles.Rank).FirstOrDefault() ?? AppRoles.Administrator;
             var route = endpoint is RouteEndpoint { RoutePattern.RawText: { } pattern } ? pattern : context.Request.Path.Value;
-            var orScoped = endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>().Any(a => a.Policy is Policies.SqlPublish or Policies.SqlRead)
-                ? $" (or {AppRoles.Display(Contracts.UserRoles.SqlPublisher)} on an object group)"
-                : string.Empty;
+            var orScoped = endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>().Select(a => Policies.ScopedText(a.Policy)).FirstOrDefault(t => t.Length > 0) ?? string.Empty;
             context.RequestServices.GetService<IAuditLog>()?.Record(
                 Audit.ForRequest(context, AuditResults.Denied, StatusCodes.Status403Forbidden) with { Detail = System.Text.Json.JsonSerializer.Serialize(new { needs = needed }) });
             await Results.Problem(

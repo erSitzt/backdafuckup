@@ -1,5 +1,8 @@
 using Backdafuckup.Contracts;
 using Backdafuckup.Server.Ad;
+using Backdafuckup.Server.Data;
+using Backdafuckup.Server.Security;
+using Microsoft.EntityFrameworkCore;
 
 namespace Backdafuckup.Server.Api;
 
@@ -13,11 +16,46 @@ public static class AdEndpoints
     {
         var group = app.MapGroup("/api/ad");
 
-        group.MapGet("/restore-points/{id:guid}/targets", (Guid id, AdExplores explores, CancellationToken ct) =>
-            Handle(async () => Results.Ok(await explores.TargetsAsync(id, ct))));
+        group.MapGet("/restore-points/{id:guid}/targets", async (Guid id, AdExplores explores, AppDbContext db, HttpContext http, CancellationToken ct) =>
+        {
+            var scope = await http.ScopeAsync();
+            if (await RefusalAsync(db, scope, id, null, ct) is { } refusal)
+            {
+                return ObjectScopeExtensions.Forbidden(refusal);
+            }
 
-        group.MapPost("/explores", (OpenAdExploreDto request, AdExplores explores, HttpContext http, CancellationToken ct) =>
-            Handle(async () => Results.Ok(explores.ToDto(await explores.OpenAsync(request, User(http), ct)))));
+            return await Handle(async () =>
+            {
+                var targets = await explores.TargetsAsync(id, ct);
+                if (!scope.Unlimited(UserRoles.RestoreOperator))
+                {
+                    // Roles on object groups: the DCs of the groups (the explore opens there, and a restore writes there).
+                    var agents = await db.Agents.AsNoTracking().Where(a => a.DomainRole == 4 || a.DomainRole == 5).ToListAsync(ct);
+                    var allowed = new HashSet<Guid>();
+                    foreach (var agent in agents)
+                    {
+                        if (scope.Allows(UserRoles.RestoreOperator, await ScopeQueries.AgentObjectAsync(db, agent, ct)))
+                        {
+                            allowed.Add(agent.Id);
+                        }
+                    }
+
+                    targets = [.. targets.Where(t => allowed.Contains(t.AgentId))];
+                }
+
+                return Results.Ok(targets);
+            });
+        });
+
+        group.MapPost("/explores", async (OpenAdExploreDto request, AdExplores explores, AppDbContext db, HttpContext http, CancellationToken ct) =>
+        {
+            if (await RefusalAsync(db, await http.ScopeAsync(), request.RestorePointId, request.AgentId, ct) is { } refusal)
+            {
+                return ObjectScopeExtensions.Forbidden(refusal);
+            }
+
+            return await Handle(async () => Results.Ok(explores.ToDto(await explores.OpenAsync(request, User(http), ct))));
+        });
 
         group.MapGet("/explores", (AdExplores explores, HttpContext http) =>
             Results.Ok(explores.ForUser(User(http)).Select(explores.ToDto).ToList()));
@@ -73,5 +111,27 @@ public static class AdEndpoints
         {
             return Results.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
         }
+    }
+
+    /// <summary>
+    /// Why the user may not open the restore point's directory on the DC of the agent, or null: Restore operator, or a role
+    /// on groups that hold both the backed-up DC and the live one (an AD restore writes into the live DC).
+    /// </summary>
+    private static async Task<string?> RefusalAsync(AppDbContext db, UserScope scope, Guid pointId, Guid? agentId, CancellationToken ct)
+    {
+        if (scope.Unlimited(UserRoles.RestoreOperator) || await db.RestorePoints.AsNoTracking().FirstOrDefaultAsync(r => r.Id == pointId, ct) is not { } point)
+        {
+            return null;
+        }
+
+        if (scope.PointRefusal(point, UserRoles.RestoreOperator, $"open the directory of {point.VmName}") is { } refusal)
+        {
+            return refusal;
+        }
+
+        return agentId is { } id && await db.Agents.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, ct) is { } agent
+               && !scope.Allows(UserRoles.RestoreOperator, await ScopeQueries.AgentObjectAsync(db, agent, ct))
+            ? scope.Refusal(UserRoles.RestoreOperator, $"open a directory backup on {agent.HostName}")
+            : null;
     }
 }

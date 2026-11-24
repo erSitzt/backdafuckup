@@ -50,6 +50,26 @@ public sealed class RoleGateTests : BunitContext
     }
 
     [Fact]
+    public void A_role_on_a_group_opens_an_action_on_its_objects_and_the_page_may_decide_with_its_own_words()
+    {
+        Services.AddSingleton(new ApiClient(new HttpClient { BaseAddress = new Uri("https://backup.test/") }));
+        TestAuth.SignedIn(Services, UserRoles.None, new Dictionary<string, string> { ["vm-1"] = UserRoles.RestoreOperator }, UserRoles.RestoreOperator);
+        var own = Render<RoleGate>(p => p.Add(g => g.Min, UserRoles.RestoreOperator).Add(g => g.On, "vm-1").AddChildContent("<button>Restore</button>"));
+        Assert.Empty(own.FindAll("span.role-gate"));
+        var other = Render<RoleGate>(p => p.Add(g => g.Min, UserRoles.RestoreOperator).Add(g => g.On, "vm-2").AddChildContent("<button>Restore</button>"));
+        Assert.Equal("Needs the Restore operator role (or it on a group that holds this)", other.Find("span.role-gate").GetAttribute("title"));
+        var both = Render<RoleGate>(p => p.Add(g => g.Min, UserRoles.RestoreOperator).Add(g => g.OnAll, ["vm-1", "vm-2"]).AddChildContent("<button>Restore</button>"));
+        Assert.Single(both.FindAll("span.role-gate"));
+
+        // Allow decides over the role (the server checks the objects), Title says why not.
+        var allowed = Render<RoleGate>(p => p.Add(g => g.Min, UserRoles.Operator).Add(g => g.Allow, true).AddChildContent("<button>Stop</button>"));
+        Assert.Empty(allowed.FindAll("span.role-gate"));
+        var refused = Render<RoleGate>(p => p.Add(g => g.Min, UserRoles.RestoreOperator).Add(g => g.On, "vm-1").Add(g => g.Allow, false).Add(g => g.Title, "Not as a VM")
+            .AddChildContent("<button>As a VM</button>"));
+        Assert.Equal("Not as a VM", refused.Find("span.role-gate").GetAttribute("title"));
+    }
+
+    [Fact]
     public void A_control_a_gate_cannot_wrap_gets_the_gates_words_as_its_title_and_none_when_allowed()
     {
         var dev = new AuthState(new ApiClient(new HttpClient { BaseAddress = new Uri("https://backup.test/") }));

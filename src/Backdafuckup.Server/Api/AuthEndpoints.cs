@@ -195,5 +195,10 @@ public static class AuthEndpoints
                 ? Results.Unauthorized()
                 : Results.Ok(new CurrentUserDto(user.UserName ?? string.Empty, (await users.GetRolesAsync(user)).ToList(), await Security.ScopedRoles.OfAsync(db, user.Id, ct)));
         });
+        auth.MapGet("/scope", async (HttpContext http) =>
+        {
+            var scope = await Security.ObjectScopeExtensions.ScopeAsync(http);
+            return Results.Ok(new UserScopeDto(scope.Visible.ToDictionary(id => id, id => UserRoles.Ascending[scope.RankOn(id)], StringComparer.OrdinalIgnoreCase)));
+        }).WithDescription("The VMs and computers the signed-in user's roles on object groups reach, with the highest role on each (empty with a global role of Operator or above, or without roles on groups).");
     }
 }

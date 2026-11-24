@@ -2,6 +2,7 @@ using Backdafuckup.Contracts;
 using Backdafuckup.Core.Hypervisor;
 using Backdafuckup.Server.Data;
 using Backdafuckup.Server.InstantRecovery;
+using Backdafuckup.Server.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -14,9 +15,19 @@ public static class InstantRecoveryEndpoints
     {
         var group = app.MapGroup("/api/instant-recoveries");
 
-        group.MapGet("/", async (bool? all, AppDbContext db, NfsServerHost nfs, CancellationToken ct) =>
+        group.MapGet("/", async (bool? all, AppDbContext db, NfsServerHost nfs, HttpContext http, CancellationToken ct) =>
         {
             var query = db.InstantRecoveries.AsNoTracking().Include(r => r.Vms).AsQueryable();
+            var scope = await http.ScopeAsync();
+            if (!scope.ReadsAll)
+            {
+                // Roles on object groups: instant recoveries of the groups' VMs and computers, and the user's own.
+                var visible = scope.Visible.ToList();
+                var me = http.User.Identity?.Name;
+                query = query.Where(r => r.Vms.Any(v => db.RestorePoints.Any(p => p.Id == v.RestorePointId && visible.Contains(p.VmNativeId)))
+                                         || db.Sessions.Any(s => s.Id == r.SessionId && s.TriggeredBy == me));
+            }
+
             if (all != true)
             {
                 query = query.Where(r => InstantRecoveryCatalog.Active.Contains(r.State) || r.UpdatedUtc > DateTimeOffset.UtcNow.AddDays(-1));
@@ -26,10 +37,18 @@ public static class InstantRecoveryEndpoints
             return Results.Ok(await ToDtosAsync(db, nfs, recoveries, ct));
         }).WithDescription("Instant recoveries that are not over or ended in the last day (all=true: every one, newest first, up to 200).");
 
-        group.MapGet("/{sessionId:guid}", async (Guid sessionId, AppDbContext db, NfsServerHost nfs, CancellationToken ct) =>
-            await db.InstantRecoveries.AsNoTracking().Include(r => r.Vms).FirstOrDefaultAsync(r => r.SessionId == sessionId, ct) is { } recovery
+        group.MapGet("/{sessionId:guid}", async (Guid sessionId, AppDbContext db, NfsServerHost nfs, HttpContext http, CancellationToken ct) =>
+        {
+            if (await db.InstantRecoveries.AsNoTracking().Include(r => r.Vms).FirstOrDefaultAsync(r => r.SessionId == sessionId, ct) is not { } recovery)
+            {
+                return Results.Problem($"There is no instant recovery of session {sessionId}.", statusCode: StatusCodes.Status404NotFound);
+            }
+
+            var scope = await http.ScopeAsync();
+            return scope.ReadsAll || await SessionScope.SeesAsync(db, scope, http.User.Identity?.Name, sessionId, ct)
                 ? Results.Ok((await ToDtosAsync(db, nfs, [recovery], ct))[0])
-                : Results.Problem($"There is no instant recovery of session {sessionId}.", statusCode: StatusCodes.Status404NotFound));
+                : ObjectScopeExtensions.Forbidden(scope.Refusal(UserRoles.ReadOnly, "see this instant recovery"));
+        });
 
         group.MapGet("/server", async (NfsServerHost nfs, IOptions<InstantRecoveryOptions> options, AppDbContext db, CancellationToken ct) =>
         {
@@ -41,8 +60,14 @@ public static class InstantRecoveryEndpoints
                 status.PortmapperPort, status.NfsPort, status.MountPort, status.Portmapper ?? "none", status.Error, running, Math.Max(1, o.MaxConcurrentSessions), Math.Max(1, o.MaxVmsPerSession)));
         }).WithDescription("The NFS server that instant recoveries are served from: whether it is on and listening, its ports, and how many instant recoveries run.");
 
-        group.MapGet("/host", async (Guid connectionId, string hostId, Engine.ConnectionManager connections, NfsServerHost nfs, IOptions<InstantRecoveryOptions> options, CancellationToken ct) =>
+        group.MapGet("/host", async (Guid connectionId, string hostId, Engine.ConnectionManager connections, NfsServerHost nfs, IOptions<InstantRecoveryOptions> options,
+            AppDbContext db, HttpContext http, CancellationToken ct) =>
         {
+            if (await ScopeQueries.ConnectionsAsync(db, await http.ScopeAsync(), ct) is { } mine && !mine.Contains(connectionId))
+            {
+                return ObjectScopeExtensions.Forbidden("With roles on object groups, instant recoveries run in the pools and vCenters of your groups' VMs only.");
+            }
+
             IHypervisorSession session;
             try
             {
@@ -139,6 +164,11 @@ public static class InstantRecoveryEndpoints
                     return Results.Problem($"The restore point of {point.VmName} from {point.CreatedUtc:yyyy-MM-dd HH:mm} UTC is {point.State}, not available.", statusCode: StatusCodes.Status409Conflict);
                 }
 
+                if ((await http.ScopeAsync()).RestoreRefusal(point, connection.Id) is { } refusal)
+                {
+                    return ObjectScopeExtensions.Forbidden(refusal);
+                }
+
                 // VMs of the same platform, and physical computers (as a VM built from their facts) on either.
                 if (point.ObjectKind != RestorePointObjectKinds.Computer && (point.ObjectKind != RestorePointObjectKinds.Vm
                     || (point.ConnectionId is { } source && await db.Connections.AsNoTracking().FirstOrDefaultAsync(c => c.Id == source, ct) is { } from && from.Kind != connection.Kind)))
@@ -193,15 +223,27 @@ public static class InstantRecoveryEndpoints
         }).WithDescription("Starts an instant recovery of restore points on an ESXi or XCP-ng host (VMs of that platform, and computers); returns its session. " +
                            "The VMs' NICs start disconnected (XCP-ng: without traffic) unless asked.");
 
-        group.MapPost("/{sessionId:guid}/stop", async (Guid sessionId, InstantRecoveryControl control, AppDbContext db, CancellationToken ct) =>
-            await control.RequestStopAsync(sessionId, ct)
+        group.MapPost("/{sessionId:guid}/stop", async (Guid sessionId, InstantRecoveryControl control, AppDbContext db, HttpContext http, CancellationToken ct) =>
+        {
+            if (await ScopeQueries.InstantRecoveryRefusalAsync(db, await http.ScopeAsync(), sessionId, http.User.Identity?.Name, "stop", ct) is { } refusal)
+            {
+                return ObjectScopeExtensions.Forbidden(refusal);
+            }
+
+            return await control.RequestStopAsync(sessionId, ct)
                 ? Results.Accepted()
-                : await NotRunningAsync(db, sessionId, "stopped", ct))
+                : await NotRunningAsync(db, sessionId, "stopped", ct);
+        })
             .WithDescription("Stops a running instant recovery: its VMs are powered off and removed from vCenter or the XCP-ng pool (no file is deleted), then its " +
                              "datastore (SR) is unmounted. Refused while a VM has files on another datastore.");
 
-        group.MapPost("/{sessionId:guid}/migrate", async (Guid sessionId, MigrateInstantRecoveryDto request, InstantRecoveryControl control, AppDbContext db, CancellationToken ct) =>
+        group.MapPost("/{sessionId:guid}/migrate", async (Guid sessionId, MigrateInstantRecoveryDto request, InstantRecoveryControl control, AppDbContext db, HttpContext http, CancellationToken ct) =>
         {
+            if (await ScopeQueries.InstantRecoveryRefusalAsync(db, await http.ScopeAsync(), sessionId, http.User.Identity?.Name, "migrate", ct) is { } refusal)
+            {
+                return ObjectScopeExtensions.Forbidden(refusal);
+            }
+
             if (string.IsNullOrWhiteSpace(request.DatastoreId))
             {
                 return Results.Problem("Choose the datastore to migrate to.", statusCode: StatusCodes.Status400BadRequest);

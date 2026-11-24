@@ -51,20 +51,49 @@ public static class Policies
 
     public const string Administer = "Administer";
 
-    /// <summary>Restore operator and above, or a SQL publisher on an object group (the endpoint checks the target).</summary>
+    /// <summary>Restore operator and above, or a SQL publisher, Restore operator or Operator on an object group (the endpoint checks the target).</summary>
     public const string SqlPublish = "SqlPublish";
 
-    /// <summary>Read-only and above, or a SQL publisher on an object group: the SQL area (databases, own sessions, the publish dialog's lists).</summary>
-    public const string SqlRead = "SqlRead";
+    /// <summary>
+    /// Read-only and above, or any role on an object group: the endpoint shows only what the groups hold (a SQL publisher
+    /// sees the SQL area and its own sessions, a role such as Restore operator on a group that group's VMs and computers).
+    /// </summary>
+    public const string ScopedRead = "ScopedRead";
+
+    /// <summary>Restore operator and above, or Restore operator or Operator on an object group (the endpoint checks the objects).</summary>
+    public const string ScopedRestore = "ScopedRestore";
+
+    /// <summary>Operator and above, or Operator on an object group (the endpoint checks the objects).</summary>
+    public const string ScopedOperate = "ScopedOperate";
 
     /// <summary>The role a policy needs at least; null for <see cref="SignedIn"/> and other policies.</summary>
     public static string? MinimumRole(string? policy) => policy switch
     {
-        ReadOnly or SqlRead => AppRoles.ReadOnly,
-        Restore or SqlPublish => AppRoles.RestoreOperator,
-        Operate => AppRoles.Operator,
+        ReadOnly or ScopedRead => AppRoles.ReadOnly,
+        Restore or SqlPublish or ScopedRestore => AppRoles.RestoreOperator,
+        Operate or ScopedOperate => AppRoles.Operator,
         Administer => AppRoles.Administrator,
         _ => null,
+    };
+
+    /// <summary>The roles on object groups that pass a scoped policy, or null for the others.</summary>
+    public static IReadOnlyList<string>? ScopedRoles(string? policy) => policy switch
+    {
+        ScopedRead => [UserRoles.SqlPublisher, UserRoles.ReadOnly, UserRoles.RestoreOperator, UserRoles.Operator],
+        SqlPublish => [UserRoles.SqlPublisher, UserRoles.RestoreOperator, UserRoles.Operator],
+        ScopedRestore => [UserRoles.RestoreOperator, UserRoles.Operator],
+        ScopedOperate => [UserRoles.Operator],
+        _ => null,
+    };
+
+    /// <summary>" (or SQL publisher or Restore operator on an object group)" for the 403 of a scoped policy.</summary>
+    public static string ScopedText(string? policy) => policy switch
+    {
+        ScopedRead => " (or a role on an object group)",
+        SqlPublish => $" (or {AppRoles.Display(UserRoles.SqlPublisher)} or {AppRoles.Display(UserRoles.RestoreOperator)} on an object group)",
+        ScopedRestore => $" (or {AppRoles.Display(UserRoles.RestoreOperator)} on an object group)",
+        ScopedOperate => $" (or {AppRoles.Display(UserRoles.Operator)} on an object group)",
+        _ => string.Empty,
     };
 
     public static AuthorizationBuilder AddRolePolicies(this AuthorizationBuilder builder)
@@ -77,8 +106,11 @@ public static class Policies
             builder.AddPolicy(policy, Base().RequireRole(AppRoles.AtLeast(MinimumRole(policy)!)).Build());
         }
 
-        builder.AddPolicy(SqlPublish, Base().AddRequirements(new ScopedRoleRequirement(UserRoles.SqlPublisher, AppRoles.RestoreOperator)).Build());
-        builder.AddPolicy(SqlRead, Base().AddRequirements(new ScopedRoleRequirement(UserRoles.SqlPublisher, AppRoles.ReadOnly)).Build());
+        foreach (var policy in new[] { SqlPublish, ScopedRead, ScopedRestore, ScopedOperate })
+        {
+            builder.AddPolicy(policy, Base().AddRequirements(new ScopedRoleRequirement(ScopedRoles(policy)!, MinimumRole(policy)!)).Build());
+        }
+
         var administer = Base().RequireRole(AppRoles.Administrator).Build();
         return builder.SetDefaultPolicy(administer).SetFallbackPolicy(administer);
 

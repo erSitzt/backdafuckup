@@ -59,7 +59,7 @@ public sealed partial class ApiIntegrationTests
         _ = await ClientWithRoleAsync("dev1", AppRoles.ReadOnly);
         var users = await admin.GetFromJsonAsync<List<UserDto>>("/api/users", Ct);
         var devId = users!.Single(u => u.UserName == "dev1").Id;
-        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync($"/api/users/{devId}/scoped-roles", new[] { new ScopedRoleDto(UserRoles.Operator, group.Id) }, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync($"/api/users/{devId}/scoped-roles", new[] { new ScopedRoleDto(UserRoles.Administrator, group.Id) }, Ct)).StatusCode);
         await Ok(admin.PutAsJsonAsync($"/api/users/{devId}/scoped-roles", new[] { new ScopedRoleDto(UserRoles.SqlPublisher, group.Id) }, Ct));
         var dev = await SignInAsync("dev1", "correct horse battery"); // the stamp changed with the assignment
         var me = (await dev.GetFromJsonAsync<CurrentUserDto>("/api/auth/me", Ct))!;
@@ -91,7 +91,7 @@ public sealed partial class ApiIntegrationTests
         using (var restore = await dev.PostAsJsonAsync("/api/sql/restores", new SqlRestoreRequestDto(point.Id, "SQLEXPRESS", "shop", vm, "SQLEXPRESS", login.Id, "shop", "original", null, null, Overwrite: true), Ct))
         {
             Assert.Equal(HttpStatusCode.Forbidden, restore.StatusCode);
-            Assert.Contains("it needs Restore operator.", await restore.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+            Assert.Contains("it needs Restore operator (or Restore operator on an object group).", await restore.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         }
 
         Assert.Equal(HttpStatusCode.Forbidden, (await dev.PostAsJsonAsync("/api/sql/exports", new SqlExportRequestDto(point.Id, "SQLEXPRESS", "shop", vm, "MSSQLSERVER", login.Id, null, true), Ct)).StatusCode);

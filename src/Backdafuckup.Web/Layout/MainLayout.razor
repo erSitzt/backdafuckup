@@ -51,7 +51,11 @@ else
         </MudDrawer>
         <MudMainContent>
             <MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="py-4">
-                <TapeRequestsBanner />
+                @if (!Auth.ScopedOnly)
+                {
+                    @* Tape is for global roles: roles on object groups would only be refused (403) every 10 seconds. *@
+                    <TapeRequestsBanner />
+                }
                 @Body
             </MudContainer>
         </MudMainContent>

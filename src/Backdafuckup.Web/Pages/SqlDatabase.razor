@@ -4,6 +4,7 @@
 @inject ISnackbar Snackbar
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
+@inject AuthState Auth
 
 <PageTitle>@(_detail?.Database.Name ?? "SQL Server database") – backdafuckup</PageTitle>
 
@@ -102,15 +103,15 @@ else
                     @(plan.StopAtLocal is { } stop ? $"up to {plan.ReachedUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss} (STOPAT {stop.Replace('T', ' ')[..19]} in SQL Server's time)" : plan.Logs == 0 ? string.Empty : "to the end of the last one") — the state of @plan.ReachedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture).
                 </MudText>
                 <div class="d-flex gap-2 flex-wrap">
-                    <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@AppIcons.Restore" OnClick="@(() => OpenAsync(false))">Restore as a new database</MudButton></RoleGate>
-                    <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@AppIcons.Restore" OnClick="@(() => OpenAsync(true))">Overwrite the original</MudButton></RoleGate>
+                    <RoleGate Min="@UserRoles.RestoreOperator" On="@d.VmNativeId"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@AppIcons.Restore" OnClick="@(() => OpenAsync(false))">Restore as a new database</MudButton></RoleGate>
+                    <RoleGate Min="@UserRoles.RestoreOperator" On="@d.VmNativeId"><MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@AppIcons.Restore" OnClick="@(() => OpenAsync(true))">Overwrite the original</MudButton></RoleGate>
                     <MudTooltip Text="@(plan.RestorePointId is null ? $"Publishing needs a restore point as the base; this time starts from a full backup. {PublishableText()}" : "Attach it in a VM from the backup without copying the files; the log backups are applied in a temporary overlay.")">
-                        <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher">
+                        <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher" Allow="@MayPublish">
                             <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Publish" Disabled="@(plan.RestorePointId is null)" OnClick="@(() => OpenAsync(false, true))">Publish</MudButton>
                         </RoleGate>
                     </MudTooltip>
                     <MudTooltip Text="@(plan.RestorePointId is null ? "An export needs a restore point as the base; this time starts from a full backup." : $"A copy-only .bak of the restore point of {Fmt.Time(plan.BaseUtc)} (without the log backups after it), made on an instance you choose and downloaded to the backup server.")">
-                        <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher">
+                        <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher" Allow="@MayPublish">
                             <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Download" Disabled="@(plan.RestorePointId is null)" OnClick="@(() => OpenAsync(false, export: true))">Export .bak</MudButton>
                         </RoleGate>
                     </MudTooltip>
@@ -141,7 +142,7 @@ else
                     <MudTd DataLabel="File" Class="mono" Style="word-break:break-all">@context.FileName</MudTd>
                     <MudTd DataLabel="Size" Style="text-align:right;white-space:nowrap">@Fmt.Bytes(context.Bytes)</MudTd>
                     <MudTd Style="text-align:right">
-                        <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher"><MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Download" OnClick="@(() => DownloadAsync(context))"
+                        <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher" Allow="@MayPublish"><MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Download" OnClick="@(() => DownloadAsync(context))"
                                    aria-label="@($"Download {context.FileName}")">Download</MudButton></RoleGate>
                     </MudTd>
                 </RowTemplate>
@@ -218,7 +219,7 @@ else
                 <MudAlert Severity="Severity.Info" Dense="true">No account yet. Add a Windows credential or a SQL Server login under <MudLink Href="/infrastructure/credentials">Credentials</MudLink>.</MudAlert>
             }
             <div>
-                <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher"><MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.Cable" Disabled="@(_targetVm is null || _accountId is null || _checking)" OnClick="CheckTargetAsync">Connect</MudButton></RoleGate>
+                <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher" Allow="@MayPublish"><MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.Cable" Disabled="@(_targetVm is null || _accountId is null || _checking)" OnClick="CheckTargetAsync">Connect</MudButton></RoleGate>
                 @if (_checking)
                 {
                     <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="ml-2" />
@@ -297,8 +298,10 @@ else
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="@(() => _open = false)">Cancel</MudButton>
-        @* A restore needs a restore operator; publish and export a SQL publisher too (the server checks its groups). *@
-        <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@(_export || _publish ? UserRoles.SqlPublisher : null)"><MudButton Variant="Variant.Filled" Color="@(_overwrite ? Color.Error : Color.Primary)" Disabled="@(_target is null || _instance is null || string.IsNullOrWhiteSpace(_name) || _starting || Checks().Any(c => c.Severity == Severity.Error))"
+        @* A restore needs a restore operator, also on groups that hold the database's VM and the target; publish and export a SQL
+           publisher or a restore operator on a group too (the server checks the groups). *@
+        <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@(_export || _publish ? UserRoles.SqlPublisher : null)" Allow="@(_export || _publish ? MayPublish : null)"
+                  OnAll="@(_export || _publish ? null : RestoreObjects())"><MudButton Variant="Variant.Filled" Color="@(_overwrite ? Color.Error : Color.Primary)" Disabled="@(_target is null || _instance is null || string.IsNullOrWhiteSpace(_name) || _starting || Checks().Any(c => c.Severity == Severity.Error))"
                    OnClick="StartAsync">@(_overwrite ? "Overwrite" : _export ? "Export" : _publish ? "Publish" : "Restore")</MudButton></RoleGate>
     </DialogActions>
 </MudDialog>
@@ -337,6 +340,13 @@ else
     private bool _checking;
     private string? _checkError;
     private bool _starting;
+
+    /// <summary>Publish, export and their downloads: Restore operator, SQL publisher on a group, or Restore operator on a group (the server checks the groups).</summary>
+    private bool MayPublish => Auth.Can(UserRoles.RestoreOperator, UserRoles.SqlPublisher) || Auth.HasScopedAtLeast(UserRoles.RestoreOperator);
+
+    /// <summary>What a restore touches: the database's VM and the target VM (a role on groups must hold both).</summary>
+    private string[] RestoreObjects() =>
+        [.. new[] { _detail?.Database.VmNativeId, _targetVm }.OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase)];
 
     protected override async Task OnParametersSetAsync()
     {

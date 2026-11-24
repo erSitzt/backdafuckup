@@ -20,22 +20,27 @@
         }
         else if (_point is { } point)
         {
+            @* A VM's or computer's: a role on a group that holds it counts too (the server checks the target as well). *@
+            var needs = Auth.NeedsOn(UserRoles.RestoreOperator, point.VmNativeId);
+            var computer = point.ObjectKind == RestorePointObjectKinds.Computer;
             @if (point.Disks.Any(d => d.Kind == "disk"))
             {
-                <MudMenuItem title="@Auth.Needs(UserRoles.RestoreOperator)" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Vm" Href="@($"/restore/{point.Id}")">@(point.ObjectKind == RestorePointObjectKinds.Computer ? "As a VM (XCP-ng or vSphere)" : "Entire VM")</MudMenuItem>
+                @* A computer as a VM goes into a pool or vCenter of the user's choice: the global role only. *@
+                var asVm = computer ? Auth.NeedsComputerAsVm() : needs;
+                <MudMenuItem title="@asVm" Disabled="@(asVm is not null)" Icon="@AppIcons.Vm" Href="@($"/restore/{point.Id}")">@(computer ? "As a VM (XCP-ng or vSphere)" : "Entire VM")</MudMenuItem>
             }
-            @if (point.ObjectKind == RestorePointObjectKinds.Computer && point.Disks.Any(d => d.Kind == "disk"))
+            @if (computer && point.Disks.Any(d => d.Kind == "disk"))
             {
-                <MudMenuItem title="@Auth.Needs(UserRoles.RestoreOperator)" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@Icons.Material.Filled.Bolt" Href="@($"/instant-recovery?point={point.Id}")">Instant recovery as a VM (vSphere or XCP-ng)</MudMenuItem>
+                <MudMenuItem title="@Auth.NeedsComputerAsVm()" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@Icons.Material.Filled.Bolt" Href="@($"/instant-recovery?point={point.Id}")">Instant recovery as a VM (vSphere or XCP-ng)</MudMenuItem>
             }
-            <MudMenuItem title="@Auth.Needs(UserRoles.RestoreOperator)" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Files" Href="@($"/files/{point.Id}")">Files and folders</MudMenuItem>
+            <MudMenuItem title="@needs" Disabled="@(needs is not null)" Icon="@AppIcons.Files" Href="@($"/files/{point.Id}")">Files and folders</MudMenuItem>
             @if (point.SqlDatabaseCount > 0)
             {
-                <MudMenuItem title="@Auth.Needs(UserRoles.RestoreOperator)" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Database" Href="@($"/sql/{point.Id}")">SQL Server databases</MudMenuItem>
+                <MudMenuItem title="@needs" Disabled="@(needs is not null)" Icon="@AppIcons.Database" Href="@($"/sql/{point.Id}")">SQL Server databases</MudMenuItem>
             }
             @if (point.DomainController)
             {
-                <MudMenuItem title="@Auth.Needs(UserRoles.RestoreOperator)" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.ActiveDirectory" Href="@($"/ad/{point.Id}")">Active Directory objects</MudMenuItem>
+                <MudMenuItem title="@needs" Disabled="@(needs is not null)" Icon="@AppIcons.ActiveDirectory" Href="@($"/ad/{point.Id}")">Active Directory objects</MudMenuItem>
             }
         }
     </ChildContent>
@@ -45,7 +50,9 @@
     <ChildContent>
         @if (_point is { } point)
         {
-            <MudMenuItem title="@Auth.Needs(UserRoles.Operator)" Disabled="!Auth.Can(UserRoles.Operator)" Icon="@AppIcons.Verify" OnClick="@(() => VerifyAsync(point))">Verify all data</MudMenuItem>
+            @* A namespace's needs the global role; a VM's or computer's also a role on a group that holds it. *@
+            var verify = ObjectKindUi.IsNamespace(point.ObjectKind) ? Auth.Needs(UserRoles.Operator) : Auth.NeedsOn(UserRoles.Operator, point.VmNativeId);
+            <MudMenuItem title="@verify" Disabled="@(verify is not null)" Icon="@AppIcons.Verify" OnClick="@(() => VerifyAsync(point))">Verify all data</MudMenuItem>
             <MudDivider />
             <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="!Auth.Can(UserRoles.Administrator)" Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="@(() => DeleteAsync(point))">Delete restore point</MudMenuItem>
         }
@@ -78,7 +85,7 @@
                         <td class="c-950">@p.JobName</td>
                     }
                     <td style="text-align:right;white-space:nowrap">
-                        <RoleGate Min="@UserRoles.RestoreOperator"><button type="button" class="mud-button-root mud-button mud-button-filled mud-button-filled-primary mud-button-filled-size-small"
+                        <RoleGate Min="@UserRoles.RestoreOperator" On="@(ObjectKindUi.IsNamespace(p.ObjectKind) ? null : p.VmNativeId)"><button type="button" class="mud-button-root mud-button mud-button-filled mud-button-filled-primary mud-button-filled-size-small"
                                 @onclick="@(e => OpenAsync(_restore, e, p))"><span class="mud-button-label">Restore</span></button></RoleGate>
                         <button type="button" class="mud-button-root mud-icon-button mud-icon-button-size-small" aria-label="More actions" title="Verify or delete"
                                 @onclick="@(e => OpenAsync(_more, e, p))"><span class="mud-icon-button-label">⋮</span></button>

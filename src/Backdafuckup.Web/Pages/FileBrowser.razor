@@ -4,13 +4,16 @@
 @inject ISnackbar Snackbar
 @inject IJSRuntime JS
 @inject NavigationManager Navigation
+@inject AuthState Auth
 
 <PageTitle>Restore files – backdafuckup</PageTitle>
 
 @if (_error is not null)
 {
     <MudAlert Severity="Severity.Error" Class="mb-3">@_error</MudAlert>
-    <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="OpenAsync" StartIcon="@AppIcons.Files">Open again</MudButton></RoleGate>
+    @* Not open, so whose restore point it is is unknown here: a role on some group may open it, the server says whether it reaches it. *@
+    <RoleGate Min="@UserRoles.RestoreOperator" Allow="@(Auth.Can(UserRoles.RestoreOperator) || Auth.HasScopedAtLeast(UserRoles.RestoreOperator))"
+              Title="@RoleNeeds.TextOn(UserRoles.RestoreOperator)"><MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="OpenAsync" StartIcon="@AppIcons.Files">Open again</MudButton></RoleGate>
     <MudButton Variant="Variant.Text" Href="/backups" Class="ml-2">Back to backups</MudButton>
 }
 else if (_mount is null)
@@ -27,7 +30,7 @@ else
         <ConsistencyChip Consistency="@_mount.Consistency" Reason="@_mount.ConsistencyReason" Warning="@_mount.ConsistencyWarning" Hooks="@(_mount.ObjectKind == RestorePointObjectKinds.KubernetesNamespace)" />
         <MudSpacer />
         <MudText Typo="Typo.caption">Closes after @_mount.IdleTimeoutMinutes minutes without use.</MudText>
-        <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="CloseAsync" StartIcon="@Icons.Material.Filled.Close">Close</MudButton></RoleGate>
+        <RoleGate Min="@UserRoles.RestoreOperator" On="@ScopeId"><MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="CloseAsync" StartIcon="@Icons.Material.Filled.Close">Close</MudButton></RoleGate>
     </MudStack>
 
     @foreach (var warning in _mount.Warnings)
@@ -68,7 +71,7 @@ else
                         <MudIconButton Icon="@Icons.Material.Filled.ArrowUpward" Size="Size.Small" Disabled="@(_path.Count == 0)" OnClick="UpAsync" />
                         <MudBreadcrumbs Items="Breadcrumbs" Class="pa-0" />
                         <MudSpacer />
-                        <RoleGate Min="@UserRoles.RestoreOperator"><MudTooltip Text="One file downloads as it is; several files or folders as a ZIP file.">
+                        <RoleGate Min="@UserRoles.RestoreOperator" On="@ScopeId"><MudTooltip Text="One file downloads as it is; several files or folders as a ZIP file.">
                             @if (SingleDownload is { } single)
                             {
                                 <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Download"
@@ -80,7 +83,7 @@ else
                                            Disabled="@(_selected.Count == 0 || _preparing)" OnClick="DownloadZipAsync">@(_selected.Count > 0 ? $"Download ZIP ({_selected.Count})" : "Download")</MudButton>
                             }
                         </MudTooltip></RoleGate>
-                        <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@AppIcons.Restore"
+                        <RoleGate Min="@UserRoles.RestoreOperator" On="@ScopeId"><MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@AppIcons.Restore"
                                    Disabled="@(_selected.Count == 0)" OnClick="OpenRestoreAsync">Restore…</MudButton></RoleGate>
                     </MudStack>
                     @if (_loading)
@@ -138,17 +141,28 @@ else
     <DialogContent>
         <MudStack Spacing="3">
             <MudRadioGroup T="string" Value="_restoreTarget" ValueChanged="OnTargetChanged">
-                @if (IsNamespace)
+                @* With a role on an object group only back into the VM or computer through its agent (the server refuses shares, SSH and PVCs). *@
+                @if (IsNamespace && !AgentOnly)
                 {
                     <MudRadio T="string" Value="@("pvc")" Color="Color.Primary" Disabled="@(_volume?.Family != "unix")">@(IsPodVolume ? "Into a PVC of the namespace (mover pod)" : $"Back into the PVC {Claim} (mover pod)")</MudRadio>
                 }
-                <MudRadio T="string" Value="@("share")" Color="Color.Primary">Copy to a network share (SMB)</MudRadio>
+                @if (!AgentOnly)
+                {
+                    <MudRadio T="string" Value="@("share")" Color="Color.Primary">Copy to a network share (SMB)</MudRadio>
+                }
                 @if (!IsNamespace)
                 {
                     <MudRadio T="string" Value="@("vm")" Color="Color.Primary">Back into the VM @_mount?.VmName @(_volume?.Family == "unix" ? "(SSH)" : "(guest agent)")</MudRadio>
                 }
             </MudRadioGroup>
-            @if (_restoreTarget == "share")
+            @if (AgentOnly && _volume?.Family == "unix")
+            {
+                <MudAlert Severity="Severity.Info" Dense="true">
+                    With a role on an object group, files go back into a VM or computer through its guest agent. A Linux VM is reached through SSH, which needs the role
+                    @UserRoles.Display(UserRoles.RestoreOperator): download the files instead.
+                </MudAlert>
+            }
+            else if (_restoreTarget == "share")
             {
                 <MudTextField T="string" @bind-Value="_sharePath" Label="Folder on the share" Placeholder="\\server\share\folder" Variant="Variant.Outlined"
                               HelperText="The selected items go directly into this folder. Missing folders are created." />
@@ -270,7 +284,7 @@ else
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="@(() => _restoreOpen = false)">Cancel</MudButton>
-        <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="StartRestoreAsync" Disabled="@(_starting || !CanStart)">Restore</MudButton></RoleGate>
+        <RoleGate Min="@UserRoles.RestoreOperator" On="@ScopeId"><MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="StartRestoreAsync" Disabled="@(_starting || !CanStart)">Restore</MudButton></RoleGate>
     </DialogActions>
 </MudDialog>
 
@@ -520,13 +534,16 @@ else
 
     private string? AgentProblem => _agent switch
     {
-        null => $"No backdafuckup agent is installed in {_mount?.VmName}. Install it under Guest Agents, or restore to a share.",
-        { Online: false } a => $"The agent in {a.HostName} is offline since {a.LastContactUtc.ToLocalTime():g}. Start the VM, or restore to a share.",
+        null => $"No backdafuckup agent is installed in {_mount?.VmName}. Install it under Guest Agents, or {Otherwise}.",
+        { Online: false } a => $"The agent in {a.HostName} is offline since {a.LastContactUtc.ToLocalTime():g}. Start the VM, or {Otherwise}.",
         { CanRestoreFiles: false } a => $"The agent in {a.HostName} (version {a.Version}) cannot restore files yet; it updates itself within a few minutes.",
         _ => null,
     };
 
-    private bool CanStart => _restoreTarget switch
+    /// <summary>What else gets the files out when the agent cannot.</summary>
+    private string Otherwise => AgentOnly ? "download the files" : "restore to a share";
+
+    private bool CanStart => (!AgentOnly || (_restoreTarget == "vm" && _volume?.Family != "unix")) && _restoreTarget switch
     {
         "share" => !string.IsNullOrWhiteSpace(_sharePath) && _credentialId is not null,
         "pvc" => _volume?.Family == "unix" && (IsPodVolume
@@ -537,6 +554,15 @@ else
     };
 
     private bool IsNamespace => _mount?.ObjectKind == RestorePointObjectKinds.KubernetesNamespace;
+
+    /// <summary>The VM or computer a role on an object group may hold (none for a namespace: the global role only).</summary>
+    private string? ScopeId => IsNamespace ? null : _mount?.VmNativeId;
+
+    /// <summary>
+    /// Restore operator only on object groups: files go back into a VM or computer of the groups through its agent, or are
+    /// downloaded; shares, SSH and PVCs need the global role (the server refuses them).
+    /// </summary>
+    private bool AgentOnly => !Auth.Can(UserRoles.RestoreOperator);
 
     /// <summary>The PVC the browsed volume is the image of; for a pod volume the PVC chosen as the target.</summary>
     private string? Claim => IsPodVolume ? _targetClaim?.Trim() : _volume?.DiskName;
@@ -576,10 +602,15 @@ else
     {
         try
         {
-            _credentials = await Api.GetAsync<List<WindowsCredentialDto>>("api/credentials");
-            _credentialId ??= _credentials.Count == 1 ? _credentials[0].Id : null;
-            _linuxCredentials = await Api.GetAsync<List<LinuxCredentialDto>>("api/credentials/linux");
-            _linuxCredentialId ??= _linuxCredentials.Count == 1 ? _linuxCredentials[0].Id : null;
+            // Shares and SSH need credentials, and the global role (Linux credentials are not listed for roles on groups).
+            if (!AgentOnly)
+            {
+                _credentials = await Api.GetAsync<List<WindowsCredentialDto>>("api/credentials");
+                _credentialId ??= _credentials.Count == 1 ? _credentials[0].Id : null;
+                _linuxCredentials = await Api.GetAsync<List<LinuxCredentialDto>>("api/credentials/linux");
+                _linuxCredentialId ??= _linuxCredentials.Count == 1 ? _linuxCredentials[0].Id : null;
+            }
+
             var agents = await Api.GetAsync<List<AgentDto>>("api/agents");
             _agent = agents.Where(a => a.VmNativeId == _mount?.VmNativeId).OrderByDescending(a => a.LastContactUtc).FirstOrDefault();
         }
@@ -594,6 +625,12 @@ else
         {
             _namespaceDefaulted = true;
             OnTargetChanged(_volume?.Family == "unix" ? "pvc" : "share");
+        }
+
+        // With a role on an object group the agent is the one target.
+        if (AgentOnly && _restoreTarget != "vm")
+        {
+            OnTargetChanged("vm");
         }
 
         _restoreOpen = true;

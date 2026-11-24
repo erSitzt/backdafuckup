@@ -786,6 +786,7 @@ public static class EngineServiceCollectionExtensions
         // Scoped roles (spec 2026-11-23-1344): object groups, and the SQL publisher's targets (checked by the sessions too).
         services.AddSingleton<Security.ObjectGroupResolver>();
         services.AddSingleton<Security.SqlPublishScope>();
+        services.AddSingleton<Security.ObjectScope>();
         services.AddSingleton<Sql.SqlRestoreSessionRunner>();
         services.AddSingleton<Publishing.DiskPublishes>();
         services.TryAddSingleton<Backdafuckup.Smb.ISmbShareConnector, Backdafuckup.Smb.SmbShareConnector>();

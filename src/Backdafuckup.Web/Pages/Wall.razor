@@ -1,6 +1,8 @@
 @page "/wall"
 @implements IAsyncDisposable
 @inject ApiClient Api
+@inject AuthState Auth
+@inject NavigationManager Navigation
 @inject LiveConnection Live
 
 <PageTitle>Status – backdafuckup</PageTitle>
@@ -26,6 +28,13 @@ else
 
     protected override async Task OnInitializedAsync()
     {
+        // The wall shows every VM and job (api/home): roles on object groups only start with their own pages instead.
+        if (Auth.ScopedOnly)
+        {
+            Navigation.NavigateTo(Auth.SqlOnly ? "/sql/databases" : "/backups", replace: true);
+            return;
+        }
+
         await LoadAsync();
         Live.SessionUpdated += OnSessionUpdated;
         try

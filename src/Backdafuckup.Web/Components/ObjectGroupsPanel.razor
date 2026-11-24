@@ -11,7 +11,8 @@
         <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" Disabled="@(_editing is not null)" OnClick="@(() => EditAsync(null))">New group</MudButton>
     </div>
     <MudText Typo="Typo.body2" Class="mb-3">
-        VMs, computers and SQL instances that a role on a group holds on: a SQL publisher publishes onto the instances of its groups only.
+        VMs, computers and SQL instances that a role on a group holds on: Read-only, Restore operator and Operator hold on its VMs and computers
+        (a member for a single SQL instance counts for publishing only), a SQL publisher publishes onto the instances of its groups only.
         Members are chosen by hand or found by rules (name pattern, XCP-ng tag, vSphere folder, every VM of a connection, every computer),
         which match the inventory as the Infrastructure page shows it.
     </MudText>

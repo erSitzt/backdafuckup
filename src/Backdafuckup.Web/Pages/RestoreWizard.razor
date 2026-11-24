@@ -1,6 +1,7 @@
 @page "/restore/{Id:guid}"
 @inject ApiClient Api
 @inject NavigationManager Navigation
+@inject AuthState Auth
 
 <PageTitle>@(IsComputer ? "Restore computer as VM" : "Restore VM") – backdafuckup</PageTitle>
 <PageHeader Title="@(IsComputer ? "Restore Computer as VM" : FromTape ? "Restore Entire VM from Tape" : "Restore Entire VM")" Back="@(FromTape ? "/infrastructure/tape" : "/backups")" />
@@ -50,10 +51,18 @@ else
                         A physical computer comes back as a new VM in an XCP-ng pool or a vCenter (P2V): with its CPUs, memory and firmware unless you change them below,
                         a disk controller and network adapter Windows has drivers for, and its disks. The computer itself is not touched.
                     </MudText>
+                    @if (!Auth.Can(UserRoles.RestoreOperator))
+                    {
+                        @* The server refuses it for roles on object groups: the VM would go into a pool or vCenter of the user's choice. *@
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
+                            Restoring a computer as a VM needs the global role @UserRoles.Display(UserRoles.RestoreOperator): it goes into a pool or vCenter of your choice,
+                            which a role on an object group does not reach. Its files come back through Files and folders (into the computer through its agent, or as a download).
+                        </MudAlert>
+                    }
                     @if (!FromTape)
                     {
                         <MudAlert Severity="Severity.Normal" Dense="true" Class="mb-3" Icon="@Icons.Material.Filled.Bolt">
-                            Needed right now? <RoleGate Min="@UserRoles.RestoreOperator"><MudLink Href="@($"/instant-recovery?point={Id}")">Instant recovery</MudLink></RoleGate> runs @_point.VmName as a VM on vSphere or XCP-ng within minutes,
+                            Needed right now? <RoleGate Min="@UserRoles.RestoreOperator" Allow="@Auth.Can(UserRoles.RestoreOperator)" Title="@RoleNeeds.ComputerAsVmText"><MudLink Href="@($"/instant-recovery?point={Id}")">Instant recovery</MudLink></RoleGate> runs @_point.VmName as a VM on vSphere or XCP-ng within minutes,
                             from a datastore (SR) this backup server serves, and moves it to production storage later while it runs.
                         </MudAlert>
                     }
@@ -129,7 +138,7 @@ else
                 @if (SourceKind is "VSphere" or "XenServer" && !FromTape)
                 {
                     <MudAlert Severity="Severity.Normal" Dense="true" Class="mt-2 mb-2" Icon="@Icons.Material.Filled.Bolt">
-                        Needed right now? <RoleGate Min="@UserRoles.RestoreOperator"><MudLink Href="@($"/instant-recovery?point={Id}")">Instant recovery</MudLink></RoleGate> runs @_point.VmName from this restore point within minutes,
+                        Needed right now? <RoleGate Min="@UserRoles.RestoreOperator" On="@_point.VmNativeId"><MudLink Href="@($"/instant-recovery?point={Id}")">Instant recovery</MudLink></RoleGate> runs @_point.VmName from this restore point within minutes,
                         from a @(SourceIsVsphere ? "datastore" : "storage repository (SR)") this backup server serves, and moves it to production storage later while it runs.
                     </MudAlert>
                 }
@@ -197,7 +206,9 @@ else
                     }
                     <MudSelect T="Guid" Value="_targetPool" ValueChanged="OnPoolChangedAsync" Label="@(SourceIsVsphere ? "Target vCenter" : IsComputer ? "Target pool or vCenter" : "Target pool")" Variant="Variant.Outlined" Class="mb-3" Disabled="_resume"
                                ToStringFunc="@(id => _pools.FirstOrDefault(p => p.Id == id)?.DisplayName ?? string.Empty)"
-                               HelperText="@(_resume ? "A VM with memory resumes only in the pool it was backed up in." : SourceKind is null ? null : $"Only {(SourceIsVsphere ? "vCenters" : "XCP-ng pools")}: a VM goes back to the kind of platform it was backed up from.")">
+                               HelperText="@(_resume ? "A VM with memory resumes only in the pool it was backed up in."
+                                            : OwnConnectionOnly ? $"With a role on an object group, a VM goes back into the {(SourceIsVsphere ? "vCenter" : "pool")} it was backed up from (as a new VM, or over itself)."
+                                            : SourceKind is null ? null : $"Only {(SourceIsVsphere ? "vCenters" : "XCP-ng pools")}: a VM goes back to the kind of platform it was backed up from.")">
                         @foreach (var pool in _pools)
                         {
                             <MudSelectItem T="Guid" Value="pool.Id">@pool.DisplayName</MudSelectItem>
@@ -362,7 +373,9 @@ else
             }
             else
             {
-                <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || Problems.Any())" StartIcon="@AppIcons.Restore" OnClick="StartAsync">Restore</MudButton></RoleGate>
+                @* A VM of the user's groups with a role on them; a computer as a VM and anything from tape with the global role only. *@
+                <RoleGate Min="@UserRoles.RestoreOperator" On="@_point.VmNativeId" Allow="@(IsComputer || FromTape ? Auth.Can(UserRoles.RestoreOperator) : null)"
+                          Title="@(IsComputer ? RoleNeeds.ComputerAsVmText : FromTape ? RoleNeeds.Text(UserRoles.RestoreOperator) : null)"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || Problems.Any())" StartIcon="@AppIcons.Restore" OnClick="StartAsync">Restore</MudButton></RoleGate>
             }
         </div>
     </MudPaper>
@@ -412,6 +425,9 @@ else
     private string SourceName => _allPools?.FirstOrDefault(p => p.Id == _point?.ConnectionId)?.DisplayName ?? "its pool or vCenter";
 
     private bool SourceIsVsphere => SourceKind == "VSphere";
+
+    /// <summary>A role on an object group restores a VM into the pool or vCenter it was backed up from only; the global role anywhere.</summary>
+    private bool OwnConnectionOnly => !Auth.Can(UserRoles.RestoreOperator) && !IsComputer;
 
     private bool TargetIsVsphere => _allPools?.FirstOrDefault(p => p.Id == (_mode == RestoreModeDto.AlternateLocation ? _targetPool : _point?.ConnectionId))?.Kind == "VSphere";
 
@@ -493,8 +509,10 @@ else
         _point = await Api.GetAsync<RestorePointDto>(FromTape ? $"api/tape/copies/{Id}/restore-point" : $"api/restore-points/{Id}");
         _allPools = await Api.GetAsync<List<ConnectionDto>>("api/connections?kind=XenServer,VSphere");
 
-        // A VM goes back to the kind of platform it came from (a vSphere VM into a vCenter, an XCP-ng VM into a pool).
-        _pools = SourceKind is { } kind ? [.. _allPools.Where(p => p.Kind == kind)] : _allPools;
+        // A VM goes back to the kind of platform it came from (a vSphere VM into a vCenter, an XCP-ng VM into a pool); with a
+        // role on an object group only into the pool or vCenter it came from (the server refuses any other).
+        _pools = OwnConnectionOnly ? [.. _allPools.Where(p => p.Id == _point.ConnectionId)]
+            : SourceKind is { } kind ? [.. _allPools.Where(p => p.Kind == kind)] : _allPools;
         if (SourceKind is null)
         {
             _mode = RestoreModeDto.AlternateLocation;
