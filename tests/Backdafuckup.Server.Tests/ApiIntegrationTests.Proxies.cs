@@ -241,6 +241,48 @@ public sealed partial class ApiIntegrationTests
     }
 
     [Fact]
+    public async Task An_update_the_agent_refused_while_busy_is_offered_again_while_it_stays_connected()
+    {
+        var client = await SignedInClientAsync();
+        await _factory!.Services.GetRequiredService<AgentSettingsStore>().SetServerUrlAsync("https://localhost/", Ct);
+        _factory.Services.GetRequiredService<Backdafuckup.Server.Proxies.ProxyAgents>().UpdateRetryInterval = TimeSpan.FromMilliseconds(300);
+        Directory.CreateDirectory(Path.Combine(_root, "proxy"));
+        await File.WriteAllBytesAsync(Path.Combine(_root, "proxy", ProxySelfUpdate.ProgramName), RandomNumberGenerator.GetBytes(100_000), Ct);
+        await File.WriteAllTextAsync(Path.Combine(_root, "proxy", "version.txt"), "0.3.1\n", Ct);
+        var created = await Read<ProxyInstallDto>(client.PostAsJsonAsync("/api/proxies", new CreateProxyDto("busy-proxy"), Ct));
+        var enrolled = await Read<EnrollProxyResponseDto>(client.PostAsJsonAsync("/api/agent/proxies/enroll", new EnrollProxyRequestDto(created.Proxy.Id, created.InstallToken, "busy-proxy"), Ct));
+
+        // The agent's side by hand: the first two offers are refused (a repository in use), the third is taken; one connection.
+        using var socket = await ConnectAgentSocketAsync(new Uri(_factory.Server.BaseAddress, ProxyAgentProtocol.ControlPath(created.Proxy.Id)), enrolled.AgentKey, Ct);
+        using var send = new SemaphoreSlim(1, 1);
+        await ProxyAgentProtocol.SendAsync(socket, send, new ProxyAgentMessage
+        {
+            Type = ProxyMessageTypes.Hello, ProtocolVersion = ProxyAgentProtocol.Version, AgentVersion = "0.3.0+old", Platform = "linux-x64",
+            FilesHash = new string('0', 64), HostName = "busy-proxy.corp.example", Addresses = ["10.26.16.95"], Capabilities = [ProxyAgentProtocol.CapabilityNbd], Devices = [],
+        }, Ct);
+        var offers = new List<DateTimeOffset>();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        while (offers.Count < 3 && await ProxyAgentProtocol.ReceiveAsync(socket, timeout.Token) is { } command)
+        {
+            var reply = new ProxyAgentMessage { Type = ProxyMessageTypes.Reply, Id = command.Id };
+            if (command.Type == ProxyMessageTypes.Update)
+            {
+                offers.Add(DateTimeOffset.UtcNow);
+                if (offers.Count < 3)
+                {
+                    reply = reply with { Error = "busy-proxy.corp.example: a repository on this proxy is in use; the update waits until it is idle" };
+                }
+            }
+
+            await ProxyAgentProtocol.SendAsync(socket, send, reply, Ct);
+        }
+
+        Assert.Equal(3, offers.Count);
+        Assert.True(offers[2] - offers[1] >= TimeSpan.FromMilliseconds(250), $"{offers[1]:O} → {offers[2]:O}");
+    }
+
+    [Fact]
     public async Task A_windows_proxy_is_offered_the_windows_build_never_the_linux_one_and_never_hotadd()
     {
         var client = await SignedInClientAsync();

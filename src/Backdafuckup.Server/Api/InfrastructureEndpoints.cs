@@ -511,7 +511,7 @@ public static class InfrastructureEndpoints
         })
         .WithDescription("Adds restore points and SQL Server backups found in the directory (or each extent) but missing in the catalog. elsewhere: copies of ones the catalog has in another repository (left by a move, or a copied directory); they are not added.");
 
-        repositories.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, RepositoryManager manager, FileRestore.FileRestoreMounts mounts, CancellationToken ct) =>
+        repositories.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, RepositoryManager manager, FileRestore.FileRestoreMounts mounts, Proxies.ProxyAgents proxies, CancellationToken ct) =>
         {
             // Checked first: a published database is the more urgent reason (the jobs may be removed meanwhile).
             if (await db.Sessions.AnyAsync(
@@ -575,6 +575,11 @@ public static class InfrastructureEndpoints
             await db.RestorePoints.Where(r => r.RepositoryId == id).ExecuteDeleteAsync(ct);
             await db.SqlBackups.Where(b => b.RepositoryId == id).ExecuteDeleteAsync(ct);
             await db.Repositories.Where(r => r.Id == id).ExecuteDeleteAsync(ct);
+            if (entity.HostProxyId is { } host)
+            {
+                await proxies.RepositoryRemovedAsync(host, ct);
+            }
+
             return Results.NoContent(); // The data on disk is kept; it can be imported again.
         });
     }

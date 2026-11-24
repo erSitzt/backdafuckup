@@ -226,41 +226,77 @@ public sealed class ProxyAgents(
         }
     }
 
+    /// <summary>How often an update an agent refused (e.g. a repository on it was in use) is offered again while it stays connected.</summary>
+    public TimeSpan UpdateRetryInterval { get; set; } = TimeSpan.FromMinutes(5);
+
     /// <summary>
     /// When the agent's program differs from the server's package, it is offered the update right after its hello (no disk
-    /// is open then). The agent downloads it, swaps it in and restarts; an agent that refuses keeps running as it is.
+    /// is open then). The agent downloads it, swaps it in and restarts. An agent that refuses (disks open for a session, a
+    /// repository on it in use) keeps running as it is and is offered the update again every <see cref="UpdateRetryInterval"/>
+    /// while connected, so it takes it once it is idle.
     /// </summary>
     private async Task OfferUpdateAsync(ProxyConnection connection, CancellationToken cancellationToken)
     {
         await Task.Yield(); // the package's hash is computed off the connection's start
         // The build of the agent's own platform: a Windows agent never gets the Linux file, nor the other way round.
         var platform = ProxyPlatforms.Of(connection.Hello.Platform);
-        if (connection.Hello.FilesHash is not { Length: > 0 } current || package.Program(platform) is not { } program
-            || string.Equals(current, program.Sha256, StringComparison.OrdinalIgnoreCase))
+        for (var attempt = 1; ; attempt++)
         {
-            return;
-        }
+            if (connection.Hello.FilesHash is not { Length: > 0 } current || package.Program(platform) is not { } program
+                || string.Equals(current, program.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
 
-        logger.LogInformation(
-            "Proxy {Proxy}: its agent ({Version}, {Current}) differs from this server's package ({Offered}, {Sha256}); offering the update.",
-            connection.Name, connection.Hello.AgentVersion, current[..12], program.Version, program.Sha256[..12]);
-        try
-        {
-            await connection.CommandAsync(
-                new ProxyAgentMessage
+            if (attempt == 1)
+            {
+                logger.LogInformation(
+                    "Proxy {Proxy}: its agent ({Version}, {Current}) differs from this server's package ({Offered}, {Sha256}); offering the update.",
+                    connection.Name, connection.Hello.AgentVersion, current[..12], program.Version, program.Sha256[..12]);
+            }
+
+            try
+            {
+                await connection.CommandAsync(
+                    new ProxyAgentMessage
+                    {
+                        Type = ProxyMessageTypes.Update, AgentVersion = program.Version, Sha256 = program.Sha256, SizeBytes = program.SizeBytes,
+                        Path = ProxyAgentProtocol.ProgramPath(connection.ProxyId, platform),
+                    },
+                    TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+                if (attempt > 1)
                 {
-                    Type = ProxyMessageTypes.Update, AgentVersion = program.Version, Sha256 = program.Sha256, SizeBytes = program.SizeBytes,
-                    Path = ProxyAgentProtocol.ProgramPath(connection.ProxyId, platform),
-                },
-                TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
-        {
-            logger.LogWarning("Proxy {Proxy} did not take the agent update: {Error}", connection.Name, ex.Message);
-        }
-        catch (OperationCanceledException)
-        {
-            // Disconnected meanwhile (e.g. it restarted with the update).
+                    logger.LogInformation("Proxy {Proxy}: its agent took the update on offer {Attempt}.", connection.Name, attempt);
+                }
+
+                return;
+            }
+            catch (OperationCanceledException)
+            {
+                return; // Disconnected meanwhile (e.g. it restarted with the update).
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (attempt == 1)
+                {
+                    logger.LogWarning(
+                        "Proxy {Proxy} did not take the agent update: {Error}. It is offered again every {Minutes} minute(s) while the proxy stays connected.",
+                        connection.Name, ex.Message, UpdateRetryInterval.TotalMinutes);
+                }
+                else
+                {
+                    logger.LogDebug("Proxy {Proxy} did not take the agent update (offer {Attempt}): {Error}", connection.Name, attempt, ex.Message);
+                }
+            }
+
+            try
+            {
+                await Task.Delay(UpdateRetryInterval, time, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
         }
     }
 
@@ -332,6 +368,15 @@ public sealed class ProxyAgents(
         {
             throw new ProxyRequestException(
                 $"Proxy {connection.Name} did not open its repository connection within 30 s (does it reach this server on its port, and is its agent running?).", StatusCodes.Status504GatewayTimeout);
+        }
+    }
+
+    /// <summary>A repository on the proxy was removed: with the last one gone, its agent closes the repository connection.</summary>
+    public async Task RepositoryRemovedAsync(Guid proxyId, CancellationToken cancellationToken)
+    {
+        if (!await HostsRepositoriesAsync(proxyId, cancellationToken).ConfigureAwait(false) && _connections.TryGetValue(proxyId, out var connection))
+        {
+            await SendRepositoriesAsync(connection, false, cancellationToken).ConfigureAwait(false);
         }
     }
 

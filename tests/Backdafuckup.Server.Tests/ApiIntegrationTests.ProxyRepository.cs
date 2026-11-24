@@ -96,7 +96,7 @@ public sealed partial class ApiIntegrationTests
     }
 
     [Fact]
-    public async Task Renewing_a_proxys_install_ends_its_repository_connection_too()
+    public async Task A_proxys_repository_connection_ends_with_its_last_repository_and_with_a_renewed_install()
     {
         var client = await SignedInClientAsync();
         await _factory!.Services.GetRequiredService<AgentSettingsStore>().SetServerUrlAsync("https://localhost/", Ct);
@@ -132,6 +132,14 @@ public sealed partial class ApiIntegrationTests
         var running = agent.RunAsync(stop.Token);
         await Until(async () => (await client.GetFromJsonAsync<List<ProxyDto>>("/api/proxies", Ct))!.Single(p => p.Id == proxyId).Online);
         var repository = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories",
+            new CreateRepositoryDto { Name = "Renewed", Path = Path.Combine(_root, "renewed-proxy"), HostProxyId = proxyId }, Ct));
+        Assert.Equal("Online", (await Repository(repository.Id)).State);
+
+        // Removing the proxy's last repository closes its repository connection; adding one opens it again.
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/repositories/{repository.Id}", Ct)).StatusCode);
+        await Until(() => Task.FromResult(log.Any(l => l.Contains("Repositories: connection to the server closed.", StringComparison.Ordinal))));
+        Assert.Null(_factory.Services.GetRequiredService<Backdafuckup.Server.Proxies.ProxyRepositoryChannels>().Caller(proxyId));
+        repository = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories",
             new CreateRepositoryDto { Name = "Renewed", Path = Path.Combine(_root, "renewed-proxy"), HostProxyId = proxyId }, Ct));
         Assert.Equal("Online", (await Repository(repository.Id)).State);
 

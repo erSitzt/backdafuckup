@@ -192,5 +192,9 @@ after asking.
 - Tests: the contract suite also over two in-memory WebSocket lanes to a `RepositoryHost`;
   `ApiIntegrationTests.ProxyRepository.cs` (create on a proxy, full + incremental from the fake pool, verify, restore, refused
   browse, delete + GC, offline with reason).
+- Follow-ups (`64aa01d`, then): renewing a proxy's install ends its tape and repository connections too; removing a proxy's
+  last repository sends `repositories` off; an update the agent refused (disks open, repository in use) is offered again
+  every 5 minutes (`ProxyAgents.UpdateRetryInterval`) while connected. No drain: sessions are not held back for an update.
+- Lab (runbook PR1–PR3, 2026-11-24): passed on the Linux test proxy.
 - Not yet: micro-batching of reuse checks across parallel puts (one round trip per changed chunk now), fault-injection tests,
   lab throughput (runbook PR1–PR3).

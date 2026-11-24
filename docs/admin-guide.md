@@ -388,8 +388,8 @@ A repository can live on a backup proxy instead of the backup server: on a volum
 - **Restores (for now):** whole VMs (and Kubernetes namespaces). Browsing files, file and SQL Server restores, Active Directory explores, publishing and instant recovery from a repository on a proxy are refused with the reason until the proxy serves them itself. Copies into it (moves between extents, restores from tape into it) are refused too; a repository on a proxy cannot be an extent of a scale-out repository yet.
 - **Verify and garbage collection** run on the proxy; their progress shows in the session as usual.
 - **A broken connection while a restore point is committed:** the restore point stays *creating* and is completed (if the proxy committed it) or removed when the proxy is back, so no restore point is left outside the catalog.
-- **Agent updates** wait while a repository on the proxy is in use.
-- **Removing** the repository closes it on the proxy (the data stays, it can be added again); a proxy that holds repositories cannot be removed.
+- **Agent updates** wait while a repository on the proxy is in use: the server offers the update again every 5 minutes while the proxy stays connected, so it is taken once the repository is idle.
+- **Removing** the repository closes it on the proxy (the data stays, it can be added again); with the last one gone, the agent closes its repository connection. A proxy that holds repositories cannot be removed. *Renew install* voids the agent's key and ends all its connections, the repository connection included: its repositories are offline until the agent is installed again.
 - **The directory on Linux:** the agent's service may write only to the paths its unit allows (`ReadWritePaths`, e.g. `/opt/backdafuckup-proxy`). Setting up a repository disk (iSCSI login, file system, mount, unit settings) by the agent itself comes with the next step.
 
 ### Scale-out repositories
