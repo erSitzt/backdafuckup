@@ -27,6 +27,9 @@ public static class ProxyCapabilities
 
     /// <summary>Can hold repositories on its machine and serve them to the server (spec 2026-11-24-1246).</summary>
     public const string Repository = "repository-v1";
+
+    /// <summary>Can make a blank LUN of a target into a repository disk (iSCSI login at boot, file system, mount; spec 2026-11-24-1246, stage 2).</summary>
+    public const string RepositoryDisks = "repository-disks-v1";
 }
 
 /// <summary>Where a proxy agent runs: the .NET runtime identifier of its build.</summary>

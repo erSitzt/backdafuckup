@@ -1,0 +1,262 @@
+@* Repository disks of a backup proxy (spec 2026-11-24-1246, stage 2): allow, scan a target, dry run, prepare after confirming by serial. *@
+@inject ApiClient Api
+@inject ISnackbar Snackbar
+@inject IDialogService Dialogs
+
+<MudPaper Class="pa-4 mb-4" Elevation="2">
+    <div class="d-flex align-center mb-2">
+        <MudText Typo="Typo.h6">Repository disks on @Proxy.Name</MudText>
+        <MudSpacer />
+        <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="Closed" aria-label="Close" />
+    </div>
+    <MudText Typo="Typo.body2" Class="mb-3">
+        A LUN of your storage (e.g. a Synology or MSA iSCSI target that allows only this proxy) becomes a disk for repositories on the proxy:
+        the agent logs in to the target at every boot, makes one partition with an XFS file system and mounts it under
+        <span class="mono">/srv/backdafuckup/&lt;name&gt;</span>. Only a blank LUN is used: no file system or partition table, not in use, nothing
+        in its first and last MiB. Add repositories on it under <em>Repositories → Add repository → On: proxy @Proxy.Name</em>.
+    </MudText>
+
+    @if (!Proxy.RepositoryDisksEnabled)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+            Preparing repository disks is off for @Proxy.Name: the proxy logs in to no target and formats nothing.
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" Class="ml-2" Disabled="_busy" OnClick="@(() => AllowAsync(true))">Allow</MudButton></RoleGate>
+        </MudAlert>
+    }
+
+    @if (_disks is { Count: > 0 })
+    {
+        <div style="overflow-x:auto"><MudSimpleTable Dense="true" Class="mb-3">
+            <thead><tr><th>Disk</th><th>Mounted at</th><th class="num">Size</th><th class="num">Free</th><th>State</th></tr></thead>
+            <tbody>
+                @foreach (var disk in _disks)
+                {
+                    <tr>
+                        <td>@disk.Name<span class="cell-sub mono">LUN @disk.Serial</span></td>
+                        <td class="mono">@disk.MountPath</td>
+                        <td class="num">@(disk.Mounted ? Fmt.Bytes(disk.TotalBytes) : "")</td>
+                        <td class="num">@(disk.Mounted ? Fmt.Bytes(disk.FreeBytes) : "")</td>
+                        <td>
+                            @if (disk.Problem is { } problem)
+                            {
+                                <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="Color.Error" title="@problem">problem</MudChip><span class="cell-sub">@problem</span>
+                            }
+                            else
+                            {
+                                <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="Color.Success">mounted, @disk.FileSystem</MudChip>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable></div>
+    }
+    else if (_listError is { } listError)
+    {
+        <MudText Typo="Typo.caption" Class="mb-3">@listError</MudText>
+    }
+
+    @if (Proxy.RepositoryDisksEnabled)
+    {
+        <MudText Typo="Typo.subtitle2" Class="mb-1">Add a repository disk</MudText>
+        <MudGrid>
+            <MudItem xs="12" md="7"><MudTextField @bind-Value="_target" Label="Target (IQN)" Variant="Variant.Outlined" Placeholder="iqn.2000-01.com.synology:nas01.default-target.…" /></MudItem>
+            <MudItem xs="12" md="5"><MudTextField @bind-Value="_portals" Label="Portal(s)" Variant="Variant.Outlined" HelperText="Address or address:port; several separated by commas." /></MudItem>
+        </MudGrid>
+        <div class="d-flex gap-2 mt-2 mb-3">
+            <MudSpacer />
+            <RoleGate Min="@UserRoles.Administrator">
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_target) || string.IsNullOrWhiteSpace(_portals))" OnClick="ScanAsync">List the target's LUNs</MudButton>
+            </RoleGate>
+        </div>
+
+        @if (_candidates is not null)
+        {
+            @if (_candidates.Count == 0)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">The target shows this proxy no LUN. Does the target allow this proxy's initiator, and has it a LUN mapped?</MudAlert>
+            }
+            else
+            {
+                <div style="overflow-x:auto"><MudSimpleTable Dense="true" Class="mb-3">
+                    <thead><tr><th></th><th>Device</th><th>Serial</th><th class="num">Size</th><th>Can it be used?</th></tr></thead>
+                    <tbody>
+                        @foreach (var lun in _candidates)
+                        {
+                            <tr>
+                                <td>
+                                    <input type="radio" name="lun" aria-label="@($"Use {lun.Device}")" checked="@(_chosen == lun)" disabled="@(lun.Refusal is not null)"
+                                           @onchange="@(() => Choose(lun))" />
+                                </td>
+                                <td class="mono">@lun.Device<span class="cell-sub">@lun.Model</span></td>
+                                <td class="mono">@lun.Serial</td>
+                                <td class="num">@Fmt.Bytes(lun.SizeBytes)</td>
+                                <td>@(lun.Refusal is { } refusal ? $"No: {refusal}" : "Yes, it is blank")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </MudSimpleTable></div>
+            }
+        }
+
+        @if (_chosen is { } chosen)
+        {
+            <MudGrid>
+                <MudItem xs="12" md="4">
+                    <MudTextField @bind-Value="_name" Label="Name" Variant="Variant.Outlined"
+                                  HelperText="@($"Up to 12 characters: a-z, 0-9, -. Mounted at /srv/backdafuckup/{(string.IsNullOrWhiteSpace(_name) ? "<name>" : _name.Trim())}.")" />
+                </MudItem>
+                <MudItem xs="12" md="8" Class="d-flex align-center">
+                    <RoleGate Min="@UserRoles.Administrator">
+                        <MudButton Variant="Variant.Outlined" Disabled="@(_busy || string.IsNullOrWhiteSpace(_name))" OnClick="@(() => PrepareAsync(dryRun: true))">Show what it will do</MudButton>
+                    </RoleGate>
+                </MudItem>
+            </MudGrid>
+
+            @if (_output is { Count: > 0 })
+            {
+                <pre class="mono pa-2 mt-3 mb-3" style="white-space:pre-wrap; overflow-x:auto; font-size:12px; background:var(--mud-palette-background-gray)">@string.Join('\n', _output)</pre>
+            }
+
+            @if (_dryRunDone && _prepared is null)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">
+                    This partitions and formats LUN <span class="mono">@chosen.Serial</span> (@Fmt.Bytes(chosen.SizeBytes)) on @Proxy.Name. The agent checks again that it is blank
+                    right before it writes, and restarts afterwards (a minute without the proxy).
+                </MudAlert>
+                <div class="d-flex flex-wrap align-center gap-2">
+                    <MudTextField @bind-Value="_confirm" Label="@($"Type the serial's last 6 characters ({Tail(chosen.Serial)})")" Variant="Variant.Outlined" Style="max-width:min(360px,100%)" />
+                    <RoleGate Min="@UserRoles.Administrator">
+                        <MudButton Variant="Variant.Filled" Color="Color.Error" Disabled="@(_busy || !Confirmed(chosen))" OnClick="@(() => PrepareAsync(dryRun: false))">Prepare the disk</MudButton>
+                    </RoleGate>
+                </div>
+            }
+        }
+
+        <div class="d-flex mt-4">
+            <MudSpacer />
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="@(() => AllowAsync(false))">Do not allow preparing disks</MudButton></RoleGate>
+        </div>
+    }
+</MudPaper>
+
+@code {
+    [Parameter, EditorRequired] public ProxyDto Proxy { get; set; } = default!;
+
+    [Parameter] public EventCallback Closed { get; set; }
+
+    [Parameter] public EventCallback Changed { get; set; }
+
+    private List<ProxyRepositoryDiskDto>? _disks;
+    private string? _listError;
+    private List<ProxyDiskCandidateDto>? _candidates;
+    private ProxyDiskCandidateDto? _chosen;
+    private string _target = string.Empty;
+    private string _portals = string.Empty;
+    private string _name = string.Empty;
+    private string _confirm = string.Empty;
+    private List<string>? _output;
+    private bool _dryRunDone;
+    private ProxyRepositoryDiskDto? _prepared;
+    private bool _busy;
+    private Guid _loadedFor;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedFor != Proxy.Id)
+        {
+            _loadedFor = Proxy.Id;
+            await ListAsync();
+        }
+    }
+
+    private static string Tail(string? serial) => serial is { Length: >= 6 } s ? s[^6..] : serial ?? string.Empty;
+
+    private bool Confirmed(ProxyDiskCandidateDto lun) => string.Equals(_confirm.Trim(), Tail(lun.Serial), StringComparison.OrdinalIgnoreCase);
+
+    private IReadOnlyList<string> Portals => [.. _portals.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+
+    private async Task ListAsync()
+    {
+        try
+        {
+            _disks = await Api.GetAsync<List<ProxyRepositoryDiskDto>>($"api/proxies/{Proxy.Id}/repository-disks");
+            _listError = null;
+        }
+        catch (ApiException ex)
+        {
+            (_disks, _listError) = (null, ex.Message);
+        }
+    }
+
+    private void Choose(ProxyDiskCandidateDto lun)
+    {
+        _chosen = lun;
+        (_output, _dryRunDone, _prepared, _confirm) = (null, false, null, string.Empty);
+    }
+
+    private async Task AllowAsync(bool allow)
+    {
+        if (allow && await Dialogs.ShowMessageBoxAsync("Allow preparing repository disks",
+                $"{Proxy.Name} may then log in to iSCSI targets you name here, and partition, format and mount a blank LUN of one when you confirm it by its serial. " +
+                "Name only targets meant for this proxy's repositories.", yesText: "Allow", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            await Api.PutAsync<ProxyDto>($"api/proxies/{Proxy.Id}/repository-disks", new SetProxyRepositoryDisksDto(allow));
+            await Changed.InvokeAsync();
+        });
+    }
+
+    private Task ScanAsync() => RunAsync(async () =>
+    {
+        (_chosen, _output, _dryRunDone, _prepared) = (null, null, false, null);
+        _candidates = await Api.PostAsync<List<ProxyDiskCandidateDto>>($"api/proxies/{Proxy.Id}/repository-disks/scan", new ScanProxyDisksDto(_target.Trim(), Portals));
+    });
+
+    private Task PrepareAsync(bool dryRun) => RunAsync(async () =>
+    {
+        var lun = _chosen!;
+        var result = await Api.PostAsync<PrepareProxyDiskResultDto>($"api/proxies/{Proxy.Id}/repository-disks",
+            new PrepareProxyDiskDto(_name.Trim(), _target.Trim(), Portals, lun.Serial ?? string.Empty, lun.SizeBytes, dryRun, dryRun ? null : _confirm.Trim()));
+        _output = [.. result.Output];
+        if (dryRun)
+        {
+            _dryRunDone = result.Succeeded;
+            return;
+        }
+
+        if (result.Succeeded)
+        {
+            _prepared = result.Disk;
+            Snackbar.Add($"Repository disk {_name.Trim()} is ready at {result.Disk?.MountPath}; the proxy's agent restarts.", Severity.Success);
+            _candidates = null;
+            await ListAsync();
+            await Changed.InvokeAsync();
+        }
+        else
+        {
+            Snackbar.Add(result.Output.LastOrDefault() ?? "Preparing the disk did not work.", Severity.Error);
+        }
+    });
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        _busy = true;
+        try
+        {
+            await action();
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

@@ -305,6 +305,138 @@ public sealed class ProxyAgents(
     /// channel closes (refused while libraries use the proxy). The agent touches no tape device until a host scan or a
     /// library asks for one.
     /// </summary>
+    /// <summary>Lets the proxy prepare repository disks, or not (off: nothing prepared already is changed).</summary>
+    public async Task<ProxyDto> SetRepositoryDisksAsync(Guid proxyId, bool enabled, CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var proxy = await db.Proxies.FirstOrDefaultAsync(p => p.Id == proxyId, cancellationToken).ConfigureAwait(false)
+            ?? throw new ProxyRequestException($"Proxy {proxyId} does not exist.", StatusCodes.Status404NotFound);
+        proxy.RepositoryDisksEnabled = enabled;
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        logger.LogInformation("Proxy {Proxy}: preparing repository disks turned {State}.", proxy.Name, enabled ? "on" : "off");
+        return ToDto(proxy);
+    }
+
+    /// <summary>The proxy's repository disks and their state now (asked from its agent).</summary>
+    public async Task<IReadOnlyList<ProxyRepositoryDiskDto>> ListDisksAsync(Guid proxyId, CancellationToken cancellationToken)
+    {
+        var (_, connection) = await DisksConnectionAsync(proxyId, requireEnabled: false, cancellationToken).ConfigureAwait(false);
+        var reply = await DiskCommandAsync(connection, new ProxyAgentMessage { Type = ProxyMessageTypes.DiskList }, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+        return [.. (reply.RepositoryDisks ?? []).Select(ToDto)];
+    }
+
+    /// <summary>Logs the proxy in to the target and lists its LUNs, each with why it cannot become a repository disk.</summary>
+    public async Task<IReadOnlyList<ProxyDiskCandidateDto>> ScanDisksAsync(Guid proxyId, ScanProxyDisksDto request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var (proxy, connection) = await DisksConnectionAsync(proxyId, requireEnabled: true, cancellationToken).ConfigureAwait(false);
+        var (target, portals) = TargetOf(request.TargetIqn, request.Portals);
+        logger.LogInformation("Proxy {Proxy}: listing the LUNs of {Target} at {Portals} for repository disks.", proxy.Name, target, string.Join(", ", portals));
+        var reply = await DiskCommandAsync(connection, new ProxyAgentMessage { Type = ProxyMessageTypes.DiskScan, TargetIqn = target, Portals = portals }, TimeSpan.FromMinutes(2), cancellationToken)
+            .ConfigureAwait(false);
+        return [.. (reply.DiskCandidates ?? []).Select(c => new ProxyDiskCandidateDto(c.Device, c.Serial, c.SizeBytes, c.Model, c.Refusal))];
+    }
+
+    /// <summary>
+    /// Makes a LUN a repository disk on the proxy (or shows what that would do). The admin confirms with the last 6
+    /// characters of its serial; the agent checks the LUN again before it writes, and restarts afterwards.
+    /// </summary>
+    public async Task<PrepareProxyDiskResultDto> PrepareDiskAsync(Guid proxyId, PrepareProxyDiskDto request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var (proxy, connection) = await DisksConnectionAsync(proxyId, requireEnabled: true, cancellationToken).ConfigureAwait(false);
+        var (target, portals) = TargetOf(request.TargetIqn, request.Portals);
+        var serial = DeviceSerials.Normalize(request.Serial ?? string.Empty);
+        if (serial.Length < 6 || request.SizeBytes <= 0)
+        {
+            throw new ProxyRequestException("Name the LUN by its serial and size, as the scan showed them.", StatusCodes.Status400BadRequest);
+        }
+
+        if (!request.DryRun && !string.Equals(DeviceSerials.Normalize(request.ConfirmSerial ?? string.Empty), serial[^6..], StringComparison.Ordinal))
+        {
+            throw new ProxyRequestException($"To prepare LUN {serial}, type the last 6 characters of its serial ({serial[^6..].Length} characters) to confirm.", StatusCodes.Status400BadRequest);
+        }
+
+        if (!request.DryRun)
+        {
+            logger.LogWarning("Proxy {Proxy}: preparing LUN {Serial} of {Target} as repository disk {Name} (partition, format, mount).", proxy.Name, serial, target, request.Name);
+        }
+
+        var reply = await DiskCommandAsync(connection, new ProxyAgentMessage
+        {
+            Type = ProxyMessageTypes.DiskPrepare, DiskName = request.Name?.Trim(), TargetIqn = target, Portals = portals, Serial = serial, SizeBytes = request.SizeBytes, DryRun = request.DryRun,
+        }, TimeSpan.FromMinutes(5), cancellationToken).ConfigureAwait(false);
+        var disk = reply.RepositoryDisks?.FirstOrDefault();
+        if (!request.DryRun)
+        {
+            logger.LogInformation("Proxy {Proxy}: repository disk {Name}: {Outcome}", proxy.Name, request.Name, reply.Succeeded is true ? $"ready at {disk?.MountPath}" : reply.Output?.LastOrDefault());
+        }
+
+        return new PrepareProxyDiskResultDto(reply.Succeeded is true, reply.Output ?? [], disk is null ? null : ToDto(disk));
+    }
+
+    private static (string Target, IReadOnlyList<string> Portals) TargetOf(string? targetIqn, IReadOnlyList<string>? portals)
+    {
+        var target = targetIqn?.Trim() ?? string.Empty;
+        if (!(target.StartsWith("iqn.", StringComparison.Ordinal) || target.StartsWith("eui.", StringComparison.Ordinal) || target.StartsWith("naa.", StringComparison.Ordinal))
+            || target.Any(char.IsWhiteSpace))
+        {
+            throw new ProxyRequestException($"\"{target}\" is no iSCSI target name (iqn.…, eui.… or naa.…).", StatusCodes.Status400BadRequest);
+        }
+
+        var list = (portals ?? []).Select(p => p.Trim()).Where(p => p.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        if (list.Count == 0 || list.Any(p => p.Any(char.IsWhiteSpace) || p.StartsWith('-')))
+        {
+            throw new ProxyRequestException("Name the target's portal: its address, or address:port.", StatusCodes.Status400BadRequest);
+        }
+
+        return (target, list);
+    }
+
+    private async Task<(ProxyEntity Proxy, ProxyConnection Connection)> DisksConnectionAsync(Guid proxyId, bool requireEnabled, CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var proxy = await db.Proxies.AsNoTracking().FirstOrDefaultAsync(p => p.Id == proxyId, cancellationToken).ConfigureAwait(false)
+            ?? throw new ProxyRequestException($"Proxy {proxyId} does not exist.", StatusCodes.Status404NotFound);
+        if (requireEnabled && !proxy.RepositoryDisksEnabled)
+        {
+            throw new ProxyRequestException($"Proxy {proxy.Name} may not prepare repository disks: turn that on for it first.", StatusCodes.Status409Conflict);
+        }
+
+        if (!_connections.TryGetValue(proxyId, out var connection))
+        {
+            throw new ProxyRequestException($"Proxy {proxy.Name} is not connected.", StatusCodes.Status409Conflict);
+        }
+
+        if (connection.Hello.Capabilities?.Contains(ProxyAgentProtocol.CapabilityRepositoryDisks) != true)
+        {
+            throw new ProxyRequestException(
+                $"The agent of proxy {proxy.Name} ({connection.Hello.AgentVersion}, {ProxyPlatforms.Of(connection.Hello.Platform)}) cannot prepare repository disks" +
+                (ProxyPlatforms.Of(connection.Hello.Platform) == ProxyPlatforms.Windows ? " on Windows yet." : "; it gets that with its next update."), StatusCodes.Status409Conflict);
+        }
+
+        return (proxy, connection);
+    }
+
+    private static async Task<ProxyAgentMessage> DiskCommandAsync(ProxyConnection connection, ProxyAgentMessage command, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await connection.CommandAsync(command, timeout, cancellationToken).ConfigureAwait(false);
+        }
+        catch (IOException ex)
+        {
+            throw new ProxyRequestException(ex.Message, StatusCodes.Status409Conflict);
+        }
+        catch (TimeoutException ex)
+        {
+            throw new ProxyRequestException(ex.Message, StatusCodes.Status504GatewayTimeout);
+        }
+    }
+
+    private static ProxyRepositoryDiskDto ToDto(ProxyRepositoryDisk disk) =>
+        new(disk.Name, disk.Serial, disk.TargetIqn, disk.MountPath, disk.FileSystem, disk.Mounted, disk.TotalBytes, disk.FreeBytes, disk.Problem);
+
     public async Task<ProxyDto> SetTapeAsync(Guid proxyId, bool enabled, CancellationToken cancellationToken)
     {
         ProxyEntity proxy;
@@ -625,7 +757,8 @@ public sealed class ProxyAgents(
             proxy.Id, proxy.Name, connection is not null, proxy.KeyHash is not null, hello?.HostName ?? proxy.HostName, hello?.AgentVersion ?? proxy.AgentVersion,
             hello?.SmbiosUuid ?? proxy.SmbiosUuid, hello?.Addresses ?? [], hello?.Capabilities ?? [], hello?.Devices?.Count ?? 0,
             connection is not null ? time.GetUtcNow() : proxy.LastSeenUtc, proxy.LastAddress, proxy.CreatedUtc, proxy.InstallTokenExpiresUtc, hello?.InitiatorName, hello?.SanRefusal,
-            hello is not null ? ProxyPlatforms.Of(hello.Platform) : proxy.Platform, proxy.TapeEnabled, tapeChannels.Connection(proxy.Id) is not null);
+            hello is not null ? ProxyPlatforms.Of(hello.Platform) : proxy.Platform, proxy.TapeEnabled, tapeChannels.Connection(proxy.Id) is not null,
+            proxy.RepositoryDisksEnabled, hello?.RepositoryDisks?.Select(ToDto).ToList());
     }
 
     /// <summary>The install answer: the enroll command, and the one-liner and script when the server has an agent package.</summary>

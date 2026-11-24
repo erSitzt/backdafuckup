@@ -33,6 +33,19 @@
                 </MudSelect>
             </MudItem>
             <MudItem xs="12" md="4"><MudTextField @bind-Value="_path" Label="@(_hostProxyId is null ? "Path (e.g. /mnt/backup/repo1)" : "Path on the proxy (e.g. /srv/backup/repo1 or R:\\repo1)")" Variant="Variant.Outlined" /></MudItem>
+            @if (_hostProxyId is { } hostProxy && _hosts.FirstOrDefault(p => p.Id == hostProxy)?.RepositoryDisks is { Count: > 0 } repositoryDisks)
+            {
+                <MudItem xs="12">
+                    <div class="d-flex flex-wrap align-center gap-1">
+                        <span class="caption">Repository disks of the proxy:</span>
+                        @foreach (var disk in repositoryDisks)
+                        {
+                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Disabled="@(!disk.Mounted)" OnClick="@(() => _path = disk.MountPath)"
+                                     title="@(disk.Problem ?? $"Use {disk.MountPath}")">@disk.Name · @(disk.Mounted ? $"{Fmt.Bytes(disk.FreeBytes)} free" : "not mounted")</MudChip>
+                        }
+                    </div>
+                </MudItem>
+            }
             <MudItem xs="12" md="4">
                 <MudSelect T="int" @bind-Value="_chunkKiB" Label="Block size" Variant="Variant.Outlined">
                     <MudSelectItem T="int" Value="1024">1 MiB (recommended)</MudSelectItem>

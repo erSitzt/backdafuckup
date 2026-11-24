@@ -390,7 +390,26 @@ A repository can live on a backup proxy instead of the backup server: on a volum
 - **A broken connection while a restore point is committed:** the restore point stays *creating* and is completed (if the proxy committed it) or removed when the proxy is back, so no restore point is left outside the catalog.
 - **Agent updates** wait while a repository on the proxy is in use: the server offers the update again every 5 minutes while the proxy stays connected, so it is taken once the repository is idle.
 - **Removing** the repository closes it on the proxy (the data stays, it can be added again); with the last one gone, the agent closes its repository connection. A proxy that holds repositories cannot be removed. *Renew install* voids the agent's key and ends all its connections, the repository connection included: its repositories are offline until the agent is installed again.
-- **The directory on Linux:** the agent's service may write only to the paths its unit allows (`ReadWritePaths`, e.g. `/opt/backdafuckup-proxy`). Setting up a repository disk (iSCSI login, file system, mount, unit settings) by the agent itself comes with the next step.
+- **The directory on Linux:** the agent's service may write only to the paths its unit allows (`ReadWritePaths`, e.g. `/opt/backdafuckup-proxy`), and to its repository disks.
+
+#### Repository disks (Linux proxies)
+
+The proxy's agent can make a LUN of your storage a disk for repositories, so nobody has to log in to the proxy: an iSCSI target that allows only this proxy's initiator (its name is on *Backup Proxies*), e.g. a Synology or MSA target.
+
+1. *Backup Proxies → the proxy's disk icon → Allow*. Off by default: until then the proxy logs in to no target and formats nothing.
+2. Enter the target's IQN and portal (address, or address:port) → *List the target's LUNs*. The agent logs in (not yet at boot) and lists the target's LUNs. Only a blank one can be chosen: no file system, partition table or other signature (`blkid`), no partitions, not in use (LVM, multipath, mounted), and its first and last MiB all zero. Each other LUN says why not.
+3. Choose the LUN, give the disk a name (up to 12 characters: a–z, 0–9, `-`) → *Show what it will do*: every command and file, nothing is changed.
+4. Type the last 6 characters of the LUN's serial → *Prepare the disk*. The agent checks the LUN again right before it writes, then, as a transient systemd unit outside its own sandbox:
+   - sets the target's node to log in at boot (`node.startup=automatic`, this target only) and enables `open-iscsi.service` (`iscsi.service` on RHEL);
+   - makes one GPT partition and an XFS file system labelled with the name (`mkfs.xfs -K`: a new thin LUN needs no discard);
+   - creates the mount point `/srv/backdafuckup/<name>` and makes it immutable (`chattr +i`): while the disk is not mounted, nothing can be written there on the system disk;
+   - writes a mount unit (`What=/dev/disk/by-uuid/…`, `_netdev,noatime,nofail`, after the iSCSI login) and a drop-in for `backdafuckup-proxy.service` (`ReadWritePaths=-/srv/backdafuckup/<name>`, after the mount), enables and starts the mount;
+   - records the disk in `/etc/backdafuckup-proxy/repository-disks.json`, and restarts the agent so that its service may write there.
+5. *Repositories → Add repository → On: proxy …*: the proxy's repository disks are offered as paths.
+
+A repository on a repository disk opens (and is created) only while that disk is mounted with its own file system; otherwise the repository is offline with the reason ("not mounted", "another file system", "the file system does not answer"). The disk's state is on *Backup Proxies* (a chip per proxy, details in the disk panel). After a reboot the agent starts after the mount, or after it failed: then it reports the disk as not mounted (`systemctl status srv-backdafuckup-<name>.mount`).
+
+If a step fails halfway (e.g. `mkfs.xfs` after `parted`), the LUN is no longer blank and is refused from then on: wipe it on the storage (or `wipefs -a` on the proxy) before trying again. Removing a repository disk is done by hand for now: unmount and disable its mount unit, remove the drop-in, `chattr -i` and remove the mount point, and its entry in `repository-disks.json`. Windows proxies (ReFS) follow.
 
 ### Scale-out repositories
 

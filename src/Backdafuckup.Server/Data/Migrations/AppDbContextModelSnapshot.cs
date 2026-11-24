@@ -1635,6 +1635,10 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasColumnType("character varying(16)")
                         .HasColumnName("platform");
 
+                    b.Property<bool>("RepositoryDisksEnabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("repository_disks_enabled");
+
                     b.Property<string>("SmbiosUuid")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")

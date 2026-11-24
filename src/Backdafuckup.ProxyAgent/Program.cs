@@ -28,6 +28,9 @@ namespace Backdafuckup.ProxyAgent;
 /// <item><c>backdafuckup-proxy devices</c>: lists the disks it would report.</item>
 /// <item><c>backdafuckup-proxy prepare-san [--dry-run]</c>: makes the settings SAN access needs (as root or
 /// administrator), see <see cref="SanPreparation"/> and <see cref="WindowsSanPreparation"/>.</item>
+/// <item><c>backdafuckup-proxy prepare-repository-disk --name N --target IQN --portals P[,P] --serial S --size BYTES [--dry-run]</c>
+/// (Linux, as root): makes a blank LUN a repository disk, see <see cref="LinuxRepositoryDisks"/>. The agent runs it as a
+/// transient systemd unit when the console asks for it.</item>
 /// </list>
 /// The agent trusts exactly the server's key (its SHA-256 pin).
 /// </summary>
@@ -80,6 +83,8 @@ internal static class Program
                     return OperatingSystem.IsWindows()
                         ? await new WindowsSanPreparation(PowerShell.Through(), Console.WriteLine).RunAsync(args.Contains("--dry-run"), stop.Token).ConfigureAwait(false)
                         : await new SanPreparation(Console.WriteLine).RunAsync(args.Contains("--dry-run"), stop.Token).ConfigureAwait(false);
+                case "prepare-repository-disk" when !OperatingSystem.IsWindows():
+                    return await PrepareRepositoryDiskAsync(args, stop.Token).ConfigureAwait(false);
                 case "install" when OperatingSystem.IsWindows():
                     var install = EnrollArguments(args);
                     return await WindowsAgent.InstallAsync(token => EnrollAsync(install, AgentPaths.Config, token), stop.Token).ConfigureAwait(false);
@@ -183,9 +188,15 @@ internal static class Program
             new Backdafuckup.Tape.Devices.LocalTapeHost($"proxy {Environment.MachineName}"),
             ct => ConnectAsync(new Uri(server, ProxyAgentProtocol.TapePath(config.ProxyId)), config.AgentKey, config.ServerPins, ct),
             server.ToString(), version, line => AgentLog.Write($"tape: {line}"));
+        // Repository disks (Linux): blank LUNs made into mounted file systems for repositories; a repository on one opens
+        // only while it is mounted.
+        IRepositoryDisks? disks = OperatingSystem.IsWindows() || program is null
+            ? null
+            : new TransientUnitRepositoryDisks(new LinuxRepositoryDisks(new LinuxBlockDevices()), program, restart);
+
         // The repository role (spec 2026-11-24-1246): repositories on this machine, served to the server while it says so.
         await using var repositories = new ProxyRepositoryRole(
-            new Backdafuckup.Storage.Remote.RepositoryHost(log: line => AgentLog.Write($"repository: {line}")),
+            new Backdafuckup.Storage.Remote.RepositoryHost(log: line => AgentLog.Write($"repository: {line}"), checkPath: disks is null ? null : disks.PathRefusal),
             (session, lane, lanes, ct) => ConnectAsync(new Uri(server, ProxyAgentProtocol.RepositoryPath(config.ProxyId, session, lane, lanes)), config.AgentKey, config.ServerPins, ct),
             line => AgentLog.Write(line));
         ProxyAgentClient client;
@@ -220,7 +231,8 @@ internal static class Program
                 update,
                 prepare ? ct => PrepareSanAsync(program!, ct) : null,
                 tape.SetAsync,
-                repositories);
+                repositories,
+                disks);
         }
 
         await client.RunAsync(cancellationToken).ConfigureAwait(false);
@@ -318,6 +330,89 @@ internal static class Program
     /// <summary>agent.json (<see cref="AgentPaths.Config"/>).</summary>
     /// <param name="PrepareSan">False: the agent leaves the machine's settings alone (an admin runs prepare-san, or sets them).</param>
     private sealed record AgentConfig(string ServerUrl, Guid ProxyId, string AgentKey, IReadOnlyList<string> ServerPins, bool? PrepareSan = null);
+
+    /// <summary>prepare-repository-disk: the preparation itself, as root (the agent starts it through systemd-run).</summary>
+    private static async Task<int> PrepareRepositoryDiskAsync(string[] args, CancellationToken cancellationToken)
+    {
+        if (!args.Contains("--dry-run") && !Environment.IsPrivilegedProcess)
+        {
+            Console.Error.WriteLine("prepare-repository-disk partitions, formats and mounts a LUN: run it as root.");
+            return 2;
+        }
+
+        var request = new RepositoryDiskRequest(
+            Option(args, "--name") ?? throw new ArgumentException("--name is missing."),
+            (Option(args, "--portals") ?? throw new ArgumentException("--portals is missing.")).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            Option(args, "--target") ?? throw new ArgumentException("--target is missing."),
+            Option(args, "--serial") ?? throw new ArgumentException("--serial is missing."),
+            long.TryParse(Option(args, "--size"), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var size) ? size : throw new ArgumentException("--size is missing or no number of bytes."));
+        var result = await new LinuxRepositoryDisks(new LinuxBlockDevices()).PrepareAsync(request, args.Contains("--dry-run"), cancellationToken).ConfigureAwait(false);
+        foreach (var line in result.Output)
+        {
+            Console.WriteLine(line);
+        }
+
+        return result.Succeeded ? 0 : 1;
+    }
+
+    /// <summary>
+    /// The agent's repository disks: scanning, listing and the path check in the agent; the preparation as root in a
+    /// transient systemd unit (the service's sandbox keeps /etc/systemd and the devices' file systems out of reach),
+    /// after which the agent restarts so that its service may write to the new mount.
+    /// </summary>
+    private sealed class TransientUnitRepositoryDisks(LinuxRepositoryDisks local, string program, Action<int> restart) : IRepositoryDisks
+    {
+        public IReadOnlyList<ProxyRepositoryDisk> List() => local.List();
+
+        public string? PathRefusal(string path) => local.PathRefusal(path);
+
+        public Task<IReadOnlyList<ProxyDiskCandidate>> ScanAsync(IReadOnlyList<string> portals, string targetIqn, CancellationToken cancellationToken) =>
+            local.ScanAsync(portals, targetIqn, cancellationToken);
+
+        public async Task<RepositoryDiskResult> PrepareAsync(RepositoryDiskRequest request, bool dryRun, CancellationToken cancellationToken)
+        {
+            if (dryRun)
+            {
+                return await local.PrepareAsync(request, dryRun: true, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (LinuxRepositoryDisks.NameRefusal(request.Name) is { } refusal)
+            {
+                return new RepositoryDiskResult(false, [$"Refused: {refusal}"], null);
+            }
+
+            var (code, output) = await Commands.RunAsync("systemd-run",
+            [
+                "--wait", "--pipe", "--collect", "--quiet", "--unit", $"backdafuckup-proxy-repository-disk-{request.Name}", program, "prepare-repository-disk",
+                "--name", request.Name, "--target", request.TargetIqn, "--portals", string.Join(',', request.Portals), "--serial", request.Serial,
+                "--size", request.SizeBytes.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ], cancellationToken).ConfigureAwait(false);
+            var lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+            if (code == Commands.NotFound)
+            {
+                lines.Add("Failed: systemd-run is missing: the agent can prepare repository disks only on a machine with systemd.");
+            }
+
+            var disk = local.List().FirstOrDefault(d => d.Name == request.Name);
+            var succeeded = code == 0 && disk is not null;
+            if (succeeded)
+            {
+                lines.Add("The agent restarts in a few seconds, so that its service may write to the new disk.");
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(3), CancellationToken.None).ConfigureAwait(false);
+                    AgentLog.Write($"Restarting for repository disk {request.Name}.");
+                    restart(0);
+                }, CancellationToken.None);
+            }
+            else if (code != 0 && !lines.Any(l => l.StartsWith("Refused:", StringComparison.Ordinal) || l.StartsWith("Failed:", StringComparison.Ordinal)))
+            {
+                lines.Add($"Failed: prepare-repository-disk ended with exit code {code}.");
+            }
+
+            return new RepositoryDiskResult(succeeded, lines, disk);
+        }
+    }
 
     /// <summary>
     /// Runs prepare-san as a transient systemd unit: the service's own sandbox (ProtectSystem=strict) keeps /etc/lvm

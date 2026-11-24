@@ -42,4 +42,10 @@ public sealed class ProxyEntity
     /// is turned on, the agent opens no tape channel and touches no tape device.
     /// </summary>
     public bool TapeEnabled { get; set; }
+
+    /// <summary>
+    /// The proxy may prepare repository disks: log in to a target the admin names, and partition, format and mount a blank
+    /// LUN of it (spec 2026-11-24-1246, stage 2). Off by default; the console turns it on per proxy.
+    /// </summary>
+    public bool RepositoryDisksEnabled { get; set; }
 }

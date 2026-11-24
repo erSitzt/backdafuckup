@@ -198,3 +198,20 @@ after asking.
 - Lab (runbook PR1–PR3, 2026-11-24): passed on the Linux test proxy.
 - Not yet: micro-batching of reuse checks across parallel puts (one round trip per changed chunk now), fault-injection tests,
   lab throughput (runbook PR1–PR3).
+
+### P2 – repository disks, Linux (2026-11-24)
+- `Proxy/RepositoryDisks.cs`: `IRepositoryDisks`, `LinuxRepositoryDisks` (scan of the admin's target: discovery `-o new` and
+  login without touching `node.startup`; LUNs by `iscsiadm -m session -P 3`; blank = serial known, no partitions, no
+  holders, not mounted, `blkid -p` finds nothing, first and last MiB zero), preparation (node.startup automatic for that
+  target, enable open-iscsi/iscsi, parted GPT, `mkfs.xfs -K -L name`, mount point `chattr +i`, mount unit by UUID with
+  `_netdev,nofail`, drop-in `ReadWritePaths=-…` + ordering for the agent's service, enable --now, check, registry
+  `/etc/backdafuckup-proxy/repository-disks.json`), dry run listing every command and file, path check for the
+  repository host (a repository on a disk opens only while that file system is mounted there).
+- Agent: `prepare-repository-disk` command run through `systemd-run` (outside the sandbox), restart afterwards; messages
+  `disk-list`/`disk-scan`/`disk-prepare`, capability `repository-disks-v1`, disks in the hello; refused while disks are
+  open or a repository is in use.
+- Server: `ProxyEntity.RepositoryDisksEnabled` (migration `ProxyRepositoryDisks`), `PUT/GET /api/proxies/{id}/repository-disks`,
+  `POST …/scan`, `POST …/repository-disks` (dry run, or confirmed by the serial's last 6 characters); disks on `ProxyDto`.
+- Console: disk panel on *Backup Proxies* (allow, scan, choose a blank LUN, dry run, confirm); *Repositories → Add* offers
+  the proxy's disks as paths.
+- Not yet: Windows (ReFS, write-through commit), removing a disk from the console, path-loss alerting beyond the state shown.

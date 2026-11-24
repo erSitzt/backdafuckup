@@ -36,6 +36,19 @@ public static class ProxyEndpoints
             .WithDescription("Turns tape on or off for a proxy. On: its agent opens a tape channel and the proxy is a tape host (Tape → Add library); no tape device is " +
                              "touched until the host is scanned or a library uses it. Off: refused while libraries use the proxy.");
 
+        proxies.MapPut("/{id:guid}/repository-disks", (Guid id, SetProxyRepositoryDisksDto request, ProxyAgents agents, CancellationToken ct) =>
+            Run(async () => Results.Ok(await agents.SetRepositoryDisksAsync(id, request.Enabled, ct))))
+            .WithDescription("Lets a proxy prepare repository disks (log in to a target you name, partition, format and mount a blank LUN of it), or not. Off by default.");
+        proxies.MapGet("/{id:guid}/repository-disks", (Guid id, ProxyAgents agents, CancellationToken ct) => Run(async () => Results.Ok(await agents.ListDisksAsync(id, ct))))
+            .WithDescription("The proxy's repository disks and their state now, as its agent sees them.");
+        proxies.MapPost("/{id:guid}/repository-disks/scan", (Guid id, ScanProxyDisksDto request, ProxyAgents agents, CancellationToken ct) =>
+            Run(async () => Results.Ok(await agents.ScanDisksAsync(id, request, ct))))
+            .WithDescription("Logs the proxy in to the target and lists its LUNs; each says why it cannot become a repository disk (signature, partitions, in use, not blank).");
+        proxies.MapPost("/{id:guid}/repository-disks", (Guid id, PrepareProxyDiskDto request, ProxyAgents agents, CancellationToken ct) =>
+            Run(async () => Results.Ok(await agents.PrepareDiskAsync(id, request, ct))))
+            .WithDescription("Makes a blank LUN a repository disk on the proxy (iSCSI login at boot, GPT, XFS, mount), or with dryRun only lists the commands. " +
+                             "Needs the last 6 characters of the LUN's serial; the agent checks the LUN again before writing and restarts afterwards.");
+
         // The agent's side: like the other agents' interfaces these ignore the user sign-in; the agent proves itself.
         var accept = new WebSocketAcceptContext { KeepAliveInterval = TimeSpan.FromSeconds(20), KeepAliveTimeout = TimeSpan.FromSeconds(60) };
         app.MapPost("/" + Proxy.ProxyAgentProtocol.EnrollPath, (EnrollProxyRequestDto request, ProxyAgents agents, HttpContext http, CancellationToken ct) =>

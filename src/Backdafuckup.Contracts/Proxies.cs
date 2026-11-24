@@ -29,12 +29,35 @@ public sealed record ProxyDto(
     string? SanRefusal = null,
     string? Platform = null,
     bool TapeEnabled = false,
-    bool TapeConnected = false);
+    bool TapeConnected = false,
+    bool RepositoryDisksEnabled = false,
+    IReadOnlyList<ProxyRepositoryDiskDto>? RepositoryDisks = null);
 
 public sealed record CreateProxyDto(string Name);
 
 /// <summary>Tape on or off for a proxy: on, its machine's tape devices can be scanned and used like a tape agent's.</summary>
 public sealed record SetProxyTapeDto(bool Enabled);
+
+/// <summary>Whether the proxy may prepare repository disks (log in to a target, partition, format and mount a blank LUN); off by default.</summary>
+public sealed record SetProxyRepositoryDisksDto(bool Enabled);
+
+/// <summary>A repository disk of a proxy: a LUN with one file system, mounted at <paramref name="MountPath"/> for repositories.</summary>
+/// <param name="Problem">Why it cannot be used now (not mounted, another file system there, no answer), or null.</param>
+public sealed record ProxyRepositoryDiskDto(
+    string Name, string Serial, string TargetIqn, string MountPath, string FileSystem, bool Mounted, long TotalBytes, long FreeBytes, string? Problem);
+
+/// <summary>A LUN of the target as the proxy sees it; <paramref name="Refusal"/> says why it cannot become a repository disk.</summary>
+public sealed record ProxyDiskCandidateDto(string Device, string? Serial, long SizeBytes, string? Model, string? Refusal);
+
+/// <summary>The target whose LUNs to list: its IQN and portal(s) ("address" or "address:port").</summary>
+public sealed record ScanProxyDisksDto(string TargetIqn, IReadOnlyList<string> Portals);
+
+/// <summary>Make a LUN (as the scan showed it) a repository disk, or only show what that would do.</summary>
+/// <param name="ConfirmSerial">The last 6 characters of the LUN's serial, typed by the admin; needed unless <paramref name="DryRun"/>.</param>
+public sealed record PrepareProxyDiskDto(string Name, string TargetIqn, IReadOnlyList<string> Portals, string Serial, long SizeBytes, bool DryRun, string? ConfirmSerial = null);
+
+/// <summary>What preparing (or the dry run) did, line by line; the last line has the reason when it did not work.</summary>
+public sealed record PrepareProxyDiskResultDto(bool Succeeded, IReadOnlyList<string> Output, ProxyRepositoryDiskDto? Disk);
 
 /// <summary>The proxy agent the server offers for download (built by scripts/build-proxy.sh); empty if it has none.</summary>
 public sealed record ProxyPackageDto(string? Version, IReadOnlyList<ProxyPackageFileDto> Files);

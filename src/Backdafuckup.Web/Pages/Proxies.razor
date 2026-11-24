@@ -22,6 +22,11 @@
     </MudPaper>
 }
 
+@if (_disksFor is { } disksFor)
+{
+    <ProxyRepositoryDisksPanel Proxy="@(_proxies?.FirstOrDefault(p => p.Id == disksFor.Id) ?? disksFor)" Closed="@(() => _disksFor = null)" Changed="LoadAsync" />
+}
+
 @if (_install is not null)
 {
     <MudPaper Class="pa-4 mb-4" Elevation="2">
@@ -170,6 +175,13 @@ else if (_proxies.Count > 0)
                 {
                     <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="Color.Warning" title="Backup from storage snapshots: see below">SAN: @Missing(refusal)</MudChip>
                 }
+                @if (context.RepositoryDisks is { Count: > 0 } repositoryDisks)
+                {
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="@(repositoryDisks.All(d => d.Mounted) ? Color.Success : Color.Warning)"
+                             title="@string.Join("; ", repositoryDisks.Select(d => $"{d.Name}: {d.MountPath}{(d.Problem is { } p ? $" ({p})" : "")}"))">
+                        @repositoryDisks.Count repository disk@(repositoryDisks.Count == 1 ? "" : "s")
+                    </MudChip>
+                }
                 @if (context.TapeEnabled)
                 {
                     <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="@(context.TapeConnected ? Color.Success : Color.Warning)"
@@ -195,6 +207,13 @@ else if (_proxies.Count > 0)
                     <MudIconButton Icon="@AppIcons.Tape" Size="Size.Small" Color="@(context.TapeEnabled ? Color.Primary : Color.Default)" OnClick="@(() => SetTapeAsync(context))" Disabled="_busy"
                                    aria-label="@(context.TapeEnabled ? "Tape off" : "Tape on")" />
                 </MudTooltip></RoleGate>
+                @if (context.Capabilities.Contains("repository-disks-v1"))
+                {
+                    <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="Repository disks: make a blank LUN of your storage a disk for repositories on this proxy">
+                        <MudIconButton Icon="@Icons.Material.Filled.Storage" Size="Size.Small" Color="@(context.RepositoryDisksEnabled ? Color.Primary : Color.Default)"
+                                       OnClick="@(() => _disksFor = context)" Disabled="_busy" aria-label="Repository disks" />
+                    </MudTooltip></RoleGate>
+                }
                 <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="A new install token; the proxy's current key stops working until it enrolls again.">
                     <MudIconButton Icon="@Icons.Material.Filled.Key" Size="Size.Small" OnClick="@(() => RenewAsync(context))" Disabled="_busy" />
                 </MudTooltip></RoleGate>
@@ -247,6 +266,7 @@ else if (_proxies.Count > 0)
     private List<ProxyDto>? _proxies;
     private ProxyPackageDto? _package;
     private ProxyInstallDto? _install;
+    private ProxyDto? _disksFor;
     private string _os = "linux";
     private bool _adding;
     private bool _busy;
@@ -307,6 +327,8 @@ else if (_proxies.Count > 0)
         "nbd-v1" => "NBD",
         "san-v1" => "SAN",
         "tape-v1" => "Tape-capable",
+        "repository-v1" => "Repositories",
+        "repository-disks-v1" => "Repository disks",
         _ => capability,
     };
 

@@ -45,6 +45,9 @@ public static class ProxyAgentProtocol
     /// <summary>The proxy can hold repositories (see <see cref="RepositoryPath"/>).</summary>
     public const string CapabilityRepository = Core.Proxies.ProxyCapabilities.Repository;
 
+    /// <summary>The proxy can prepare repository disks (<see cref="ProxyMessageTypes.DiskScan"/>, <see cref="ProxyMessageTypes.DiskPrepare"/>).</summary>
+    public const string CapabilityRepositoryDisks = Core.Proxies.ProxyCapabilities.RepositoryDisks;
+
     public const string EnrollPath = "api/agent/proxies/enroll";
 
     /// <summary>The agent's program file of the server's package, for its self-update (authenticated with the agent key).</summary>
@@ -90,6 +93,23 @@ public static class ProxyMessageTypes
 
     /// <summary>Repository connection on or off (<see cref="ProxyAgentMessage.TapeEnabled"/> carries the state): on while the proxy holds repositories.</summary>
     public const string Repositories = "repositories";
+
+    /// <summary>Server → agent: the repository disks and their state now (<see cref="ProxyAgentMessage.RepositoryDisks"/>).</summary>
+    public const string DiskList = "disk-list";
+
+    /// <summary>
+    /// Server → agent: log in to the target (<see cref="ProxyAgentMessage.TargetIqn"/> at <see cref="ProxyAgentMessage.Portals"/>)
+    /// and list its LUNs (<see cref="ProxyAgentMessage.DiskCandidates"/>), each with why it cannot become a repository disk.
+    /// </summary>
+    public const string DiskScan = "disk-scan";
+
+    /// <summary>
+    /// Server → agent: make the LUN (<see cref="ProxyAgentMessage.Serial"/>, <see cref="ProxyAgentMessage.SizeBytes"/>) of the
+    /// target a repository disk named <see cref="ProxyAgentMessage.DiskName"/>, or with <see cref="ProxyAgentMessage.DryRun"/>
+    /// only say what would be done. Reply: <see cref="ProxyAgentMessage.Output"/>, <see cref="ProxyAgentMessage.Succeeded"/>, the disk.
+    /// Refused while disks are open or a repository is in use; after it, the agent restarts.
+    /// </summary>
+    public const string DiskPrepare = "disk-prepare";
 
     /// <summary>Server → agent: log in to an array's iSCSI target at these portals (once), then rescan its sessions.</summary>
     public const string IscsiLogin = "iscsi-login";
@@ -184,6 +204,24 @@ public sealed record ProxyAgentMessage
 
     // reply
     public ProxyDevice? Device { get; init; }
+
+    /// <summary>hello, disk-list, disk-prepare: the repository disks of the machine.</summary>
+    public IReadOnlyList<ProxyRepositoryDisk>? RepositoryDisks { get; init; }
+
+    /// <summary>disk-scan reply: the target's LUNs.</summary>
+    public IReadOnlyList<ProxyDiskCandidate>? DiskCandidates { get; init; }
+
+    /// <summary>disk-prepare: the repository disk's name.</summary>
+    public string? DiskName { get; init; }
+
+    /// <summary>disk-prepare: only say what would be done.</summary>
+    public bool? DryRun { get; init; }
+
+    /// <summary>disk-prepare reply: what was done (or would be), line by line.</summary>
+    public IReadOnlyList<string>? Output { get; init; }
+
+    /// <summary>disk-prepare reply: whether it worked (a refusal or failure has its reason in the last line of <see cref="Output"/>).</summary>
+    public bool? Succeeded { get; init; }
 }
 
 /// <summary>Whether a TCP connection to an iSCSI portal ("address:port") opened; <see cref="Error"/> says why not.</summary>

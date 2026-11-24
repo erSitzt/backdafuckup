@@ -28,10 +28,11 @@ public sealed record ProxyHostInfo(
 /// </param>
 /// <param name="tape">Turns the tape role on or off when the server says so (<see cref="ProxyTapeRole.SetAsync"/>); null: the agent has none.</param>
 /// <param name="repositories">The repository role (<see cref="ProxyRepositoryRole"/>): its connection on or off as the server says, and whether it is busy (no self-update then); null: none.</param>
+/// <param name="disks">The machine's repository disks (<see cref="IRepositoryDisks"/>); null: the agent prepares none.</param>
 public sealed class ProxyAgentClient(
     ProxyAgentSettings settings, ProxyHostInfo host, IBlockDevices devices, Func<Uri, string, CancellationToken, Task<WebSocket>> connect, Action<string> log,
     IIscsiInitiator? iscsi = null, Func<CancellationToken, Task<IReadOnlyList<string>>>? sanCheck = null, Func<ProxyAgentMessage, Task>? update = null,
-    Func<CancellationToken, Task>? prepareSan = null, Func<bool, Task>? tape = null, ProxyRepositoryRole? repositories = null)
+    Func<CancellationToken, Task>? prepareSan = null, Func<bool, Task>? tape = null, ProxyRepositoryRole? repositories = null, IRepositoryDisks? disks = null)
 {
     private readonly ConcurrentDictionary<string, OpenHandle> _handles = new(StringComparer.Ordinal);
 
@@ -107,7 +108,9 @@ public sealed class ProxyAgentClient(
                 .. sanRefusal is null ? [ProxyAgentProtocol.CapabilitySan] : Array.Empty<string>(),
                 .. tape is not null ? [ProxyAgentProtocol.CapabilityTape] : Array.Empty<string>(),
                 .. repositories is not null ? [ProxyAgentProtocol.CapabilityRepository] : Array.Empty<string>(),
+                .. disks is not null ? [ProxyAgentProtocol.CapabilityRepositoryDisks] : Array.Empty<string>(),
             ],
+            RepositoryDisks = disks?.List(),
             Devices = await devices.ListAsync(cancellationToken).ConfigureAwait(false),
             InitiatorName = initiator,
             SanRefusal = sanRefusal,
@@ -236,6 +239,12 @@ public sealed class ProxyAgentClient(
                 ProxyMessageTypes.Update => Update(command),
                 ProxyMessageTypes.Tape when tape is not null => await TapeAsync(command).ConfigureAwait(false),
                 ProxyMessageTypes.Repositories when repositories is not null => await RepositoriesAsync(command).ConfigureAwait(false),
+                ProxyMessageTypes.DiskList when disks is not null => Reply(command) with { RepositoryDisks = disks.List() },
+                ProxyMessageTypes.DiskScan when disks is not null => Reply(command) with
+                {
+                    DiskCandidates = await disks.ScanAsync(command.Portals ?? [], command.TargetIqn ?? string.Empty, cancellationToken).ConfigureAwait(false),
+                },
+                ProxyMessageTypes.DiskPrepare when disks is not null => await DiskPrepareAsync(disks, command, cancellationToken).ConfigureAwait(false),
                 _ => Error(command, $"unknown command '{command.Type}'"),
             };
         }
@@ -427,6 +436,31 @@ public sealed class ProxyAgentClient(
         }
 
         log($"Released {open.Device.Device.Path} ({handle}){(deleteDevice ? " and removed it from the kernel" : string.Empty)}.");
+    }
+
+    /// <summary>Prepares a repository disk (or says what it would do); not while a disk is open or a repository in use.</summary>
+    private async Task<ProxyAgentMessage> DiskPrepareAsync(IRepositoryDisks repositoryDisks, ProxyAgentMessage command, CancellationToken cancellationToken)
+    {
+        var dryRun = command.DryRun is true;
+        if (!dryRun && !_handles.IsEmpty)
+        {
+            return Error(command, $"{host.HostName}: {_handles.Count} disk(s) open for a session; prepare the repository disk when it has finished");
+        }
+
+        if (!dryRun && repositories is { Busy: true })
+        {
+            return Error(command, $"{host.HostName}: a repository on this proxy is in use; prepare the repository disk when it is idle");
+        }
+
+        var request = new RepositoryDiskRequest(command.DiskName ?? string.Empty, command.Portals ?? [], command.TargetIqn ?? string.Empty, command.Serial ?? string.Empty, command.SizeBytes ?? 0);
+        log($"Repository disk {request.Name}: {(dryRun ? "dry run" : "preparing")} LUN {request.Serial} of {request.TargetIqn}.");
+        var result = await repositoryDisks.PrepareAsync(request, dryRun, cancellationToken).ConfigureAwait(false);
+        foreach (var line in dryRun ? [] : result.Output)
+        {
+            log($"Repository disk {request.Name}: {line}");
+        }
+
+        return Reply(command) with { Succeeded = result.Succeeded, Output = result.Output, RepositoryDisks = result.Disk is { } disk ? [disk] : [] };
     }
 
     private static ProxyAgentMessage Reply(ProxyAgentMessage command) => new() { Type = ProxyMessageTypes.Reply, Id = command.Id };
