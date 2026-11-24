@@ -1,0 +1,160 @@
+# Proxy Data Movers — Plan
+
+## Context
+
+Every byte of backup data passes the backup server today. Proxies only serve source disks (NBD over WebSocket tunnels
+for HotAdd and array snapshot LUNs; LVHD/VMFS are parsed on the server). The pipeline (chunk, hash, dedupe, compress)
+runs in the server, and a repository is a directory on the server: `LocalDirectoryRepository`, held by one process
+through `.owner.lock`, with GC protection, pins and the pack index in that process's memory. The user runs Veeam with
+physical proxies P1 and P2 (two physical proxies) that reach the Alletra (sources, SAN snapshots) and the HPE MSA (repository storage)
+over iSCSI or FC, so data moves from source to repository on the proxy. The user wants the same. A Synology iSCSI target
+(a test volume on a Synology NAS) is there to build and test with on a non-production proxy.
+
+## Decisions (user, 2026-11-24)
+
+- **One proxy kind** with capabilities (HotAdd, NBD, SAN, Tape, new: repository host); a proxy does what its machine reaches.
+- **Per job:** proxies *automatic* (default) or a fixed list, as in Veeam. Automatic prefers **direct** (one proxy reads
+  the source and holds the target repository, e.g. P1: Alletra snapshot in, MSA LUN out), then **proxy to proxy** (the
+  reading proxy hashes and compresses, the repository's proxy takes only missing chunks), then **through the server**
+  (sources only the server reaches, e.g. XCP-ng NBD today).
+- **LUN setup by the agent** from the console after confirmation: iSCSI login (persistent), GPT, format (Windows ReFS
+  64K, NTFS 64K before Server 2019; Linux XFS), mount. FC LUNs are presented by the admin; the agent formats and mounts.
+- **Port on repository proxies** for proxy-to-proxy data: 9556/tcp, TLS with the proxy's key pinned by the server,
+  one-time token per connection, open only while the proxy holds a repository.
+- **First repository:** the Synology target on a Linux test proxy; then P1/P2 with MSA LUNs (Windows; every
+  step there asked first). P1 and P2 each get their own LUN (a ReFS/NTFS LUN is mounted by one server); later one
+  scale-out repository over both.
+- **Stage 1:** backup, full VM restore, verify, GC on proxy repositories. **Later:** instant recovery served from the
+  repository's proxy, file/SQL/AD restores, tape written on the proxy (MSL6480 on P1), scale-out extents on proxies,
+  copies between repositories, P2.
+- **Roadmap:** next in phase 2, before SMB/NFS/S3. **Visuals:** none. **References:** computer backup "hash first",
+  proxy tape channel, `prepare-san`, scale-out moves (approved).
+
+## Design
+
+**A. Repository host role.** `BackupRepositoryEntity.HostProxyId` (null: the server); path uniqueness is (host, path).
+Only the proxy agent ever opens the repository (owner lock, GC protection, writers, pins, plans all stay on the proxy,
+keyed by channel session and handle). The server uses `RemoteRepository` (implements the repository interfaces), which
+talks to the agent over a **repository protocol**: binary over `WebSocketStream` like the NBD tunnels (pooled buffers,
+header = request id/op/length, one control lane plus 4–8 data lanes, credit-based flow control for streams, no RPC
+timeout for GC/verify/convert: cancellable with progress frames). Capability flag `repository-v1`; the proxy protocol
+version stays (a bump would strand agents). Losing the channel disposes the proxy's writers (uncommitted restore points
+deleted) and drops pins; nothing re-attaches.
+
+**B. Core seams first.** Async and batch members instead of sync calls over the wire (`PinAsync`, `BeginWriteAsync`,
+`TryReuseChunksAsync`, `PlanReadAsync` returning a summary + handle the proxy re-plans locally, cached storage stats,
+`TryGetManifestAsync(id)`); `IRepositoryMaintenance` (pack upgrade, loose packing, format/pack stats, repack options)
+replacing the casts to `LocalDirectoryRepository`; one host-aware service for `DriveInfo`/`Directory.Exists`/`repo.json`
+checks; proxy paths in `ManifestPath` prefixed with the proxy and never used as server paths.
+
+**C. Writes into a proxy repository.**
+- **Through the server (3a)** is the remote writer itself: micro-batched "have?" checks across the pipeline's parallel
+  puts (64 ids or 1–2 ms), missing chunks compressed with `ChunkCodec` and sent as stored records (the proxy decodes and
+  re-hashes). Every producer through `IRepositoryWriter`/`ISqlBackupWriter` works this way (VM disks, computers, SQL
+  backups, Kubernetes, imports); the prehashed sink calls `TryReuseChunksAsync` outside its lock.
+- **Direct (3b):** the server keeps snapshots, CBT, guest processing and the catalog and sends `backup-disk` per disk
+  (reader spec: device by WWN/serial, layer raw / LVHD chain / VMFS path, changed extents in binary, base point, disk key,
+  chunk size); the agent runs `DiskBackupPipeline` against its local writer, reads the base index and writes the new
+  one locally, streams progress, returns index ref and counters. No NBD tunnel is opened for such disks.
+- **Proxy to proxy (3c):** the reading proxy runs the pipeline with the remote writer pointed at the repository proxy's
+  port (token from the server).
+- **Planner:** job setting `Proxies: automatic | list`; per VM/disk the server picks direct > proxy to proxy > server from
+  capabilities (SAN host objects, HotAdd placement, repositories held, listener reachable) and logs the choice and why;
+  falls back when a step fails before data is written.
+
+**D. Consistency and lifecycle.** A transport failure during commit is "outcome unknown": the row stays `Creating`,
+commit is idempotent (same id and manifest hash), and each proxy repository is reconciled when its proxy connects (also
+startup leftovers that today run only once at server start). A proxy offline → its repositories offline at once (fail
+fast; metrics don't hang). Self-update is refused while a hosted repository is busy; the server drains (no new sessions)
+and offers it again when idle; shutdown disposes repositories (seals packs) within the stop timeout. GC time cutoffs are
+only ever computed on the proxy. Deleting a proxy that hosts repositories is refused. In stage 1 instant recovery and
+file-level browsing from proxy repositories are refused with a reason (synchronous chunk reads over the network; stage 2);
+proxy repositories cannot be scale-out extents yet.
+
+**E. LUN setup (safety).** Per-proxy opt-in "may prepare repository disks", off by default (stays off on P1 until
+asked). Candidates: only LUNs of the target IQN the admin entered, by serial/NAA, no signature (blkid/wipefs; zero first
+and last MiB), not open, not an array snapshot serial; checked again right before writing; the admin types the serial
+suffix and size. The console shows every command first (as the host-object dialog does). The repository root gets a host
+claim (proxy id + machine id) and must be a mount point with the expected file system UUID before open/create (an
+unmounted mount point must never become a repository on the system disk). **Linux:** node record automatic, other
+Synology targets' records manual, `.mount` unit with `_netdev` and ordering after iscsid, a drop-in for the proxy
+service (`ReadWritePaths`, `RequiresMountsFor`) done through `systemd-run` (the unit is `ProtectSystem=strict`); the
+install script keeps drop-ins; path-loss (XFS shutdown) detected and reported. **Windows:** persistent
+`Connect-IscsiTarget`, service depends on MSiSCSI, the LUN set online and writable once despite SAN policy
+OfflineShared, ReFS only on Server SKUs; source disks stay read-only; manifest rename with `MOVEFILE_WRITE_THROUGH`
+(Windows has no fsync/syncfs path today); Synology write cache needs a UPS or a verified flush.
+
+## Tasks
+
+### Task 1: Save spec documentation
+`agent-os/specs/2026-11-24-1246-proxy-data-movers/` with `plan.md` (this plan), `shape.md` (scope, the decisions above,
+context: Veeam proxies P1/P2, MSA, Alletra, Synology), `standards.md` (pointer to the foundation spec's standards;
+public APIs only, no purchased-product code, English docs, placeholders instead of internal names), `references.md`
+(repository interfaces and callers, `DiskBackupPipeline(.Prehashed)`, `MachineProtocol`, proxy agent + tape channel,
+`SanPreparation`, `ChainMover`). Roadmap entry in `agent-os/product/roadmap.md`. Commit.
+
+### Task 2: P0 – Core seams (no behaviour change)
+Async/batch interface members, `IRepositoryMaintenance`, plan summary + handle, `TryGetManifestAsync`, host-aware path
+service, `HostProxyId` column + migration, prehashed sink refactor. Files: `Core/Repository/IBackupRepository.cs`,
+`RepositoryTransfer.cs`, `Storage/LocalDirectoryRepository*.cs`, `DataMover/DiskBackupPipeline.Prehashed.cs`,
+`Server/Engine/{EngineInfrastructure,RestoreSessionRunner,RestorePointAccess}.cs`, `Telemetry/StateMetrics.cs`,
+`Api/InfrastructureEndpoints.cs`, `ScaleOut/{ChainMover,ScaleOutAdmin}.cs`, `Tape/TapeSetWriter.cs`, `Data/Entities.cs`.
+Exit: all tests green; no server cast to `LocalDirectoryRepository` left except the factory and the tape cache; a
+repository contract test suite passes against the local repository.
+
+### Task 3: P1 – Repository role and remote repository (on a directory mounted on a Linux test proxy)
+Repository protocol with lanes; `Proxy/ProxyRepositoryRole.cs` + dispatcher; `Server/Proxies/RemoteRepository*.cs`,
+`ProxyRepositoryChannels.cs`; `ProxyAgents.cs`/`ProxyEndpoints.cs`; agent references Storage; 3a writer (incl. SQL);
+verify/GC/convert on the proxy; create/import with `HostProxyId` (console: *Repositories → Add → on a proxy*); offline
+handling; commit reconciliation (`BackupSessionRunner.cs`, `EngineServices.cs`); update gating and drain; refusals for
+IR/browse/scale-out. Exit: contract suite over an in-memory transport incl. the GC concurrency test and fault injection;
+API tests: XCP-ng full + incremental into a proxy repository, bit-identical restore, full verify, retention + GC frees
+space, agent killed mid-backup → task fails with reason, no orphan, back online after reconnect, update offered when idle;
+lab throughput with 4 lanes at least the server-local repository's.
+
+### Task 4: P2 – LUN setup, Linux/XFS first, then Windows/ReFS
+`Proxy/RepositoryDisks.cs` (+ `Windows/WindowsRepositoryDisks.cs`), `San.cs` (node startup), proxy unit + install script
+drop-ins, opt-in flag on `ProxyEntity`, `Storage/AtomicFile.cs` write-through; console *Backup Proxies → proxy → Add
+repository storage* wizard. Exit: unit tests for candidate filter and command plans; lab: Synology on a Linux test proxy end to end,
+reboot → online without help, 3-minute Synology outage idle recovers and during a backup fails cleanly (`xfs_repair -n`
+clean), foreign/non-blank disks refused; Windows variant on the lab Windows VM before any production proxy.
+
+### Task 5: P3 – Direct backups on the repository's proxy (HotAdd) and proxy selection
+`backup-disk` op and agent pipeline host (agent references DataMover); `BackupSessionRunner.BackupDiskAsync`,
+`Core/Proxies/IProxyPool.cs` (proxy + handle of a disk), lazy NBD tunnels, `VSphereBackupSession` proxy choice preferring
+the repository proxy; job setting `Proxies: automatic | list` (entity, editor, planner, log lines). Exit: direct and
+through-server runs of the same VM give identical indexes; no tunnel opened for direct disks; server NIC carries almost
+no disk data.
+
+### Task 6: P4 – Direct backups from SAN snapshots and XCP-ng NBD on the proxy
+Lvhd/Vmfs readers in the agent with a reader spec (`Arrays/ArrayDiskReaders.cs`, `ArraySnapshotService.cs`), XCP-ng NBD
+read by the proxy (NBD details from the server), `UnchangedRegionCheck` on the proxy; fallback to the server path when
+the proxy cannot reach the source. Exit: array snapshot backups land in the proxy repository and pass the checks.
+
+### Task 7: P5 – Proxy to proxy
+Listener on repository proxies (9556, TLS pinned, tokens issued by the server, open only while holding a repository),
+remote writer from a reading proxy; planner uses it when direct is not possible. Exit: a VM read by one proxy lands in
+another proxy's repository without passing the server; refused tokens and unreachable listener fall back with a reason.
+
+### Task 8: Later stages (own specs or tasks)
+Instant recovery and file/SQL/AD restores from the repository's proxy, tape on the proxy (local `TapeSetWriter`), scale-out
+with proxy extents (P1 + P2), copies between repositories, P2 onboarding.
+
+Each implementation task: tests green, admin guide and runbook updated, commit and deploy; steps on P1/P2 only
+after asking.
+
+## Verification
+- **Contract suite** (new Repository tests): one abstract suite run against the local repository and against
+  `RemoteRepository` over an in-memory duplex (pipes + `WebSocket.CreateFromStream`) to the proxy host role; port the GC
+  concurrency, import-reuse-before-commit, repack and SQL GC tests. **Fault injection:** drop after N bytes, after a commit
+  before its reply, during `ReadStoredAsync`.
+- **Server integration** (`ApiIntegrationTests.ProxyRepository.cs`, pattern of `ApiIntegrationTests.ProxyTape.cs`):
+  in-process `ProxyAgentClient` with the repository role on a temp directory, server `TimeProvider` injected; create,
+  backup from the fake XCP-ng pool, restore, verify, retention + GC, disconnect mid-backup, reconnect, update offer;
+  P3 with the vSphere fake and `FileBlockDevices` (no tunnel, identical indexes).
+- **Agent unit tests** (Proxy.Tests): disk-preparation planner with a fake command runner (candidate filter, command
+  order, mount unit and drop-in, refusals), Windows scripts, dispatcher handle lifetimes. **DataMover.Tests:** batching
+  writer, reuse outside the lock.
+- **Lab** (runbook section): Synology on a Linux test proxy (setup, reboot, path loss idle/busy, DSM update, power cut if possible),
+  throughput by lane count, Defender exclusion on Windows; then P1/P2 with MSA LUNs and Alletra snapshots (asked first),
+  throughput compared with the server path.

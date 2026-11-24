@@ -57,6 +57,9 @@
 
 ## Phase 2: Post-Launch
 
+- **Proxy data movers and repositories on proxies (user request 2026-11-24; spec `2026-11-24-1246-proxy-data-movers`), next, before SMB/NFS/S3 targets:** physical or virtual proxies that reach the sources and storage for backups read, deduplicate, compress and write the backup themselves, so the data does not pass the backup server
+  - One proxy kind with capabilities; per job automatic (direct, then proxy to proxy, then through the server) or a fixed list of proxies
+  - Repositories on proxy-attached LUNs (iSCSI or FC), set up by the agent from the console (ReFS or XFS); stage 1 backup, restore, verify, GC; later instant recovery, file/SQL/AD restores and tape on the proxy, scale-out over several proxies
 - **Computer backup (user request 2026-11-22; spec `2026-11-22-1608-computer-backup`), next before users/roles/audit:** physical Windows workstations and servers backed up by our agent, managed centrally (push install or setup package, schedules on the server, catch-up for computers that were off)
   - Whole computer (all fixed disks as images through a VSS snapshot; each run reads the allocated data, hashes it on the computer and sends only chunks the repository lacks) or selected folders
   - Restores: files; as a new VM on XCP-ng or vSphere with an offline boot fix of the restored image; instant recovery on vSphere and on XCP-ng (new, then also for XCP-ng VMs); bare metal from media built from Windows RE
