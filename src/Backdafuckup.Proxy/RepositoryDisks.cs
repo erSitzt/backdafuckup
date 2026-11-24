@@ -132,8 +132,10 @@ public sealed partial class LinuxRepositoryDisks(
         ArgumentNullException.ThrowIfNull(portals);
         ArgumentException.ThrowIfNullOrWhiteSpace(targetIqn);
         await LoginAsync(portals, targetIqn, cancellationToken).ConfigureAwait(false);
+        // Only the iSCSI sessions: a rescan of every SCSI host would also scan a VM's IDE ports, where the kernel can wait for
+        // the ATA error handler for minutes (seen on a vSphere VM: writes to host0/scan blocked in ata_port_wait_eh).
         await _run("iscsiadm", ["-m", "session", "--rescan"], cancellationToken).ConfigureAwait(false);
-        await devices.RescanAsync(cancellationToken).ConfigureAwait(false);
+        await _run("udevadm", ["settle", "--timeout=20"], cancellationToken).ConfigureAwait(false);
         var attached = await AttachedAsync(targetIqn, cancellationToken).ConfigureAwait(false);
         var records = ReadRegistry();
         var mounts = Mounts();

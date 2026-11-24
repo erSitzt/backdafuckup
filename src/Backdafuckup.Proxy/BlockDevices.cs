@@ -69,6 +69,14 @@ public sealed class LinuxBlockDevices(string sysRoot = "/sys", string devRoot = 
     {
         foreach (var scan in Directory.EnumerateFiles(Path.Combine(sysRoot, "class", "scsi_host"), "scan", SearchOption.AllDirectories))
         {
+            // Not the (S)ATA ports: no disk is hot-added or presented there, and a scan of a VM's IDE port waits for the ATA
+            // error handler, for minutes on a vSphere VM's virtual CD-ROM port.
+            var driver = (await ReadAsync(Path.Combine(Path.GetDirectoryName(scan)!, "proc_name"), cancellationToken).ConfigureAwait(false))?.Trim() ?? string.Empty;
+            if (driver == "ahci" || driver.StartsWith("ata_", StringComparison.Ordinal) || driver.StartsWith("pata_", StringComparison.Ordinal) || driver.StartsWith("sata_", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
             try
             {
                 await File.WriteAllTextAsync(scan, "- - -", cancellationToken).ConfigureAwait(false);

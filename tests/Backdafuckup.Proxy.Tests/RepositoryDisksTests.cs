@@ -31,6 +31,7 @@ public sealed class RepositoryDisksTests : IDisposable
         Lun("sde", "6001405aa1b2c3d4e5f6a7b8c9d0e1f5");
         Directory.CreateDirectory(Path.Combine(_root.FullName, "sys/block/sde/sde1")); // partitioned
         Lun("sdf", "6001405aa1b2c3d4e5f6a7b8c9d0e1f6"); // the other target's
+        _devices.RescanAsync(CancellationToken.None).Wait(); // the LUNs are there (the iSCSI login made them appear)
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -120,6 +121,10 @@ public sealed class RepositoryDisksTests : IDisposable
         Assert.Equal("it has partitions", candidates[3].Refusal);
         Assert.Contains($"iscsiadm -m discovery -t sendtargets -p 192.0.2.8 -o new", _commands);
         Assert.Contains($"iscsiadm -m node -T {Target} -p 192.0.2.8 --login", _commands);
+
+        // Only the iSCSI sessions are rescanned, never every SCSI host (a VM's IDE ports can block for minutes).
+        Assert.Contains("iscsiadm -m session --rescan", _commands);
+        Assert.Equal(1, _devices.Rescans);
 
         // The scan never changes how the target starts at boot.
         Assert.DoesNotContain(_commands, c => c.Contains("node.startup", StringComparison.Ordinal));
