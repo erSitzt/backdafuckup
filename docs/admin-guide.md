@@ -403,7 +403,7 @@ The proxy's agent can make a LUN of your storage a disk for repositories, so nob
    - sets the target's node to log in at boot (`node.startup=automatic`, this target only) with a longer iSCSI timeout (`node.session.timeo.replacement_timeout=600` instead of 120 s), and enables `open-iscsi.service` (`iscsi.service` on RHEL);
    - makes one GPT partition and an XFS file system labelled with the name (`mkfs.xfs -K`: a new thin LUN needs no discard);
    - creates the mount point `/srv/backdafuckup/<name>` and makes it immutable (`chattr +i`): while the disk is not mounted, nothing can be written there on the system disk;
-   - writes a mount unit (`What=/dev/disk/by-uuid/…`, `_netdev,noatime,nofail`, after the iSCSI login) and a drop-in for `backdafuckup-proxy.service` (`ReadWritePaths=-/srv/backdafuckup/<name>`, after the mount), enables and starts the mount;
+   - writes a mount unit (`What=/dev/disk/by-uuid/…`, `_netdev,noatime,nofail`, after the iSCSI login) and a drop-in for `backdafuckup-proxy.service` (`ReadWritePaths=-/srv/backdafuckup`, after the mount; the parent, so that the agent still starts while a disk's file system is shut down), enables and starts the mount;
    - records the disk in `/etc/backdafuckup-proxy/repository-disks.json`, and restarts the agent so that its service may write there.
 5. *Repositories → Add repository → On: proxy …*: the proxy's repository disks are offered as paths.
 

@@ -333,14 +333,15 @@ public sealed partial class LinuxRepositoryDisks(
 
             """).ConfigureAwait(false);
         await WriteAsync(dropIn, $"""
-            # Written by backdafuckup-proxy for repository disk {request.Name}: the agent may write there, and starts after the
-            # disk is mounted (or failed to mount: then the agent reports it).
+            # Written by backdafuckup-proxy for repository disk {request.Name}: the agent may write to the repository disks
+            # under {mountRoot.TrimEnd('/')} (not to the disk's own path: a file system XFS shut down answers stat with an I/O
+            # error, and the agent could not start to mount it again), and starts after the disk is mounted (or failed to).
             [Unit]
             Wants={unit}
             After={unit}
 
             [Service]
-            ReadWritePaths=-{mountPath}
+            ReadWritePaths=-{mountRoot.TrimEnd('/')}
 
             """).ConfigureAwait(false);
         await StepAsync("systemctl", "daemon-reload").ConfigureAwait(false);

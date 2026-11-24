@@ -152,7 +152,7 @@ public sealed class RepositoryDisksTests : IDisposable
         Assert.Contains($"would run: mkfs.xfs -q -K -L nas1 {Dev}/sdb1", result.Output);
         Assert.Contains($"would run: chattr +i {MountPath("nas1")}", result.Output);
         Assert.Contains($"would write {Etc}/systemd/system/{LinuxRepositoryDisks.MountUnit(MountPath("nas1"))}:", result.Output);
-        Assert.Contains($"    ReadWritePaths=-{MountPath("nas1")}", result.Output);
+        Assert.Contains($"    ReadWritePaths=-{Path.Combine(_root.FullName, "srv/backdafuckup")}", result.Output);
         Assert.DoesNotContain(_commands, c => c.StartsWith("parted", StringComparison.Ordinal) || c.StartsWith("mkfs", StringComparison.Ordinal) || c.Contains("node.startup", StringComparison.Ordinal));
         Assert.False(File.Exists(Registry));
         Assert.False(Directory.Exists(Path.Combine(Etc, "systemd")));
@@ -191,7 +191,7 @@ public sealed class RepositoryDisksTests : IDisposable
         Assert.Contains("Options=_netdev,noatime,nofail", mountUnit, StringComparison.Ordinal);
         Assert.Contains("After=network-online.target iscsid.service open-iscsi.service", mountUnit, StringComparison.Ordinal);
         var dropIn = File.ReadAllText(Path.Combine(Etc, "systemd/system/backdafuckup-proxy.service.d/repository-disk-nas1.conf"));
-        Assert.Contains($"ReadWritePaths=-{MountPath("nas1")}", dropIn, StringComparison.Ordinal);
+        Assert.Contains($"ReadWritePaths=-{Path.Combine(_root.FullName, "srv/backdafuckup")}\n", dropIn, StringComparison.Ordinal);
         Assert.Contains($"After={unit}", dropIn, StringComparison.Ordinal);
 
         // Recorded: listed, and the LUN is no candidate any more; the name and the LUN cannot be used twice.

@@ -354,7 +354,7 @@ public sealed class ProxyAgents(
 
         if (!request.DryRun && !string.Equals(DeviceSerials.Normalize(request.ConfirmSerial ?? string.Empty), serial[^6..], StringComparison.Ordinal))
         {
-            throw new ProxyRequestException($"To prepare LUN {serial}, type the last 6 characters of its serial ({serial[^6..].Length} characters) to confirm.", StatusCodes.Status400BadRequest);
+            throw new ProxyRequestException($"To prepare LUN {serial}, type the last 6 characters of its serial to confirm.", StatusCodes.Status400BadRequest);
         }
 
         if (!request.DryRun)
