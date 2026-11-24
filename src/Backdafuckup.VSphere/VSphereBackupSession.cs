@@ -381,7 +381,7 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
             var reader = direct ? null : await proxyDisk.OpenReaderAsync(Math.Clamp(options.Connections, 1, 16), Math.Max(1, options.MaxInFlightPerConnection), cancellationToken).ConfigureAwait(false);
             _telemetry?.HotAdd(_datastores.FirstOrDefault(d => d.Id == info.DatastoreId).Name ?? info.DatastoreId ?? string.Empty, proxy.Proxy.Name, watch.Elapsed);
             _log.Info($"{disk.Name} of {VmInfo.Name}: hot-added to proxy {proxy.Proxy.Name} (VM {proxy.VmName} on {proxy.HostName}, SCSI {slot.Bus}:{slot.Unit}) in " +
-                $"{watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s; {(direct ? "backed up there, into the repository it holds" : "reading")} {proxyDisk.Description}.");
+                $"{watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s; {(direct ? $"{proxyDisk.Description} is backed up there, into the repository it holds" : $"reading {proxyDisk.Description}")}.");
             var opened = new HotAddReader(this, reader, proxyDisk, proxy, slot, deviceKey.Value, info, artifact.Value);
             lock (_readers)
             {

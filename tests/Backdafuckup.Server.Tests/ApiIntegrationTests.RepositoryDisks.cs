@@ -71,6 +71,7 @@ public sealed partial class ApiIntegrationTests
                 new PrepareProxyDiskDto("nas1", DiskTarget, ["192.0.2.8"], lun.Serial!.ToUpperInvariant(), lun.SizeBytes, DryRun: false, ConfirmSerial: "D0E1F2"), Ct));
             Assert.True(prepared.Succeeded, string.Join('\n', prepared.Output));
             Assert.Equal("/srv/backdafuckup/nas1", prepared.Disk?.MountPath);
+            Assert.Equal("nas1", Assert.Single((await Proxy()).RepositoryDisks ?? []).Name); // listed at once, without a new hello
             Assert.Equal(("nas1", "6001405aa1b2c3d4e5f6a7b8c9d0e1f2", false), (disks.Prepared[^1].Request.Name, disks.Prepared[^1].Request.Serial, disks.Prepared[^1].DryRun));
             Assert.Equal("nas1", Assert.Single(await client.GetFromJsonAsync<List<ProxyRepositoryDiskDto>>($"/api/proxies/{proxyId}/repository-disks", Ct) ?? []).Name);
 

@@ -322,7 +322,8 @@ public sealed class ProxyAgents(
     {
         var (_, connection) = await DisksConnectionAsync(proxyId, requireEnabled: false, cancellationToken).ConfigureAwait(false);
         var reply = await DiskCommandAsync(connection, new ProxyAgentMessage { Type = ProxyMessageTypes.DiskList }, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
-        return [.. (reply.RepositoryDisks ?? []).Select(ToDto)];
+        connection.RepositoryDisks = reply.RepositoryDisks ?? [];
+        return [.. connection.RepositoryDisks.Select(ToDto)];
     }
 
     /// <summary>Logs the proxy in to the target and lists its LUNs, each with why it cannot become a repository disk.</summary>
@@ -367,6 +368,12 @@ public sealed class ProxyAgents(
             Type = ProxyMessageTypes.DiskPrepare, DiskName = request.Name?.Trim(), TargetIqn = target, Portals = portals, Serial = serial, SizeBytes = request.SizeBytes, DryRun = request.DryRun,
         }, TimeSpan.FromMinutes(5), cancellationToken).ConfigureAwait(false);
         var disk = reply.RepositoryDisks?.FirstOrDefault();
+        if (!request.DryRun && reply.Succeeded is true && disk is not null)
+        {
+            // The list in the console without waiting for the next hello (a Windows agent does not restart).
+            connection.RepositoryDisks = [.. (connection.RepositoryDisks ?? []).Where(d => d.Name != disk.Name), disk];
+        }
+
         if (!request.DryRun)
         {
             logger.LogInformation("Proxy {Proxy}: repository disk {Name}: {Outcome}", proxy.Name, request.Name, reply.Succeeded is true ? $"ready at {disk?.MountPath}" : reply.Output?.LastOrDefault());
@@ -757,7 +764,7 @@ public sealed class ProxyAgents(
             hello?.SmbiosUuid ?? proxy.SmbiosUuid, hello?.Addresses ?? [], hello?.Capabilities ?? [], hello?.Devices?.Count ?? 0,
             connection is not null ? time.GetUtcNow() : proxy.LastSeenUtc, proxy.LastAddress, proxy.CreatedUtc, proxy.InstallTokenExpiresUtc, hello?.InitiatorName, hello?.SanRefusal,
             hello is not null ? ProxyPlatforms.Of(hello.Platform) : proxy.Platform, proxy.TapeEnabled, tapeChannels.Connection(proxy.Id) is not null,
-            proxy.RepositoryDisksEnabled, hello?.RepositoryDisks?.Select(ToDto).ToList());
+            proxy.RepositoryDisksEnabled, (connection?.RepositoryDisks ?? hello?.RepositoryDisks)?.Select(ToDto).ToList());
     }
 
     /// <summary>The install answer: the enroll command, and the one-liner and script when the server has an agent package.</summary>
@@ -923,6 +930,9 @@ internal sealed class ProxyConnection(Guid proxyId, string name, WebSocket socke
     public string Name { get; } = name;
 
     public ProxyAgentMessage Hello { get; } = hello;
+
+    /// <summary>The proxy's repository disks as last reported (the hello, then every disk list or preparation).</summary>
+    public IReadOnlyList<ProxyRepositoryDisk>? RepositoryDisks { get; set; } = hello.RepositoryDisks;
 
     public CancellationTokenSource Stop { get; } = stop;
 
