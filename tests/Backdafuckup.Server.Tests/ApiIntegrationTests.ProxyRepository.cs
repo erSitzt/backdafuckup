@@ -94,4 +94,54 @@ public sealed partial class ApiIntegrationTests
         Assert.Contains((await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{offline.Session.Id}/log", Ct))!,
             l => l.Message.Contains("proxy repo-proxy is not connected", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task Renewing_a_proxys_install_ends_its_repository_connection_too()
+    {
+        var client = await SignedInClientAsync();
+        await _factory!.Services.GetRequiredService<AgentSettingsStore>().SetServerUrlAsync("https://localhost/", Ct);
+        var created = await Read<ProxyInstallDto>(client.PostAsJsonAsync("/api/proxies", new CreateProxyDto("renewed-proxy"), Ct));
+        var enrolled = await Read<EnrollProxyResponseDto>(client.PostAsJsonAsync("/api/agent/proxies/enroll", new EnrollProxyRequestDto(created.Proxy.Id, created.InstallToken, "renewed-proxy"), Ct));
+        var proxyId = created.Proxy.Id;
+        var log = new ConcurrentQueue<string>();
+
+        // The test server reports a refused handshake as InvalidOperationException; ClientWebSocket throws WebSocketException.
+        async Task<System.Net.WebSockets.WebSocket> ConnectAsync(Uri uri, string key, CancellationToken ct)
+        {
+            try
+            {
+                return await ConnectAgentSocketAsync(uri, key, ct);
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new System.Net.WebSockets.WebSocketException(ex.Message, ex);
+            }
+        }
+
+        await using var role = new ProxyRepositoryRole(
+            new RepositoryHost(log: log.Enqueue),
+            (session, lane, lanes, ct) => ConnectAsync(new Uri(_factory.Server.BaseAddress, ProxyAgentProtocol.RepositoryPath(proxyId, session, lane, lanes)), enrolled.AgentKey, ct),
+            log.Enqueue) { MaxPause = TimeSpan.FromMilliseconds(300) };
+        var agent = new ProxyAgentClient(
+            new ProxyAgentSettings(_factory.Server.BaseAddress, proxyId, enrolled.AgentKey),
+            new ProxyHostInfo("renewed-proxy.corp.example", null, null, ["10.26.16.94"], "0.3.0", null),
+            new FileBlockDevices(), ConnectAsync, log.Enqueue, repositories: role);
+        async Task<RepositoryDto> Repository(Guid id) => (await client.GetFromJsonAsync<List<RepositoryDto>>("/api/repositories", Ct))!.Single(r => r.Id == id);
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var running = agent.RunAsync(stop.Token);
+        await Until(async () => (await client.GetFromJsonAsync<List<ProxyDto>>("/api/proxies", Ct))!.Single(p => p.Id == proxyId).Online);
+        var repository = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories",
+            new CreateRepositoryDto { Name = "Renewed", Path = Path.Combine(_root, "renewed-proxy"), HostProxyId = proxyId }, Ct));
+        Assert.Equal("Online", (await Repository(repository.Id)).State);
+
+        // The old key is void: the agent keeps running and retrying, but its repository connection is gone and stays gone.
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/api/proxies/{proxyId}/renew", null, Ct)).StatusCode);
+        await Until(async () => (await Repository(repository.Id)).State == "Offline");
+        await Task.Delay(TimeSpan.FromSeconds(1), Ct);
+        Assert.Equal("Offline", (await Repository(repository.Id)).State);
+
+        await stop.CancelAsync();
+        await running;
+    }
 }

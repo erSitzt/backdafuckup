@@ -89,7 +89,11 @@ public sealed class ProxyAgents(
         proxy.KeyHash = null;
         proxy.EnrolledUtc = null;
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+        // The old key is void: every connection made with it ends (control, tape, repository).
         Disconnect(proxyId);
+        tapeChannels.Disconnect(proxyId);
+        await repositoryChannels.DisconnectAsync(proxyId).ConfigureAwait(false);
         return Install(proxy, url, token);
     }
 
