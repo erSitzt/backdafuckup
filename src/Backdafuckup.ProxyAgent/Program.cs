@@ -199,7 +199,9 @@ internal static class Program
         // Repository disks (Linux): blank LUNs made into mounted file systems for repositories; a repository on one opens
         // only while it is mounted.
         var localDisks = OperatingSystem.IsWindows() || program is null ? null : new LinuxRepositoryDisks(new LinuxBlockDevices());
-        IRepositoryDisks? disks = localDisks is null ? null : new TransientUnitRepositoryDisks(localDisks, program!, restart);
+        IRepositoryDisks? disks = OperatingSystem.IsWindows()
+            ? new WindowsRepositoryDisks(PowerShell.Through(), new Win32Disks(), Path.Combine(AgentPaths.DataDirectory, "repository-disks.json"), WindowsSetup.ServiceName)
+            : localDisks is null ? null : new TransientUnitRepositoryDisks(localDisks, program!, restart);
         var watch = localDisks is null ? Task.CompletedTask : Task.Run(() => WatchRepositoryDisksAsync(localDisks, program!, cancellationToken), CancellationToken.None);
 
         // The repository role (spec 2026-11-24-1246): repositories on this machine, served to the server while it says so.
@@ -224,7 +226,8 @@ internal static class Program
                 update,
                 prepare ? ct => new WindowsSanPreparation(powershell, line => AgentLog.Write($"prepare-san: {line}")).RunAsync(dryRun: false, ct) : null,
                 tape.SetAsync,
-                repositories);
+                repositories,
+                disks);
         }
         else
         {

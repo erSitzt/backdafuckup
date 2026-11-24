@@ -411,8 +411,7 @@ public sealed class ProxyAgents(
         if (connection.Hello.Capabilities?.Contains(ProxyAgentProtocol.CapabilityRepositoryDisks) != true)
         {
             throw new ProxyRequestException(
-                $"The agent of proxy {proxy.Name} ({connection.Hello.AgentVersion}, {ProxyPlatforms.Of(connection.Hello.Platform)}) cannot prepare repository disks" +
-                (ProxyPlatforms.Of(connection.Hello.Platform) == ProxyPlatforms.Windows ? " on Windows yet." : "; it gets that with its next update."), StatusCodes.Status409Conflict);
+                $"The agent of proxy {proxy.Name} ({connection.Hello.AgentVersion}) cannot prepare repository disks yet; it gets that with its next update.", StatusCodes.Status409Conflict);
         }
 
         return (proxy, connection);

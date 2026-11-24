@@ -11,9 +11,18 @@
     </div>
     <MudText Typo="Typo.body2" Class="mb-3">
         A LUN of your storage (e.g. a Synology or MSA iSCSI target that allows only this proxy) becomes a disk for repositories on the proxy:
-        the agent logs in to the target at every boot, makes one partition with an XFS file system and mounts it under
-        <span class="mono">/srv/backdafuckup/&lt;name&gt;</span>. Only a blank LUN is used: no file system or partition table, not in use, nothing
-        in its first and last MiB. Add repositories on it under <em>Repositories → Add repository → On: proxy @Proxy.Name</em>.
+        @if (Windows)
+        {
+            <span>the agent keeps the session to the target over reboots, brings the disk online, makes one partition with ReFS (64K clusters; NTFS on
+            client editions and before Windows Server 2019) and gives it the highest free drive letter.</span>
+        }
+        else
+        {
+            <span>the agent logs in to the target at every boot, makes one partition with an XFS file system and mounts it under
+            <span class="mono">/srv/backdafuckup/&lt;name&gt;</span>.</span>
+        }
+        Only a blank LUN is used: no file system or partition table, not in use, nothing in its first and last MiB. Add repositories on it under
+        <em>Repositories → Add repository → On: proxy @Proxy.Name</em>.
     </MudText>
 
     @if (!Proxy.RepositoryDisksEnabled)
@@ -104,7 +113,7 @@
             <MudGrid>
                 <MudItem xs="12" md="4">
                     <MudTextField @bind-Value="_name" Label="Name" Variant="Variant.Outlined"
-                                  HelperText="@($"Up to 12 characters: a-z, 0-9, -. Mounted at /srv/backdafuckup/{(string.IsNullOrWhiteSpace(_name) ? "<name>" : _name.Trim())}.")" />
+                                  HelperText="@(Windows ? "Up to 12 characters: a-z, 0-9, -. The volume's label; the drive letter is the highest free one." : $"Up to 12 characters: a-z, 0-9, -. Mounted at /srv/backdafuckup/{(string.IsNullOrWhiteSpace(_name) ? "<name>" : _name.Trim())}.")" />
                 </MudItem>
                 <MudItem xs="12" md="8" Class="d-flex align-center">
                     <RoleGate Min="@UserRoles.Administrator">
@@ -169,6 +178,8 @@
             await ListAsync();
         }
     }
+
+    private bool Windows => Proxy.Platform == "win-x64";
 
     private static string Tail(string? serial) => serial is { Length: >= 6 } s ? s[^6..] : serial ?? string.Empty;
 

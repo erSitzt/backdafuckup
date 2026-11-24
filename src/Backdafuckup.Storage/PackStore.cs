@@ -316,7 +316,7 @@ internal sealed class PackStore : IDisposable
             var created = !Directory.Exists(directory);
             Directory.CreateDirectory(directory);
             var destination = Path.Combine(directory, pack.Name + PackFormat.Extension);
-            File.Move(pack.Path, destination);
+            AtomicFile.Move(pack.Path, destination);
             AtomicFile.SyncDirectory(directory);
             if (created)
             {
@@ -395,7 +395,7 @@ internal sealed class PackStore : IDisposable
 
                 writer.Finish(seq);
                 packTable.AddRange(writer.Packs);
-                File.Move(writer.TempPath, path);
+                AtomicFile.Move(writer.TempPath, path);
             }
 
             AtomicFile.SyncDirectory(_indexDirectory);
@@ -625,7 +625,7 @@ internal sealed class PackStore : IDisposable
                 }
 
                 writer.Finish(seq);
-                File.Move(writer.TempPath, path);
+                AtomicFile.Move(writer.TempPath, path);
             }
 
             AtomicFile.SyncDirectory(_indexDirectory);
@@ -728,7 +728,7 @@ internal sealed class PackStore : IDisposable
 
             writer.Finish(seq);
             packTable = [.. writer.Packs];
-            File.Move(writer.TempPath, path);
+            AtomicFile.Move(writer.TempPath, path);
         }
 
         AtomicFile.SyncDirectory(_indexDirectory);
@@ -865,7 +865,7 @@ internal sealed class PackStore : IDisposable
 
             var directory = Path.Combine(_packsDirectory, name[..2]);
             Directory.CreateDirectory(directory);
-            File.Move(file, Path.Combine(directory, name + PackFormat.Extension));
+            AtomicFile.Move(file, Path.Combine(directory, name + PackFormat.Extension));
             AtomicFile.SyncDirectory(directory);
             AtomicFile.SyncDirectory(_packsDirectory);
             return count;

@@ -411,7 +411,19 @@ The proxy's agent can make a LUN of your storage a disk for repositories, so nob
 
 A repository on a repository disk opens (and is created) only while that disk is mounted with its own file system; otherwise the repository is offline with the reason ("not mounted", "another file system", "the file system does not answer"). The disk's state is on *Backup Proxies* (a chip per proxy, details in the disk panel). After a reboot the agent starts after the mount, or after it failed: then it reports the disk as not mounted (`systemctl status srv-backdafuckup-<name>.mount`).
 
-If a step fails halfway (e.g. `mkfs.xfs` after `parted`), the LUN is no longer blank and is refused from then on: wipe it on the storage (or `wipefs -a` on the proxy) before trying again. Removing a repository disk is done by hand for now: unmount and disable its mount unit, remove the drop-in, `chattr -i` and remove the mount point, and its entry in `repository-disks.json`. Windows proxies (ReFS) follow.
+If a step fails halfway (e.g. `mkfs.xfs` after `parted`), the LUN is no longer blank and is refused from then on: wipe it on the storage (or `wipefs -a` on the proxy) before trying again. Removing a repository disk is done by hand for now: unmount and disable its mount unit, remove the drop-in, `chattr -i` and remove the mount point, and its entry in `repository-disks.json`.
+
+#### Repository disks (Windows proxies)
+
+The same steps in the console. On Windows the agent (LocalSystem) does it itself: it adds the portal and connects the target (the scan's session is not kept over a reboot), lists the target's disks (blank: partition style RAW, no partitions, not the boot or system disk, first and last MiB zero), and when you prepare one:
+
+- makes the session persistent (`Register-IscsiSession`: reconnected at boot);
+- checks the disk once more (still RAW, same size), sets it online and writable (the SAN policy *OfflineShared* keeps new shared disks offline; a disk brought online stays so);
+- `Initialize-Disk -PartitionStyle GPT`, one partition with the highest free drive letter (Z: downwards, not below F:), `Format-Volume` with ReFS and 64K clusters (NTFS 64K on client editions and before Windows Server 2019), the name as label;
+- lets the agent's service start after the iSCSI initiator (`sc.exe config backdafuckup-proxy depend= …/MSiSCSI`, keeping its other dependencies);
+- records the disk (drive letter and volume name) in `%ProgramData%\backdafuckup-proxy\repository-disks.json`.
+
+A repository on the disk opens only while that very volume (by its volume name) has the drive letter. Restore points are committed with write-through renames and a flush of the volume, on Windows as on the backup server.
 
 ### Scale-out repositories
 

@@ -43,6 +43,32 @@ public interface IRepositoryDisks
 /// <summary>A prepared repository disk as the registry keeps it (written as root by the preparation, read by the agent).</summary>
 public sealed record RepositoryDiskRecord(string Name, string Serial, string TargetIqn, IReadOnlyList<string> Portals, string MountPath, string FsUuid, DateTimeOffset CreatedUtc);
 
+/// <summary>The prepared repository disks of a machine, in a JSON file next to the agent's settings (written by the preparation only).</summary>
+public static class RepositoryDiskRegistry
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+
+    public static IReadOnlyList<RepositoryDiskRecord> Read(string path)
+    {
+        try
+        {
+            return File.Exists(path) ? JsonSerializer.Deserialize<List<RepositoryDiskRecord>>(File.ReadAllText(path), Json) ?? [] : [];
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidOperationException($"{path} cannot be read: {ex.Message}", ex);
+        }
+    }
+
+    public static void Write(string path, IReadOnlyList<RepositoryDiskRecord> records)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temp = path + ".new";
+        File.WriteAllText(temp, JsonSerializer.Serialize(records, Json));
+        File.Move(temp, path, overwrite: true);
+    }
+}
+
 /// <summary>
 /// Repository disks on Linux: an iSCSI LUN of the admin's target, blank (no signature, no partitions, not in use, first
 /// and last MiB zero), becomes one GPT partition with XFS, mounted by a systemd mount unit at
@@ -84,7 +110,6 @@ public sealed partial class LinuxRepositoryDisks(
     private const int BlkidNothing = 2;
 
     private const int BlankBytes = 1 << 20;
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private readonly CommandRunner _run = run ?? Commands.RunAsync;
     private readonly Action<string> _readDirectory = readDirectory ?? ReadFirstEntry;
 
@@ -731,25 +756,9 @@ public sealed partial class LinuxRepositoryDisks(
     private static string Unescape(string text) =>
         OctalEscape().Replace(text, m => ((char)Convert.ToInt32(m.Groups[1].Value, 8)).ToString());
 
-    private IReadOnlyList<RepositoryDiskRecord> ReadRegistry()
-    {
-        try
-        {
-            return File.Exists(registryPath) ? JsonSerializer.Deserialize<List<RepositoryDiskRecord>>(File.ReadAllText(registryPath), Json) ?? [] : [];
-        }
-        catch (JsonException ex)
-        {
-            throw new InvalidOperationException($"{registryPath} cannot be read: {ex.Message}", ex);
-        }
-    }
+    private IReadOnlyList<RepositoryDiskRecord> ReadRegistry() => RepositoryDiskRegistry.Read(registryPath);
 
-    private void WriteRegistry(IReadOnlyList<RepositoryDiskRecord> records)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(registryPath)!);
-        var temp = registryPath + ".new";
-        File.WriteAllText(temp, JsonSerializer.Serialize(records, Json));
-        File.Move(temp, registryPath, overwrite: true);
-    }
+    private void WriteRegistry(IReadOnlyList<RepositoryDiskRecord> records) => RepositoryDiskRegistry.Write(registryPath, records);
 
     [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,11}$")]
     private static partial Regex NameRule();
