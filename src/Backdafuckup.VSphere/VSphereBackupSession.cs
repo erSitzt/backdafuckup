@@ -68,6 +68,12 @@ internal sealed record HotAddRecord(int DeviceKey, int ControllerKey, int Bus, i
 internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFacts
 {
     private readonly VSphereHypervisorSession _owner;
+
+    /// <summary>The proxy that holds the target repository: chosen first when it can read the VM's disks (it backs them up itself).</summary>
+    private readonly Guid? _preferredProxyId;
+
+    /// <summary>The job's fixed list of proxies (null: automatic).</summary>
+    private readonly IReadOnlyList<Guid>? _allowedProxyIds;
     private readonly IArtifactLedger _ledger;
     private readonly IBackupTelemetry? _telemetry;
     private readonly IOperationLog _log;
@@ -86,8 +92,10 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
         VSphereHypervisorSession owner, VSphereVm vm, IArtifactLedger ledger, IOperationLog log, ManagedObjectReference snapshot, Guid snapshotArtifact,
         IReadOnlyList<VSphereSnapshotDisk> disks, IReadOnlyList<SnapshotDisk> excluded, IReadOnlyCollection<(string Id, string Name)> datastores, string? vmCluster,
         VmMetadataBlob metadata, SnapshotFacts facts, GuestFreezeResult? freeze, IReadOnlyList<VmNic> nics, string? firmware, bool secureBoot, string? generationId,
-        IBackupTelemetry? telemetry)
+        IBackupTelemetry? telemetry, Guid? preferredProxyId, IReadOnlyList<Guid>? allowedProxyIds)
     {
+        _preferredProxyId = preferredProxyId;
+        _allowedProxyIds = allowedProxyIds;
         _owner = owner;
         VmInfo = vm;
         _ledger = ledger;
@@ -291,7 +299,8 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
                 row.Str("config.bootOptions.efiSecureBootEnabled") is { } secureBoot ? secureBoot == "true" : null)));
             var facts = new SnapshotFacts(watch.Elapsed, TimeSpan.Zero, disks.Count, [.. datastores.Select(d => d.Name).Distinct(StringComparer.Ordinal)], null) { DisksAtOnce = true };
             return new VSphereBackupSession(owner, vm, ledger, log, snapshot, artifact, disks, excluded, datastores, vmCluster, metadata, facts, freezeResult,
-                VSphereDevices.Nics(devices), row.Str("config.firmware"), row.Str("config.bootOptions.efiSecureBootEnabled") == "true", VSphereDevices.GenerationId(row["config.extraConfig"]), request.Telemetry);
+                VSphereDevices.Nics(devices), row.Str("config.firmware"), row.Str("config.bootOptions.efiSecureBootEnabled") == "true", VSphereDevices.GenerationId(row["config.extraConfig"]), request.Telemetry,
+                request.PreferredProxyId, request.AllowedProxyIds);
         }
         catch
         {
@@ -366,10 +375,13 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
             await _ledger.UpdateAsync(artifact.Value, ArtifactState.Active,
                 $"{proxy.Vm.Value}:{slot.ControllerKey}:{slot.Unit}:{deviceKey.Value.ToString(CultureInfo.InvariantCulture)}", cancellationToken).ConfigureAwait(false);
             proxyDisk = await pool.AttachAsync(proxy.Proxy.Id, info.Uuid, info.CapacityBytes, writable: false, cancellationToken).ConfigureAwait(false);
-            var reader = await proxyDisk.OpenReaderAsync(Math.Clamp(options.Connections, 1, 16), Math.Max(1, options.MaxInFlightPerConnection), cancellationToken).ConfigureAwait(false);
+
+            // On the proxy that holds the repository the disk is backed up there: no tunnels to the server.
+            var direct = options.DirectProxyId == proxy.Proxy.Id && proxyDisk.Location is not null;
+            var reader = direct ? null : await proxyDisk.OpenReaderAsync(Math.Clamp(options.Connections, 1, 16), Math.Max(1, options.MaxInFlightPerConnection), cancellationToken).ConfigureAwait(false);
             _telemetry?.HotAdd(_datastores.FirstOrDefault(d => d.Id == info.DatastoreId).Name ?? info.DatastoreId ?? string.Empty, proxy.Proxy.Name, watch.Elapsed);
             _log.Info($"{disk.Name} of {VmInfo.Name}: hot-added to proxy {proxy.Proxy.Name} (VM {proxy.VmName} on {proxy.HostName}, SCSI {slot.Bus}:{slot.Unit}) in " +
-                $"{watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s; reading {proxyDisk.Description}.");
+                $"{watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s; {(direct ? "backed up there, into the repository it holds" : "reading")} {proxyDisk.Description}.");
             var opened = new HotAddReader(this, reader, proxyDisk, proxy, slot, deviceKey.Value, info, artifact.Value);
             lock (_readers)
             {
@@ -461,7 +473,29 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
             }
 
             var (usable, refused) = await VSphereHotAdd.ResolveAsync(Vim, pool, cancellationToken).ConfigureAwait(false);
-            var (chosen, notSeeing) = _owner.Provider.Slots.Choose(usable, VmInfo.HostId, _vmCluster, _datastores);
+            if (_allowedProxyIds is { Count: > 0 } allowed)
+            {
+                var names = pool.Connected().Where(p => allowed.Contains(p.Id)).Select(p => p.Name).ToList();
+                usable = [.. usable.Where(p => allowed.Contains(p.Proxy.Id))];
+                if (usable.Count == 0)
+                {
+                    throw new InvalidOperationException(
+                        $"None of the job's backup proxies can read the disks of {VmInfo.Name} by HotAdd: " +
+                        (names.Count == 0 ? "none of them is connected." : $"{string.Join(", ", names)} connected, but not usable ({string.Join("; ", refused)})."));
+                }
+            }
+
+            var (chosen, notSeeing) = _owner.Provider.Slots.Choose(usable, VmInfo.HostId, _vmCluster, _datastores, _preferredProxyId);
+            if (_preferredProxyId is { } preferred && chosen is not null && chosen.Proxy.Id != preferred)
+            {
+                var holder = usable.FirstOrDefault(p => p.Proxy.Id == preferred);
+                _log.Info(holder is null
+                    ? $"The proxy that holds the repository cannot read the disks of {VmInfo.Name} by HotAdd (not connected, or not a VM in this vCenter): " +
+                      $"proxy {chosen.Proxy.Name} reads them, and their data goes through the server."
+                    : $"Proxy {holder.Proxy.Name}, which holds the repository, does not see every datastore of {VmInfo.Name}: proxy {chosen.Proxy.Name} reads the disks, " +
+                      "and their data goes through the server.");
+            }
+
             if (chosen is null)
             {
                 var reasons = refused.Concat(notSeeing).ToList();
@@ -632,20 +666,26 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
     }
 
     /// <summary>A hot-added disk's reader: closing it releases the disk on the proxy, detaches it and frees the slot.</summary>
+    /// <summary>A hot-added disk: read through the proxy's tunnels, or (<paramref name="inner"/> null) backed up on the proxy itself.</summary>
     private sealed class HotAddReader(
-        VSphereBackupSession session, IDiskSource inner, IProxyDisk proxyDisk, ProxyVm proxy, ScsiSlot slot, int deviceKey, VSphereSnapshotDisk disk, Guid artifact) : IDiskReader
+        VSphereBackupSession session, IDiskSource? inner, IProxyDisk proxyDisk, ProxyVm proxy, ScsiSlot slot, int deviceKey, VSphereSnapshotDisk disk, Guid artifact)
+        : IDiskReader, IProxyDiskSource
     {
         private int _closed;
 
-        public long Capacity => inner.Capacity;
+        public long Capacity => inner?.Capacity ?? disk.CapacityBytes;
 
-        public string TransportName => inner.TransportName;
+        public string TransportName => inner?.TransportName ?? "hotadd-direct";
 
-        public int MaxRequestBytes => ((IDiskReader)inner).MaxRequestBytes;
+        public ProxyDiskLocation Location => proxyDisk.Location ?? throw new InvalidOperationException($"{proxyDisk.Description} cannot say where it is open.");
 
-        public int MaxConcurrentRequests => ((IDiskReader)inner).MaxConcurrentRequests;
+        public int MaxRequestBytes => ((IDiskReader)Inner).MaxRequestBytes;
 
-        public ValueTask ReadAsync(long offset, Memory<byte> destination, CancellationToken cancellationToken) => ((IDiskReader)inner).ReadAsync(offset, destination, cancellationToken);
+        public int MaxConcurrentRequests => ((IDiskReader)Inner).MaxConcurrentRequests;
+
+        private IDiskSource Inner => inner ?? throw new InvalidOperationException($"{disk.Label} was opened for a backup on proxy {proxy.Proxy.Name} itself, not for reading through the server.");
+
+        public ValueTask ReadAsync(long offset, Memory<byte> destination, CancellationToken cancellationToken) => ((IDiskReader)Inner).ReadAsync(offset, destination, cancellationToken);
 
         public async ValueTask DisposeAsync()
         {
@@ -656,7 +696,10 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
 
             try
             {
-                await inner.DisposeAsync().ConfigureAwait(false);
+                if (inner is not null)
+                {
+                    await inner.DisposeAsync().ConfigureAwait(false);
+                }
             }
             finally
             {

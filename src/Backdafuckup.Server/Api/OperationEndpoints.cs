@@ -902,6 +902,12 @@ public static class OperationEndpoints
             errors["repositoryId"] = ["This is an extent of a scale-out repository: choose the scale-out repository; it places each VM on an extent."];
         }
 
+        var proxyIds = (request.ProxyIds ?? []).Distinct().ToList();
+        if (proxyIds.Count > 0 && await db.Proxies.CountAsync(p => proxyIds.Contains(p.Id), ct) != proxyIds.Count)
+        {
+            errors["proxyIds"] = ["A chosen backup proxy does not exist (any more)."];
+        }
+
         if (!Enum.TryParse<Backdafuckup.Core.DataMover.DiskTransportMode>(request.TransportMode, true, out _) || int.TryParse(request.TransportMode, out _))
         {
             errors["transportMode"] = [$"Unknown transport mode '{request.TransportMode}'. Use Automatic, NbdOnly or HttpExportOnly."];
@@ -971,6 +977,7 @@ public static class OperationEndpoints
         job.FromStorageSnapshots = request.FromStorageSnapshots;
         job.MaxVmsPerArraySnapshot = request.MaxVmsPerArraySnapshot is { } limit ? Math.Clamp(limit, 1, 1000) : null;
         job.FailoverToStandardBackup = request.FailoverToStandardBackup;
+        job.ProxyIds = [.. (request.ProxyIds ?? []).Distinct()];
         if (request.Computer is { } computer)
         {
             job.Computer.ExcludeUsbDisks = computer.ExcludeUsbDisks;

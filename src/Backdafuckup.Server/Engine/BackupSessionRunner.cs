@@ -470,7 +470,7 @@ internal sealed class VmBackupTask(
                 {
                     started = await hypervisor.BeginBackupAsync(
                         new VmBackupRequest(vm.NativeId, job.Id, session.Id, restorePointId, snapshotName, guest?.Quiescer, metrics.ForPool(Pool), vm.WithMemory, job.KubernetesPodVolumes,
-                            guest is { Quiescer: null, PlatformQuiesce: true }), _log, ledger, cancellationToken).ConfigureAwait(false);
+                            guest is { Quiescer: null, PlatformQuiesce: true }, HostProxy(writer), job.ProxyIds.Count > 0 ? job.ProxyIds : null), _log, ledger, cancellationToken).ConfigureAwait(false);
                 }
             }
             finally
@@ -1176,23 +1176,38 @@ internal sealed class VmBackupTask(
             Mode = hashCompare && baseIndex is not null ? nameof(DiskBackupMode.HashCompare) : changes.IsFull ? nameof(DiskBackupMode.Full) : nameof(DiskBackupMode.Cbt),
             FullReason = hashCompare && baseIndex is not null ? null : changes.FullReason,
         });
-        var readerOptions = new DiskReaderOptions(Math.Clamp(job.NbdConnectionsPerDisk, 1, 16), 4, job.TransportMode);
+        var readerOptions = new DiskReaderOptions(Math.Clamp(job.NbdConnectionsPerDisk, 1, 16), 4, job.TransportMode, _arrayLease is null ? HostProxy(writer) : null);
         await using var reader = _arrayLease is { } arrayRead
             ? await arrayRead.OpenReaderAsync(disk, readerOptions, cancellationToken).ConfigureAwait(false)
             : await backup.OpenReaderAsync(disk, readerOptions, cancellationToken).ConfigureAwait(false);
         UpdateDisk(disk.Key, d => d with { Transport = reader.TransportName });
-        var result = await DiskBackupPipeline.RunAsync(
-            new DiskBackupJob
-            {
-                Reader = reader,
-                Writer = writer,
-                ChunkSize = repository.Info.ChunkSize,
-                Changes = changes,
-                BaseIndex = baseIndex,
-                Parallelism = 8,
-                Progress = new Progress(this, disk, key),
-            },
-            cancellationToken).ConfigureAwait(false);
+
+        // Opened on the proxy that holds the repository: backed up there (stage 3, direct); else read here.
+        ManifestIndexRef? directIndex = null;
+        (ChunkIndex? Index, DiskBackupStats Stats, DiskBackupCounters Counters) result;
+        if (reader is IProxyDiskSource onProxy && writer is IProxyHostedWriter hosted && readerOptions.DirectProxyId == onProxy.Location.ProxyId)
+        {
+            _log.Info($"{DiskNoun} {disk.Name}: backed up on proxy {onProxy.Location.ProxyName}, into the repository it holds: its data does not pass this server.");
+            var answer = await RunOnProxyAsync(hosted, onProxy, disk, key, changes, baseIndex is null ? null : (baseline!.Id, baseDisk!.DiskKey), cancellationToken).ConfigureAwait(false);
+            directIndex = answer.Index;
+            result = (null, answer.Stats, answer.Counters);
+        }
+        else
+        {
+            var pipeline = await DiskBackupPipeline.RunAsync(
+                new DiskBackupJob
+                {
+                    Reader = reader,
+                    Writer = writer,
+                    ChunkSize = repository.Info.ChunkSize,
+                    Changes = changes,
+                    BaseIndex = baseIndex,
+                    Parallelism = 8,
+                    Progress = new Progress(this, disk, key),
+                },
+                cancellationToken).ConfigureAwait(false);
+            result = (pipeline.Index, pipeline.Stats, pipeline.Counters);
+        }
 
         Interlocked.Add(ref _readBytes, result.Stats.ReadBytes);
         Interlocked.Add(ref _storedBytes, result.Stats.NewStoredBytes);
@@ -1240,7 +1255,7 @@ internal sealed class VmBackupTask(
             };
         }
 
-        var indexRef = await writer.WriteDiskIndexAsync(disk.Key, result.Index, cancellationToken).ConfigureAwait(false);
+        var indexRef = directIndex ?? await writer.WriteDiskIndexAsync(disk.Key, result.Index!, cancellationToken).ConfigureAwait(false);
         return (new ManifestDisk
         {
             Key = disk.Key,
@@ -1254,6 +1269,39 @@ internal sealed class VmBackupTask(
             ChangeToken = _arrayLease?.GetNewChangeToken(disk) ?? backup.GetNewChangeToken(disk),
             Stats = stats,
         }, warned);
+    }
+
+    /// <summary>The proxy that holds the repository the writer writes to (its disks can be backed up there), or null.</summary>
+    private static Guid? HostProxy(IRepositoryWriter writer) => writer is IProxyHostedWriter { HostProxyId: var id } && id != Guid.Empty ? id : null;
+
+    /// <summary>
+    /// Backs the disk up on the proxy it is open on, into the restore point the proxy holds (spec 2026-11-24-1246, stage 3):
+    /// the proxy reads, hashes, deduplicates, compresses and stores, and writes the disk's index; its progress shows here.
+    /// </summary>
+    private async Task<DirectDiskAnswer> RunOnProxyAsync(
+        IProxyHostedWriter hosted, IProxyDiskSource onProxy, SnapshotDisk disk, string key, ChangedExtents changes, (Guid RestorePoint, string DiskKey)? baseDisk, CancellationToken cancellationToken)
+    {
+        var progress = new Progress(this, disk, key);
+        var request = new DirectDiskRequest(disk.Key, onProxy.Location.Handle, disk.CapacityBytes, repository.Info.ChunkSize, baseDisk?.RestorePoint, baseDisk?.DiskKey, 8);
+        var answer = await hosted.BackupDiskOnHostAsync(request, JsonSerializer.SerializeToUtf8Bytes(changes, HostedDiskBackup.Json), new ProxyProgress(progress), cancellationToken)
+            .ConfigureAwait(false);
+        return JsonSerializer.Deserialize<DirectDiskAnswer>(answer.Span, HostedDiskBackup.Json) ?? throw new InvalidDataException($"Proxy {onProxy.Location.ProxyName} sent no result for {disk.Name}.");
+    }
+
+    /// <summary>The proxy's progress (JSON) as the disk's progress here.</summary>
+    private sealed class ProxyProgress(IProgress<DiskBackupProgress> target) : IProgress<string>
+    {
+        public void Report(string value)
+        {
+            try
+            {
+                target.Report(JsonSerializer.Deserialize<DiskBackupProgress>(value, HostedDiskBackup.Json));
+            }
+            catch (JsonException)
+            {
+                // A progress line of another kind: left out.
+            }
+        }
     }
 
     private async Task<RestorePointEntity?> FindBaseAsync(CancellationToken cancellationToken)

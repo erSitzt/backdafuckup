@@ -342,6 +342,18 @@ else
                                             <MudNumericField @bind-Value="_nbdConnections" Label="Connections per disk" Min="1" Max="12" Variant="Variant.Outlined" />
                                             <MudNumericField @bind-Value="_retries" Label="Retries for failed VMs" Min="0" Max="10" Variant="Variant.Outlined" />
                                         </div>
+                                        <MudSelect T="Guid" MultiSelection="true" SelectedValues="_proxyIds" SelectedValuesChanged="@(v => _proxyIds = [.. v])" Label="Backup proxies"
+                                                   Variant="Variant.Outlined" Class="form-narrow mt-3"
+                                                   MultiSelectionTextFunc="@(values => values.Count == 0 ? "Automatic" : string.Join(", ", values.Select(v => _proxyList.FirstOrDefault(p => p.Id.ToString() == v)?.Name ?? v)))">
+                                            @foreach (var proxy in _proxyList)
+                                            {
+                                                <MudSelectItem T="Guid" Value="@proxy.Id">@proxy.Name@(proxy.Online ? "" : " (offline)")</MudSelectItem>
+                                            }
+                                        </MudSelect>
+                                        <MudText Typo="Typo.caption" Class="help-text">
+                                            Automatic (none chosen): any proxy whose host sees the VM's datastores; the one that holds the job's repository first, which then backs the
+                                            disks up itself without their data passing the server. Chosen proxies: only those read the disks (HotAdd).
+                                        </MudText>
                                         <MudSwitch T="bool" @bind-Value="_fromStorageSnapshots" Color="Color.Primary" Class="mt-3" Label="Backup from storage snapshots (automatic)" />
                                         <MudText Typo="Typo.caption" Class="help-text">
                                             VMs whose disks all lie on VMFS6 datastores on volumes turned on under Storage systems are read from a snapshot of the array, taken
@@ -981,6 +993,8 @@ else
     private string? _sqlStaging;
     private List<(Guid Id, string Label)> _sqlAccounts = [];
     private string _transport = TransportModes.Automatic;
+    private List<ProxyDto> _proxyList = [];
+    private HashSet<Guid> _proxyIds = [];
     private int _retries = 2;
     private string _scheduleKind = "Daily";
     private string _time = "22:00";
@@ -996,6 +1010,15 @@ else
         // Extents are no target of their own: their scale-out repository places each VM on one.
         _repositories = [.. (await Api.GetAsync<List<RepositoryDto>>("api/repositories")).Where(r => r.ScaleOutId is null)];
         _credentials = await Api.GetAsync<List<WindowsCredentialDto>>("api/credentials");
+        try
+        {
+            _proxyList = [.. (await Api.GetAsync<List<ProxyDto>>("api/proxies")).OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)];
+        }
+        catch (ApiException)
+        {
+            // Roles on object groups do not list the proxies: the job keeps its proxies as they are.
+        }
+
         var logins = await Api.GetAsync<List<SqlCredentialDto>>("api/credentials/sql");
         // The computers' connection is listed for roles on object groups only when it holds one of their computers.
         _computersConnection = Auth.Can(UserRoles.ReadOnly)
@@ -1029,6 +1052,7 @@ else
             _limitArraySnapshot = job.MaxVmsPerArraySnapshot is not null;
             _maxVmsPerArraySnapshot = job.MaxVmsPerArraySnapshot ?? 10;
             _failoverToStandard = job.FailoverToStandardBackup;
+            _proxyIds = [.. job.ProxyIds ?? []];
             _guestPolicy = job.GuestFailurePolicy;
             _guestCredentialId = job.GuestCredentialId;
             _guestMode = job.GuestProcessingMode;
@@ -1222,6 +1246,7 @@ else
             FromStorageSnapshots = !IsCluster && !IsComputers && _fromStorageSnapshots,
             MaxVmsPerArraySnapshot = !IsCluster && _fromStorageSnapshots && _limitArraySnapshot ? _maxVmsPerArraySnapshot : null,
             FailoverToStandardBackup = _failoverToStandard,
+            ProxyIds = IsVsphere ? [.. _proxyIds] : [],
             GuestFailurePolicy = _guestPolicy,
             GuestCredentialId = _guest ? _guestCredentialId : null,
             GuestProcessingMode = _guestMode,

@@ -214,4 +214,25 @@ after asking.
   `POST …/scan`, `POST …/repository-disks` (dry run, or confirmed by the serial's last 6 characters); disks on `ProxyDto`.
 - Console: disk panel on *Backup Proxies* (allow, scan, choose a blank LUN, dry run, confirm); *Repositories → Add* offers
   the proxy's disks as paths.
-- Not yet: Windows (ReFS, write-through commit), removing a disk from the console, path-loss alerting beyond the state shown.
+- Lab PR4–PR7 (`e163da0`, `905beef`, `7ed5e4a`): rescan only iSCSI sessions (IDE ports block on vSphere VMs), iSCSI
+  replacement timeout 600 s for the disks' targets, shut-down XFS detected and remounted by the agent (transient unit),
+  drop-in names the parent `/srv/backdafuckup` (a shut-down XFS answers stat with EIO).
+- Windows (`a9deaf3`): `WindowsRepositoryDisks` (portal + connect for the scan; Register-IscsiSession, online/writable,
+  GPT, highest free letter, ReFS 64K or NTFS 64K, service depends on MSiSCSI, registry with the volume name);
+  write-through renames (MoveFileEx) and a volume flush before commits on Windows.
+- Not yet: removing a disk from the console; server state of a proxy repository tied to its disk's state.
+
+### P3 – direct backups on the repository's proxy (2026-11-24)
+- Repository protocol op `BackupDisk` (57): the server sends the disk's handle on the proxy, the changed extents and the
+  base restore point; the proxy agent (`ProxyDirectDiskBackup`, `HostedDiskBackup` in DataMover) runs
+  `DiskBackupPipeline` against the open device into the session's writer, writes the disk index, streams progress
+  (JSON progress frames) and answers index reference, statistics and counters.
+- `IProxyHostedWriter` (RemoteRepository writers, with the holding proxy), `IProxyDiskSource` + `ProxyDiskLocation`
+  (vSphere HotAdd sources), `DiskReaderOptions.DirectProxyId`: on the holding proxy no tunnels are opened.
+- `VmBackupRequest.PreferredProxyId`: the holding proxy is chosen first for HotAdd (if it sees the datastores); the log
+  says when another proxy reads and why.
+- Test: `ApiIntegrationTests.DirectBackup.cs` (fake vSphere: full + incremental on the proxy, no tunnel, content equal,
+  verify).
+- Job setting *Backup proxies* (`JobEntity.ProxyIds`, migration `JobProxies`, `VmBackupRequest.AllowedProxyIds`, job
+  editor): automatic (empty) or a fixed list for HotAdd; SAN proxies stay automatic (array snapshots batch several jobs).
+- Not yet: SAN (array snapshots) and XCP-ng NBD read on the proxy (P4); proxy to proxy (P5).

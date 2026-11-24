@@ -203,7 +203,7 @@ public sealed record VmMetadataBlob(string Format, byte[] Content);
 /// </param>
 public sealed record VmBackupRequest(
     string VmId, Guid JobId, Guid SessionId, Guid RestorePointId, string SnapshotName, IGuestQuiescer? Quiescer = null, IBackupTelemetry? Telemetry = null, bool WithMemory = false,
-    bool PodVolumes = false, bool PlatformQuiesce = false);
+    bool PodVolumes = false, bool PlatformQuiesce = false, Guid? PreferredProxyId = null, IReadOnlyList<Guid>? AllowedProxyIds = null);
 
 public enum RestoreMode
 {

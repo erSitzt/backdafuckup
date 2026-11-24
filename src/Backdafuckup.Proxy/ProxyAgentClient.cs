@@ -39,6 +39,9 @@ public sealed class ProxyAgentClient(
     /// <summary>The missing settings the last preparation ran for (or left behind): not tried again until they change.</summary>
     private string? _preparedFor;
 
+    /// <summary>A device the server had this agent open, by its handle (a repository on this proxy backs it up directly); null if not open.</summary>
+    public IOpenDevice? Device(string handle) => _handles.TryGetValue(handle, out var open) ? open.Device : null;
+
     /// <summary>Runs until cancelled; a lost connection is opened again after a growing pause (1 s to 30 s).</summary>
     public async Task RunAsync(CancellationToken cancellationToken)
     {

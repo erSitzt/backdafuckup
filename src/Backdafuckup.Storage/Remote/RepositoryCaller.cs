@@ -47,6 +47,9 @@ public enum RepoOp : ushort
     WriteBlob = 55,
     Commit = 56,
 
+    /// <summary>Back up a disk open on the host's machine into the writer (stage 3, direct); progress frames carry the pipeline's progress.</summary>
+    BackupDisk = 57,
+
     // SQL backups
     BeginSqlBackup = 60,
     SqlWriteFile = 61,

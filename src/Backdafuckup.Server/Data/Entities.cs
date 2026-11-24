@@ -485,6 +485,12 @@ public sealed class BackupJob
     /// </summary>
     public bool FailoverToStandardBackup { get; set; } = true;
 
+    /// <summary>
+    /// The backup proxies that may read this job's vSphere disks (HotAdd); empty: automatic, any proxy that sees the VM's
+    /// datastores, the one that holds the job's repository first (it backs the disks up itself).
+    /// </summary>
+    public List<Guid> ProxyIds { get; set; } = [];
+
     public GuestFailurePolicy GuestFailurePolicy { get; set; } = GuestFailurePolicy.CrashConsistentWithWarning;
 
     /// <summary>Windows credentials to install the agent automatically where it is missing (optional).</summary>

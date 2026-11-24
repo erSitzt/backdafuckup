@@ -18,7 +18,11 @@ public enum DiskTransportMode
     HttpExportOnly = 2,
 }
 
-public sealed record DiskReaderOptions(int Connections = 4, int MaxInFlightPerConnection = 4, DiskTransportMode Transport = DiskTransportMode.Automatic);
+/// <param name="DirectProxyId">
+/// The proxy that holds the target repository: a disk opened on that very proxy is not read through tunnels, the source
+/// is returned as an <see cref="IProxyDiskSource"/> for a backup there (spec 2026-11-24-1246, stage 3).
+/// </param>
+public sealed record DiskReaderOptions(int Connections = 4, int MaxInFlightPerConnection = 4, DiskTransportMode Transport = DiskTransportMode.Automatic, Guid? DirectProxyId = null);
 
 /// <summary>The data of a snapshot disk: either random access (<see cref="IDiskReader"/>) or a stream (<see cref="ISequentialDiskReader"/>).</summary>
 public interface IDiskSource : IAsyncDisposable
@@ -27,6 +31,15 @@ public interface IDiskSource : IAsyncDisposable
 
     /// <summary>Short transport name for statistics ("nbd", "http-export-vhd", ...).</summary>
     string TransportName { get; }
+}
+
+/// <summary>
+/// A source open on a backup proxy (a hot-added disk) for a backup there by the repository the same proxy holds, without
+/// the data passing the server (spec 2026-11-24-1246, stage 3); it is not read through the server.
+/// </summary>
+public interface IProxyDiskSource : IDiskSource
+{
+    Proxies.ProxyDiskLocation Location { get; }
 }
 
 /// <summary>Random-access, thread-safe reader for a (snapshot) disk.</summary>

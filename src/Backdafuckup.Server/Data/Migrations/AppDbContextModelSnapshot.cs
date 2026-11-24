@@ -493,6 +493,11 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("next_run_utc");
 
+                    b.PrimitiveCollection<List<Guid>>("ProxyIds")
+                        .IsRequired()
+                        .HasColumnType("uuid[]")
+                        .HasColumnName("proxy_ids");
+
                     b.Property<Guid>("RepositoryId")
                         .HasColumnType("uuid")
                         .HasColumnName("repository_id");

@@ -36,6 +36,19 @@ public sealed record BeginWriteArgs(Guid RepositoryId, Guid Id, string VmId, lon
 
 public sealed record ManifestFound(bool Found, string? Path);
 
+/// <summary>Back up a disk open on the host into the writer <paramref name="Handle"/>; the data part carries the changed extents (JSON).</summary>
+public sealed record BackupDiskArgs(long Handle, Guid RepositoryId, DirectDiskRequest Request);
+
+/// <summary>
+/// Runs a disk backup on the machine that holds the repository (the proxy agent provides it: it has the open devices
+/// and the disk pipeline). Returns the answer the server reads (JSON, opaque to the repository host).
+/// </summary>
+public interface IDirectDiskBackup
+{
+    Task<ReadOnlyMemory<byte>> BackupAsync(
+        DirectDiskRequest request, ReadOnlyMemory<byte> changes, IBackupRepository repository, IRepositoryWriter writer, IProgress<string> progress, CancellationToken cancellationToken);
+}
+
 public sealed record CommitAnswer(string Path);
 
 public sealed record PlanSummary(int Count, long StoredBytes, long RawBytes);

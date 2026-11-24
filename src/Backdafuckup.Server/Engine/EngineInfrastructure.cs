@@ -296,7 +296,8 @@ public sealed class RepositoryManager(
             var proxyName = await db.Proxies.Where(p => p.Id == proxyId).Select(p => p.Name).FirstOrDefaultAsync().ConfigureAwait(false) ?? proxyId.ToString();
             var channels = proxyRepositories ?? throw new RepositoryUnavailableException($"{entity.Name} is on proxy {proxyName}, which this server cannot reach.");
             var remote = new Backdafuckup.Storage.Remote.RemoteRepository(
-                entity.Id, entity.Path, entity.RepositoryUuid, () => channels.Caller(proxyId), $"proxy {proxyName}", options.Value.RepackUnusedPercent, options.Value.RepackMaxBytesPerRun);
+                entity.Id, entity.Path, entity.RepositoryUuid, () => channels.Caller(proxyId), $"proxy {proxyName}", options.Value.RepackUnusedPercent, options.Value.RepackMaxBytesPerRun,
+                proxyId);
             try
             {
                 await remote.EnsureOpenAsync(CancellationToken.None).ConfigureAwait(false);

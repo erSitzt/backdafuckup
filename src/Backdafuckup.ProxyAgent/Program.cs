@@ -204,9 +204,12 @@ internal static class Program
             : localDisks is null ? null : new TransientUnitRepositoryDisks(localDisks, program!, restart);
         var watch = localDisks is null ? Task.CompletedTask : Task.Run(() => WatchRepositoryDisksAsync(localDisks, program!, cancellationToken), CancellationToken.None);
 
-        // The repository role (spec 2026-11-24-1246): repositories on this machine, served to the server while it says so.
+        // The repository role (spec 2026-11-24-1246): repositories on this machine, served to the server while it says so;
+        // disks the server had this agent open are backed up into them right here (stage 3, direct).
+        ProxyAgentClient? agentClient = null;
+        var direct = new ProxyDirectDiskBackup(handle => agentClient?.Device(handle), line => AgentLog.Write($"repository: {line}"));
         await using var repositories = new ProxyRepositoryRole(
-            new Backdafuckup.Storage.Remote.RepositoryHost(log: line => AgentLog.Write($"repository: {line}"), checkPath: disks is null ? null : disks.PathRefusal),
+            new Backdafuckup.Storage.Remote.RepositoryHost(log: line => AgentLog.Write($"repository: {line}"), checkPath: disks is null ? null : disks.PathRefusal, direct: direct),
             (session, lane, lanes, ct) => ConnectAsync(new Uri(server, ProxyAgentProtocol.RepositoryPath(config.ProxyId, session, lane, lanes)), config.AgentKey, config.ServerPins, ct),
             line => AgentLog.Write(line));
         ProxyAgentClient client;
@@ -246,6 +249,7 @@ internal static class Program
                 disks);
         }
 
+        agentClient = client;
         await client.RunAsync(cancellationToken).ConfigureAwait(false);
         await watch.ConfigureAwait(false);
         AgentLog.Write("Stopped.");

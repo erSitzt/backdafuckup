@@ -17,9 +17,13 @@ namespace Backdafuckup.Storage.Remote;
 /// </summary>
 /// <param name="name">For messages: "proxy proxy01".</param>
 public sealed class RemoteRepository(
-    Guid repositoryId, string path, Guid expectedUuid, Func<RepositoryCaller?> connection, string name, int repackUnusedPercent = 20, long repackMaxBytesPerRun = 256L << 30)
+    Guid repositoryId, string path, Guid expectedUuid, Func<RepositoryCaller?> connection, string name, int repackUnusedPercent = 20, long repackMaxBytesPerRun = 256L << 30,
+    Guid? hostProxyId = null)
     : IBackupRepository, IChunkLocator, IRepositoryTransfer, IRepositoryMaintenance
 {
+    /// <summary>The proxy that holds the repository (its writers can back up disks open there); null when not known.</summary>
+    public Guid? HostProxyId => hostProxyId;
+
     private readonly SemaphoreSlim _opening = new(1, 1);
     private RepositoryCaller? _openedOn;
     private OpenedRepository? _opened;
@@ -447,9 +451,17 @@ public sealed class RemoteRepository(
     /// A restore point being written on the host. A put asks first whether the host has the chunk (then it is protected
     /// for this commit and not sent); otherwise the chunk is compressed here and sent as its stored record.
     /// </summary>
-    private sealed class RemoteWriter(RemoteRepository repository, RepositoryCaller caller, long handle, Guid id) : IRepositoryWriter
+    private sealed class RemoteWriter(RemoteRepository repository, RepositoryCaller caller, long handle, Guid id) : IRepositoryWriter, IProxyHostedWriter
     {
         public Guid RestorePointId => id;
+
+        public Guid HostProxyId => repository.HostProxyId ?? Guid.Empty;
+
+        public async Task<ReadOnlyMemory<byte>> BackupDiskOnHostAsync(DirectDiskRequest request, ReadOnlyMemory<byte> changes, IProgress<string>? progress, CancellationToken cancellationToken)
+        {
+            using var reply = await caller.CallAsync(RepoOp.BackupDisk, new BackupDiskArgs(handle, repository.RepositoryId, request), changes, cancellationToken, progress).ConfigureAwait(false);
+            return reply.Data.ToArray();
+        }
 
         public async ValueTask<ChunkPutResult> PutChunkAsync(ChunkId chunk, ReadOnlyMemory<byte> plaintext, CancellationToken cancellationToken)
         {

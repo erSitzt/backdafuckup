@@ -260,7 +260,8 @@ public sealed record JobDto(
     int? MaxVmsPerArraySnapshot = null,
     bool FailoverToStandardBackup = true,
     ComputerBackupSettingsDto? Computer = null,
-    int HiddenObjects = 0);
+    int HiddenObjects = 0,
+    IReadOnlyList<Guid>? ProxyIds = null);
 
 /// <summary>
 /// SQL Server backups the agent runs in the job's VMs (the log chain): transaction log backups every
@@ -351,6 +352,9 @@ public sealed record SaveJobDto
 
     /// <summary>"Automatic" (NBD, otherwise HTTP export), "NbdOnly" or "HttpExportOnly".</summary>
     public string TransportMode { get; init; } = TransportModes.Automatic;
+
+    /// <summary>vSphere: the backup proxies that may read the disks (HotAdd); empty: automatic.</summary>
+    public IReadOnlyList<Guid> ProxyIds { get; init; } = [];
 }
 
 public static class TransportModes

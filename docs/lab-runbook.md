@@ -399,6 +399,8 @@ for it under *Credentials*.
 | PR5 | A repository on the disk; a job into it (full, incremental); reboot the proxy. | Backups succeed; after the reboot the target is logged in, the disk mounted and the repository *Online* without anyone on the proxy; the next backup succeeds. |
 | PR6 | Break the path while idle (block the proxy at the NAS, or disable the target, for 3 minutes), then during a backup. | Idle: the disk and repository come back without help (or the disk shows the reason). During a backup: the backup fails with the reason, the file system is clean afterwards (`xfs_repair -n`), the next backup succeeds. |
 | PR7 | Try to prepare a LUN with a file system, one with data, and with a wrong serial tail. | Each is refused with the reason; nothing is written (`wipefs -n` unchanged). |
+| PR8 | Repository disk on Windows: on the Windows test VM (as a proxy), an iSCSI LUN of a target that allows only it; scan, dry run, prepare; a repository on it; reboot the VM. | The disk is RAW and blank in the scan; afterwards it has the highest free drive letter, ReFS with 64K clusters (`fsutil fsinfo refsinfo`), the session is persistent, the service depends on MSiSCSI; after the reboot the volume is back with its letter and the repository *Online*. |
+| PR9 | Direct backup (stage 3): a vSphere job of a test VM into the repository on the Linux test proxy's repository disk. | The log says the disks were backed up on the proxy (transport *hotadd-direct*); the server's network carries almost no disk data during the run; restore and verify of the restore point succeed; an incremental reads only the changes. |
 
 ## Results
 

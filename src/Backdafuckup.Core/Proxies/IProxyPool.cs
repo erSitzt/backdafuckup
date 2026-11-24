@@ -89,12 +89,18 @@ public interface IProxyPool
 /// </summary>
 public sealed record ProxyIscsiReach(IReadOnlyList<string> Reached, IReadOnlyList<string> Unreached, IReadOnlyList<string> Addresses);
 
+/// <summary>Where a disk is open on a proxy: the proxy and its agent's handle (a repository on that proxy can read it there directly).</summary>
+public sealed record ProxyDiskLocation(Guid ProxyId, string ProxyName, string Handle);
+
 /// <summary>
 /// A disk opened on a proxy. Disposing closes it and removes it from the proxy's kernel, which must happen before the
 /// hypervisor detaches the disk.
 /// </summary>
 public interface IProxyDisk : IAsyncDisposable
 {
+    /// <summary>Where it is open (null: a pool that cannot say).</summary>
+    ProxyDiskLocation? Location => null;
+
     /// <summary>"proxy p1 (host proxy01) /dev/sdb", for messages.</summary>
     string Description { get; }
 

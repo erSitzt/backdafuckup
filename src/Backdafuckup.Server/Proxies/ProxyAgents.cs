@@ -866,6 +866,8 @@ public sealed class ProxyAgents(
 
         public long SizeBytes => device.SizeBytes;
 
+        public ProxyDiskLocation? Location => new(connection.ProxyId, connection.Name, handle);
+
         public async Task<IDiskReader> OpenReaderAsync(int connections, int maxInFlightPerConnection, CancellationToken cancellationToken)
         {
             var pool = await NbdConnectionPool.CreateAsync(

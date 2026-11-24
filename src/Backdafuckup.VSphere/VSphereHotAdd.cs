@@ -242,10 +242,12 @@ internal sealed class HotAddSlots
     }
 
     /// <summary>
-    /// The proxy for a VM: its host must mount every datastore of the VM's disks; same host, then same cluster, then the
-    /// fewest leases. Null with the reasons when none fits.
+    /// The proxy for a VM: its host must mount every datastore of the VM's disks; the <paramref name="preferred"/> one (the
+    /// proxy that holds the target repository: it backs the disks up itself) first, then same host, then same cluster, then
+    /// the fewest leases. Null with the reasons when none fits.
     /// </summary>
-    public (ProxyVm? Proxy, IReadOnlyList<string> Refused) Choose(IReadOnlyList<ProxyVm> proxies, string? vmHost, string? vmCluster, IReadOnlyCollection<(string Id, string Name)> datastores)
+    public (ProxyVm? Proxy, IReadOnlyList<string> Refused) Choose(
+        IReadOnlyList<ProxyVm> proxies, string? vmHost, string? vmCluster, IReadOnlyCollection<(string Id, string Name)> datastores, Guid? preferred = null)
     {
         var refused = new List<string>();
         var candidates = new List<ProxyVm>();
@@ -262,7 +264,8 @@ internal sealed class HotAddSlots
         }
 
         var best = candidates
-            .OrderBy(p => p.HostId == vmHost ? 0 : p.ClusterId is not null && p.ClusterId == vmCluster ? 1 : 2)
+            .OrderBy(p => p.Proxy.Id == preferred ? 0 : 1)
+            .ThenBy(p => p.HostId == vmHost ? 0 : p.ClusterId is not null && p.ClusterId == vmCluster ? 1 : 2)
             .ThenBy(p => Leases(p.Vm))
             .FirstOrDefault();
         return (best, refused);

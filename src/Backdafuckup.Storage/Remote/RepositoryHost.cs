@@ -14,8 +14,12 @@ namespace Backdafuckup.Storage.Remote;
 /// backup server. Writers, pins and readers belong to the connection that made them; when it ends, they are dropped
 /// (an uncommitted restore point is discarded, as when a local writer is disposed).
 /// </summary>
-public sealed class RepositoryHost(TimeProvider? time = null, Action<string>? log = null, Func<string, string?>? checkPath = null) : IAsyncDisposable
+public sealed class RepositoryHost(TimeProvider? time = null, Action<string>? log = null, Func<string, string?>? checkPath = null, IDirectDiskBackup? direct = null)
+    : IAsyncDisposable
 {
+    /// <summary>Disk backups run here (stage 3); null: this host stores only what the server sends.</summary>
+    internal IDirectDiskBackup? Direct => direct;
+
     private readonly ConcurrentDictionary<Guid, Lazy<Task<LocalDirectoryRepository>>> _repositories = new();
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly Action<string> _log = log ?? (_ => { });
@@ -516,6 +520,16 @@ public sealed class RepositoryHost(TimeProvider? time = null, Action<string>? lo
                     var args = Args<ChunkArgs>(request);
                     var result = await Held<IRepositoryWriter>(args.Handle).PutEncodedChunkAsync(ChunkIds.FromHex(args.Chunk), request.Data, ct).ConfigureAwait(false);
                     await ReplyAsync(lane, request, result).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.BackupDisk:
+                {
+                    var args = Args<BackupDiskArgs>(request);
+                    var backup = host.Direct ?? throw new NotSupportedException("This repository host does not back up disks itself.");
+                    var answer = await backup.BackupAsync(args.Request, request.Data.ToArray(), host.Repository(args.RepositoryId), Held<IRepositoryWriter>(args.Handle), progress, ct)
+                        .ConfigureAwait(false);
+                    await ReplyAsync(lane, request, null, answer).ConfigureAwait(false);
                     break;
                 }
 
