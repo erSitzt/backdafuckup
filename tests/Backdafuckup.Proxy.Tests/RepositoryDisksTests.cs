@@ -61,9 +61,19 @@ public sealed class RepositoryDisksTests : IDisposable
         Directory.CreateDirectory(Path.Combine(_root.FullName, "sys/block", name));
     }
 
+    /// <summary>XFS shut down after I/O errors: statfs still answers, reading a directory does not.</summary>
+    private bool _shutDown;
+
     private LinuxRepositoryDisks Disks() => new(
         _devices, RunAsync, Registry, Path.Combine(_root.FullName, "srv/backdafuckup"), Etc,
-        Path.Combine(_root.FullName, "sys"), Path.Combine(_root.FullName, "proc"), Dev, connect: (_, _, _) => Task.CompletedTask);
+        Path.Combine(_root.FullName, "sys"), Path.Combine(_root.FullName, "proc"), Dev, connect: (_, _, _) => Task.CompletedTask,
+        readDirectory: path =>
+        {
+            if (_shutDown)
+            {
+                throw new IOException("Input/output error");
+            }
+        });
 
     /// <summary>The machine's programs, answering from (and changing) the fake machine.</summary>
     private Task<(int, string)> RunAsync(string program, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
@@ -165,6 +175,7 @@ public sealed class RepositoryDisksTests : IDisposable
         Assert.Equal(
         [
             $"iscsiadm -m node -T {Target} -p 192.0.2.8 -o update -n node.startup -v automatic",
+            $"iscsiadm -m node -T {Target} -p 192.0.2.8 -o update -n node.session.timeo.replacement_timeout -v 600",
             "systemctl enable open-iscsi.service",
             $"parted -s -a optimal {Dev}/sdb mklabel gpt mkpart bdfu-nas1 xfs 1MiB 100%",
             $"mkfs.xfs -q -K -L nas1 {Dev}/sdb1",
@@ -219,6 +230,53 @@ public sealed class RepositoryDisksTests : IDisposable
 
         Assert.DoesNotContain(_commands, c => c.StartsWith("parted", StringComparison.Ordinal) || c.StartsWith("mkfs", StringComparison.Ordinal) || c.Contains("node.startup", StringComparison.Ordinal));
         Assert.False(File.Exists(Registry));
+    }
+
+    [Fact]
+    public async Task A_file_system_shut_down_after_a_long_path_loss_is_reported_and_mounted_again_once_the_LUN_answers()
+    {
+        var disks = Disks();
+        Assert.True((await disks.PrepareAsync(Request(), dryRun: false, Ct)).Succeeded);
+        Assert.Empty(disks.NeedingRemount());
+
+        // XFS shut down: statfs answers, the root does not; the LUN answers again (its partition reads).
+        _shutDown = true;
+        var disk = Assert.Single(disks.List());
+        Assert.False(disk.Mounted);
+        Assert.StartsWith("its file system was shut down after I/O errors (Input/output error)", disk.Problem, StringComparison.Ordinal);
+        Assert.NotNull(disks.PathRefusal(MountPath("nas1")));
+        Assert.Equal(["nas1"], disks.NeedingRemount());
+
+        // The remount stops the agent (its open files keep the file system busy), mounts again, and starts the agent in any case.
+        _commands.Clear();
+        _shutDown = false;
+        var output = await disks.RemountAsync("nas1", "backdafuckup-proxy.service", Ct);
+        var unit = LinuxRepositoryDisks.MountUnit(MountPath("nas1"));
+        Assert.Equal(["systemctl stop backdafuckup-proxy.service", $"systemctl restart {unit}", "systemctl start backdafuckup-proxy.service"], _commands);
+        Assert.Contains($"Repository disk nas1 is mounted again at {MountPath("nas1")}.", output);
+        Assert.NotNull(disks.LastRemount("nas1"));
+        Assert.Null(disks.LastRemount("other"));
+    }
+
+    [Fact]
+    public async Task The_targets_of_repository_disks_get_the_longer_iscsi_timeout_now_and_for_the_next_login()
+    {
+        var disks = Disks();
+        Assert.True((await disks.PrepareAsync(Request(), dryRun: false, Ct)).Succeeded);
+        foreach (var (session, target, timeout) in new[] { ("session1", Target, "120"), ("session2", OtherTarget, "120") })
+        {
+            var directory = Path.Combine(_root.FullName, "sys/class/iscsi_session", session);
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, "targetname"), target + "\n");
+            File.WriteAllText(Path.Combine(directory, "recovery_tmo"), timeout + "\n");
+        }
+
+        _commands.Clear();
+        await disks.EnsureTimeoutsAsync(Ct);
+
+        Assert.Equal([$"iscsiadm -m node -T {Target} -p 192.0.2.8 -o update -n node.session.timeo.replacement_timeout -v 600"], _commands);
+        Assert.Equal("600", File.ReadAllText(Path.Combine(_root.FullName, "sys/class/iscsi_session/session1/recovery_tmo")).Trim());
+        Assert.Equal("120", File.ReadAllText(Path.Combine(_root.FullName, "sys/class/iscsi_session/session2/recovery_tmo")).Trim());
     }
 
     [Theory]

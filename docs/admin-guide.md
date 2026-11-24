@@ -400,12 +400,14 @@ The proxy's agent can make a LUN of your storage a disk for repositories, so nob
 2. Enter the target's IQN and portal (address, or address:port) → *List the target's LUNs*. The agent logs in (not yet at boot) and lists the target's LUNs. Only a blank one can be chosen: no file system, partition table or other signature (`blkid`), no partitions, not in use (LVM, multipath, mounted), and its first and last MiB all zero. Each other LUN says why not.
 3. Choose the LUN, give the disk a name (up to 12 characters: a–z, 0–9, `-`) → *Show what it will do*: every command and file, nothing is changed.
 4. Type the last 6 characters of the LUN's serial → *Prepare the disk*. The agent checks the LUN again right before it writes, then, as a transient systemd unit outside its own sandbox:
-   - sets the target's node to log in at boot (`node.startup=automatic`, this target only) and enables `open-iscsi.service` (`iscsi.service` on RHEL);
+   - sets the target's node to log in at boot (`node.startup=automatic`, this target only) with a longer iSCSI timeout (`node.session.timeo.replacement_timeout=600` instead of 120 s), and enables `open-iscsi.service` (`iscsi.service` on RHEL);
    - makes one GPT partition and an XFS file system labelled with the name (`mkfs.xfs -K`: a new thin LUN needs no discard);
    - creates the mount point `/srv/backdafuckup/<name>` and makes it immutable (`chattr +i`): while the disk is not mounted, nothing can be written there on the system disk;
    - writes a mount unit (`What=/dev/disk/by-uuid/…`, `_netdev,noatime,nofail`, after the iSCSI login) and a drop-in for `backdafuckup-proxy.service` (`ReadWritePaths=-/srv/backdafuckup/<name>`, after the mount), enables and starts the mount;
    - records the disk in `/etc/backdafuckup-proxy/repository-disks.json`, and restarts the agent so that its service may write there.
 5. *Repositories → Add repository → On: proxy …*: the proxy's repository disks are offered as paths.
+
+**Path loss.** While the LUN is unreachable, I/O to it waits for up to 10 minutes (the agent keeps this timeout on the disks' targets and their sessions, also for disks prepared before): a NAS reboot or update only pauses a backup. After longer, the I/O fails, the backup fails with an I/O error, and XFS shuts the file system down. The disk then shows "its file system was shut down after I/O errors"; once the LUN answers again, the agent mounts it again by itself (a transient unit stops the agent, remounts the disk, which replays the XFS log, and starts the agent; at most every 10 minutes per disk). Check it afterwards with `xfs_repair -n` if you like (on the unmounted partition).
 
 A repository on a repository disk opens (and is created) only while that disk is mounted with its own file system; otherwise the repository is offline with the reason ("not mounted", "another file system", "the file system does not answer"). The disk's state is on *Backup Proxies* (a chip per proxy, details in the disk panel). After a reboot the agent starts after the mount, or after it failed: then it reports the disk as not mounted (`systemctl status srv-backdafuckup-<name>.mount`).
 

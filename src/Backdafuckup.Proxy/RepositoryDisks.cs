@@ -61,11 +61,18 @@ public sealed partial class LinuxRepositoryDisks(
     string sysRoot = "/sys",
     string procRoot = "/proc",
     string devRoot = "/dev",
-    Func<string, int, CancellationToken, Task>? connect = null)
+    Func<string, int, CancellationToken, Task>? connect = null,
+    Action<string>? readDirectory = null)
     : IRepositoryDisks
 {
     public const string DefaultRegistry = "/etc/backdafuckup-proxy/repository-disks.json";
     public const string DefaultMountRoot = "/srv/backdafuckup";
+
+    /// <summary>
+    /// How long the iSCSI layer holds I/O to a repository disk's target while the path is gone, before it fails it
+    /// (open-iscsi's default is 120 s, after which XFS shuts down): a NAS reboot or update fits in, the backup only pauses.
+    /// </summary>
+    public const int ReplacementTimeoutSeconds = 600;
 
     /// <summary>The longest name: it is the XFS label too (12 characters at most).</summary>
     public const int MaxNameLength = 12;
@@ -79,6 +86,22 @@ public sealed partial class LinuxRepositoryDisks(
     private const int BlankBytes = 1 << 20;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private readonly CommandRunner _run = run ?? Commands.RunAsync;
+    private readonly Action<string> _readDirectory = readDirectory ?? ReadFirstEntry;
+
+    /// <summary>How long after a remount another is tried for the same disk (it restarts the agent).</summary>
+    public static readonly TimeSpan RemountPause = TimeSpan.FromMinutes(10);
+
+    private static void ReadFirstEntry(string path)
+    {
+        using var entries = Directory.EnumerateFileSystemEntries(path).GetEnumerator();
+        entries.MoveNext();
+    }
+
+    /// <summary>When the disk was last mounted again by <see cref="RemountAsync"/>, or null.</summary>
+    public DateTimeOffset? LastRemount(string name) =>
+        File.Exists(RemountStamp(name)) ? new DateTimeOffset(File.GetLastWriteTimeUtc(RemountStamp(name)), TimeSpan.Zero) : null;
+
+    private string RemountStamp(string name) => Path.Combine(Path.GetDirectoryName(registryPath)!, $"remount-{name}.last");
 
     /// <summary>Why <paramref name="name"/> cannot name a repository disk, or null.</summary>
     public static string? NameRefusal(string? name) =>
@@ -256,10 +279,12 @@ public sealed partial class LinuxRepositoryDisks(
             await File.WriteAllTextAsync(file, content, cancellationToken).ConfigureAwait(false);
         }
 
-        // 1. The target logs in at boot (this target only; others keep their setting).
+        // 1. The target logs in at boot (this target only; others keep their setting), and rides out outages of minutes.
         foreach (var portal in request.Portals)
         {
             await StepAsync("iscsiadm", "-m", "node", "-T", request.TargetIqn, "-p", portal, "-o", "update", "-n", "node.startup", "-v", "automatic").ConfigureAwait(false);
+            await StepAsync("iscsiadm", "-m", "node", "-T", request.TargetIqn, "-p", portal, "-o", "update", "-n", "node.session.timeo.replacement_timeout",
+                "-v", ReplacementTimeoutSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)).ConfigureAwait(false);
         }
 
         if (iscsiService is not null)
@@ -516,7 +541,127 @@ public sealed partial class LinuxRepositoryDisks(
             }
         }
 
+        // statfs answers even from a file system XFS shut down after I/O errors; reading its root does not.
+        if (mounted && FileSystemFailure(record) is { } failure)
+        {
+            (mounted, problem) = (false, $"its file system was shut down after I/O errors ({failure}): the LUN was unreachable for longer than the iSCSI timeout. " +
+                                         "The agent mounts it again once the LUN answers.");
+        }
+
         return new ProxyRepositoryDisk(record.Name, record.Serial, record.TargetIqn, record.MountPath, "xfs", record.FsUuid, mounted, total, free, problem);
+    }
+
+    /// <summary>Why the mounted file system cannot be read (an I/O error reading its root), or null.</summary>
+    private string? FileSystemFailure(RepositoryDiskRecord record)
+    {
+        try
+        {
+            _readDirectory(record.MountPath);
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return ex.Message;
+        }
+    }
+
+    /// <summary>
+    /// The repository disks to mount again: mounted, but their file system shut down after I/O errors, while the LUN
+    /// answers again (its partition reads). Mounting again replays the XFS log.
+    /// </summary>
+    public IReadOnlyList<string> NeedingRemount()
+    {
+        var names = new List<string>();
+        foreach (var record in ReadRegistry())
+        {
+            if (!MountState(record).Mounted || FileSystemFailure(record) is null)
+            {
+                continue;
+            }
+
+            try
+            {
+                using var handle = File.OpenHandle(Path.Combine(devRoot, "disk", "by-uuid", record.FsUuid), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                RandomAccess.Read(handle, new byte[4096], 0);
+                names.Add(record.Name);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The LUN does not answer yet: nothing to mount again.
+            }
+        }
+
+        return names;
+    }
+
+    /// <summary>
+    /// Gives each repository disk's target the longer iSCSI timeout (<see cref="ReplacementTimeoutSeconds"/>): its node
+    /// records for the next login, and its sessions now (recovery_tmo in sysfs). For disks prepared before it existed.
+    /// </summary>
+    public async Task EnsureTimeoutsAsync(CancellationToken cancellationToken)
+    {
+        var value = ReplacementTimeoutSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        foreach (var record in ReadRegistry())
+        {
+            foreach (var portal in record.Portals)
+            {
+                await _run("iscsiadm", ["-m", "node", "-T", record.TargetIqn, "-p", portal, "-o", "update", "-n", "node.session.timeo.replacement_timeout", "-v", value], cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            var sessions = Path.Combine(sysRoot, "class", "iscsi_session");
+            if (!Directory.Exists(sessions))
+            {
+                continue;
+            }
+
+            foreach (var session in Directory.EnumerateFileSystemEntries(sessions))
+            {
+                try
+                {
+                    var target = Path.Combine(session, "targetname");
+                    var timeout = Path.Combine(session, "recovery_tmo");
+                    if (File.Exists(target) && File.ReadAllText(target).Trim() == record.TargetIqn && File.Exists(timeout) && File.ReadAllText(timeout).Trim() != value)
+                    {
+                        await File.WriteAllTextAsync(timeout, value, cancellationToken).ConfigureAwait(false);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Left as it is; the node record applies at the next login.
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// remount-repository-disk (as root, outside the agent): stops the agent (whose files keep the shut-down file system
+    /// busy), mounts the disk again (XFS replays its log), and starts the agent again in any case.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> RemountAsync(string name, string agentService, CancellationToken cancellationToken)
+    {
+        var output = new List<string>();
+        var record = ReadRegistry().FirstOrDefault(r => r.Name == name) ?? throw new RepositoryDiskException($"there is no repository disk named {name}");
+        var unit = MountUnit(record.MountPath);
+        await File.WriteAllTextAsync(RemountStamp(name), DateTimeOffset.UtcNow.ToString("O"), cancellationToken).ConfigureAwait(false);
+        try
+        {
+            foreach (var (program, arguments) in new (string, string[])[] { ("systemctl", ["stop", agentService]), ("systemctl", ["restart", unit]) })
+            {
+                var (code, text) = await _run(program, arguments, cancellationToken).ConfigureAwait(false);
+                output.Add($"{program} {string.Join(' ', arguments)}: {(code == 0 ? "ok" : $"failed ({code}): {text.Trim()}")}");
+            }
+
+            var state = Describe(record);
+            output.Add(state.Mounted ? $"Repository disk {name} is mounted again at {record.MountPath}." : $"Repository disk {name}: {state.Problem}");
+        }
+        finally
+        {
+            var (code, text) = await _run("systemctl", ["start", agentService], CancellationToken.None).ConfigureAwait(false);
+            output.Add($"systemctl start {agentService}: {(code == 0 ? "ok" : $"failed ({code}): {text.Trim()}")}");
+        }
+
+        return output;
     }
 
     private (bool Mounted, string? Problem) MountState(RepositoryDiskRecord record)

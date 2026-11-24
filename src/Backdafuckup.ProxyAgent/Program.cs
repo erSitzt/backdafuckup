@@ -85,6 +85,14 @@ internal static class Program
                         : await new SanPreparation(Console.WriteLine).RunAsync(args.Contains("--dry-run"), stop.Token).ConfigureAwait(false);
                 case "prepare-repository-disk" when !OperatingSystem.IsWindows():
                     return await PrepareRepositoryDiskAsync(args, stop.Token).ConfigureAwait(false);
+                case "remount-repository-disk" when !OperatingSystem.IsWindows():
+                    foreach (var line in await new LinuxRepositoryDisks(new LinuxBlockDevices())
+                                 .RemountAsync(Option(args, "--name") ?? throw new ArgumentException("--name is missing."), "backdafuckup-proxy.service", stop.Token).ConfigureAwait(false))
+                    {
+                        Console.WriteLine(line);
+                    }
+
+                    return 0;
                 case "install" when OperatingSystem.IsWindows():
                     var install = EnrollArguments(args);
                     return await WindowsAgent.InstallAsync(token => EnrollAsync(install, AgentPaths.Config, token), stop.Token).ConfigureAwait(false);
@@ -190,9 +198,9 @@ internal static class Program
             server.ToString(), version, line => AgentLog.Write($"tape: {line}"));
         // Repository disks (Linux): blank LUNs made into mounted file systems for repositories; a repository on one opens
         // only while it is mounted.
-        IRepositoryDisks? disks = OperatingSystem.IsWindows() || program is null
-            ? null
-            : new TransientUnitRepositoryDisks(new LinuxRepositoryDisks(new LinuxBlockDevices()), program, restart);
+        var localDisks = OperatingSystem.IsWindows() || program is null ? null : new LinuxRepositoryDisks(new LinuxBlockDevices());
+        IRepositoryDisks? disks = localDisks is null ? null : new TransientUnitRepositoryDisks(localDisks, program!, restart);
+        var watch = localDisks is null ? Task.CompletedTask : Task.Run(() => WatchRepositoryDisksAsync(localDisks, program!, cancellationToken), CancellationToken.None);
 
         // The repository role (spec 2026-11-24-1246): repositories on this machine, served to the server while it says so.
         await using var repositories = new ProxyRepositoryRole(
@@ -236,8 +244,61 @@ internal static class Program
         }
 
         await client.RunAsync(cancellationToken).ConfigureAwait(false);
+        await watch.ConfigureAwait(false);
         AgentLog.Write("Stopped.");
         return 0;
+    }
+
+    /// <summary>
+    /// Keeps the repository disks usable without anyone on the proxy: their targets get the longer iSCSI timeout, and a
+    /// disk whose XFS shut down after a long path loss is mounted again (a transient unit stops the agent, remounts, and
+    /// starts it) once its LUN answers, at most every <see cref="LinuxRepositoryDisks.RemountPause"/> per disk.
+    /// </summary>
+    private static async Task WatchRepositoryDisksAsync(LinuxRepositoryDisks disks, string program, CancellationToken cancellationToken)
+    {
+        var timeoutsChecked = DateTimeOffset.MinValue;
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                try
+                {
+                    if (DateTimeOffset.UtcNow - timeoutsChecked > TimeSpan.FromMinutes(10))
+                    {
+                        await disks.EnsureTimeoutsAsync(cancellationToken).ConfigureAwait(false);
+                        timeoutsChecked = DateTimeOffset.UtcNow;
+                    }
+
+                    foreach (var name in disks.NeedingRemount())
+                    {
+                        if (disks.LastRemount(name) is { } last && DateTimeOffset.UtcNow - last < LinuxRepositoryDisks.RemountPause)
+                        {
+                            continue;
+                        }
+
+                        AgentLog.Write($"Repository disk {name}: its file system was shut down after I/O errors and the LUN answers again; mounting it again (the agent restarts).");
+                        var (code, output) = await Commands.RunAsync("systemd-run",
+                            ["--no-block", "--collect", "--quiet", "--unit", $"backdafuckup-proxy-remount-{name}", program, "remount-repository-disk", "--name", name], cancellationToken)
+                            .ConfigureAwait(false);
+                        if (code != 0)
+                        {
+                            AgentLog.Write($"Repository disk {name}: systemd-run for the remount failed ({code}): {output.Trim()}");
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+                {
+                    AgentLog.Write($"Repository disks: {ex.Message}");
+                }
+
+                await Task.Delay(TimeSpan.FromMinutes(1), cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The agent stops.
+        }
     }
 
     /// <summary>The disks of this platform.</summary>
