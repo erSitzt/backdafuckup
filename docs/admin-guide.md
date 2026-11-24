@@ -1495,6 +1495,16 @@ The agent shows *Online* while it is connected. When it is gone, actions of its 
 
 **Speed.** Every SCSI command crosses the network to the agent. So that the drive does not wait for each answer, the server sends writes ahead without waiting, and reads blocks ahead when it brings copies back: up to `Tape:PipelineMiB` (32 MiB) per drive. The agent runs a drive's commands strictly in the order they came; after a command that does not end GOOD (a filemark, the end of data, early warning, an error) it runs none of the commands sent ahead behind it, and the server sends them again once it has seen the answer. Agents and servers of different versions work together (the agent's protocol, 1 or 2): an agent of protocol 1 gets every command on its own, as before. Update agents with the server to get the speed. `Tape:PipelineMiB` 0 turns this off.
 
+### Through a backup proxy
+
+A library attached to a machine that is a backup proxy already (a physical Windows server with FC or SAS to the library, or a Linux proxy) is served by the proxy agent itself; no tape agent is installed there.
+
+- **Tape on:** *Backup Infrastructure → Backup Proxies*, the tape button of the proxy (Administrators). It is **off by default**; until it is on, the agent opens no tape channel and touches no tape device. On, the agent opens its tape channel (the tape agent protocol over the proxy's own key) and the proxy is a tape host named *proxy <name>* (host id `proxy:<proxy id>`) under *Tape → Add library*.
+- **Nothing is opened before a scan:** the channel reports no devices when it connects; the drives and changers are listed only when the host is scanned, and opened only by a scan or a library that uses them. A device that another program holds (another backup product's tape service) is listed without serial and cannot be used at the same time: give backdafuckup its own drives and changer (a library partition) on a machine that serves another product too.
+- **Tape off** is refused while libraries use the proxy (remove them first); the channel closes then. The agent follows tape on or off after each reconnect. An agent from before this version shows no *Tape-capable* chip and takes tape on with its next self-update.
+- **Windows:** the agent service (LocalSystem) sends SCSI pass-through, as the server does (*Attach the devices*). **Linux:** the agent (root) uses `/dev/sg*`.
+- **Speed:** as with a tape agent, the data goes from the server's repositories through the network to the proxy.
+
 ### Add a library
 
 1. **Scan** a host, this server or a tape agent (*Tape → Add library*; `POST /api/tape/hosts/{host}/scan`, `local` for this server). It lists the changers with their drive elements, the drives, and devices it could not ask.

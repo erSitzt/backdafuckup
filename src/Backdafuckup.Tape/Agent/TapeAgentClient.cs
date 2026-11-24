@@ -17,6 +17,12 @@ public sealed class TapeAgentClient(ITapeHost host, Func<CancellationToken, Task
 
     public TimeSpan MaxPause { get; init; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// Whether the hello reports the host's devices (each is opened for its identity). A proxy's tape role says no: on a
+    /// machine whose tape devices another program may use, nothing is opened until the server scans the host.
+    /// </summary>
+    public bool DiscoverOnHello { get; init; } = true;
+
     /// <summary>Runs until stopped; connection errors are logged and retried.</summary>
     public async Task RunAsync(CancellationToken cancellationToken)
     {
@@ -63,7 +69,7 @@ public sealed class TapeAgentClient(ITapeHost host, Func<CancellationToken, Task
         using var session = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         try
         {
-            var devices = await host.DiscoverAsync(session.Token).ConfigureAwait(false);
+            var devices = DiscoverOnHello ? await host.DiscoverAsync(session.Token).ConfigureAwait(false) : [];
             await TapeAgentProtocol.SendAsync(
                 socket,
                 send,
@@ -73,8 +79,10 @@ public sealed class TapeAgentClient(ITapeHost host, Func<CancellationToken, Task
                 },
                 default,
                 session.Token).ConfigureAwait(false);
-            log($"Connected to the backup server {server}; reported {devices.Count} device(s): " +
-                (devices.Count == 0 ? "none" : string.Join(", ", devices.Select(d => $"{d.Path} {d.Vendor} {d.Model} serial {d.Serial ?? "(open elsewhere)"}"))) + ".");
+            log(!DiscoverOnHello
+                ? $"Connected to the backup server {server} (tape channel); devices are reported when the server scans this host."
+                : $"Connected to the backup server {server}; reported {devices.Count} device(s): " +
+                  (devices.Count == 0 ? "none" : string.Join(", ", devices.Select(d => $"{d.Path} {d.Vendor} {d.Model} serial {d.Serial ?? "(open elsewhere)"}"))) + ".");
 
             long sequence = 0;
             while (await TapeAgentProtocol.ReceiveAsync(socket, session.Token).ConfigureAwait(false) is { } message)

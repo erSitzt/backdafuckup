@@ -178,6 +178,11 @@ internal static class Program
 
         var prepare = config.PrepareSan is not false && Environment.GetEnvironmentVariable("BDFU_PROXY_PREPARE_SAN") != "0" && program is not null;
         Func<ProxyAgentMessage, Task>? update = hash is null || program is null ? null : offer => UpdateAsync(server, config, program, offer, restart);
+        // The tape role (off until the console turns tape on for this proxy): the machine's tape drives and changers.
+        await using var tape = new ProxyTapeRole(
+            new Backdafuckup.Tape.Devices.LocalTapeHost($"proxy {Environment.MachineName}"),
+            ct => ConnectAsync(new Uri(server, ProxyAgentProtocol.TapePath(config.ProxyId)), config.AgentKey, config.ServerPins, ct),
+            server.ToString(), version, line => AgentLog.Write($"tape: {line}"));
         ProxyAgentClient client;
         if (OperatingSystem.IsWindows())
         {
@@ -193,7 +198,8 @@ internal static class Program
                 new WindowsIscsiInitiator(powershell),
                 ct => WindowsSanCheck.CheckAsync(powershell, ct),
                 update,
-                prepare ? ct => new WindowsSanPreparation(powershell, line => AgentLog.Write($"prepare-san: {line}")).RunAsync(dryRun: false, ct) : null);
+                prepare ? ct => new WindowsSanPreparation(powershell, line => AgentLog.Write($"prepare-san: {line}")).RunAsync(dryRun: false, ct) : null,
+                tape.SetAsync);
         }
         else
         {
@@ -206,7 +212,8 @@ internal static class Program
                 new IscsiadmInitiator(),
                 ct => SanSelfCheck.CheckAsync(null, ct),
                 update,
-                prepare ? ct => PrepareSanAsync(program!, ct) : null);
+                prepare ? ct => PrepareSanAsync(program!, ct) : null,
+                tape.SetAsync);
         }
 
         await client.RunAsync(cancellationToken).ConfigureAwait(false);

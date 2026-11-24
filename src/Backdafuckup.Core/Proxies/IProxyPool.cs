@@ -21,6 +21,9 @@ public static class ProxyCapabilities
 
     /// <summary>Reads array snapshot LUNs presented to its host object (the SAN self-check passed).</summary>
     public const string San = "san-v1";
+
+    /// <summary>Can serve the tape drives and changers of its machine when the console turns that on (a tape channel like a tape agent's).</summary>
+    public const string Tape = "tape-v1";
 }
 
 /// <summary>Where a proxy agent runs: the .NET runtime identifier of its build.</summary>

@@ -119,6 +119,7 @@ public static class EndpointRoles
         ["GET /api/proxies/package"] = Security.Policies.Administer,
         ["GET /api/proxies/package/{name}"] = Security.Policies.Administer,
         ["DELETE /api/proxies/{id:guid}"] = Security.Policies.Administer,
+        ["PUT /api/proxies/{id:guid}/tape"] = Security.Policies.Administer, // lets the proxy serve its machine's tape devices
         ["POST /api/proxies/{id:guid}/renew"] = Security.Policies.Administer,
         // repositories
         ["GET /api/repositories"] = Security.Policies.ScopedRead,

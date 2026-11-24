@@ -45,6 +45,15 @@ public static class TapeHostIds
 
     /// <summary>The host id of a library behind a tape agent: the agent's id.</summary>
     public static string Agent(Guid agentId) => agentId.ToString("D");
+
+    private const string ProxyPrefix = "proxy:";
+
+    /// <summary>The host id of a library on a backup proxy's machine (tape on for the proxy).</summary>
+    public static string Proxy(Guid proxyId) => ProxyPrefix + proxyId.ToString("D");
+
+    /// <summary>The proxy of a host id, if it is one.</summary>
+    public static Guid? ProxyOf(string host) =>
+        host.StartsWith(ProxyPrefix, StringComparison.Ordinal) && Guid.TryParse(host.AsSpan(ProxyPrefix.Length), out var id) ? id : null;
 }
 
 /// <summary>A tape agent: a program on another Linux host that forwards the SCSI commands of its tape devices.</summary>

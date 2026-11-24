@@ -36,4 +36,10 @@ public sealed class ProxyEntity
     public string? SmbiosUuid { get; set; }
 
     public string? BiosSerial { get; set; }
+
+    /// <summary>
+    /// The proxy may serve its machine's tape drives and changers (a tape host like a tape agent). Off by default: until it
+    /// is turned on, the agent opens no tape channel and touches no tape device.
+    /// </summary>
+    public bool TapeEnabled { get; set; }
 }

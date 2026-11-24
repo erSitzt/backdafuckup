@@ -25,7 +25,7 @@ public sealed class ProxyRequestException(string message, int statusCode = Statu
 /// </summary>
 public sealed class ProxyAgents(
     IDbContextFactory<AppDbContext> dbFactory, Agents.AgentSettingsStore settings, TimeProvider time, ILogger<ProxyAgents> logger, System.Diagnostics.Metrics.IMeterFactory meters,
-    ProxyPackage package) : IProxyPool
+    ProxyPackage package, Tape.ProxyTapeChannels tapeChannels) : IProxyPool
 {
     private readonly System.Diagnostics.Metrics.Meter _meter = meters.Create(Telemetry.BackupMetrics.MeterName);
     private readonly ConcurrentDictionary<Guid, string> _seen = new();
@@ -103,9 +103,16 @@ public sealed class ProxyAgents(
             throw new ProxyRequestException($"Proxy {proxy.Name} has {connection.OpenHandles} disk(s) open for a running session; remove it after the session.", StatusCodes.Status409Conflict);
         }
 
+        var host = TapeHostIds.Proxy(proxyId);
+        if (await db.TapeLibraries.Where(l => l.Host == host).Select(l => l.Name).ToListAsync(cancellationToken).ConfigureAwait(false) is { Count: > 0 } libraries)
+        {
+            throw new ProxyRequestException($"The libraries {string.Join(", ", libraries)} use the tape devices of proxy {proxy.Name}; remove them first.", StatusCodes.Status409Conflict);
+        }
+
         db.Proxies.Remove(proxy);
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         Disconnect(proxyId);
+        tapeChannels.Disconnect(proxyId);
     }
 
     /// <summary>The agent's enrollment: a valid, unexpired install token gives it its own key (shown only now).</summary>
@@ -190,6 +197,8 @@ public sealed class ProxyAgents(
             "Proxy {Proxy} connected from {Remote} (host {Host}, version {Version}) with {Devices} device(s).",
             proxy.Name, remote, hello.HostName, hello.AgentVersion, hello.Devices?.Count ?? 0);
         var offer = OfferUpdateAsync(connection, stop.Token);
+        // Tape on or off after every hello: an agent that missed a change while away follows it now.
+        var tape = SendTapeAsync(connection, proxy.TapeEnabled, stop.Token);
         try
         {
             await connection.RunAsync(stop.Token).ConfigureAwait(false);
@@ -199,6 +208,7 @@ public sealed class ProxyAgents(
             _connections.TryRemove(new KeyValuePair<Guid, ProxyConnection>(proxy.Id, connection));
             await stop.CancelAsync().ConfigureAwait(false);
             await offer.ConfigureAwait(false);
+            await tape.ConfigureAwait(false);
             await RecordAsync(proxy.Id, null, null).ConfigureAwait(false);
             logger.LogInformation("Proxy {Proxy} ({Remote}) disconnected.", proxy.Name, remote);
         }
@@ -239,6 +249,70 @@ public sealed class ProxyAgents(
         catch (OperationCanceledException)
         {
             // Disconnected meanwhile (e.g. it restarted with the update).
+        }
+    }
+
+    /// <summary>
+    /// Turns tape on or off for the proxy: on, its agent opens its tape channel and the proxy is a tape host; off, the
+    /// channel closes (refused while libraries use the proxy). The agent touches no tape device until a host scan or a
+    /// library asks for one.
+    /// </summary>
+    public async Task<ProxyDto> SetTapeAsync(Guid proxyId, bool enabled, CancellationToken cancellationToken)
+    {
+        ProxyEntity proxy;
+        await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
+        {
+            proxy = await db.Proxies.FirstOrDefaultAsync(p => p.Id == proxyId, cancellationToken).ConfigureAwait(false)
+                ?? throw new ProxyRequestException($"Proxy {proxyId} does not exist.", StatusCodes.Status404NotFound);
+            var host = TapeHostIds.Proxy(proxyId);
+            if (!enabled && await db.TapeLibraries.Where(l => l.Host == host).Select(l => l.Name).ToListAsync(cancellationToken).ConfigureAwait(false) is { Count: > 0 } libraries)
+            {
+                throw new ProxyRequestException($"The libraries {string.Join(", ", libraries)} use the tape devices of proxy {proxy.Name}; remove them first.", StatusCodes.Status409Conflict);
+            }
+
+            proxy.TapeEnabled = enabled;
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        logger.LogInformation("Proxy {Proxy}: tape turned {State}.", proxy.Name, enabled ? "on" : "off");
+        if (!enabled)
+        {
+            tapeChannels.Disconnect(proxyId);
+        }
+
+        if (_connections.TryGetValue(proxyId, out var connection))
+        {
+            await SendTapeAsync(connection, enabled, cancellationToken).ConfigureAwait(false);
+        }
+
+        return ToDto(proxy);
+    }
+
+    /// <summary>Tells the agent whether tape is on; an agent without the tape role answers with an error, which is only logged.</summary>
+    private async Task SendTapeAsync(ProxyConnection connection, bool enabled, CancellationToken cancellationToken)
+    {
+        await Task.Yield();
+        if (connection.Hello.Capabilities?.Contains(ProxyAgentProtocol.CapabilityTape) != true)
+        {
+            if (enabled)
+            {
+                logger.LogWarning("Proxy {Proxy}: tape is on, but its agent ({Version}) has no tape role yet; it gets one with its next update.", connection.Name, connection.Hello.AgentVersion);
+            }
+
+            return;
+        }
+
+        try
+        {
+            await connection.CommandAsync(new ProxyAgentMessage { Type = ProxyMessageTypes.Tape, TapeEnabled = enabled }, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Disconnected meanwhile; it hears it again after its next hello.
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            logger.LogWarning("Proxy {Proxy} did not take tape {State}: {Error}", connection.Name, enabled ? "on" : "off", ex.Message);
         }
     }
 
@@ -424,7 +498,7 @@ public sealed class ProxyAgents(
             proxy.Id, proxy.Name, connection is not null, proxy.KeyHash is not null, hello?.HostName ?? proxy.HostName, hello?.AgentVersion ?? proxy.AgentVersion,
             hello?.SmbiosUuid ?? proxy.SmbiosUuid, hello?.Addresses ?? [], hello?.Capabilities ?? [], hello?.Devices?.Count ?? 0,
             connection is not null ? time.GetUtcNow() : proxy.LastSeenUtc, proxy.LastAddress, proxy.CreatedUtc, proxy.InstallTokenExpiresUtc, hello?.InitiatorName, hello?.SanRefusal,
-            hello is not null ? ProxyPlatforms.Of(hello.Platform) : proxy.Platform);
+            hello is not null ? ProxyPlatforms.Of(hello.Platform) : proxy.Platform, proxy.TapeEnabled, tapeChannels.Connection(proxy.Id) is not null);
     }
 
     /// <summary>The install answer: the enroll command, and the one-liner and script when the server has an agent package.</summary>

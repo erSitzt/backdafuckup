@@ -1,11 +1,12 @@
 using Backdafuckup.Contracts;
 using Backdafuckup.Server.Data;
 using Backdafuckup.Tape.Devices;
+using Microsoft.EntityFrameworkCore;
 
 namespace Backdafuckup.Server.Tape;
 
-/// <summary>The hosts tape devices can be attached to: this server, and every tape agent.</summary>
-public sealed class TapeHosts(ITapeHost local, TapeAgents agents)
+/// <summary>The hosts tape devices can be attached to: this server, every tape agent, and every backup proxy with tape on.</summary>
+public sealed class TapeHosts(ITapeHost local, TapeAgents agents, ProxyTapeChannels proxies, IDbContextFactory<AppDbContext> dbFactory)
 {
     public async Task<IReadOnlyList<TapeHostDto>> ListAsync(CancellationToken cancellationToken)
     {
@@ -13,6 +14,11 @@ public sealed class TapeHosts(ITapeHost local, TapeAgents agents)
         foreach (var agent in await agents.ListAsync(cancellationToken).ConfigureAwait(false))
         {
             result.Add(new TapeHostDto(TapeHostIds.Agent(agent.Id), $"tape agent {agent.Name}", agent.Online));
+        }
+
+        foreach (var proxy in await TapeProxiesAsync(cancellationToken).ConfigureAwait(false))
+        {
+            result.Add(new TapeHostDto(TapeHostIds.Proxy(proxy.Id), $"proxy {proxy.Name}", proxies.Connection(proxy.Id) is not null));
         }
 
         return result;
@@ -26,15 +32,31 @@ public sealed class TapeHosts(ITapeHost local, TapeAgents agents)
             return local;
         }
 
+        if (TapeHostIds.ProxyOf(id) is { } proxyId)
+        {
+            var proxy = (await TapeProxiesAsync(cancellationToken).ConfigureAwait(false)).FirstOrDefault(p => p.Id == proxyId)
+                ?? throw new TapeRequestException($"There is no proxy {proxyId} with tape on (Backup Proxies → the proxy → Tape devices).", StatusCodes.Status404NotFound);
+            return proxies.Connection(proxyId) ?? throw new IOException(
+                $"The tape channel of proxy {proxy.Name} is not connected" +
+                (proxy.LastSeenUtc is { } proxySeen ? $" (the proxy was last seen {proxySeen.UtcDateTime.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture)} UTC)" : string.Empty) +
+                $". Is the proxy online, and is its agent new enough for tape (it updates itself)?");
+        }
+
         if (!Guid.TryParse(id, out var agentId) || await agents.FindAsync(agentId, cancellationToken).ConfigureAwait(false) is not { } agent)
         {
-            throw new TapeRequestException($"There is no tape host '{id}': it is this server ('{TapeHostIds.Local}') or a tape agent's id.", StatusCodes.Status404NotFound);
+            throw new TapeRequestException($"There is no tape host '{id}': it is this server ('{TapeHostIds.Local}'), a tape agent's id, or proxy:<id> of a proxy with tape on.", StatusCodes.Status404NotFound);
         }
 
         return agents.Connection(agentId) ?? throw new IOException(
             $"The tape agent {agent.Name} is not connected" +
             (agent.LastSeenUtc is { } seen ? $" (last seen {seen.UtcDateTime.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture)} UTC from {agent.LastAddress ?? "an unknown address"})" : " (it has never connected)") +
             $". Is the service backdafuckup-tape-agent running on {agent.HostName ?? "its host"}, and does it reach this server?");
+    }
+
+    private async Task<List<ProxyEntity>> TapeProxiesAsync(CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        return await db.Proxies.AsNoTracking().Where(p => p.TapeEnabled).OrderBy(p => p.Name).ToListAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Host names for messages and the console, by host id.</summary>

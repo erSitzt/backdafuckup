@@ -265,6 +265,7 @@ The lab VTL from `deploy/vtl` (Holo VTL, an HPE MSL6480 with two HPE Ultrium 9 d
 | T29 | Kill the server during a tape job; run it again. | The next run appends after the last complete file; the torn file is ignored. |
 | T30 | Throughput: a tape job and a bringing back through the agent and directly. | The log and the metrics name the rates and how long the drive waited. |
 | T31 | The real library (MSL6480, LTO-9): hardware encryption, early-warning sense, TapeAlert, calibration on the first load, speed. | Open until there is time on the real library. |
+| T32 | Tape through a backup proxy: on a lab proxy with a VTL attached (no tape agent there), turn tape on, scan the host *proxy <name>*, add the library, load and unload, then a tape job of one restore point. | Before tape on: no tape host, the agent logs nothing about tape. After: the host is online; the scan lists the VTL's devices; load, unload and the tape job succeed. Tape off is refused while the library exists; after removing it, off closes the channel. |
 
 ### S. Scale-out repositories
 

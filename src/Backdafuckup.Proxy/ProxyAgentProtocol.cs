@@ -32,6 +32,12 @@ public static class ProxyAgentProtocol
 
     public static string TunnelPath(Guid proxyId, Guid streamId) => $"api/agent/proxies/{proxyId:D}/tunnel/{streamId:D}";
 
+    /// <summary>The tape channel: the tape agent protocol (<c>Backdafuckup.Tape.Agent</c>) over the proxy's key, while the console has tape on for it.</summary>
+    public static string TapePath(Guid proxyId) => $"api/agent/proxies/{proxyId:D}/tape";
+
+    /// <summary>The proxy may serve tape devices (see <see cref="TapePath"/>).</summary>
+    public const string CapabilityTape = Core.Proxies.ProxyCapabilities.Tape;
+
     public const string EnrollPath = "api/agent/proxies/enroll";
 
     /// <summary>The agent's program file of the server's package, for its self-update (authenticated with the agent key).</summary>
@@ -71,6 +77,9 @@ public static class ProxyMessageTypes
     /// while disks are open.
     /// </summary>
     public const string Update = "update";
+
+    /// <summary>Tape on or off for this proxy (<see cref="ProxyAgentMessage.TapeEnabled"/>): on, the agent opens its tape channel; off, it closes it. Sent after the hello and on every change.</summary>
+    public const string Tape = "tape";
 
     /// <summary>Server → agent: log in to an array's iSCSI target at these portals (once), then rescan its sessions.</summary>
     public const string IscsiLogin = "iscsi-login";
@@ -114,6 +123,9 @@ public sealed record ProxyAgentMessage
     public string? Sha256 { get; init; }
 
     public string? HostName { get; init; }
+
+    /// <summary>tape: whether the console has tape on for this proxy.</summary>
+    public bool? TapeEnabled { get; init; }
 
     public string? SmbiosUuid { get; init; }
 

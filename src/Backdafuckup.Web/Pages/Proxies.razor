@@ -170,6 +170,13 @@ else if (_proxies.Count > 0)
                 {
                     <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="Color.Warning" title="Backup from storage snapshots: see below">SAN: @Missing(refusal)</MudChip>
                 }
+                @if (context.TapeEnabled)
+                {
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="@(context.TapeConnected ? Color.Success : Color.Warning)"
+                             title="@(context.TapeConnected ? "Its tape devices are a tape host (Tape → Add library)" : "Tape is on, but its tape channel is not connected (proxy offline, or its agent not updated yet)")">
+                        tape @(context.TapeConnected ? "on" : "on, not connected")
+                    </MudChip>
+                }
             </MudTd>
             <MudTd Class="c-560 num">@context.Devices</MudTd>
             <MudTd Class="c-760">
@@ -184,6 +191,10 @@ else if (_proxies.Count > 0)
                 }
             </MudTd>
             <MudTd Style="text-align:right; white-space:nowrap">
+                <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="@(context.TapeEnabled ? "Tape off: the proxy no longer serves tape devices" : "Tape on: the proxy's tape drives and changers become a tape host")">
+                    <MudIconButton Icon="@AppIcons.Tape" Size="Size.Small" Color="@(context.TapeEnabled ? Color.Primary : Color.Default)" OnClick="@(() => SetTapeAsync(context))" Disabled="_busy"
+                                   aria-label="@(context.TapeEnabled ? "Tape off" : "Tape on")" />
+                </MudTooltip></RoleGate>
                 <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="A new install token; the proxy's current key stops working until it enrolls again.">
                     <MudIconButton Icon="@Icons.Material.Filled.Key" Size="Size.Small" OnClick="@(() => RenewAsync(context))" Disabled="_busy" />
                 </MudTooltip></RoleGate>
@@ -295,6 +306,7 @@ else if (_proxies.Count > 0)
         "hotadd-v1" => "HotAdd",
         "nbd-v1" => "NBD",
         "san-v1" => "SAN",
+        "tape-v1" => "Tape-capable",
         _ => capability,
     };
 
@@ -317,6 +329,24 @@ else if (_proxies.Count > 0)
         }
 
         await RunAsync(async () => _install = await Api.PostAsync<ProxyInstallDto>($"api/proxies/{proxy.Id}/renew"));
+    }
+
+    private async Task SetTapeAsync(ProxyDto proxy)
+    {
+        var on = !proxy.TapeEnabled;
+        if (on && await Dialogs.ShowMessageBoxAsync("Tape on",
+                $"{proxy.Name} then serves its tape drives and changers like a tape agent. Nothing is opened until you scan it under Tape → Add library, " +
+                "but a drive or changer that backdafuckup uses cannot be used by other software (another backup product's tape service) at the same time. " +
+                "Use drives and changers (a library partition) that are meant for backdafuckup.", yesText: "Tape on", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            await Api.PutAsync<ProxyDto>($"api/proxies/{proxy.Id}/tape", new SetProxyTapeDto(on));
+            Snackbar.Add(on ? $"Tape is on for {proxy.Name}." : $"Tape is off for {proxy.Name}.", Severity.Success);
+        });
     }
 
     private async Task RemoveAsync(ProxyDto proxy)

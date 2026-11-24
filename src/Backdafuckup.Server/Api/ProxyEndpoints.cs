@@ -31,6 +31,11 @@ public static class ProxyEndpoints
             return Results.NoContent();
         }));
 
+        proxies.MapPut("/{id:guid}/tape", (Guid id, SetProxyTapeDto request, ProxyAgents agents, CancellationToken ct) =>
+            Run(async () => Results.Ok(await agents.SetTapeAsync(id, request.Enabled, ct))))
+            .WithDescription("Turns tape on or off for a proxy. On: its agent opens a tape channel and the proxy is a tape host (Tape → Add library); no tape device is " +
+                             "touched until the host is scanned or a library uses it. Off: refused while libraries use the proxy.");
+
         // The agent's side: like the other agents' interfaces these ignore the user sign-in; the agent proves itself.
         var accept = new WebSocketAcceptContext { KeepAliveInterval = TimeSpan.FromSeconds(20), KeepAliveTimeout = TimeSpan.FromSeconds(60) };
         app.MapPost("/" + Proxy.ProxyAgentProtocol.EnrollPath, (EnrollProxyRequestDto request, ProxyAgents agents, HttpContext http, CancellationToken ct) =>
@@ -50,6 +55,29 @@ public static class ProxyEndpoints
 
             using var socket = await http.WebSockets.AcceptWebSocketAsync(accept);
             await Agents.AgentSocketShutdown.RunAsync(socket, lifetime, ct, token => agents.RunControlAsync(proxy, socket, Remote(http), token));
+            return Results.Empty;
+        }).AllowAnonymous().ExcludeFromDescription();
+
+        // The tape channel (tape agent protocol) of a proxy with tape on.
+        app.MapGet("/" + "api/agent/proxies/{id:guid}/tape", async (Guid id, ProxyAgents agents, Tape.ProxyTapeChannels channels, IHostApplicationLifetime lifetime, HttpContext http, CancellationToken ct) =>
+        {
+            if (!http.WebSockets.IsWebSocketRequest)
+            {
+                return Results.Problem("The tape channel of a proxy is a WebSocket.", statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            if (await agents.AuthenticateAsync(id, http.Request.Headers.Authorization, ct) is not { } proxy)
+            {
+                return Results.Problem($"There is no proxy {id}, or its key does not match.", statusCode: StatusCodes.Status401Unauthorized);
+            }
+
+            if (!proxy.TapeEnabled)
+            {
+                return Results.Problem($"Tape is off for proxy {proxy.Name} (Backup Proxies → the proxy → Tape devices).", statusCode: StatusCodes.Status409Conflict);
+            }
+
+            using var socket = await http.WebSockets.AcceptWebSocketAsync(accept);
+            await Agents.AgentSocketShutdown.RunAsync(socket, lifetime, ct, token => channels.RunAsync(proxy, socket, Remote(http), token));
             return Results.Empty;
         }).AllowAnonymous().ExcludeFromDescription();
 

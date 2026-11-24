@@ -6,5 +6,6 @@
   <ItemGroup>
     <ProjectReference Include="..\Backdafuckup.Core\Backdafuckup.Core.csproj" />
     <ProjectReference Include="..\Backdafuckup.Nbd\Backdafuckup.Nbd.csproj" />
+    <ProjectReference Include="..\Backdafuckup.Tape\Backdafuckup.Tape.csproj" />
   </ItemGroup>
 </Project>

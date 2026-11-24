@@ -8,6 +8,8 @@ namespace Backdafuckup.Contracts;
 /// <param name="InstallTokenExpiresUtc">Until when the install command works (null once enrolled).</param>
 /// <param name="InitiatorName">The proxy machine's iSCSI initiator name: its array host object must list it.</param>
 /// <param name="SanRefusal">Why the proxy offers no SAN access (its self-check), or null.</param>
+/// <param name="TapeEnabled">The console lets the proxy serve its tape drives and changers (off by default).</param>
+/// <param name="TapeConnected">Its tape channel is connected (tape on, and the agent can do it).</param>
 public sealed record ProxyDto(
     Guid Id,
     string Name,
@@ -25,9 +27,14 @@ public sealed record ProxyDto(
     DateTimeOffset? InstallTokenExpiresUtc,
     string? InitiatorName = null,
     string? SanRefusal = null,
-    string? Platform = null);
+    string? Platform = null,
+    bool TapeEnabled = false,
+    bool TapeConnected = false);
 
 public sealed record CreateProxyDto(string Name);
+
+/// <summary>Tape on or off for a proxy: on, its machine's tape devices can be scanned and used like a tape agent's.</summary>
+public sealed record SetProxyTapeDto(bool Enabled);
 
 /// <summary>The proxy agent the server offers for download (built by scripts/build-proxy.sh); empty if it has none.</summary>
 public sealed record ProxyPackageDto(string? Version, IReadOnlyList<ProxyPackageFileDto> Files);

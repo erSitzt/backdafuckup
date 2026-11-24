@@ -1636,6 +1636,10 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasColumnType("character varying(64)")
                         .HasColumnName("smbios_uuid");
 
+                    b.Property<bool>("TapeEnabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("tape_enabled");
+
                     b.HasKey("Id")
                         .HasName("pk_proxies");
 
