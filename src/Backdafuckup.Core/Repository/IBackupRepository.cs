@@ -121,6 +121,25 @@ public interface IRepositoryWriter : IAsyncDisposable
     /// </summary>
     bool TryReuseChunk(ChunkId id);
 
+    /// <summary>
+    /// <see cref="TryReuseChunk"/> for many chunks in one call (one round trip for a repository on a proxy):
+    /// <paramref name="reused"/>[i] says whether <paramref name="ids"/>[i] is held and now protected.
+    /// </summary>
+    ValueTask TryReuseChunksAsync(ReadOnlyMemory<ChunkId> ids, Memory<bool> reused, CancellationToken cancellationToken)
+    {
+        if (reused.Length < ids.Length)
+        {
+            throw new ArgumentException("One answer per chunk id.", nameof(reused));
+        }
+
+        for (var i = 0; i < ids.Length; i++)
+        {
+            reused.Span[i] = TryReuseChunk(ids.Span[i]);
+        }
+
+        return ValueTask.CompletedTask;
+    }
+
     Task<ManifestIndexRef> WriteDiskIndexAsync(string diskKey, ChunkIndex index, CancellationToken cancellationToken);
 
     /// <summary>Writes the root listing's chunks of a file tree (its chunks are put before).</summary>
@@ -140,11 +159,32 @@ public interface IBackupRepository : IAsyncDisposable
     /// <summary>Starts a new restore point for <paramref name="vmId"/>. The base pin (if any) stays held by the caller.</summary>
     IRepositoryWriter BeginWrite(Guid restorePointId, string vmId, IRestorePointPin? basePin);
 
+    /// <summary><see cref="BeginWrite"/> for callers that may cross the network (a repository on a proxy).</summary>
+    ValueTask<IRepositoryWriter> BeginWriteAsync(Guid restorePointId, string vmId, IRestorePointPin? basePin, CancellationToken cancellationToken) =>
+        ValueTask.FromResult(BeginWrite(restorePointId, vmId, basePin));
+
     IAsyncEnumerable<ManifestInfo> ListRestorePointsAsync(CancellationToken cancellationToken);
 
     Task<IRestorePointReader> OpenRestorePointAsync(Guid restorePointId, CancellationToken cancellationToken);
 
     IRestorePointPin Pin(Guid restorePointId);
+
+    /// <summary><see cref="Pin"/> for callers that may cross the network; throws <see cref="KeyNotFoundException"/> for an unknown restore point.</summary>
+    ValueTask<IRestorePointPin> PinAsync(Guid restorePointId, CancellationToken cancellationToken) => ValueTask.FromResult(Pin(restorePointId));
+
+    /// <summary>The manifest of one restore point, or null when the repository has none of that id.</summary>
+    async Task<ManifestInfo?> TryGetManifestAsync(Guid restorePointId, CancellationToken cancellationToken)
+    {
+        await foreach (var info in ListRestorePointsAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (info.RestorePointId == restorePointId)
+            {
+                return info;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>Deletes a restore point (manifest, indexes, blobs). Chunks are reclaimed by GC. Fails while pinned.</summary>
     Task DeleteRestorePointAsync(Guid restorePointId, CancellationToken cancellationToken);
@@ -156,6 +196,9 @@ public interface IBackupRepository : IAsyncDisposable
     /// <summary>Starts a new SQL backup object (log, full or system backups of one instance) for <paramref name="vmId"/>.</summary>
     ISqlBackupWriter BeginSqlBackup(Guid sqlBackupId, string vmId);
 
+    ValueTask<ISqlBackupWriter> BeginSqlBackupAsync(Guid sqlBackupId, string vmId, CancellationToken cancellationToken) =>
+        ValueTask.FromResult(BeginSqlBackup(sqlBackupId, vmId));
+
     IAsyncEnumerable<SqlBackupInfo> ListSqlBackupsAsync(CancellationToken cancellationToken);
 
     Task<ISqlBackupReader> OpenSqlBackupAsync(Guid sqlBackupId, CancellationToken cancellationToken);
@@ -163,12 +206,17 @@ public interface IBackupRepository : IAsyncDisposable
     /// <summary>Prevents deletion of a SQL backup object while held (source of a restore).</summary>
     IRestorePointPin PinSqlBackup(Guid sqlBackupId);
 
+    ValueTask<IRestorePointPin> PinSqlBackupAsync(Guid sqlBackupId, CancellationToken cancellationToken) => ValueTask.FromResult(PinSqlBackup(sqlBackupId));
+
     /// <summary>Deletes a SQL backup object (manifest, indexes). Chunks are reclaimed by GC. Fails while pinned.</summary>
     Task DeleteSqlBackupAsync(Guid sqlBackupId, CancellationToken cancellationToken);
 
     Task<VerifyResult> VerifySqlBackupAsync(Guid sqlBackupId, VerifyDepth depth, IProgress<string>? progress, CancellationToken cancellationToken);
 
     StorageStats GetStorageStats();
+
+    /// <summary><see cref="GetStorageStats"/> for callers that may cross the network.</summary>
+    ValueTask<StorageStats> GetStorageStatsAsync(CancellationToken cancellationToken) => ValueTask.FromResult(GetStorageStats());
 }
 
 public sealed class RestorePointPinnedException(Guid restorePointId)
@@ -206,6 +254,13 @@ public interface IChunkLocator
     ChunkReadPlan PlanRead(IEnumerable<ChunkId> ids);
 
     /// <summary>
+    /// <see cref="PlanRead"/> for callers that may cross the network. A repository elsewhere answers with the summary
+    /// only (<see cref="ChunkReadPlan.Handle"/>, no <see cref="ChunkReadPlan.Chunks"/> or <see cref="ChunkReadPlan.Sources"/>)
+    /// and plans again where it is when the plan is read.
+    /// </summary>
+    ValueTask<ChunkReadPlan> PlanReadAsync(IReadOnlyCollection<ChunkId> ids, CancellationToken cancellationToken) => ValueTask.FromResult(PlanRead(ids));
+
+    /// <summary>
     /// Reads the planned chunks in plan order. Each <see cref="StoredChunk.Record"/> is only valid until the next item
     /// is requested.
     /// </summary>
@@ -224,9 +279,19 @@ public readonly record struct PlannedChunk(ChunkId Id, int Source, long Offset, 
 /// <param name="Missing">Requested chunks the repository does not have.</param>
 public sealed record ChunkReadPlan(IReadOnlyList<PlannedChunk> Chunks, IReadOnlyList<string> Sources, IReadOnlyList<ChunkId> Missing)
 {
-    public long StoredBytes { get; } = Chunks.Sum(c => (long)c.StoredLength);
+    /// <summary>Stored bytes the plan reads.</summary>
+    public long StoredBytes { get; init; } = Chunks.Sum(c => (long)c.StoredLength);
 
-    public long RawBytes { get; } = Chunks.Sum(c => (long)c.RawLength);
+    public long RawBytes { get; init; } = Chunks.Sum(c => (long)c.RawLength);
+
+    /// <summary>Chunks the plan reads.</summary>
+    public int Count { get; init; } = Chunks.Count;
+
+    /// <summary>
+    /// For a repository elsewhere (on a proxy): what the plan stands for there; <see cref="Chunks"/> and
+    /// <see cref="Sources"/> are then empty and only the summary is filled in.
+    /// </summary>
+    public object? Handle { get; init; }
 }
 
 /// <param name="Id">The chunk.</param>

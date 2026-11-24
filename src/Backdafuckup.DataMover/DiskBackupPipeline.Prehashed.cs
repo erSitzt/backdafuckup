@@ -52,6 +52,9 @@ public static partial class DiskBackupPipeline
         private readonly Lock _lock = new();
         private readonly bool[] _covered = new bool[ExtentMath.ChunkCount(capacity, chunkSize)];
         private readonly Dictionary<long, (ChunkId Id, bool Audit)> _pending = [];
+
+        /// <summary>Chunks whose "does the repository have it?" answer is still out (asked outside the lock, in one batch per offer).</summary>
+        private readonly HashSet<long> _checking = [];
         private readonly Random _random = new();
         private readonly int _reportEvery = (int)Math.Max(1, ExtentMath.ChunkCount(capacity, chunkSize) / 200);
         private long _coveredCount;
@@ -63,11 +66,12 @@ public static partial class DiskBackupPipeline
 
         public int ChunkSize => chunkSize;
 
-        public ValueTask<IReadOnlyList<ChunkRequest>> OfferAsync(IReadOnlyList<ChunkOffer> offers, CancellationToken cancellationToken)
+        public async ValueTask<IReadOnlyList<ChunkRequest>> OfferAsync(IReadOnlyList<ChunkOffer> offers, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(offers);
             var start = Stopwatch.GetTimestamp();
             var requests = new List<ChunkRequest>();
+            var checks = new List<(long Chunk, ChunkId Id)>();
             lock (_lock)
             {
                 foreach (var offer in offers)
@@ -81,10 +85,66 @@ public static partial class DiskBackupPipeline
                     state.ReadBytes += Math.Max(0, offer.ReadBytes);
                     for (var chunk = offer.Chunk; chunk < offer.Chunk + count; chunk++)
                     {
-                        Offer(chunk, offer.Id, requests);
+                        Offer(chunk, offer.Id, requests, checks);
                     }
                 }
+            }
 
+            // Whether the repository has the changed chunks: one batch, outside the lock (a repository on a proxy answers over
+            // the network). The chunks stay covered meanwhile; a repeated offer of one of them waits for this answer.
+            if (checks.Count > 0)
+            {
+                var ids = new ChunkId[checks.Count];
+                for (var i = 0; i < ids.Length; i++)
+                {
+                    ids[i] = checks[i].Id;
+                }
+
+                var reused = new bool[ids.Length];
+                try
+                {
+                    await state.Job.Writer.TryReuseChunksAsync(ids, reused, cancellationToken).ConfigureAwait(false);
+                }
+                catch
+                {
+                    lock (_lock)
+                    {
+                        // Unanswered: the chunks are offered again.
+                        foreach (var (chunk, _) in checks)
+                        {
+                            _checking.Remove(chunk);
+                            _covered[chunk] = false;
+                            _coveredCount--;
+                            Changed--;
+                        }
+                    }
+
+                    throw;
+                }
+
+                lock (_lock)
+                {
+                    for (var i = 0; i < checks.Count; i++)
+                    {
+                        var (chunk, id) = checks[i];
+                        _checking.Remove(chunk);
+                        if (reused[i])
+                        {
+                            state.DedupedChunks++;
+                            state.DedupedBytes += ExtentMath.ChunkLength(chunk, capacity, chunkSize);
+                            MaybeAudit(chunk, id, requests);
+                        }
+                        else
+                        {
+                            _pending[chunk] = (id, false);
+                            requests.Add(new ChunkRequest(chunk, false));
+                        }
+                    }
+                }
+            }
+
+            lock (_lock)
+            {
                 var before = state.ProcessedWork;
                 state.ProcessedWork = _coveredCount;
                 if (state.Job.Progress is not null && (before / _reportEvery != _coveredCount / _reportEvery))
@@ -94,10 +154,10 @@ public static partial class DiskBackupPipeline
             }
 
             Interlocked.Add(ref state.ProcessingTicks, Stopwatch.GetTimestamp() - start);
-            return ValueTask.FromResult<IReadOnlyList<ChunkRequest>>(requests);
+            return requests;
         }
 
-        private void Offer(long chunk, ChunkId id, List<ChunkRequest> requests)
+        private void Offer(long chunk, ChunkId id, List<ChunkRequest> requests, List<(long Chunk, ChunkId Id)> checks)
         {
             if (_covered[chunk])
             {
@@ -106,8 +166,9 @@ public static partial class DiskBackupPipeline
                     throw new InvalidDataException($"Chunk {chunk} was offered twice with different content ({state.Index.Entries[chunk]}, then {id}).");
                 }
 
-                // The same offer again (a retried request): ask again for what is still missing.
-                if (_pending.TryGetValue(chunk, out var waiting))
+                // The same offer again (a retried request): ask again for what is still missing (not for what is being checked:
+                // the offer that checks it asks for it if needed).
+                if (!_checking.Contains(chunk) && _pending.TryGetValue(chunk, out var waiting))
                 {
                     requests.Add(new ChunkRequest(chunk, waiting.Audit));
                 }
@@ -134,16 +195,8 @@ public static partial class DiskBackupPipeline
             }
 
             Changed++;
-            if (state.Job.Writer.TryReuseChunk(id))
-            {
-                state.DedupedChunks++;
-                state.DedupedBytes += length;
-                MaybeAudit(chunk, id, requests);
-                return;
-            }
-
-            _pending[chunk] = (id, false);
-            requests.Add(new ChunkRequest(chunk, false));
+            _checking.Add(chunk);
+            checks.Add((chunk, id));
         }
 
         private void MaybeAudit(long chunk, ChunkId id, List<ChunkRequest> requests)

@@ -158,3 +158,39 @@ after asking.
 - **Lab** (runbook section): Synology on a Linux test proxy (setup, reboot, path loss idle/busy, DSM update, power cut if possible),
   throughput by lane count, Defender exclusion on Windows; then P1/P2 with MSA LUNs and Alletra snapshots (asked first),
   throughput compared with the server path.
+
+## As built
+
+### P0 – core seams (2026-11-24)
+- `IRepositoryMaintenance` (Core) with `RepositoryPackStats`/`PackLooseResult` moved from Storage; the server's casts to
+  `LocalDirectoryRepository` are gone except the repository factory, the tape cache and the local create/import paths.
+- Async/batch members as default interface methods: `PinAsync`, `PinSqlBackupAsync`, `BeginWriteAsync`,
+  `BeginSqlBackupAsync`, `GetStorageStatsAsync`, `TryGetManifestAsync`, `TryReuseChunksAsync`, `PlanReadAsync`,
+  `ContainsRestorePointAsync`/`ContainsSqlBackupAsync`; `ChunkReadPlan` carries `Count` and a `Handle` (summary-only plans).
+  Callers in the backup runner, restore point access, tape writer and restore, SQL receiver, chain mover and metrics use them.
+- The prehashed sink asks the repository in one batch per offer, outside its lock (`_checking` holds the chunks meanwhile).
+- `BackupRepositoryEntity.HostProxyId` (migration `RepositoryHostProxy`); `RepositoryVolumes` probes volumes per host.
+- `RepositoryContractTests` (Storage.Tests): one suite against the interfaces only.
+
+### P1 – repository role and remote repository (2026-11-24)
+- Protocol in `Backdafuckup.Storage/Remote`: `RepositoryLane` (one WebSocket; 16-byte header, JSON part, data part sent as a
+  second fragment; rented receive buffers), `RepositoryCaller` (requests over lanes, streams with credits, uploads in 4 MiB
+  pieces, cancel, errors carried as the host's exception kinds), `RepositoryHost` (the only owner; handles per connection,
+  dropped with it), `RemoteRepository` (all repository interfaces; chunks as stored records: encoded on the server, decoded and
+  hash-checked on both sides).
+- Agent: `ProxyRepositoryRole` (4 lanes per session, reconnects), capability `repository-v1`, message `repositories` (on while
+  the proxy holds repositories, sent after every hello), self-update refused while a repository is in use.
+- Server: `ProxyRepositoryChannels` (lanes gathered per session, replaced by a newer session), lane endpoint
+  `api/agent/proxies/{id}/repository`, `RepositoryManager` opens `RemoteRepository` for proxy rows (fails fast when offline),
+  `POST /api/repositories` with `HostProxyId` (create or import on the proxy), close on removal, removal of a proxy holding
+  repositories refused, state *Offline* while the connection is down.
+- Commit outcome unknown (`IOException` from a remote commit) keeps the row *creating*; `ProxyRepositoryReconciler` completes or
+  removes such rows when the proxy's connection comes up.
+- Stage 1 limits (`ProxyRepositoryLimits`): browsing files, file/SQL/AD restores, publish/export and instant recovery from proxy
+  repositories are refused with the reason; imports into them (`BeginImport`) and SQL reads are not supported yet; proxy
+  repositories cannot be extents.
+- Tests: the contract suite also over two in-memory WebSocket lanes to a `RepositoryHost`;
+  `ApiIntegrationTests.ProxyRepository.cs` (create on a proxy, full + incremental from the fake pool, verify, restore, refused
+  browse, delete + GC, offline with reason).
+- Not yet: micro-batching of reuse checks across parallel puts (one round trip per changed chunk now), fault-injection tests,
+  lab throughput (runbook PR1–PR3).

@@ -179,7 +179,8 @@ public sealed class RepositoryManager(
     IDbContextFactory<AppDbContext> dbFactory,
     TimeProvider time,
     Microsoft.Extensions.Options.IOptions<EngineOptions> options,
-    Microsoft.Extensions.Logging.ILogger<RepositoryManager> logger) : IAsyncDisposable
+    Microsoft.Extensions.Logging.ILogger<RepositoryManager> logger,
+    Proxies.ProxyRepositoryChannels? proxyRepositories = null) : IAsyncDisposable
 {
     private readonly ConcurrentDictionary<Guid, Lazy<Task<IBackupRepository>>> _open = new();
 
@@ -206,9 +207,9 @@ public sealed class RepositoryManager(
     }
 
     /// <summary>The repository if this process has it open already (never opens it).</summary>
-    public LocalDirectoryRepository? TryGetOpen(Guid repositoryId) =>
+    public IBackupRepository? TryGetOpen(Guid repositoryId) =>
         _open.TryGetValue(repositoryId, out var lazy) && lazy.IsValueCreated && lazy.Value.IsCompletedSuccessfully
-            ? lazy.Value.Result as LocalDirectoryRepository
+            ? lazy.Value.Result
             : null;
 
     /// <summary>
@@ -220,7 +221,7 @@ public sealed class RepositoryManager(
     {
         _unavailable[repositoryId] = reason;
         var deadline = time.GetUtcNow() + wait;
-        while (TryGetOpen(repositoryId) is { } open && !open.Activity.Idle)
+        while (TryGetOpen(repositoryId) is IRepositoryTransfer open && !open.Activity.Idle)
         {
             if (time.GetUtcNow() >= deadline)
             {
@@ -245,6 +246,26 @@ public sealed class RepositoryManager(
         }
     }
 
+    /// <summary>Has the proxy that holds the repository close it (the repository is removed from the catalog); nothing when it is offline.</summary>
+    public async Task CloseOnProxyAsync(Guid repositoryId, Guid proxyId, CancellationToken cancellationToken)
+    {
+        await CloseAsync(repositoryId).ConfigureAwait(false);
+        if (proxyRepositories?.Caller(proxyId) is { } caller)
+        {
+            try
+            {
+                await caller.CallAsync(Backdafuckup.Storage.Remote.RepoOp.Close, new Backdafuckup.Storage.Remote.RepoArgs(repositoryId), cancellationToken).ConfigureAwait(false);
+            }
+            catch (IOException ex)
+            {
+                logger.LogWarning("Repository {Id}: its proxy did not close it: {Error}", repositoryId, ex.Message);
+            }
+        }
+    }
+
+    /// <summary>Whether the proxy that holds repositories has its repository connection up.</summary>
+    public bool ProxyConnected(Guid proxyId) => proxyRepositories?.Caller(proxyId) is not null;
+
     public async ValueTask DisposeAsync()
     {
         foreach (var id in _open.Keys.ToArray())
@@ -267,6 +288,30 @@ public sealed class RepositoryManager(
         if (entity.Kind == RepositoryKind.ScaleOut)
         {
             throw new InvalidOperationException($"{entity.Name} is a scale-out repository: its data is on its extents, which are opened one by one.");
+        }
+
+        // A repository on a backup proxy (spec 2026-11-24-1246): only its agent opens it; it is reached through the proxy.
+        if (entity.HostProxyId is { } proxyId)
+        {
+            var proxyName = await db.Proxies.Where(p => p.Id == proxyId).Select(p => p.Name).FirstOrDefaultAsync().ConfigureAwait(false) ?? proxyId.ToString();
+            var channels = proxyRepositories ?? throw new RepositoryUnavailableException($"{entity.Name} is on proxy {proxyName}, which this server cannot reach.");
+            var remote = new Backdafuckup.Storage.Remote.RemoteRepository(
+                entity.Id, entity.Path, entity.RepositoryUuid, () => channels.Caller(proxyId), $"proxy {proxyName}", options.Value.RepackUnusedPercent, options.Value.RepackMaxBytesPerRun);
+            try
+            {
+                await remote.EnsureOpenAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or KeyNotFoundException)
+            {
+                throw new RepositoryUnavailableException($"{entity.Name} on proxy {proxyName} ({entity.Path}) cannot be reached: {ex.Message}");
+            }
+
+            foreach (var line in remote.OpenReport)
+            {
+                logger.LogWarning("Repository {Name} ({Path} on proxy {Proxy}): {Report}", entity.Name, entity.Path, proxyName, line);
+            }
+
+            return remote;
         }
 
         if (entity.Maintenance)

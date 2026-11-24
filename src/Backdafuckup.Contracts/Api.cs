@@ -182,6 +182,9 @@ public sealed record CreateRepositoryDto
 
     /// <summary>Size of the pack files new chunks are stored in, 16–512 MiB.</summary>
     public int PackSizeMiB { get; init; } = 64;
+
+    /// <summary>The backup proxy that holds it (its directory is a path on that machine); null: on this server.</summary>
+    public Guid? HostProxyId { get; init; }
 }
 
 /// <summary>Converts a repository with one file per chunk to pack files of <see cref="PackSizeMiB"/>.</summary>
@@ -214,7 +217,8 @@ public sealed record RepositoryDto(
     DateTimeOffset? MaintenanceSinceUtc = null,
     int Chains = 0,
     int Extents = 0,
-    ScaleOutSettingsDto? Settings = null);
+    ScaleOutSettingsDto? Settings = null,
+    Guid? HostProxyId = null);
 
 // ---- Jobs ----
 public sealed record ScheduleDto(string Kind, string TimeOfDay, IReadOnlyList<DayOfWeek> Days, string TimeZoneId);

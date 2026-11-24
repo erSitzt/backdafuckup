@@ -369,7 +369,8 @@ public static class InfrastructureEndpoints
 
         repositories.MapGet("/", async (AppDbContext db, RepositoryManager manager, CancellationToken ct) => await ListRepositoriesAsync(db, manager, ct));
 
-        repositories.MapPost("/", async (CreateRepositoryDto request, AppDbContext db, TimeProvider time, Sql.SqlCatalogBackfill backfill, CancellationToken ct) =>
+        repositories.MapPost("/", async (CreateRepositoryDto request, AppDbContext db, TimeProvider time, Sql.SqlCatalogBackfill backfill, Proxies.ProxyAgents proxies,
+            RepositoryManager manager, CancellationToken ct) =>
         {
             if (await db.Repositories.AnyAsync(r => r.Name == request.Name, ct))
             {
@@ -379,6 +380,11 @@ public static class InfrastructureEndpoints
             if (request.PackSizeMiB is < 16 or > 512)
             {
                 return Results.ValidationProblem(new Dictionary<string, string[]> { [nameof(CreateRepositoryDto.PackSizeMiB)] = ["The pack size must be between 16 and 512 MiB."] });
+            }
+
+            if (request.HostProxyId is { } proxyId)
+            {
+                return await CreateOnProxyAsync(request, proxyId, db, proxies, manager, time, backfill, ct);
             }
 
             var path = Path.GetFullPath(request.Path.Trim());
@@ -432,7 +438,7 @@ public static class InfrastructureEndpoints
                 await backfill.RecordSnapshotFullsAsync(ct);
             }
 
-            var (format, packSize) = ReadFormat(created.Path);
+            var (format, packSize) = RepositoryVolumes.ReadFormat(created.Path);
             return Results.Created($"/api/repositories/{created.Id}", created.ToDto(0, 0, format, packSize));
         });
 
@@ -469,9 +475,9 @@ public static class InfrastructureEndpoints
                 return Results.ValidationProblem(new Dictionary<string, string[]> { [nameof(ConvertRepositoryDto.PackSizeMiB)] = ["The pack size must be between 16 and 512 MiB."] });
             }
 
-            var (format, _) = ReadFormat(repository.Path);
+            var (format, _) = RepositoryVolumes.ReadFormat(repository);
             var open = manager.TryGetOpen(id);
-            if (format == 2 && open is { LooseChunksMayExist: false })
+            if (format == 2 && open is IRepositoryMaintenance { LooseChunksMayExist: false })
             {
                 return Results.Problem($"Repository '{repository.Name}' ({repository.Path}) already uses pack files.", statusCode: StatusCodes.Status409Conflict);
             }
@@ -557,12 +563,92 @@ public static class InfrastructureEndpoints
                 return Results.Problem("File browsers are open on restore points of this repository; close them under Sessions first.", statusCode: StatusCodes.Status409Conflict);
             }
 
-            await manager.CloseAsync(id);
+            if (entity.HostProxyId is { } holder)
+            {
+                await manager.CloseOnProxyAsync(id, holder, ct);
+            }
+            else
+            {
+                await manager.CloseAsync(id);
+            }
+
             await db.RestorePoints.Where(r => r.RepositoryId == id).ExecuteDeleteAsync(ct);
             await db.SqlBackups.Where(b => b.RepositoryId == id).ExecuteDeleteAsync(ct);
             await db.Repositories.Where(r => r.Id == id).ExecuteDeleteAsync(ct);
             return Results.NoContent(); // The data on disk is kept; it can be imported again.
         });
+    }
+
+    /// <summary>
+    /// A repository on a backup proxy (spec 2026-11-24-1246): the proxy's agent creates it at the path on its machine (or
+    /// opens the one there, whose restore points are imported) and holds it from then on.
+    /// </summary>
+    private static async Task<IResult> CreateOnProxyAsync(
+        CreateRepositoryDto request, Guid proxyId, AppDbContext db, Proxies.ProxyAgents proxies, RepositoryManager manager, TimeProvider time, Sql.SqlCatalogBackfill backfill,
+        CancellationToken ct)
+    {
+        var path = request.Path.Trim();
+        if (path.Length == 0 || !(path.StartsWith('/') || (path.Length > 2 && path[1] == ':' && path[2] is '\\' or '/')))
+        {
+            return Results.Problem($"'{path}' is no absolute path on the proxy (/srv/backups/repo1, or R:\\repo1).", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        if (await db.Repositories.AnyAsync(r => r.HostProxyId == proxyId && r.Path == path, ct))
+        {
+            return Results.Problem($"A repository at {path} on that proxy is registered already.", statusCode: StatusCodes.Status409Conflict);
+        }
+
+        Storage.Remote.RepositoryCaller caller;
+        try
+        {
+            caller = await proxies.EnsureRepositoryConnectionAsync(proxyId, ct);
+        }
+        catch (Proxies.ProxyRequestException ex)
+        {
+            return Results.Problem(ex.Message, statusCode: ex.StatusCode);
+        }
+
+        var id = Guid.CreateVersion7();
+        Storage.Remote.OpenedRepository opened;
+        try
+        {
+            opened = await caller.CallAsync<Storage.Remote.OpenedRepository>(
+                Storage.Remote.RepoOp.Create, new Storage.Remote.CreateArgs(id, path, request.ChunkSizeKiB * 1024, request.CompressionLevel, request.PackSizeMiB * 1024L * 1024), ct);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            return Results.Problem($"The directory {path} on the proxy cannot be used: {ex.Message}", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        if (await db.Repositories.AnyAsync(r => r.RepositoryUuid == opened.RepositoryUuid, ct))
+        {
+            await caller.CallAsync(Storage.Remote.RepoOp.Close, new Storage.Remote.RepoArgs(id), ct);
+            return Results.Problem("This repository is already registered.", statusCode: StatusCodes.Status409Conflict);
+        }
+
+        var entity = new BackupRepositoryEntity
+        {
+            Id = id,
+            Name = request.Name,
+            Path = opened.Location,
+            HostProxyId = proxyId,
+            RepositoryUuid = opened.RepositoryUuid,
+            ChunkSize = opened.ChunkSize,
+            CompressionLevel = opened.CompressionLevel,
+            MaxConcurrentTasks = request.MaxConcurrentTasks,
+            TotalBytes = opened.TotalBytes,
+            FreeBytes = opened.FreeBytes,
+            State = RepositoryState.Online,
+        };
+        db.Repositories.Add(entity);
+        await db.SaveChangesAsync(ct);
+        if (opened.Imported)
+        {
+            _ = await ImportRestorePointsAsync(entity.Id, await manager.GetAsync(entity.Id, ct), db, time, ct);
+            await backfill.RecordSnapshotFullsAsync(ct);
+        }
+
+        return Results.Created($"/api/repositories/{entity.Id}", entity.ToDto(0, 0, opened.FormatVersion, opened.PackTargetSize));
     }
 
     public static async Task<List<RepositoryDto>> ListRepositoriesAsync(AppDbContext db, RepositoryManager manager, CancellationToken ct)
@@ -573,16 +659,16 @@ public static class InfrastructureEndpoints
         var chains = await db.ChainPlacements.GroupBy(p => p.ExtentId).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(ct);
         foreach (var repository in repositories.Where(r => r.Kind != RepositoryKind.ScaleOut))
         {
-            try
+            (repository.State, repository.TotalBytes, repository.FreeBytes) = RepositoryVolumes.Probe(repository);
+
+            // On a proxy: online while its repository connection is up; the space as the proxy last reported it.
+            if (repository.HostProxyId is { } proxyId)
             {
-                var drive = new DriveInfo(repository.Path);
-                repository.TotalBytes = drive.TotalSize;
-                repository.FreeBytes = drive.AvailableFreeSpace;
-                repository.State = Directory.Exists(repository.Path) ? RepositoryState.Online : RepositoryState.Offline;
-            }
-            catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
-            {
-                repository.State = RepositoryState.Offline;
+                repository.State = manager.ProxyConnected(proxyId) ? RepositoryState.Online : RepositoryState.Offline;
+                if (manager.TryGetOpen(repository.Id) is { } open && open.GetStorageStats() is { TotalBytes: > 0 } space)
+                {
+                    (repository.TotalBytes, repository.FreeBytes) = (space.TotalBytes, space.FreeBytes);
+                }
             }
         }
 
@@ -609,25 +695,10 @@ public static class InfrastructureEndpoints
             }
 
             var s = stats.FirstOrDefault(x => x.Key == r.Id);
-            var (format, packSize) = ReadFormat(r.Path);
-            var packing = format == 2 && manager.TryGetOpen(r.Id) is { LooseChunksMayExist: true };
+            var (format, packSize) = RepositoryVolumes.ReadFormat(r);
+            var packing = format == 2 && manager.TryGetOpen(r.Id) is IRepositoryMaintenance { LooseChunksMayExist: true };
             return r.ToDto(s?.Count ?? 0, s?.Bytes ?? 0, format, packSize, packing, chains.FirstOrDefault(c => c.Key == r.Id)?.Count ?? 0);
         }).ToList();
-    }
-
-    /// <summary>Format version and pack size from a repository's repo.json, read without opening it; (0, 0) when unreadable.</summary>
-    private static (int Format, long PackSize) ReadFormat(string root)
-    {
-        try
-        {
-            var descriptor = System.Text.Json.JsonSerializer.Deserialize(
-                File.ReadAllBytes(Path.Combine(root, LocalDirectoryRepository.DescriptorFileName)), Backdafuckup.Core.Repository.CoreJsonContext.Default.RepositoryDescriptor);
-            return descriptor is null ? (0, 0) : (descriptor.FormatVersion, descriptor.Packs?.TargetSize ?? 0);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
-        {
-            return (0, 0);
-        }
     }
 
     /// <summary>

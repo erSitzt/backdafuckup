@@ -1,0 +1,765 @@
+using System.Buffers;
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.IO.Pipelines;
+using System.Text;
+using System.Text.Json;
+using Backdafuckup.Core.Repository;
+
+namespace Backdafuckup.Storage.Remote;
+
+/// <summary>
+/// The repository side of the repository protocol (spec 2026-11-24-1246): runs where the repositories are (a backup
+/// proxy's agent). It is their only owner: it opens them once and keeps them open, and serves connections from the
+/// backup server. Writers, pins and readers belong to the connection that made them; when it ends, they are dropped
+/// (an uncommitted restore point is discarded, as when a local writer is disposed).
+/// </summary>
+public sealed class RepositoryHost(TimeProvider? time = null, Action<string>? log = null, Func<string, string?>? checkPath = null) : IAsyncDisposable
+{
+    private readonly ConcurrentDictionary<Guid, Lazy<Task<LocalDirectoryRepository>>> _repositories = new();
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly Action<string> _log = log ?? (_ => { });
+    private int _sessions;
+
+    /// <summary>Whether a connection is being served or a repository is in use (an agent update waits for idle).</summary>
+    public bool Busy => Volatile.Read(ref _sessions) > 0 && _repositories.Values.Any(r => r.IsValueCreated && r.Value.IsCompletedSuccessfully && !r.Value.Result.Activity.Idle);
+
+    /// <summary>The repositories this host holds (by the server's repository id).</summary>
+    public IReadOnlyCollection<Guid> Repositories => [.. _repositories.Keys];
+
+    /// <summary>Serves one connection (its lanes) until it ends; then drops what it held.</summary>
+    public async Task ServeAsync(IReadOnlyList<RepositoryLane> lanes, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(lanes);
+        Interlocked.Increment(ref _sessions);
+        try
+        {
+            var session = new Session(this, lanes);
+            await using (session.ConfigureAwait(false))
+            {
+                await session.RunAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _sessions);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var (_, lazy) in _repositories)
+        {
+            if (lazy.IsValueCreated && lazy.Value.IsCompletedSuccessfully)
+            {
+                await lazy.Value.Result.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+
+        _repositories.Clear();
+    }
+
+    private async Task<OpenedRepository> OpenAsync(OpenArgs args, CancellationToken cancellationToken)
+    {
+        var lazy = _repositories.GetOrAdd(args.RepositoryId, _ => new Lazy<Task<LocalDirectoryRepository>>(() => OpenNewAsync(args)));
+        LocalDirectoryRepository repository;
+        try
+        {
+            repository = await lazy.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            _repositories.TryRemove(new KeyValuePair<Guid, Lazy<Task<LocalDirectoryRepository>>>(args.RepositoryId, lazy));
+            throw;
+        }
+
+        if (!string.Equals(Path.GetFullPath(repository.Root), Path.GetFullPath(args.Path), StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"Repository {args.RepositoryId} is open at {repository.Root} on this host, not at {args.Path}.");
+        }
+
+        repository.RepackUnusedPercent = args.RepackUnusedPercent;
+        repository.RepackMaxBytesPerRun = args.RepackMaxBytesPerRun;
+        return Describe(repository);
+    }
+
+    private async Task<LocalDirectoryRepository> OpenNewAsync(OpenArgs args)
+    {
+        if (checkPath?.Invoke(args.Path) is { } refusal)
+        {
+            throw new InvalidOperationException(refusal);
+        }
+
+        var repository = await LocalDirectoryRepository.OpenAsync(args.Path, CancellationToken.None, _time).ConfigureAwait(false);
+        if (args.Expected is { } expected && repository.Info.RepositoryId != expected)
+        {
+            await repository.DisposeAsync().ConfigureAwait(false);
+            throw new InvalidOperationException($"The directory {args.Path} holds another repository ({repository.Info.RepositoryId}, not {expected}).");
+        }
+
+        foreach (var line in repository.OpenReport)
+        {
+            _log($"Repository {args.Path}: {line}");
+        }
+
+        _log($"Repository {args.Path} opened.");
+        return repository;
+    }
+
+    private async Task<OpenedRepository> CreateAsync(CreateArgs args, CancellationToken cancellationToken)
+    {
+        if (checkPath?.Invoke(args.Path) is { } refusal)
+        {
+            throw new InvalidOperationException(refusal);
+        }
+
+        if (_repositories.ContainsKey(args.RepositoryId))
+        {
+            throw new InvalidOperationException($"Repository {args.RepositoryId} is open on this host already.");
+        }
+
+        // A repository there already is taken over (imported) as it is.
+        var path = Path.GetFullPath(args.Path);
+        var import = File.Exists(Path.Combine(path, LocalDirectoryRepository.DescriptorFileName));
+        var repository = import
+            ? await LocalDirectoryRepository.OpenAsync(path, cancellationToken, _time).ConfigureAwait(false)
+            : await LocalDirectoryRepository.CreateAsync(path, cancellationToken, args.ChunkSize, args.CompressionLevel, _time, args.PackTargetSize).ConfigureAwait(false);
+        if (_repositories.Values.Any(r => r.IsValueCreated && r.Value.IsCompletedSuccessfully && r.Value.Result.Info.RepositoryId == repository.Info.RepositoryId))
+        {
+            await repository.DisposeAsync().ConfigureAwait(false);
+            throw new InvalidOperationException($"The repository at {path} is open on this host already (under another id).");
+        }
+
+        _repositories[args.RepositoryId] = new Lazy<Task<LocalDirectoryRepository>>(Task.FromResult(repository));
+        _log($"Repository {path} {(import ? "found and opened" : "created")}.");
+        return Describe(repository) with { Imported = import };
+    }
+
+    private async Task CloseAsync(Guid repositoryId)
+    {
+        if (_repositories.TryRemove(repositoryId, out var lazy) && lazy.IsValueCreated && lazy.Value.IsCompletedSuccessfully)
+        {
+            await lazy.Value.Result.DisposeAsync().ConfigureAwait(false);
+            _log($"Repository {lazy.Value.Result.Root} closed.");
+        }
+    }
+
+    private LocalDirectoryRepository Repository(Guid repositoryId) =>
+        _repositories.TryGetValue(repositoryId, out var lazy) && lazy.IsValueCreated && lazy.Value.IsCompletedSuccessfully
+            ? lazy.Value.Result
+            : throw new KeyNotFoundException($"Repository {repositoryId} is not open on this host.");
+
+    private static OpenedRepository Describe(LocalDirectoryRepository repository)
+    {
+        var info = repository.Info;
+        var stats = repository.GetStorageStats();
+        return new OpenedRepository(
+            info.RepositoryId, info.Location, info.ChunkSize, info.Hash, info.Compression, info.CompressionLevel, repository.FormatVersion, repository.PackTargetSize,
+            repository.LooseChunksMayExist, repository.OpenReport, stats.TotalBytes, stats.FreeBytes);
+    }
+
+    /// <summary>One connection: its lanes, the operations running, and what they hold.</summary>
+    private sealed class Session(RepositoryHost host, IReadOnlyList<RepositoryLane> lanes) : IAsyncDisposable
+    {
+        private readonly ConcurrentDictionary<long, object> _handles = new();
+        private readonly ConcurrentDictionary<long, Operation> _operations = new();
+        private readonly CancellationTokenSource _stop = new();
+        private long _nextHandle;
+
+        public async Task RunAsync(CancellationToken cancellationToken)
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stop.Token);
+            var receivers = lanes.Select(lane => Task.Run(() => ReceiveAsync(lane, linked.Token), CancellationToken.None)).ToList();
+
+            // One lane ending ends the connection: the caller fails what is waiting, and so the rest is dropped here.
+            await Task.WhenAny(receivers).ConfigureAwait(false);
+            await linked.CancelAsync().ConfigureAwait(false);
+            try
+            {
+                await Task.WhenAll(receivers).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // Ended.
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _stop.CancelAsync().ConfigureAwait(false);
+            foreach (var (_, operation) in _operations)
+            {
+                await operation.Cancel.CancelAsync().ConfigureAwait(false);
+            }
+
+            foreach (var (_, operation) in _operations)
+            {
+                try
+                {
+                    await operation.Running.ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // Cancelled with the connection.
+                }
+            }
+
+            foreach (var (_, handle) in _handles)
+            {
+                await DropAsync(handle).ConfigureAwait(false);
+            }
+
+            _handles.Clear();
+            foreach (var lane in lanes)
+            {
+                await lane.DisposeAsync().ConfigureAwait(false);
+            }
+
+            _stop.Dispose();
+        }
+
+        private async Task ReceiveAsync(RepositoryLane lane, CancellationToken cancellationToken)
+        {
+            while (await lane.ReceiveAsync(cancellationToken).ConfigureAwait(false) is { } frame)
+            {
+                switch (frame.Kind)
+                {
+                    case FrameKind.Request:
+                        var operation = new Operation(CancellationTokenSource.CreateLinkedTokenSource(cancellationToken), new SemaphoreSlim(0), new Pipe());
+                        _operations[frame.Id] = operation;
+                        operation.Running = Task.Run(() => RunAsync(lane, frame, operation), CancellationToken.None);
+                        break;
+                    case FrameKind.Credit when _operations.TryGetValue(frame.Id, out var streaming):
+                        using (frame)
+                        {
+                            streaming.Credits.Release(JsonSerializer.Deserialize<int>(frame.Json.Span));
+                        }
+
+                        break;
+                    case FrameKind.Cancel when _operations.TryGetValue(frame.Id, out var cancelled):
+                        using (frame)
+                        {
+                            await cancelled.Cancel.CancelAsync().ConfigureAwait(false);
+                        }
+
+                        break;
+                    case FrameKind.Upload when _operations.TryGetValue(frame.Id, out var uploading):
+                        using (frame)
+                        {
+                            await uploading.Upload.Writer.WriteAsync(frame.Data, cancellationToken).ConfigureAwait(false);
+                        }
+
+                        break;
+                    case FrameKind.UploadEnd when _operations.TryGetValue(frame.Id, out var uploaded):
+                        using (frame)
+                        {
+                            await uploaded.Upload.Writer.CompleteAsync().ConfigureAwait(false);
+                        }
+
+                        break;
+                    default:
+                        frame.Dispose(); // for an operation that ended
+                        break;
+                }
+            }
+        }
+
+        private async Task RunAsync(RepositoryLane lane, ReceivedFrame request, Operation operation)
+        {
+            var op = (RepoOp)request.Op;
+            try
+            {
+                using (request)
+                {
+                    await HandleAsync(lane, request, op, operation).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                try
+                {
+                    await lane.SendAsync(request.Id, FrameKind.Error, (ushort)op, RepositoryCaller.Json(RemoteJson.FromException(ex)), default, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception sendFailed) when (sendFailed is System.Net.WebSockets.WebSocketException or IOException or ObjectDisposedException or OperationCanceledException)
+                {
+                    // The connection is gone.
+                }
+            }
+            finally
+            {
+                _operations.TryRemove(request.Id, out _);
+                await operation.Upload.Reader.CompleteAsync().ConfigureAwait(false);
+                operation.Cancel.Dispose();
+            }
+        }
+
+        private async Task HandleAsync(RepositoryLane lane, ReceivedFrame request, RepoOp op, Operation operation)
+        {
+            var ct = operation.Cancel.Token;
+            var progress = new Progress(lane, request.Id, op);
+            switch (op)
+            {
+                case RepoOp.Open:
+                    await ReplyAsync(lane, request, await host.OpenAsync(Args<OpenArgs>(request), ct).ConfigureAwait(false)).ConfigureAwait(false);
+                    break;
+                case RepoOp.Create:
+                    await ReplyAsync(lane, request, await host.CreateAsync(Args<CreateArgs>(request), ct).ConfigureAwait(false)).ConfigureAwait(false);
+                    break;
+                case RepoOp.Close:
+                    await host.CloseAsync(Args<RepoArgs>(request).RepositoryId).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, null).ConfigureAwait(false);
+                    break;
+                case RepoOp.Stats:
+                {
+                    var stats = host.Repository(Args<RepoArgs>(request).RepositoryId).GetStorageStats();
+                    await ReplyAsync(lane, request, stats).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.Activity:
+                    await ReplyAsync(lane, request, host.Repository(Args<RepoArgs>(request).RepositoryId).Activity).ConfigureAwait(false);
+                    break;
+                case RepoOp.ListRestorePoints:
+                {
+                    var repository = host.Repository(Args<RepoArgs>(request).RepositoryId);
+                    await foreach (var info in repository.ListRestorePointsAsync(ct).ConfigureAwait(false))
+                    {
+                        await ItemAsync(lane, request, operation, new CommitAnswer(info.Path), ManifestJson(info.Manifest), ct).ConfigureAwait(false);
+                    }
+
+                    await ReplyAsync(lane, request, null).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.TryGetManifest:
+                {
+                    var args = Args<IdArgs>(request);
+                    var info = await ((IBackupRepository)host.Repository(args.RepositoryId)).TryGetManifestAsync(args.Id, ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, new ManifestFound(info is not null, info?.Path), info is null ? default : ManifestJson(info.Manifest)).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.Pin:
+                {
+                    var args = Args<IdArgs>(request);
+                    await ReplyAsync(lane, request, Hold(host.Repository(args.RepositoryId).Pin(args.Id))).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.PinSqlBackup:
+                {
+                    var args = Args<IdArgs>(request);
+                    await ReplyAsync(lane, request, Hold(host.Repository(args.RepositoryId).PinSqlBackup(args.Id))).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.Release:
+                {
+                    if (_handles.TryRemove(Args<HandleArgs>(request).Handle, out var held))
+                    {
+                        await DropAsync(held).ConfigureAwait(false);
+                    }
+
+                    await ReplyAsync(lane, request, null).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.DeleteRestorePoint:
+                {
+                    var args = Args<IdArgs>(request);
+                    await host.Repository(args.RepositoryId).DeleteRestorePointAsync(args.Id, ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, null).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.DeleteSqlBackup:
+                {
+                    var args = Args<IdArgs>(request);
+                    await host.Repository(args.RepositoryId).DeleteSqlBackupAsync(args.Id, ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, null).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.CollectGarbage:
+                    await ReplyAsync(lane, request, await host.Repository(Args<RepoArgs>(request).RepositoryId).CollectGarbageAsync(progress, ct).ConfigureAwait(false)).ConfigureAwait(false);
+                    break;
+                case RepoOp.Verify:
+                {
+                    var args = Args<VerifyArgs>(request);
+                    await ReplyAsync(lane, request, await host.Repository(args.RepositoryId).VerifyAsync(args.Id, args.Depth, progress, ct).ConfigureAwait(false)).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.VerifySqlBackup:
+                {
+                    var args = Args<VerifyArgs>(request);
+                    await ReplyAsync(lane, request, await host.Repository(args.RepositoryId).VerifySqlBackupAsync(args.Id, args.Depth, progress, ct).ConfigureAwait(false)).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.ListSqlBackups:
+                {
+                    var repository = host.Repository(Args<RepoArgs>(request).RepositoryId);
+                    await foreach (var info in repository.ListSqlBackupsAsync(ct).ConfigureAwait(false))
+                    {
+                        await ItemAsync(lane, request, operation, new CommitAnswer(info.Path), SqlManifestJson(info.Manifest), ct).ConfigureAwait(false);
+                    }
+
+                    await ReplyAsync(lane, request, null).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.PackStats:
+                    await ReplyAsync(lane, request, host.Repository(Args<RepoArgs>(request).RepositoryId).GetPackStats()).ConfigureAwait(false);
+                    break;
+                case RepoOp.UpgradeToPacks:
+                {
+                    var args = Args<UpgradeArgs>(request);
+                    var repository = host.Repository(args.RepositoryId);
+                    await repository.UpgradeToPacksAsync(args.PackTargetSize, ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, Describe(repository)).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.PackLoose:
+                {
+                    var args = Args<PackLooseArgs>(request);
+                    var result = await host.Repository(args.RepositoryId).PackLooseChunksAsync(TimeSpan.FromMilliseconds(args.MaxMilliseconds), progress, ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, result).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.ReadChunk:
+                {
+                    // The stored record (compressed): the caller decodes and checks it.
+                    var args = Args<IdArgs>(request);
+                    var id = ChunkIds.FromHex(Encoding.UTF8.GetString(request.Data.Span));
+                    var locator = (IChunkLocator)host.Repository(args.RepositoryId);
+                    var plan = locator.PlanRead([id]);
+                    if (plan.Missing.Count > 0)
+                    {
+                        throw new ChunkMissingException(id, host.Repository(args.RepositoryId).Root);
+                    }
+
+                    await foreach (var chunk in locator.ReadStoredAsync(plan, ct).ConfigureAwait(false))
+                    {
+                        await ReplyAsync(lane, request, chunk.RawLength, chunk.Record).ConfigureAwait(false);
+                        break;
+                    }
+
+                    break;
+                }
+
+                case RepoOp.OpenRestorePoint:
+                {
+                    var args = Args<IdArgs>(request);
+                    var reader = await host.Repository(args.RepositoryId).OpenRestorePointAsync(args.Id, ct).ConfigureAwait(false);
+                    var answer = Hold(reader);
+                    await ReplyAsync(lane, request, answer, ManifestJson(reader.Manifest)).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.ReadDiskIndex:
+                {
+                    var args = Args<KeyArgs>(request);
+                    var index = await Held<IRestorePointReader>(args.Handle).ReadDiskIndexAsync(args.Key, ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, null, ChunkIndexFormat.Serialize(index)).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.ReadFileTreeIndex:
+                {
+                    var args = Args<KeyArgs>(request);
+                    var index = await Held<IRestorePointReader>(args.Handle).ReadFileTreeIndexAsync(args.Key, ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, null, ChunkIndexFormat.Serialize(index)).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.ReadBlob:
+                {
+                    var args = Args<HandleArgs>(request);
+                    var blob = JsonSerializer.Deserialize(request.Data.Span, CoreJsonContext.Default.ManifestBlob) ?? throw new InvalidDataException("No blob named.");
+                    await using var stream = await Held<IRestorePointReader>(args.Handle).OpenBlobAsync(blob, ct).ConfigureAwait(false);
+                    using var copy = new MemoryStream();
+                    await stream.CopyToAsync(copy, ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, null, copy.GetBuffer().AsMemory(0, (int)copy.Length)).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.BeginWrite:
+                {
+                    var args = Args<BeginWriteArgs>(request);
+                    var basePin = args.BasePin is { } pin ? Held<IRestorePointPin>(pin) : null;
+                    var writer = await ((IBackupRepository)host.Repository(args.RepositoryId)).BeginWriteAsync(args.Id, args.VmId, basePin, ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, Hold(writer)).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.TryReuse:
+                {
+                    var writer = Held<IRepositoryWriter>(Args<HandleArgs>(request).Handle);
+                    var ids = ChunkIds.Unpack(request.Data.Span);
+                    var reused = new bool[ids.Length];
+                    await writer.TryReuseChunksAsync(ids, reused, ct).ConfigureAwait(false);
+                    var answer = new byte[ids.Length];
+                    for (var i = 0; i < ids.Length; i++)
+                    {
+                        answer[i] = reused[i] ? (byte)1 : (byte)0;
+                    }
+
+                    await ReplyAsync(lane, request, null, answer).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.PutEncoded:
+                {
+                    var args = Args<ChunkArgs>(request);
+                    var result = await Held<IRepositoryWriter>(args.Handle).PutEncodedChunkAsync(ChunkIds.FromHex(args.Chunk), request.Data, ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, result).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.WriteDiskIndex:
+                {
+                    var args = Args<KeyArgs>(request);
+                    var index = ChunkIndexFormat.Deserialize(request.Data.Span);
+                    var written = await Held<IRepositoryWriter>(args.Handle).WriteDiskIndexAsync(args.Key, index, ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, null, IndexRefJson(written)).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.WriteFileTreeIndex:
+                {
+                    var args = Args<KeyArgs>(request);
+                    var index = ChunkIndexFormat.Deserialize(request.Data.Span);
+                    var written = await Held<IRepositoryWriter>(args.Handle).WriteFileTreeIndexAsync(args.Key, index, ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, null, IndexRefJson(written)).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.WriteBlob:
+                {
+                    var args = Args<BlobArgs>(request);
+                    await using var upload = operation.Upload.Reader.AsStream();
+                    var blob = await Held<IRepositoryWriter>(args.Handle).WriteBlobAsync(args.Name, args.Format, upload, ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, null, JsonSerializer.SerializeToUtf8Bytes(blob, CoreJsonContext.Default.ManifestBlob)).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.Commit:
+                {
+                    var args = Args<HandleArgs>(request);
+                    var manifest = JsonSerializer.Deserialize(request.Data.Span, CoreJsonContext.Default.RestorePointManifest) ?? throw new InvalidDataException("No manifest.");
+                    var info = await Held<IRepositoryWriter>(args.Handle).CommitAsync(manifest, ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, new CommitAnswer(info.Path), ManifestJson(info.Manifest)).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.BeginSqlBackup:
+                {
+                    var args = Args<BeginWriteArgs>(request);
+                    await ReplyAsync(lane, request, Hold(host.Repository(args.RepositoryId).BeginSqlBackup(args.Id, args.VmId))).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.SqlWriteFile:
+                {
+                    var args = Args<KeyArgs>(request);
+                    await using var upload = operation.Upload.Reader.AsStream();
+                    await ReplyAsync(lane, request, await Held<ISqlBackupWriter>(args.Handle).WriteFileAsync(args.Key, upload, ct).ConfigureAwait(false)).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.SqlCommit:
+                {
+                    var args = Args<HandleArgs>(request);
+                    var manifest = JsonSerializer.Deserialize(request.Data.Span, SqlBackupJsonContext.Default.SqlBackupManifest) ?? throw new InvalidDataException("No manifest.");
+                    var info = await Held<ISqlBackupWriter>(args.Handle).CommitAsync(manifest, ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, new CommitAnswer(info.Path), SqlManifestJson(info.Manifest)).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.PlanRead:
+                {
+                    var args = Args<RepoArgs>(request);
+                    var plan = host.Repository(args.RepositoryId).PlanRead(ChunkIds.Unpack(request.Data.Span));
+                    await ReplyAsync(lane, request, new PlanSummary(plan.Count, plan.StoredBytes, plan.RawBytes), ChunkIds.Pack([.. plan.Missing])).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.ReadStored:
+                {
+                    var args = Args<RepoArgs>(request);
+                    var repository = host.Repository(args.RepositoryId);
+                    var plan = repository.PlanRead(ChunkIds.Unpack(request.Data.Span));
+                    var buffer = ArrayPool<byte>.Shared.Rent(StoredItem.HeaderSize + (1 << 20));
+                    try
+                    {
+                        await foreach (var chunk in repository.ReadStoredAsync(plan, ct).ConfigureAwait(false))
+                        {
+                            var length = StoredItem.HeaderSize + chunk.Record.Length;
+                            if (buffer.Length < length)
+                            {
+                                ArrayPool<byte>.Shared.Return(buffer);
+                                buffer = ArrayPool<byte>.Shared.Rent(length);
+                            }
+
+                            chunk.Id.WriteTo(buffer);
+                            BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(ChunkId.Size), chunk.RawLength);
+                            chunk.Record.CopyTo(buffer.AsMemory(StoredItem.HeaderSize));
+                            await ItemAsync(lane, request, operation, null, buffer.AsMemory(0, length), ct).ConfigureAwait(false);
+                        }
+                    }
+                    finally
+                    {
+                        ArrayPool<byte>.Shared.Return(buffer);
+                    }
+
+                    await ReplyAsync(lane, request, null).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.ReadRestorePointFiles:
+                {
+                    var args = Args<IdArgs>(request);
+                    var files = await host.Repository(args.RepositoryId).ReadRestorePointFilesAsync(args.Id, ct).ConfigureAwait(false);
+                    await ReplyFilesAsync(lane, request, files).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.ReadSqlBackupFiles:
+                {
+                    var args = Args<IdArgs>(request);
+                    var files = await host.Repository(args.RepositoryId).ReadSqlBackupFilesAsync(args.Id, ct).ConfigureAwait(false);
+                    await ReplyFilesAsync(lane, request, files).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.ListRestorePointChunks:
+                {
+                    var args = Args<IdArgs>(request);
+                    var ids = await host.Repository(args.RepositoryId).ListRestorePointChunksAsync(args.Id, ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, null, ChunkIds.Pack([.. ids])).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.ListSqlBackupChunks:
+                {
+                    var args = Args<IdArgs>(request);
+                    var ids = await host.Repository(args.RepositoryId).ListSqlBackupChunksAsync(args.Id, ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, null, ChunkIds.Pack([.. ids])).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.ContainsRestorePoint:
+                {
+                    var args = Args<IdArgs>(request);
+                    await ReplyAsync(lane, request, host.Repository(args.RepositoryId).ContainsRestorePoint(args.Id)).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.ContainsSqlBackup:
+                {
+                    var args = Args<IdArgs>(request);
+                    await ReplyAsync(lane, request, host.Repository(args.RepositoryId).ContainsSqlBackup(args.Id)).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.TryDeleteRestorePoint:
+                {
+                    var args = Args<DeleteArgs>(request);
+                    var outcome = await host.Repository(args.RepositoryId).TryDeleteRestorePointAsync(args.Id, TimeSpan.FromMilliseconds(args.WaitMilliseconds), ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, outcome).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.TryDeleteSqlBackup:
+                {
+                    var args = Args<DeleteArgs>(request);
+                    var outcome = await host.Repository(args.RepositoryId).TryDeleteSqlBackupAsync(args.Id, TimeSpan.FromMilliseconds(args.WaitMilliseconds), ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, outcome).ConfigureAwait(false);
+                    break;
+                }
+
+                default:
+                    throw new NotSupportedException($"The repository host does not know operation {op}; update the agent.");
+            }
+        }
+
+        private HandleAnswer Hold(object held)
+        {
+            var handle = Interlocked.Increment(ref _nextHandle);
+            _handles[handle] = held;
+            return new HandleAnswer(handle);
+        }
+
+        private T Held<T>(long handle) =>
+            _handles.TryGetValue(handle, out var held) && held is T typed
+                ? typed
+                : throw new KeyNotFoundException($"Handle {handle} is unknown on this host (its connection ended, or it was released).");
+
+        private static async Task DropAsync(object held)
+        {
+            switch (held)
+            {
+                case IAsyncDisposable disposable:
+                    await disposable.DisposeAsync().ConfigureAwait(false);
+                    break;
+                case IDisposable disposable:
+                    disposable.Dispose();
+                    break;
+            }
+        }
+
+        private static T Args<T>(ReceivedFrame request) =>
+            JsonSerializer.Deserialize<T>(request.Json.Span, RemoteJson.Options) ?? throw new InvalidDataException($"Operation {(RepoOp)request.Op} came without arguments.");
+
+        private static Task ReplyAsync(RepositoryLane lane, ReceivedFrame request, object? answer, ReadOnlyMemory<byte> data = default) =>
+            lane.SendAsync(request.Id, FrameKind.Reply, request.Op, RepositoryCaller.Json(answer), data, CancellationToken.None);
+
+        private static async Task ReplyFilesAsync(RepositoryLane lane, ReceivedFrame request, IReadOnlyList<RepositoryFile> files)
+        {
+            var data = new byte[files.Sum(f => f.Content.Length)];
+            var offset = 0;
+            foreach (var file in files)
+            {
+                file.Content.CopyTo(data, offset);
+                offset += file.Content.Length;
+            }
+
+            await ReplyAsync(lane, request, new FileListing([.. files.Select(f => new FileEntry(f.Name, f.Content.Length))]), data).ConfigureAwait(false);
+        }
+
+        /// <summary>Sends an item once the caller gave a credit for it.</summary>
+        private static async Task ItemAsync(RepositoryLane lane, ReceivedFrame request, Operation operation, object? answer, ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
+        {
+            await operation.Credits.WaitAsync(cancellationToken).ConfigureAwait(false);
+            await lane.SendAsync(request.Id, FrameKind.Item, request.Op, RepositoryCaller.Json(answer), data, cancellationToken).ConfigureAwait(false);
+        }
+
+        private static byte[] ManifestJson(RestorePointManifest manifest) => JsonSerializer.SerializeToUtf8Bytes(manifest, CoreJsonContext.Default.RestorePointManifest);
+
+        private static byte[] SqlManifestJson(SqlBackupManifest manifest) => JsonSerializer.SerializeToUtf8Bytes(manifest, SqlBackupJsonContext.Default.SqlBackupManifest);
+
+        private static byte[] IndexRefJson(ManifestIndexRef index) => JsonSerializer.SerializeToUtf8Bytes(index, CoreJsonContext.Default.ManifestIndexRef);
+
+        private sealed class Operation(CancellationTokenSource cancel, SemaphoreSlim credits, Pipe upload)
+        {
+            public CancellationTokenSource Cancel { get; } = cancel;
+
+            public SemaphoreSlim Credits { get; } = credits;
+
+            public Pipe Upload { get; } = upload;
+
+            public Task Running { get; set; } = Task.CompletedTask;
+        }
+
+        /// <summary>Progress lines of a long operation, sent as they come (best effort).</summary>
+        private sealed class Progress(RepositoryLane lane, long id, RepoOp op) : IProgress<string>
+        {
+            public void Report(string value) =>
+                _ = lane.SendAsync(id, FrameKind.Progress, (ushort)op, Encoding.UTF8.GetBytes(value), default, CancellationToken.None)
+                    .ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
+        }
+    }
+}

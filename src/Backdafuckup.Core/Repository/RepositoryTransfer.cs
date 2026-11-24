@@ -33,8 +33,12 @@ public interface IRepositoryTransfer
     /// <summary>Whether a committed restore point with this id is here (a copy that a move left, for example).</summary>
     bool ContainsRestorePoint(Guid restorePointId);
 
+    ValueTask<bool> ContainsRestorePointAsync(Guid restorePointId, CancellationToken cancellationToken) => ValueTask.FromResult(ContainsRestorePoint(restorePointId));
+
     /// <summary>Whether a committed SQL Server backup object with this id is here.</summary>
     bool ContainsSqlBackup(Guid sqlBackupId);
+
+    ValueTask<bool> ContainsSqlBackupAsync(Guid sqlBackupId, CancellationToken cancellationToken) => ValueTask.FromResult(ContainsSqlBackup(sqlBackupId));
 
     /// <summary>
     /// Deletes a restore point unless it is pinned, or unless garbage collection or packing holds the repository for

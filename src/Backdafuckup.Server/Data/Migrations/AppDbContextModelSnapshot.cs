@@ -614,6 +614,10 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("free_bytes");
 
+                    b.Property<Guid?>("HostProxyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("host_proxy_id");
+
                     b.Property<string>("Kind")
                         .IsRequired()
                         .HasMaxLength(32)

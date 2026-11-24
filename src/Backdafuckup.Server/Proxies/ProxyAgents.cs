@@ -25,7 +25,7 @@ public sealed class ProxyRequestException(string message, int statusCode = Statu
 /// </summary>
 public sealed class ProxyAgents(
     IDbContextFactory<AppDbContext> dbFactory, Agents.AgentSettingsStore settings, TimeProvider time, ILogger<ProxyAgents> logger, System.Diagnostics.Metrics.IMeterFactory meters,
-    ProxyPackage package, Tape.ProxyTapeChannels tapeChannels) : IProxyPool
+    ProxyPackage package, Tape.ProxyTapeChannels tapeChannels, ProxyRepositoryChannels repositoryChannels) : IProxyPool
 {
     private readonly System.Diagnostics.Metrics.Meter _meter = meters.Create(Telemetry.BackupMetrics.MeterName);
     private readonly ConcurrentDictionary<Guid, string> _seen = new();
@@ -107,6 +107,11 @@ public sealed class ProxyAgents(
         if (await db.TapeLibraries.Where(l => l.Host == host).Select(l => l.Name).ToListAsync(cancellationToken).ConfigureAwait(false) is { Count: > 0 } libraries)
         {
             throw new ProxyRequestException($"The libraries {string.Join(", ", libraries)} use the tape devices of proxy {proxy.Name}; remove them first.", StatusCodes.Status409Conflict);
+        }
+
+        if (await db.Repositories.Where(r => r.HostProxyId == proxyId).Select(r => r.Name).ToListAsync(cancellationToken).ConfigureAwait(false) is { Count: > 0 } held)
+        {
+            throw new ProxyRequestException($"Proxy {proxy.Name} holds the repositories {string.Join(", ", held)}; remove them first.", StatusCodes.Status409Conflict);
         }
 
         db.Proxies.Remove(proxy);
@@ -197,8 +202,10 @@ public sealed class ProxyAgents(
             "Proxy {Proxy} connected from {Remote} (host {Host}, version {Version}) with {Devices} device(s).",
             proxy.Name, remote, hello.HostName, hello.AgentVersion, hello.Devices?.Count ?? 0);
         var offer = OfferUpdateAsync(connection, stop.Token);
-        // Tape on or off after every hello: an agent that missed a change while away follows it now.
+        // Tape on or off after every hello: an agent that missed a change while away follows it now. The same for the
+        // repository connection, on while the proxy holds repositories.
         var tape = SendTapeAsync(connection, proxy.TapeEnabled, stop.Token);
+        var repositories = SendRepositoriesAsync(connection, await HostsRepositoriesAsync(proxy.Id, stop.Token).ConfigureAwait(false), stop.Token);
         try
         {
             await connection.RunAsync(stop.Token).ConfigureAwait(false);
@@ -209,6 +216,7 @@ public sealed class ProxyAgents(
             await stop.CancelAsync().ConfigureAwait(false);
             await offer.ConfigureAwait(false);
             await tape.ConfigureAwait(false);
+            await repositories.ConfigureAwait(false);
             await RecordAsync(proxy.Id, null, null).ConfigureAwait(false);
             logger.LogInformation("Proxy {Proxy} ({Remote}) disconnected.", proxy.Name, remote);
         }
@@ -286,6 +294,76 @@ public sealed class ProxyAgents(
         }
 
         return ToDto(proxy);
+    }
+
+    /// <summary>
+    /// Has the proxy open its repository connection (to create or import a repository on it) and waits for it; refused
+    /// for a proxy that is offline or whose agent cannot hold repositories.
+    /// </summary>
+    public async Task<Storage.Remote.RepositoryCaller> EnsureRepositoryConnectionAsync(Guid proxyId, CancellationToken cancellationToken)
+    {
+        if (repositoryChannels.Caller(proxyId) is { } caller)
+        {
+            return caller;
+        }
+
+        if (!_connections.TryGetValue(proxyId, out var connection))
+        {
+            var name = await NameAsync(proxyId, cancellationToken).ConfigureAwait(false);
+            throw new ProxyRequestException($"Proxy {name} is not connected: a repository on it needs it online.", StatusCodes.Status409Conflict);
+        }
+
+        if (connection.Hello.Capabilities?.Contains(ProxyAgentProtocol.CapabilityRepository) != true)
+        {
+            throw new ProxyRequestException(
+                $"The agent of proxy {connection.Name} ({connection.Hello.AgentVersion}) cannot hold repositories yet; it gets that with its next update.", StatusCodes.Status409Conflict);
+        }
+
+        await SendRepositoriesAsync(connection, true, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await repositoryChannels.WaitAsync(proxyId, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            throw new ProxyRequestException(
+                $"Proxy {connection.Name} did not open its repository connection within 30 s (does it reach this server on its port, and is its agent running?).", StatusCodes.Status504GatewayTimeout);
+        }
+    }
+
+    private async Task<bool> HostsRepositoriesAsync(Guid proxyId, CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        return await db.Repositories.AnyAsync(r => r.HostProxyId == proxyId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<string> NameAsync(Guid proxyId, CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        return await db.Proxies.Where(p => p.Id == proxyId).Select(p => p.Name).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false) ?? proxyId.ToString();
+    }
+
+    /// <summary>Tells the agent whether to keep its repository connection; agents without the role are left alone.</summary>
+    private async Task SendRepositoriesAsync(ProxyConnection connection, bool enabled, CancellationToken cancellationToken)
+    {
+        await Task.Yield();
+        if (connection.Hello.Capabilities?.Contains(ProxyAgentProtocol.CapabilityRepository) != true)
+        {
+            return;
+        }
+
+        try
+        {
+            await connection.CommandAsync(new ProxyAgentMessage { Type = ProxyMessageTypes.Repositories, TapeEnabled = enabled }, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Disconnected meanwhile; it hears it again after its next hello.
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            logger.LogWarning("Proxy {Proxy} did not take its repository connection {State}: {Error}", connection.Name, enabled ? "on" : "off", ex.Message);
+        }
     }
 
     /// <summary>Tells the agent whether tape is on; an agent without the tape role answers with an error, which is only logged.</summary>

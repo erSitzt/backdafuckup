@@ -169,6 +169,11 @@ public static class InstantRecoveryEndpoints
                     return ObjectScopeExtensions.Forbidden(refusal);
                 }
 
+                if (await Engine.ProxyRepositoryLimits.RefusalAsync(db, point.RepositoryId, "Instant recovery", ct) is { } notYet)
+                {
+                    return Results.Problem(notYet, statusCode: StatusCodes.Status409Conflict);
+                }
+
                 // VMs of the same platform, and physical computers (as a VM built from their facts) on either.
                 if (point.ObjectKind != RestorePointObjectKinds.Computer && (point.ObjectKind != RestorePointObjectKinds.Vm
                     || (point.ConnectionId is { } source && await db.Connections.AsNoTracking().FirstOrDefaultAsync(c => c.Id == source, ct) is { } from && from.Kind != connection.Kind)))

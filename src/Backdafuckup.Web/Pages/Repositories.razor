@@ -7,7 +7,7 @@
 
 <PageTitle>Repositories – backdafuckup</PageTitle>
 <PageHeader Title="Backup Repositories" Description="Where the backups are stored: deduplicated and compressed, every restore point complete on its own.">
-    <Actions><RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="@(() => _adding = true)" Disabled="_adding">Add repository</MudButton></RoleGate></Actions>
+    <Actions><RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="StartAddingAsync" Disabled="_adding">Add repository</MudButton></RoleGate></Actions>
 </PageHeader>
 
 @if (_adding)
@@ -15,12 +15,24 @@
     <MudPaper Class="pa-4 mb-4" Elevation="2">
         <MudText Typo="Typo.h6" Class="mb-2">Add repository</MudText>
         <MudText Typo="Typo.body2" Class="mb-3">
-            A directory on a volume mounted on the backup server (e.g. an iSCSI LUN). If the directory already contains a
-            backdafuckup repository, it is imported together with its restore points.
+            A directory on a volume mounted on the backup server (e.g. an iSCSI LUN), or on a backup proxy: the proxy's agent then
+            holds the repository, and the server reaches it through the proxy. If the directory already contains a backdafuckup
+            repository, it is imported together with its restore points.
         </MudText>
         <MudGrid>
             <MudItem xs="12" md="4"><MudTextField @bind-Value="_name" Label="Name" Variant="Variant.Outlined" /></MudItem>
-            <MudItem xs="12" md="8"><MudTextField @bind-Value="_path" Label="Path (e.g. /mnt/backup/repo1)" Variant="Variant.Outlined" /></MudItem>
+            <MudItem xs="12" md="4">
+                <MudSelect T="Guid?" @bind-Value="_hostProxyId" Label="On" Variant="Variant.Outlined"
+                           ToStringFunc="@(id => id is null ? "this backup server" : $"proxy {_hosts.FirstOrDefault(p => p.Id == id)?.Name}")"
+                           HelperText="@(_hostProxyId is null ? "A volume of this server." : "A path on that proxy's machine. Browsing files and instant recovery from it come with a later version.")">
+                    <MudSelectItem T="Guid?" Value="@((Guid?)null)">this backup server</MudSelectItem>
+                    @foreach (var proxy in _hosts)
+                    {
+                        <MudSelectItem T="Guid?" Value="@((Guid?)proxy.Id)">proxy @proxy.Name@(proxy.Online ? "" : " (offline)")</MudSelectItem>
+                    }
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="12" md="4"><MudTextField @bind-Value="_path" Label="@(_hostProxyId is null ? "Path (e.g. /mnt/backup/repo1)" : "Path on the proxy (e.g. /srv/backup/repo1 or R:\\repo1)")" Variant="Variant.Outlined" /></MudItem>
             <MudItem xs="12" md="4">
                 <MudSelect T="int" @bind-Value="_chunkKiB" Label="Block size" Variant="Variant.Outlined">
                     <MudSelectItem T="int" Value="1024">1 MiB (recommended)</MudSelectItem>
@@ -97,6 +109,10 @@ else
                 else
                 {
                     @context.Name<span class="cell-sub mono">@context.Path</span>
+                    @if (context.HostProxyId is { } holder)
+                    {
+                        <span class="mini-chip info" title="Held by this backup proxy; the server reaches it through the proxy">on proxy @(_proxyNames.GetValueOrDefault(holder) ?? "?")</span>
+                    }
                 }
             </MudTd>
             <MudTd><StateChip State="@context.State" /></MudTd>
@@ -119,7 +135,7 @@ else
                     {
                         <MudMenuItem Icon="@Icons.Material.Filled.OpenInNew" Href="@($"/infrastructure/repositories/{context.Id}")">Open: chains, rebalance, settings</MudMenuItem>
                     }
-                    <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.AddBox" OnClick="@(() => StartExtent(context))">@(context.Kind == "ScaleOut" ? "Add extent…" : "Add extent (makes it a scale-out repository)…")</MudMenuItem>
+                    <MudMenuItem title="@(context.HostProxyId is not null ? "A repository on a proxy cannot be an extent yet" : Auth.Needs(UserRoles.Administrator))" Disabled="@(!Auth.Can(UserRoles.Administrator) || context.HostProxyId is not null)" Icon="@Icons.Material.Filled.AddBox" OnClick="@(() => StartExtent(context))">@(context.Kind == "ScaleOut" ? "Add extent…" : "Add extent (makes it a scale-out repository)…")</MudMenuItem>
                     <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.CleaningServices" OnClick="@(() => CollectGarbageAsync(context))">Remove unreferenced data now</MudMenuItem>
                     <MudMenuItem title="@Auth.Needs(UserRoles.Operator)" Disabled="@(!Auth.Can(UserRoles.Operator))" Icon="@Icons.Material.Filled.Sync" OnClick="@(() => RescanAsync(context))">Import restore points missing in the catalog</MudMenuItem>
                     @if (context.Kind == "ScaleOut")
@@ -167,6 +183,9 @@ else
     private int _compression = 3;
     private int _maxTasks = 4;
     private int _packMiB = 64;
+    private Guid? _hostProxyId;
+    private List<ProxyDto> _hosts = [];
+    private Dictionary<Guid, string> _proxyNames = [];
     private RepositoryDto? _extentFor;
     private string _scaleOutName = string.Empty;
     private string _extentName = string.Empty;
@@ -206,14 +225,46 @@ else
         }
     }
 
-    private async Task LoadAsync() => _items = await Api.GetAsync<List<RepositoryDto>>("api/repositories");
+    private async Task StartAddingAsync()
+    {
+        _adding = true;
+        await LoadProxiesAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _items = await Api.GetAsync<List<RepositoryDto>>("api/repositories");
+        if (_items.Any(r => r.HostProxyId is not null) || _adding)
+        {
+            await LoadProxiesAsync();
+        }
+    }
+
+    /// <summary>Proxies that can hold repositories (for the add form) and the names of those that do (for the list).</summary>
+    private async Task LoadProxiesAsync()
+    {
+        try
+        {
+            var proxies = await Api.GetAsync<List<ProxyDto>>("api/proxies");
+            _proxyNames = proxies.ToDictionary(p => p.Id, p => p.Name);
+            _hosts = [.. proxies.Where(p => p.Capabilities.Contains("repository-v1"))];
+        }
+        catch (ApiException)
+        {
+            // Roles on object groups do not list the proxies: the repository shows without the proxy's name.
+        }
+    }
 
     private async Task AddAsync()
     {
         _busy = true;
         try
         {
-            await Api.PostAsync("api/repositories", new CreateRepositoryDto { Name = _name.Trim(), Path = _path.Trim(), ChunkSizeKiB = _chunkKiB, CompressionLevel = _compression, MaxConcurrentTasks = _maxTasks, PackSizeMiB = _packMiB });
+            await Api.PostAsync("api/repositories", new CreateRepositoryDto
+            {
+                Name = _name.Trim(), Path = _path.Trim(), ChunkSizeKiB = _chunkKiB, CompressionLevel = _compression, MaxConcurrentTasks = _maxTasks, PackSizeMiB = _packMiB,
+                HostProxyId = _hostProxyId,
+            });
             Snackbar.Add($"Repository {_name} added.", Severity.Success);
             _adding = false;
             _name = string.Empty;

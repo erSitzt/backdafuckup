@@ -411,6 +411,7 @@ internal sealed class VmBackupTask(
         IRestorePointReader? baseReader = null;
         ChainTarget? chain = null;
         var restorePointCreated = false;
+        var commitUnknown = false;
         try
         {
             // The chain's lease (a move switching this chain waits for this attempt, and the other way round), then its extent.
@@ -428,7 +429,7 @@ internal sealed class VmBackupTask(
             {
                 try
                 {
-                    basePin = repository.Pin(baseline.Id);
+                    basePin = await repository.PinAsync(baseline.Id, cancellationToken).ConfigureAwait(false);
                     baseReader = await repository.OpenRestorePointAsync(baseline.Id, cancellationToken).ConfigureAwait(false);
                 }
                 catch (KeyNotFoundException)
@@ -460,7 +461,7 @@ internal sealed class VmBackupTask(
 
             var guest = await PrepareGuestAsync(restorePointId, cancellationToken).ConfigureAwait(false);
             var ledger = new DbArtifactLedger(dbFactory, job.ConnectionId, session.Id, restorePointId, time);
-            await using var writer = repository.BeginWrite(restorePointId, vm.NativeId, basePin);
+            await using var writer = await repository.BeginWriteAsync(restorePointId, vm.NativeId, basePin, cancellationToken).ConfigureAwait(false);
             var snapshotName = $"{vm.CachedName} backdafuckup {time.GetUtcNow().ToLocalTime():yyyy-MM-dd HH:mm}";
             IVmBackupSession started;
             try
@@ -682,7 +683,19 @@ internal sealed class VmBackupTask(
                 FileTrees = fileTrees,
                 ArraySnapshot = _arrayLease?.Info,
             };
-            var committed = await writer.CommitAsync(manifest, cancellationToken).ConfigureAwait(false);
+            ManifestInfo committed;
+            try
+            {
+                committed = await writer.CommitAsync(manifest, cancellationToken).ConfigureAwait(false);
+            }
+            catch (IOException) when (repository is Backdafuckup.Storage.Remote.RemoteRepository)
+            {
+                // A repository on a proxy may have committed before the connection broke: the row stays "creating" and is
+                // completed or removed when the proxy is back (ProxyRepositoryReconciler).
+                commitUnknown = true;
+                _log.Warning("The connection to the repository's proxy broke while the restore point was committed; it is checked when the proxy is back.");
+                throw;
+            }
 
             await using (var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false))
             {
@@ -754,7 +767,7 @@ internal sealed class VmBackupTask(
             MarkRunningDisks("Failed");
             logger.LogWarning(ex, "Backup of VM {Vm} failed", vm.CachedName);
             _log.Error($"Backup failed: {ex.Message}");
-            await RemoveRestorePointAsync(restorePointId, restorePointCreated).ConfigureAwait(false);
+            await RemoveRestorePointAsync(restorePointId, restorePointCreated && !commitUnknown).ConfigureAwait(false);
             await FinishTaskAsync(SessionState.Failed, ex.Message, null).ConfigureAwait(false);
             return SessionState.Failed;
         }

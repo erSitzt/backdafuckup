@@ -27,10 +27,11 @@ public sealed record ProxyHostInfo(
 /// once for each new set of missing settings, never while a disk is open. Null: the agent changes nothing.
 /// </param>
 /// <param name="tape">Turns the tape role on or off when the server says so (<see cref="ProxyTapeRole.SetAsync"/>); null: the agent has none.</param>
+/// <param name="repositories">The repository role (<see cref="ProxyRepositoryRole"/>): its connection on or off as the server says, and whether it is busy (no self-update then); null: none.</param>
 public sealed class ProxyAgentClient(
     ProxyAgentSettings settings, ProxyHostInfo host, IBlockDevices devices, Func<Uri, string, CancellationToken, Task<WebSocket>> connect, Action<string> log,
     IIscsiInitiator? iscsi = null, Func<CancellationToken, Task<IReadOnlyList<string>>>? sanCheck = null, Func<ProxyAgentMessage, Task>? update = null,
-    Func<CancellationToken, Task>? prepareSan = null, Func<bool, Task>? tape = null)
+    Func<CancellationToken, Task>? prepareSan = null, Func<bool, Task>? tape = null, ProxyRepositoryRole? repositories = null)
 {
     private readonly ConcurrentDictionary<string, OpenHandle> _handles = new(StringComparer.Ordinal);
 
@@ -105,6 +106,7 @@ public sealed class ProxyAgentClient(
                 ProxyAgentProtocol.CapabilityNbd,
                 .. sanRefusal is null ? [ProxyAgentProtocol.CapabilitySan] : Array.Empty<string>(),
                 .. tape is not null ? [ProxyAgentProtocol.CapabilityTape] : Array.Empty<string>(),
+                .. repositories is not null ? [ProxyAgentProtocol.CapabilityRepository] : Array.Empty<string>(),
             ],
             Devices = await devices.ListAsync(cancellationToken).ConfigureAwait(false),
             InitiatorName = initiator,
@@ -233,6 +235,7 @@ public sealed class ProxyAgentClient(
                     : Reply(command) with { PortalReach = await iscsi.ProbeAsync(command.Portals ?? [], cancellationToken).ConfigureAwait(false), Addresses = NetworkAddresses.Ipv4() },
                 ProxyMessageTypes.Update => Update(command),
                 ProxyMessageTypes.Tape when tape is not null => await TapeAsync(command).ConfigureAwait(false),
+                ProxyMessageTypes.Repositories when repositories is not null => await RepositoriesAsync(command).ConfigureAwait(false),
                 _ => Error(command, $"unknown command '{command.Type}'"),
             };
         }
@@ -249,6 +252,13 @@ public sealed class ProxyAgentClient(
         {
             // The server is gone; it repeats what it still needs after reconnecting.
         }
+    }
+
+    /// <summary>Repository connection on or off, as the server says.</summary>
+    private async Task<ProxyAgentMessage> RepositoriesAsync(ProxyAgentMessage command)
+    {
+        await repositories!.SetAsync(command.TapeEnabled == true).ConfigureAwait(false);
+        return Reply(command);
     }
 
     /// <summary>Tape on or off, as the server says: the role opens or closes its tape channel.</summary>
@@ -269,6 +279,11 @@ public sealed class ProxyAgentClient(
         if (!_handles.IsEmpty)
         {
             return Error(command, $"{host.HostName}: {_handles.Count} disk(s) open; the update waits for the next connection");
+        }
+
+        if (repositories is { Busy: true })
+        {
+            return Error(command, $"{host.HostName}: a repository on this proxy is in use; the update waits until it is idle");
         }
 
         if (command.Sha256 is not { Length: 64 } || command.Path is not { Length: > 0 } || command.SizeBytes is not > 0)

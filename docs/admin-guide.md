@@ -378,6 +378,20 @@ One run packs for at most 4 hours (`Engine:PackLooseMaxDuration`) and queues the
 
 A verify of the restore points names the chunks that are damaged or missing, with the pack file and the offset.
 
+### Repositories on backup proxies
+
+A repository can live on a backup proxy instead of the backup server: on a volume of the proxy's machine (an LUN of the storage the proxy reaches over iSCSI or FC). The proxy's agent is then the repository's only owner; the server reaches it through the proxy, and the data of restores, verifies and garbage collection is read there.
+
+- **Add:** *Repositories → Add repository → On: proxy …* with a path on that machine (Linux `/srv/backup/repo1`, Windows `R:\repo1`). Only proxies whose agent can hold repositories are offered (*Backup Proxies* shows *repository-v1*; older agents get it with their next update). If the directory already holds a repository, it is imported with its restore points. The list shows *on proxy …*.
+- **Connection:** while a proxy holds repositories, its agent keeps a repository connection to the server (four WebSockets, outbound from the proxy like its other connections). The proxy offline means its repositories are *Offline*: backups into them fail with the reason ("proxy … is not connected"), and they come back when it reconnects.
+- **Backups:** the server reads the source as today, and sends only what the repository lacks: it asks which chunks the repository holds already (they are then protected for the backup) and sends the others compressed; the proxy checks every chunk's hash before it stores it. Backups read by the proxy itself, without the server in the data path, follow in the next steps.
+- **Restores (for now):** whole VMs (and Kubernetes namespaces). Browsing files, file and SQL Server restores, Active Directory explores, publishing and instant recovery from a repository on a proxy are refused with the reason until the proxy serves them itself. Copies into it (moves between extents, restores from tape into it) are refused too; a repository on a proxy cannot be an extent of a scale-out repository yet.
+- **Verify and garbage collection** run on the proxy; their progress shows in the session as usual.
+- **A broken connection while a restore point is committed:** the restore point stays *creating* and is completed (if the proxy committed it) or removed when the proxy is back, so no restore point is left outside the catalog.
+- **Agent updates** wait while a repository on the proxy is in use.
+- **Removing** the repository closes it on the proxy (the data stays, it can be added again); a proxy that holds repositories cannot be removed.
+- **The directory on Linux:** the agent's service may write only to the paths its unit allows (`ReadWritePaths`, e.g. `/opt/backdafuckup-proxy`). Setting up a repository disk (iSCSI login, file system, mount, unit settings) by the agent itself comes with the next step.
+
 ### Scale-out repositories
 
 Several directory repositories on different volumes (**extents**) form one **scale-out repository**. Jobs write to the scale-out repository; it decides on which extent each chain lives.

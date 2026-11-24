@@ -615,13 +615,14 @@ public sealed class MaintenanceSessionRunner(
         var repositoryId = session.RepositoryId ?? throw new InvalidOperationException("No repository.");
         var repository = await repositories.GetAsync(repositoryId, cancellationToken).ConfigureAwait(false);
         var request = session.Parameters is { Length: > 0 } json ? JsonSerializer.Deserialize<MaintenanceRequest>(json) : null;
-        var local = repository as Backdafuckup.Storage.LocalDirectoryRepository;
+        var local = repository as IRepositoryMaintenance;
+        var where = repository.Info.Location;
         var parts = new List<string>();
 
         if (request is { ConvertToPacks: true } && local is { FormatVersion: 1 })
         {
             log.Info(
-                $"Converting '{local.Root}' to pack files of {VmBackupTask.Format(request.PackTargetSize)}. New chunks go into packs from now on; " +
+                $"Converting '{where}' to pack files of {VmBackupTask.Format(request.PackTargetSize)}. New chunks go into packs from now on; " +
                 "the existing ones are packed below. Versions of backdafuckup older than this one can no longer open the repository.");
             await local.UpgradeToPacksAsync(request.PackTargetSize, cancellationToken).ConfigureAwait(false);
             parts.Add("converted to pack files");
@@ -644,7 +645,7 @@ public sealed class MaintenanceSessionRunner(
         if (local is { FormatVersion: 2, LooseChunksMayExist: true })
         {
             var max = options.Value.PackLooseMaxDuration;
-            log.Info($"Packing the loose chunks in '{local.Root}' that restore points and SQL backups use, newest first (at most {max.TotalHours:0.#} h in this run).");
+            log.Info($"Packing the loose chunks in '{where}' that restore points and SQL backups use, newest first (at most {max.TotalHours:0.#} h in this run).");
             var packing = await local.PackLooseChunksAsync(max, new Progress<string>(message => log.Info(message, "pack")), cancellationToken).ConfigureAwait(false);
             metrics.RecordPacks(repositoryName, 0, packing.Packed);
             var text = $"{packing.Packed} loose chunk(s) packed";
@@ -655,7 +656,7 @@ public sealed class MaintenanceSessionRunner(
 
             if (packing.KeptDamaged > 0)
             {
-                log.Warning($"{packing.KeptDamaged} loose chunk file(s) in '{local.Root}' could not be read and stay where they are. Verify the restore points to see which are affected.");
+                log.Warning($"{packing.KeptDamaged} loose chunk file(s) in '{where}' could not be read and stay where they are. Verify the restore points to see which are affected.");
             }
 
             if (!packing.Finished)
@@ -669,7 +670,7 @@ public sealed class MaintenanceSessionRunner(
             }
             else
             {
-                log.Info($"{text}. '{local.Root}' has no loose chunks any more.");
+                log.Info($"{text}. '{where}' has no loose chunks any more.");
             }
 
             parts.Add(text);

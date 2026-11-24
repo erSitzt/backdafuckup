@@ -70,7 +70,7 @@ internal sealed class TapeSetWriter(
     public async Task CopyRestorePointAsync(RestorePointEntity point, IBackupRepository repository, Action<long, long>? progress, CancellationToken cancellationToken)
     {
         var (transfer, locator) = Transfer(repository, point.VmName);
-        using var pin = repository.Pin(point.Id);
+        using var pin = await repository.PinAsync(point.Id, cancellationToken).ConfigureAwait(false);
         var source = new TapeCopySource(
             TapeFileTypes.RestorePoint, point.Id, point.RepositoryId, point.JobName, point.VmNativeId, point.VmName, point.ObjectKind, point.CreatedUtc,
             await transfer.ReadRestorePointFilesAsync(point.Id, cancellationToken).ConfigureAwait(false),
@@ -118,7 +118,7 @@ internal sealed class TapeSetWriter(
         var reused = ids.Count - queue.Count;
         long newBytes = 0;
         // Progress: stored bytes of the chunks the set lacked; a cut-off archive's chunks count again only once rewritten.
-        var total = progress is null || queue.Count == 0 ? 0 : locator.PlanRead(queue).StoredBytes;
+        var total = progress is null || queue.Count == 0 ? 0 : (await locator.PlanReadAsync(queue, cancellationToken).ConfigureAwait(false)).StoredBytes;
         long committedBytes = 0;
         progress?.Invoke(0, total);
         while (queue.Count > 0)
@@ -137,7 +137,8 @@ internal sealed class TapeSetWriter(
             try
             {
                 var limit = Available - (2L * context.Pool.BlockSize);
-                await foreach (var chunk in locator.ReadStoredAsync(locator.PlanRead(queue), cancellationToken).ConfigureAwait(false))
+                var plan = await locator.PlanReadAsync(queue, cancellationToken).ConfigureAwait(false);
+                await foreach (var chunk in locator.ReadStoredAsync(plan, cancellationToken).ConfigureAwait(false))
                 {
                     var body = TapeEntries.EncodeChunk(chunk.Id, chunk.Record.Span);
                     var length = TapeFormat.RecordHeaderSize + body.Length + (_cipher?.Overhead ?? 0);

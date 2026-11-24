@@ -34,7 +34,7 @@ public sealed class RestorePointAccess(IDbContextFactory<AppDbContext> dbFactory
             RowAsync,
             row => row.State == RestorePointState.Available ? null : $"{row.What} is not available ({row.State}).",
             "The restore point no longer exists.",
-            (repository, id) => repository.Pin(id),
+            (repository, id, ct) => repository.PinAsync(id, ct),
             restorePointId,
             knownRepositoryId,
             cancellationToken).ConfigureAwait(false);
@@ -71,7 +71,7 @@ public sealed class RestorePointAccess(IDbContextFactory<AppDbContext> dbFactory
             RowAsync,
             row => row.State == SqlBackupState.Available ? null : $"{row.What} is being deleted.",
             $"SQL Server backup {sqlBackupId} no longer exists.",
-            (repository, id) => repository.PinSqlBackup(id),
+            (repository, id, ct) => repository.PinSqlBackupAsync(id, ct),
             sqlBackupId,
             knownRepositoryId,
             cancellationToken).ConfigureAwait(false);
@@ -81,7 +81,7 @@ public sealed class RestorePointAccess(IDbContextFactory<AppDbContext> dbFactory
         Func<Task<(Guid RepositoryId, TState State, string What)?>> rowAsync,
         Func<(Guid RepositoryId, TState State, string What), string?> refusal,
         string gone,
-        Func<IBackupRepository, Guid, IRestorePointPin> pin,
+        Func<IBackupRepository, Guid, CancellationToken, ValueTask<IRestorePointPin>> pin,
         Guid id,
         Guid? knownRepositoryId,
         CancellationToken cancellationToken)
@@ -100,7 +100,7 @@ public sealed class RestorePointAccess(IDbContextFactory<AppDbContext> dbFactory
             IRestorePointPin held;
             try
             {
-                held = pin(repository, id);
+                held = await pin(repository, id, cancellationToken).ConfigureAwait(false);
             }
             catch (KeyNotFoundException) when (attempt < Attempts)
             {

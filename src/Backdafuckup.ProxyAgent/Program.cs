@@ -183,6 +183,11 @@ internal static class Program
             new Backdafuckup.Tape.Devices.LocalTapeHost($"proxy {Environment.MachineName}"),
             ct => ConnectAsync(new Uri(server, ProxyAgentProtocol.TapePath(config.ProxyId)), config.AgentKey, config.ServerPins, ct),
             server.ToString(), version, line => AgentLog.Write($"tape: {line}"));
+        // The repository role (spec 2026-11-24-1246): repositories on this machine, served to the server while it says so.
+        await using var repositories = new ProxyRepositoryRole(
+            new Backdafuckup.Storage.Remote.RepositoryHost(log: line => AgentLog.Write($"repository: {line}")),
+            (session, lane, lanes, ct) => ConnectAsync(new Uri(server, ProxyAgentProtocol.RepositoryPath(config.ProxyId, session, lane, lanes)), config.AgentKey, config.ServerPins, ct),
+            line => AgentLog.Write(line));
         ProxyAgentClient client;
         if (OperatingSystem.IsWindows())
         {
@@ -199,7 +204,8 @@ internal static class Program
                 ct => WindowsSanCheck.CheckAsync(powershell, ct),
                 update,
                 prepare ? ct => new WindowsSanPreparation(powershell, line => AgentLog.Write($"prepare-san: {line}")).RunAsync(dryRun: false, ct) : null,
-                tape.SetAsync);
+                tape.SetAsync,
+                repositories);
         }
         else
         {
@@ -213,7 +219,8 @@ internal static class Program
                 ct => SanSelfCheck.CheckAsync(null, ct),
                 update,
                 prepare ? ct => PrepareSanAsync(program!, ct) : null,
-                tape.SetAsync);
+                tape.SetAsync,
+                repositories);
         }
 
         await client.RunAsync(cancellationToken).ConfigureAwait(false);

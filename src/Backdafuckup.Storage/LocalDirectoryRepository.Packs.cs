@@ -6,7 +6,7 @@ using Backdafuckup.Core.Repository;
 namespace Backdafuckup.Storage;
 
 /// <summary>Format 2: packs, their GC, reading in storage order and the conversion of format 1 repositories.</summary>
-public sealed partial class LocalDirectoryRepository : IChunkLocator
+public sealed partial class LocalDirectoryRepository : IChunkLocator, IRepositoryMaintenance
 {
     private readonly ConditionalWeakTable<ChunkReadPlan, PlanSources> _planSources = [];
     private IReadOnlyList<string> _openReport = [];
@@ -47,6 +47,8 @@ public sealed partial class LocalDirectoryRepository : IChunkLocator
     }
 
     /// <summary>Numbers about the packs and their index (format 2), else null.</summary>
+    public ValueTask<RepositoryPackStats?> GetPackStatsAsync(CancellationToken cancellationToken) => ValueTask.FromResult(GetPackStats());
+
     public RepositoryPackStats? GetPackStats()
     {
         if (_packs is not { } packs)
@@ -698,18 +700,3 @@ public sealed partial class LocalDirectoryRepository : IChunkLocator
 
     private readonly record struct PackGcResult(long Scanned, long Dropped, long Freed, long PacksDeleted, long BytesRepacked, long UnusedBytes);
 }
-
-/// <param name="Packs">Sealed packs.</param>
-/// <param name="PackBytes">Their total size.</param>
-/// <param name="IndexEntries">Chunks in the index.</param>
-/// <param name="IndexMemoryBytes">Memory the index uses (approximate).</param>
-/// <param name="LooseChunksMayExist">Whether loose chunk files may still exist (conversion not finished).</param>
-/// <param name="UnusedBytes">Unreferenced bytes left in packs after the last GC.</param>
-public sealed record RepositoryPackStats(long Packs, long PackBytes, long IndexEntries, long IndexMemoryBytes, bool LooseChunksMayExist, long UnusedBytes);
-
-/// <param name="Packed">Loose chunks moved into packs.</param>
-/// <param name="RemovedDuplicates">Loose files removed because a packed copy already existed.</param>
-/// <param name="KeptDamaged">Loose files left in place because they could not be read or were damaged.</param>
-/// <param name="Finished">False when the time limit stopped it.</param>
-/// <param name="LooseChunksRemain">Whether loose chunk files remain (unreferenced ones are removed by GC).</param>
-public sealed record PackLooseResult(long Packed, long RemovedDuplicates, long KeptDamaged, bool Finished, bool LooseChunksRemain);

@@ -58,6 +58,25 @@ public static class ProxyEndpoints
             return Results.Empty;
         }).AllowAnonymous().ExcludeFromDescription();
 
+        // A lane of a proxy's repository connection (spec 2026-11-24-1246).
+        app.MapGet("/" + "api/agent/proxies/{id:guid}/repository", async (Guid id, Guid session, int lane, int lanes, ProxyAgents agents, ProxyRepositoryChannels channels,
+            IHostApplicationLifetime lifetime, HttpContext http, CancellationToken ct) =>
+        {
+            if (!http.WebSockets.IsWebSocketRequest)
+            {
+                return Results.Problem("A lane of a proxy's repository connection is a WebSocket.", statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            if (await agents.AuthenticateAsync(id, http.Request.Headers.Authorization, ct) is not { } proxy)
+            {
+                return Results.Problem($"There is no proxy {id}, or its key does not match.", statusCode: StatusCodes.Status401Unauthorized);
+            }
+
+            using var socket = await http.WebSockets.AcceptWebSocketAsync(accept);
+            await Agents.AgentSocketShutdown.RunAsync(socket, lifetime, ct, token => channels.RunLaneAsync(proxy, session, lane, lanes, socket, token));
+            return Results.Empty;
+        }).AllowAnonymous().ExcludeFromDescription();
+
         // The tape channel (tape agent protocol) of a proxy with tape on.
         app.MapGet("/" + "api/agent/proxies/{id:guid}/tape", async (Guid id, ProxyAgents agents, Tape.ProxyTapeChannels channels, IHostApplicationLifetime lifetime, HttpContext http, CancellationToken ct) =>
         {

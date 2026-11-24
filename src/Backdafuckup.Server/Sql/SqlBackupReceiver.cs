@@ -59,7 +59,7 @@ public sealed class SqlBackupReceiver(
 
             if (!_groups.TryGetValue((upload.Instance, kind), out var group))
             {
-                group = new Group(repository.BeginSqlBackup(Guid.CreateVersion7(), source.VmId), upload.ProductVersion);
+                group = new Group(await repository.BeginSqlBackupAsync(Guid.CreateVersion7(), source.VmId, cancellationToken).ConfigureAwait(false), upload.ProductVersion);
                 _groups[(upload.Instance, kind)] = group;
             }
 

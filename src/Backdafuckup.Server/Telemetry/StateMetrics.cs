@@ -222,7 +222,7 @@ public sealed class StateMetrics
 
     internal sealed record ResultRow(string Job, string Vm, string Result);
 
-    internal sealed record RepositoryRow(string Name, long? SizeBytes, long? FreeBytes, long StoredBytes, long Points, long? Format = null, Backdafuckup.Storage.RepositoryPackStats? Packs = null);
+    internal sealed record RepositoryRow(string Name, long? SizeBytes, long? FreeBytes, long StoredBytes, long Points, long? Format = null, Backdafuckup.Core.Repository.RepositoryPackStats? Packs = null);
 
     internal sealed record AgentRow(string Name, long LastContactUnix);
 
@@ -355,7 +355,7 @@ public sealed class MetricsStateService(
         foreach (var repository in allRepositories.Where(r => r.Kind != RepositoryKind.ScaleOut))
         {
             long? size = null, free = null, format = null;
-            Backdafuckup.Storage.RepositoryPackStats? packs = null;
+            Backdafuckup.Core.Repository.RepositoryPackStats? packs = null;
             if (repository.Maintenance)
             {
                 // Not opened: an extent in maintenance stays closed. Its space as the balancer last saw it.
@@ -367,12 +367,12 @@ public sealed class MetricsStateService(
             try
             {
                 var open = await repositories.GetAsync(repository.Id, cancellationToken).ConfigureAwait(false);
-                var stats = open.GetStorageStats();
+                var stats = await open.GetStorageStatsAsync(cancellationToken).ConfigureAwait(false);
                 (size, free) = (stats.TotalBytes, stats.FreeBytes);
-                if (open is Backdafuckup.Storage.LocalDirectoryRepository local)
+                if (open is Backdafuckup.Core.Repository.IRepositoryMaintenance maintenance)
                 {
-                    format = local.FormatVersion;
-                    packs = local.GetPackStats();
+                    format = maintenance.FormatVersion;
+                    packs = await maintenance.GetPackStatsAsync(cancellationToken).ConfigureAwait(false);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or KeyNotFoundException)

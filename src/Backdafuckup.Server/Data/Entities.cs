@@ -326,7 +326,14 @@ public sealed class BackupRepositoryEntity
 
     public RepositoryKind Kind { get; set; }
 
+    /// <summary>The directory: on this server, or on the proxy <see cref="HostProxyId"/> names (a path of that machine).</summary>
     public required string Path { get; set; }
+
+    /// <summary>
+    /// The backup proxy that holds the repository (spec 2026-11-24-1246): only its agent opens it, the server reaches it
+    /// through the proxy. Null: the directory is on this server.
+    /// </summary>
+    public Guid? HostProxyId { get; set; }
 
     /// <summary>Id from repo.json.</summary>
     public Guid RepositoryUuid { get; set; }

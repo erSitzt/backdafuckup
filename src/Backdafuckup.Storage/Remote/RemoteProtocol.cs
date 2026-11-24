@@ -1,0 +1,57 @@
+using Backdafuckup.Core.Repository;
+
+namespace Backdafuckup.Storage.Remote;
+
+// Arguments and answers of the repository protocol (spec 2026-11-24-1246). Manifests travel as their own JSON
+// (CoreJsonContext / SqlBackupJsonContext) in the data part, chunk id lists as 32 bytes each, indexes in their file format.
+
+/// <summary>Open (or create) a repository at <paramref name="Path"/> on the host; <paramref name="Expected"/> must match its repo.json.</summary>
+public sealed record OpenArgs(Guid RepositoryId, string Path, Guid? Expected, int RepackUnusedPercent, long RepackMaxBytesPerRun);
+
+public sealed record CreateArgs(Guid RepositoryId, string Path, int ChunkSize, int CompressionLevel, long PackTargetSize);
+
+/// <summary>A repository as its host sees it once open.</summary>
+/// <param name="Imported">Create found a repository at the path and opened it instead (its restore points are imported then).</param>
+public sealed record OpenedRepository(
+    Guid RepositoryUuid, string Location, int ChunkSize, string Hash, string Compression, int CompressionLevel,
+    int FormatVersion, long PackTargetSize, bool LooseChunksMayExist, IReadOnlyList<string> OpenReport, long TotalBytes, long FreeBytes, bool Imported = false);
+
+public sealed record RepoArgs(Guid RepositoryId);
+
+public sealed record IdArgs(Guid RepositoryId, Guid Id);
+
+public sealed record VerifyArgs(Guid RepositoryId, Guid Id, VerifyDepth Depth);
+
+public sealed record HandleArgs(long Handle);
+
+public sealed record HandleAnswer(long Handle);
+
+public sealed record KeyArgs(long Handle, string Key);
+
+public sealed record BlobArgs(long Handle, string Name, string Format);
+
+public sealed record ChunkArgs(long Handle, string Chunk);
+
+public sealed record BeginWriteArgs(Guid RepositoryId, Guid Id, string VmId, long? BasePin);
+
+public sealed record ManifestFound(bool Found, string? Path);
+
+public sealed record CommitAnswer(string Path);
+
+public sealed record PlanSummary(int Count, long StoredBytes, long RawBytes);
+
+public sealed record DeleteArgs(Guid RepositoryId, Guid Id, long WaitMilliseconds);
+
+public sealed record UpgradeArgs(Guid RepositoryId, long PackTargetSize);
+
+public sealed record PackLooseArgs(Guid RepositoryId, long MaxMilliseconds);
+
+public sealed record FileListing(IReadOnlyList<FileEntry> Files);
+
+public sealed record FileEntry(string Name, int Length);
+
+/// <summary>The stored records of a read plan: per item 32-byte id, 4-byte raw length, then the record.</summary>
+public static class StoredItem
+{
+    public const int HeaderSize = ChunkId.Size + 4;
+}

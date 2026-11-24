@@ -276,7 +276,7 @@ public sealed class ChainMover(
         var files = await source.ReadRestorePointFilesAsync(point.Id, cancellationToken).ConfigureAwait(false);
         var manifest = JsonSerializer.Deserialize(files[0].Content, CoreJsonContext.Default.RestorePointManifest)
             ?? throw new InvalidDataException($"The manifest of restore point {point.Id} cannot be read.");
-        if (target.ContainsRestorePoint(point.Id))
+        if (await target.ContainsRestorePointAsync(point.Id, cancellationToken).ConfigureAwait(false))
         {
             var existing = await ((IBackupRepository)target).OpenRestorePointAsync(point.Id, cancellationToken).ConfigureAwait(false);
             await using (existing.ConfigureAwait(false))
@@ -298,7 +298,7 @@ public sealed class ChainMover(
         {
             var missing = ids.Where(id => !import.TryReuseChunk(id)).ToList();
             var locator = (IChunkLocator)source;
-            var plan = locator.PlanRead(missing);
+            var plan = await locator.PlanReadAsync(missing, cancellationToken).ConfigureAwait(false);
             if (plan.Missing.Count > 0)
             {
                 throw new InvalidDataException($"{plan.Missing.Count} chunk(s) of the restore point of {point.VmName} from {point.CreatedUtc.ToLocalTime():g} are missing on the source extent; verify it.");
@@ -396,7 +396,7 @@ public sealed class ChainMover(
         var files = await source.ReadSqlBackupFilesAsync(backup.Id, cancellationToken).ConfigureAwait(false);
         var manifest = JsonSerializer.Deserialize(files[0].Content, Core.Repository.SqlBackupJsonContext.Default.SqlBackupManifest)
             ?? throw new InvalidDataException($"The manifest of SQL Server backup {backup.Id} cannot be read.");
-        if (target.ContainsSqlBackup(backup.Id))
+        if (await target.ContainsSqlBackupAsync(backup.Id, cancellationToken).ConfigureAwait(false))
         {
             await target.TryDeleteSqlBackupAsync(backup.Id, DeleteWait, cancellationToken).ConfigureAwait(false);
         }
@@ -406,7 +406,7 @@ public sealed class ChainMover(
         await using var import = target.BeginSqlImport(backup.Id, manifest);
         var missing = ids.Where(id => !import.TryReuseChunk(id)).ToList();
         var locator = (IChunkLocator)source;
-        var plan = locator.PlanRead(missing);
+        var plan = await locator.PlanReadAsync(missing, cancellationToken).ConfigureAwait(false);
         if (plan.Missing.Count > 0)
         {
             throw new InvalidDataException($"{plan.Missing.Count} chunk(s) of the SQL Server backup of {backup.VmName} from {backup.CreatedUtc.ToLocalTime():g} are missing on the source extent.");
@@ -542,14 +542,15 @@ public sealed class ChainMover(
         }
 
         var locator = (IChunkLocator)source;
-        var footprint = locator.PlanRead(ids).StoredBytes;
+        var footprint = (await locator.PlanReadAsync(ids, cancellationToken).ConfigureAwait(false)).StoredBytes;
         if (toExtentId is not { } to)
         {
             return new ChainSize(footprint, footprint);
         }
 
         var target = (IChunkLocator)await repositories.GetAsync(to, cancellationToken).ConfigureAwait(false);
-        return new ChainSize(footprint, locator.PlanRead(target.PlanRead(ids).Missing).StoredBytes);
+        var missingThere = (await target.PlanReadAsync(ids, cancellationToken).ConfigureAwait(false)).Missing;
+        return new ChainSize(footprint, (await locator.PlanReadAsync(missingThere, cancellationToken).ConfigureAwait(false)).StoredBytes);
     }
 
     private async Task<(IRepositoryTransfer Repository, string Name)> OpenAsync(Guid extentId, CancellationToken cancellationToken)

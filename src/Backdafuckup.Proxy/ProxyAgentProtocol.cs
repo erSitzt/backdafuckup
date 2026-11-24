@@ -38,6 +38,13 @@ public static class ProxyAgentProtocol
     /// <summary>The proxy may serve tape devices (see <see cref="TapePath"/>).</summary>
     public const string CapabilityTape = Core.Proxies.ProxyCapabilities.Tape;
 
+    /// <summary>A lane of the repository connection (spec 2026-11-24-1246): session id, lane number and lane count in the query.</summary>
+    public static string RepositoryPath(Guid proxyId, Guid session, int lane, int lanes) =>
+        $"api/agent/proxies/{proxyId:D}/repository?session={session:D}&lane={lane}&lanes={lanes}";
+
+    /// <summary>The proxy can hold repositories (see <see cref="RepositoryPath"/>).</summary>
+    public const string CapabilityRepository = Core.Proxies.ProxyCapabilities.Repository;
+
     public const string EnrollPath = "api/agent/proxies/enroll";
 
     /// <summary>The agent's program file of the server's package, for its self-update (authenticated with the agent key).</summary>
@@ -80,6 +87,9 @@ public static class ProxyMessageTypes
 
     /// <summary>Tape on or off for this proxy (<see cref="ProxyAgentMessage.TapeEnabled"/>): on, the agent opens its tape channel; off, it closes it. Sent after the hello and on every change.</summary>
     public const string Tape = "tape";
+
+    /// <summary>Repository connection on or off (<see cref="ProxyAgentMessage.TapeEnabled"/> carries the state): on while the proxy holds repositories.</summary>
+    public const string Repositories = "repositories";
 
     /// <summary>Server → agent: log in to an array's iSCSI target at these portals (once), then rescan its sessions.</summary>
     public const string IscsiLogin = "iscsi-login";

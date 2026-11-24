@@ -106,7 +106,7 @@ public sealed class TapeRestoreRunner(
         {
             var repository = await repositories.GetAsync(targetId, cancellationToken).ConfigureAwait(false);
             transfer = repository as IRepositoryTransfer ?? throw new InvalidOperationException("This repository cannot take copies from tape.");
-            var free = repository.GetStorageStats().FreeBytes;
+            var free = (await repository.GetStorageStatsAsync(cancellationToken).ConfigureAwait(false)).FreeBytes;
             if (free < copy.StoredBytes + (copy.StoredBytes / 20))
             {
                 throw new IOException($"The repository has {VmBackupTask.Format(free)} free; {copy.VmName} needs up to {VmBackupTask.Format(copy.StoredBytes)} (+5 %).");
