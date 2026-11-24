@@ -39,6 +39,9 @@ public static class AppIcons
     /// <summary>The group of administration: credentials, users, tokens, about.</summary>
     public const string Administration = Icons.Material.Filled.AdminPanelSettings;
 
+    /// <summary>Settings of the whole server (sign-in sources).</summary>
+    public const string Settings = Icons.Material.Filled.Settings;
+
     public const string Inventory = Icons.Material.Filled.AccountTree;
 
     public const string ApiReference = Icons.Material.Filled.Api;

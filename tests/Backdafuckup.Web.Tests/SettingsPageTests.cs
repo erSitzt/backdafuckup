@@ -1,0 +1,97 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Backdafuckup.Contracts;
+using Backdafuckup.Web.Pages;
+using Backdafuckup.Web.Services;
+using Bunit;
+using Microsoft.Extensions.DependencyInjection;
+using MudBlazor;
+using MudBlazor.Services;
+
+namespace Backdafuckup.Web.Tests;
+
+/// <summary>Settings: the sign-in sources (Active Directory, identity provider) on tabs of their own, apart from Users &amp; Roles.</summary>
+public sealed class SettingsPageTests : BunitContext
+{
+    private static readonly Guid Group = Guid.Parse("01a1f31e-0000-7000-8000-0000000000d1");
+    private readonly FakeApi _api = new();
+
+    public SettingsPageTests()
+    {
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        Services.AddMudServices();
+        Services.AddSingleton(new ApiClient(new HttpClient(_api) { BaseAddress = new Uri("https://backup.test/") }));
+        TestAuth.SignedIn(Services);
+    }
+
+    [Fact]
+    public void The_sign_in_sources_are_tabs_and_save_their_own_settings()
+    {
+        Render<MudPopoverProvider>();
+        var cut = Render<Settings>();
+        cut.WaitForAssertion(() => Assert.Contains("Sign-in through Active Directory", cut.Markup, StringComparison.Ordinal));
+        Assert.Equal(["Active Directory sign-in (on)", "Identity provider sign-in"], cut.FindAll(".mud-tab").Select(t => t.TextContent.Trim()));
+        Assert.Equal("corp.example", cut.Find("input[placeholder='corp.example']").GetAttribute("value"));
+
+        cut.FindAll("button").Single(b => b.TextContent.Trim() == "Save").Click();
+        cut.WaitForAssertion(() => Assert.NotNull(_api.SavedAd));
+        var saved = _api.SavedAd!.RootElement;
+        Assert.Equal("corp.example", saved.GetProperty("domain").GetString());
+        Assert.Equal("CN=Developers,OU=Groups,DC=corp,DC=example", saved.GetProperty("scopedGroups")[0].GetProperty("value").GetString());
+
+        cut.FindAll(".mud-tab").Single(t => t.TextContent.Contains("Identity provider", StringComparison.Ordinal)).Click();
+        cut.WaitForAssertion(() => Assert.Contains("Sign-in through an identity provider", cut.Markup, StringComparison.Ordinal));
+        Assert.Contains("https://backup.test/signin-oidc", cut.Markup, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_refusal_is_shown_instead_of_the_settings()
+    {
+        _api.Refuse = true;
+        var cut = Render<Settings>();
+        cut.WaitForAssertion(() => Assert.Contains("it needs Administrator", cut.Markup, StringComparison.Ordinal));
+        Assert.Empty(cut.FindAll(".mud-tab"));
+    }
+
+    private sealed class FakeApi : HttpMessageHandler
+    {
+        public bool Refuse { get; set; }
+
+        public JsonDocument? SavedAd { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var path = request.RequestUri!.AbsolutePath.TrimStart('/');
+            if (Refuse && path.StartsWith("api/sign-in-sources", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.Forbidden)
+                {
+                    Content = JsonContent.Create(new { title = "Your role Read-only does not allow GET /api/sign-in-sources/ad; it needs Administrator." }),
+                };
+            }
+
+            var ad = new AdSettingsDto(true, "corp.example", ["dc1.corp.example"], false, null,
+                new Dictionary<string, string> { [UserRoles.Operator] = "CN=bdfu-Operator,OU=Groups,DC=corp,DC=example" },
+                [new ScopedRoleValueDto("CN=Developers,OU=Groups,DC=corp,DC=example", UserRoles.SqlPublisher, Group, "dev-sql")]);
+            object? answer = (request.Method.Method, path) switch
+            {
+                ("GET", "api/object-groups") => new List<ObjectGroupDto> { new(Group, "dev-sql", null, [], [], 0, []) },
+                ("GET", "api/credentials") => new List<WindowsCredentialDto>(),
+                ("GET", "api/sign-in-sources/ad") => ad,
+                ("GET", "api/sign-in-sources/oidc") => new OidcSettingsDto(false, "Entra ID", string.Empty, string.Empty, null, false, "roles",
+                    new Dictionary<string, string>(), null, "https://backup.test/signin-oidc"),
+                ("PUT", "api/sign-in-sources/ad") => ad,
+                _ => null,
+            };
+            if (request.Method == HttpMethod.Put && path == "api/sign-in-sources/ad")
+            {
+                SavedAd = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            }
+
+            return answer is null
+                ? new HttpResponseMessage(HttpStatusCode.NotFound)
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(answer, answer.GetType()) };
+        }
+    }
+}

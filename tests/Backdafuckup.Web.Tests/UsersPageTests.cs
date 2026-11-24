@@ -40,6 +40,10 @@ public sealed class UsersPageTests : BunitContext
         Assert.Contains("SQL publisher on dev-sql (identity provider)", rows[0].TextContent, StringComparison.Ordinal);
         Assert.Empty(rows[0].QuerySelectorAll(".mud-chip-close-button"));
         Assert.Single(rows[1].QuerySelectorAll(".mud-chip-close-button"));
+        Assert.Contains("SQL publisher on dev-sql (Active Directory)", rows[1].TextContent, StringComparison.Ordinal);
+        // The sign-in settings are on their own page now.
+        Assert.DoesNotContain("Sign-in through", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("href=\"/administration/settings\"", cut.Markup, StringComparison.Ordinal);
         Assert.Contains("vera: SQL publisher", rows[2].TextContent, StringComparison.Ordinal);
         Assert.Contains("1 VM or computer · 1 single instance · 1 rule", rows[2].TextContent, StringComparison.Ordinal);
 
@@ -107,7 +111,8 @@ public sealed class UsersPageTests : BunitContext
                     {
                         new(Guid.NewGuid(), "admin", null, UserSources.Local, UserRoles.Administrator, DateTimeOffset.Parse("2026-11-23T09:00:00Z"), false, true,
                             [new ScopedRoleDto(UserRoles.SqlPublisher, Group, "dev-sql", ScopedRoleSources.Oidc)]),
-                        new(Guid.NewGuid(), "vera", "Vera Viewer", UserSources.Local, UserRoles.ReadOnly, null, true, false, [new ScopedRoleDto(UserRoles.SqlPublisher, Group, "dev-sql")]),
+                        new(Guid.NewGuid(), "vera", "Vera Viewer", UserSources.Local, UserRoles.ReadOnly, null, true, false,
+                            [new ScopedRoleDto(UserRoles.SqlPublisher, Group, "dev-sql"), new ScopedRoleDto(UserRoles.SqlPublisher, Group, "dev-sql", ScopedRoleSources.Directory)]),
                     }),
                 };
             }

@@ -1,0 +1,321 @@
+@page "/administration/settings"
+@inject ApiClient Api
+@inject ISnackbar Snackbar
+
+<PageTitle>Settings – backdafuckup</PageTitle>
+<PageHeader Title="Settings"
+            Description="Settings of the whole server. Sign-in: besides local users, accounts of Active Directory or of an identity provider (OpenID Connect) sign in, and their groups give the roles. The users themselves, their roles and the object groups are under Users &amp; Roles." />
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Warning">@_error</MudAlert>
+}
+else if (_ad is null || _oidc is null)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else
+{
+    <MudTabs Elevation="0" Rounded="true" TabPanelsClass="pt-3" @bind-ActivePanelIndex="_tab">
+        <MudTabPanel Text="@($"Active Directory sign-in{(_ad.Enabled ? " (on)" : string.Empty)}")" Icon="@Icons.Material.Filled.Domain">
+            <MudPaper Class="pa-4" Elevation="1">
+                <div class="d-flex align-center mb-2" style="gap:12px">
+                    <MudText Typo="Typo.h6">Sign-in through Active Directory</MudText>
+                    <MudSpacer />
+                    <MudSwitch T="bool" @bind-Value="_adEnabled" Color="Color.Primary" Label="On" />
+                </div>
+                <MudText Typo="Typo.body2" Class="mb-3">
+                    Directory accounts sign in on the sign-in page with their Windows password (<span class="mono">user</span>, <span class="mono">user@domain</span> or
+                    <span class="mono">DOMAIN\user</span>). The server binds as the user over LDAPS or StartTLS, never in plain text, and takes the role from the groups below
+                    (nested groups count; the highest role wins). A domain controller's certificate must be trusted by this server or its key pinned.
+                    With a lookup account, directory users are re-checked every 15 minutes and may have API tokens.
+                </MudText>
+                <div class="d-flex flex-wrap" style="gap:12px">
+                    <MudTextField @bind-Value="_adDomain" Label="Domain" Placeholder="corp.example" Variant="Variant.Outlined" Style="min-width:min(220px,100%)" />
+                    <MudTextField @bind-Value="_adControllers" Label="Domain controllers (in order)" Placeholder="dc1.corp.example, dc2.corp.example" Variant="Variant.Outlined" Style="min-width:min(360px,100%)"
+                                  HelperText="Empty: the domain name. host or host:port." />
+                    <MudSelect T="bool" @bind-Value="_adStartTls" Label="Encryption" Variant="Variant.Outlined" Style="min-width:min(200px,100%)" ToStringFunc="@(s => s ? "StartTLS (389)" : "LDAPS (636)")">
+                        <MudSelectItem T="bool" Value="false">LDAPS (636)</MudSelectItem>
+                        <MudSelectItem T="bool" Value="true">StartTLS (389)</MudSelectItem>
+                    </MudSelect>
+                    <MudTextField @bind-Value="_adBaseDn" Label="Base DN (optional)" Placeholder="DC=corp,DC=example" Variant="Variant.Outlined" Style="min-width:min(260px,100%)" />
+                    <MudSelect T="Guid?" @bind-Value="_adLookup" Label="Lookup account (optional)" Variant="Variant.Outlined" Style="min-width:min(260px,100%)" Clearable="true"
+                               ToStringFunc="@(id => _windowsCredentials.FirstOrDefault(c => c.Id == id)?.UserName ?? string.Empty)">
+                        @foreach (var c in _windowsCredentials)
+                        {
+                            <MudSelectItem T="Guid?" Value="@c.Id">@c.UserName</MudSelectItem>
+                        }
+                    </MudSelect>
+                </div>
+                <div class="d-flex flex-wrap mt-2" style="gap:12px">
+                    @foreach (var role in UserRoles.Ascending)
+                    {
+                        <MudTextField Value="@_adGroups.GetValueOrDefault(role)" ValueChanged="@((string v) => _adGroups[role] = v)" Label="@($"Group for {UserRoles.Display(role)} (DN)")"
+                                      Placeholder="@($"CN=bdfu-{role},OU=Groups,DC=corp,DC=example")" Variant="Variant.Outlined" Style="min-width:min(340px,100%)" />
+                    }
+                </div>
+                <MudText Typo="Typo.subtitle2" Class="mt-4 mb-1">Roles on object groups</MudText>
+                @foreach (var row in _adScoped)
+                {
+                    <div class="d-flex flex-wrap align-center" style="gap:12px">
+                        <MudTextField @bind-Value="row.Value" Label="Directory group (DN)" Placeholder="CN=Developers,OU=Groups,DC=corp,DC=example" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width:min(360px,100%)" />
+                        <MudSelect T="string" @bind-Value="row.Role" Label="Role" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width:min(180px,100%)" ToStringFunc="UserRoles.Display">
+                            @foreach (var role in UserRoles.Scoped)
+                            {
+                                <MudSelectItem T="string" Value="@role">@UserRoles.Display(role)</MudSelectItem>
+                            }
+                        </MudSelect>
+                        <MudSelect T="Guid?" @bind-Value="row.GroupId" Label="On group" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width:min(200px,100%)"
+                                   ToStringFunc="@(id => _groups.FirstOrDefault(g => g.Id == id)?.Name ?? string.Empty)">
+                            @foreach (var g in _groups)
+                            {
+                                <MudSelectItem T="Guid?" Value="@g.Id">@g.Name</MudSelectItem>
+                            }
+                        </MudSelect>
+                        <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="@(() => _adScoped.Remove(row))" aria-label="Remove the directory group" />
+                    </div>
+                }
+                <MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" Disabled="@(_groups.Count == 0)" OnClick="@(() => _adScoped.Add(new ScopedValueRow()))">
+                    @(_groups.Count == 0 ? "Add a directory group (needs an object group first, under Users & Roles)" : "Add a directory group")
+                </MudButton>
+                @if (_adPins.Count > 0)
+                {
+                    <MudText Typo="Typo.subtitle2" Class="mt-4 mb-1">Pinned keys (SHA-256 of a domain controller's public key)</MudText>
+                    @foreach (var pin in _adPins)
+                    {
+                        <div class="d-flex align-center" style="gap:8px">
+                            <span class="mono">@pin</span>
+                            <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="@(() => _adPins.Remove(pin))" aria-label="Remove the pinned key" />
+                        </div>
+                    }
+                }
+                <MudText Typo="Typo.subtitle2" Class="mt-4 mb-1">Test</MudText>
+                <div class="d-flex flex-wrap align-center" style="gap:12px">
+                    <MudTextField @bind-Value="_adTestUser" Label="Test user (optional)" Placeholder="the lookup account if empty" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width:min(240px,100%)" />
+                    <MudTextField @bind-Value="_adTestPassword" Label="Password" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width:min(200px,100%)" />
+                    <MudButton Variant="Variant.Outlined" Disabled="_busy" OnClick="TestAdAsync">Test</MudButton>
+                </div>
+                @if (_adTest is { } adTest)
+                {
+                    <MudAlert Severity="@(adTest.Ok ? Severity.Success : Severity.Warning)" Dense="true" Class="mt-3">
+                        @foreach (var line in adTest.Lines)
+                        {
+                            <div>@line</div>
+                        }
+                    </MudAlert>
+                    @foreach (var cert in adTest.Certificates)
+                    {
+                        <div class="d-flex flex-wrap align-center mt-2" style="gap:8px">
+                            <span><b>@cert.Controller</b>: @cert.Subject, issued by @cert.Issuer, valid until @Fmt.Time(cert.NotAfter)</span>
+                            <span class="mono">@cert.KeySha256</span>
+                            @if (cert.Trusted)
+                            {
+                                <span class="mini-chip info">trusted</span>
+                            }
+                            else if (cert.Pinned || _adPins.Contains(cert.KeySha256))
+                            {
+                                <span class="mini-chip info">pinned</span>
+                            }
+                            else
+                            {
+                                <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => _adPins.Add(cert.KeySha256))">Pin this key (after checking it on the DC)</MudButton>
+                            }
+                        </div>
+                    }
+                }
+                <div class="d-flex gap-2 mt-3">
+                    <MudSpacer />
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="SaveAdAsync">Save</MudButton>
+                </div>
+            </MudPaper>
+        </MudTabPanel>
+        <MudTabPanel Text="@($"Identity provider sign-in{(_oidc.Enabled ? " (on)" : string.Empty)}")" Icon="@Icons.Material.Filled.Login">
+            <MudPaper Class="pa-4" Elevation="1">
+                <div class="d-flex align-center mb-2" style="gap:12px">
+                    <MudText Typo="Typo.h6">Sign-in through an identity provider</MudText>
+                    <MudSpacer />
+                    <MudSwitch T="bool" @bind-Value="_oidcEnabled" Color="Color.Primary" Label="On" />
+                </div>
+                <MudText Typo="Typo.body2" Class="mb-3">
+                    OpenID Connect (Entra ID, Keycloak), code flow with PKCE. Register this callback URL at the provider: <span class="mono">@_oidc.CallbackUrl</span>.
+                    The role comes from a claim: with Entra ID, app roles assigned to groups (claim <span class="mono">roles</span>); with Keycloak, groups (claim <span class="mono">groups</span>).
+                    A user with none of the values below cannot sign in this way; with several, the highest role counts.
+                    Values can also give a role on an object group (e.g. <span class="mono">backdafuckup.SqlPublisher</span> → SQL publisher on dev-sql): it is set again at each
+                    sign-in. Such a value alone signs in without a global role: a SQL publisher then sees the SQL area and its own sessions only.
+                </MudText>
+                <div class="d-flex flex-wrap" style="gap:12px">
+                    <MudTextField @bind-Value="_oidcName" Label="Button text: Sign in with …" Variant="Variant.Outlined" Style="min-width:min(220px,100%)" />
+                    <MudTextField @bind-Value="_oidcAuthority" Label="Authority (issuer URL)" Variant="Variant.Outlined" Style="min-width:min(420px,100%)"
+                                  Placeholder="https://login.microsoftonline.com/<tenant id>/v2.0" />
+                    <MudTextField @bind-Value="_oidcClient" Label="Client (application) id" Variant="Variant.Outlined" Style="min-width:min(320px,100%)" />
+                    <MudTextField @bind-Value="_oidcSecret" Label="Client secret" InputType="InputType.Password" Variant="Variant.Outlined" Style="min-width:min(260px,100%)"
+                                  HelperText="@(_oidc.HasClientSecret ? "Stored; leave empty to keep it." : "Needed.")" />
+                    <MudTextField @bind-Value="_oidcClaim" Label="Role claim" Variant="Variant.Outlined" Style="min-width:min(140px,100%)" />
+                    <MudTextField @bind-Value="_oidcUserClaim" Label="User name claim (optional)" Variant="Variant.Outlined" Style="min-width:min(200px,100%)" HelperText="Default: preferred_username, email, upn." />
+                </div>
+                <div class="d-flex flex-wrap mt-2" style="gap:12px">
+                    @foreach (var role in UserRoles.Ascending)
+                    {
+                        <MudTextField Value="@_oidcValues.GetValueOrDefault(role)" ValueChanged="@((string v) => _oidcValues[role] = v)" Label="@($"Value for {UserRoles.Display(role)}")"
+                                      Variant="Variant.Outlined" Style="min-width:min(200px,100%)" />
+                    }
+                </div>
+                <MudText Typo="Typo.subtitle2" Class="mt-4 mb-1">Roles on object groups</MudText>
+                @foreach (var row in _oidcScoped)
+                {
+                    <div class="d-flex flex-wrap align-center" style="gap:12px">
+                        <MudTextField @bind-Value="row.Value" Label="Claim value" Placeholder="backdafuckup.SqlPublisher" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width:min(260px,100%)" />
+                        <MudSelect T="string" @bind-Value="row.Role" Label="Role" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width:min(180px,100%)" ToStringFunc="UserRoles.Display">
+                            @foreach (var role in UserRoles.Scoped)
+                            {
+                                <MudSelectItem T="string" Value="@role">@UserRoles.Display(role)</MudSelectItem>
+                            }
+                        </MudSelect>
+                        <MudSelect T="Guid?" @bind-Value="row.GroupId" Label="On group" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width:min(200px,100%)"
+                                   ToStringFunc="@(id => _groups.FirstOrDefault(g => g.Id == id)?.Name ?? string.Empty)">
+                            @foreach (var g in _groups)
+                            {
+                                <MudSelectItem T="Guid?" Value="@g.Id">@g.Name</MudSelectItem>
+                            }
+                        </MudSelect>
+                        <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="@(() => _oidcScoped.Remove(row))" aria-label="Remove the value" />
+                    </div>
+                }
+                <MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" Disabled="@(_groups.Count == 0)" OnClick="@(() => _oidcScoped.Add(new ScopedValueRow()))">
+                    @(_groups.Count == 0 ? "Add a value (needs an object group first, under Users & Roles)" : "Add a value")
+                </MudButton>
+                @if (_oidcTest is { } test)
+                {
+                    <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Warning)" Dense="true" Class="mt-3">@test.Message</MudAlert>
+                }
+                <div class="d-flex gap-2 mt-3">
+                    <MudButton Variant="Variant.Outlined" Disabled="_busy" OnClick="TestOidcAsync">Test</MudButton>
+                    <MudSpacer />
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="SaveOidcAsync">Save</MudButton>
+                </div>
+            </MudPaper>
+        </MudTabPanel>
+    </MudTabs>
+}
+
+@code {
+    private int _tab;
+    private bool _busy;
+    private string? _error;
+    private List<ObjectGroupDto> _groups = [];
+
+    private OidcSettingsDto? _oidc;
+    private bool _oidcEnabled;
+    private string? _oidcName;
+    private string? _oidcAuthority;
+    private string? _oidcClient;
+    private string? _oidcSecret;
+    private string? _oidcClaim;
+    private string? _oidcUserClaim;
+    private Dictionary<string, string> _oidcValues = new(StringComparer.Ordinal);
+    private OidcTestResultDto? _oidcTest;
+    private List<ScopedValueRow> _oidcScoped = [];
+
+    private AdSettingsDto? _ad;
+    private bool _adEnabled;
+    private string? _adDomain;
+    private string? _adControllers;
+    private bool _adStartTls;
+    private string? _adBaseDn;
+    private Guid? _adLookup;
+    private Dictionary<string, string> _adGroups = new(StringComparer.Ordinal);
+    private List<ScopedValueRow> _adScoped = [];
+    private List<string> _adPins = [];
+    private string? _adTestUser;
+    private string? _adTestPassword;
+    private AdTestResultDto? _adTest;
+    private List<WindowsCredentialDto> _windowsCredentials = [];
+
+    private sealed class ScopedValueRow
+    {
+        public string? Value { get; set; }
+
+        public string Role { get; set; } = UserRoles.SqlPublisher;
+
+        public Guid? GroupId { get; set; }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _groups = await Api.GetAsync<List<ObjectGroupDto>>("api/object-groups");
+            _windowsCredentials = await Api.GetAsync<List<WindowsCredentialDto>>("api/credentials");
+            ShowAd(await Api.GetAsync<AdSettingsDto>("api/sign-in-sources/ad"));
+            ShowOidc(await Api.GetAsync<OidcSettingsDto>("api/sign-in-sources/oidc"));
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private void ShowAd(AdSettingsDto settings)
+    {
+        _ad = settings;
+        (_adEnabled, _adDomain, _adControllers, _adStartTls, _adBaseDn, _adLookup) =
+            (settings.Enabled, settings.Domain, string.Join(", ", settings.Controllers), settings.StartTls, settings.BaseDn, settings.LookupCredentialId);
+        _adGroups = new Dictionary<string, string>(settings.RoleGroups, StringComparer.Ordinal);
+        _adScoped = [.. (settings.ScopedGroups ?? []).Select(v => new ScopedValueRow { Value = v.Value, Role = v.Role, GroupId = v.GroupId })];
+        _adPins = [.. settings.PinnedKeys ?? []];
+    }
+
+    private AdSettingsDto AdForm() => new(
+        _adEnabled, _adDomain ?? string.Empty, [.. (_adControllers ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)], _adStartTls, _adBaseDn,
+        _adGroups.Where(v => !string.IsNullOrWhiteSpace(v.Value)).ToDictionary(v => v.Key, v => v.Value),
+        [.. _adScoped.Where(r => !string.IsNullOrWhiteSpace(r.Value) && r.GroupId is not null).Select(r => new ScopedRoleValueDto(r.Value!.Trim(), r.Role, r.GroupId!.Value))],
+        _adLookup, [.. _adPins]);
+
+    private Task TestAdAsync() => RunAsync(async () =>
+        _adTest = await Api.PostAsync<AdTestResultDto>("api/sign-in-sources/ad/test", new AdTestRequestDto(AdForm(), _adTestUser, _adTestPassword)));
+
+    private Task SaveAdAsync() => RunAsync(async () =>
+    {
+        ShowAd(await Api.PutAsync<AdSettingsDto>("api/sign-in-sources/ad", AdForm()));
+        Snackbar.Add(_adEnabled ? $"Sign-in with {_adDomain} accounts is on." : "Active Directory's settings are saved (off).", Severity.Success);
+    });
+
+    private void ShowOidc(OidcSettingsDto settings)
+    {
+        _oidc = settings;
+        (_oidcEnabled, _oidcName, _oidcAuthority, _oidcClient, _oidcSecret, _oidcClaim, _oidcUserClaim) =
+            (settings.Enabled, settings.DisplayName, settings.Authority, settings.ClientId, null, settings.RoleClaim, settings.UserNameClaim);
+        _oidcValues = new Dictionary<string, string>(settings.RoleValues, StringComparer.Ordinal);
+        _oidcScoped = [.. (settings.ScopedValues ?? []).Select(v => new ScopedValueRow { Value = v.Value, Role = v.Role, GroupId = v.GroupId })];
+    }
+
+    private OidcSettingsDto OidcForm() => new(
+        _oidcEnabled, _oidcName ?? string.Empty, _oidcAuthority ?? string.Empty, _oidcClient ?? string.Empty, _oidcSecret, false, _oidcClaim ?? string.Empty,
+        _oidcValues.Where(v => !string.IsNullOrWhiteSpace(v.Value)).ToDictionary(v => v.Key, v => v.Value), _oidcUserClaim, null,
+        [.. _oidcScoped.Where(r => !string.IsNullOrWhiteSpace(r.Value) && r.GroupId is not null).Select(r => new ScopedRoleValueDto(r.Value!.Trim(), r.Role, r.GroupId!.Value))]);
+
+    private Task TestOidcAsync() => RunAsync(async () => _oidcTest = await Api.PostAsync<OidcTestResultDto>("api/sign-in-sources/oidc/test", OidcForm()));
+
+    private Task SaveOidcAsync() => RunAsync(async () =>
+    {
+        ShowOidc(await Api.PutAsync<OidcSettingsDto>("api/sign-in-sources/oidc", OidcForm()));
+        Snackbar.Add(_oidcEnabled ? $"Sign-in with {_oidcName} is on." : "The identity provider's settings are saved (off).", Severity.Success);
+    });
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        _busy = true;
+        try
+        {
+            await action();
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

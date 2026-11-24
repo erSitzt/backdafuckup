@@ -44,6 +44,7 @@ else
             {
                 <MudNavLink Href="/administration/users" Icon="@Icons.Material.Filled.ManageAccounts">Users &amp; Roles</MudNavLink>
                 <MudNavLink Href="/administration/audit" Icon="@Icons.Material.Filled.ManageSearch">Audit Log</MudNavLink>
+                <MudNavLink Href="/administration/settings" Icon="@AppIcons.Settings">Settings</MudNavLink>
             }
             <MudNavLink Href="/infrastructure/credentials" Icon="@AppIcons.Credential">Credentials</MudNavLink>
             <MudNavLink Href="/api-tokens" Icon="@AppIcons.ApiToken">API Tokens</MudNavLink>
@@ -55,7 +56,7 @@ else
 
 @code {
     /// <summary>The pages of the Administration group (the API reference opens in a new tab).</summary>
-    private static readonly string[] AdministrationPages = ["/administration/users", "/administration/audit", "/infrastructure/credentials", "/api-tokens", "/about"];
+    private static readonly string[] AdministrationPages = ["/administration/users", "/administration/audit", "/administration/settings", "/infrastructure/credentials", "/api-tokens", "/about"];
 
     private bool _administration;
 

@@ -38,12 +38,13 @@ public sealed class NavMenuTests : BunitContext
     [InlineData(UserRoles.Administrator, true)]
     [InlineData(UserRoles.Operator, false)]
     [InlineData(UserRoles.ReadOnly, false)]
-    public void Users_and_roles_are_in_the_menu_for_administrators_only(string role, bool shown)
+    public void Users_audit_and_settings_are_in_the_menu_for_administrators_only(string role, bool shown)
     {
         SignIn(role);
         var cut = Render<NavMenu>();
         Assert.Equal(shown, LinksOf(cut, "Administration").Contains("Users & Roles"));
         Assert.Equal(shown, LinksOf(cut, "Administration").Contains("Audit Log"));
+        Assert.Equal(shown, LinksOf(cut, "Administration").Contains("Settings"));
     }
 
     [Fact]
