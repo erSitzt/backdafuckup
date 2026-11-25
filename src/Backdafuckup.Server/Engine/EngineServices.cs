@@ -714,6 +714,7 @@ public static class EngineServiceCollectionExtensions
         services.AddHostedService(sp => sp.GetRequiredService<SessionEventWriter>());
         services.TryAddSingleton<ILiveNotifier, NullLiveNotifier>();
         services.AddSingleton<BackupSessionRunner>();
+        services.AddSingleton<DirectSourceMemory>();
         services.AddSingleton<Arrays.ArrayReaderStates>();
         services.AddSingleton<Core.Arrays.IVmfsReader, Vmfs.OpenVmfsReader>();
         services.AddSingleton<Arrays.ArraySnapshotService>();

@@ -457,6 +457,8 @@ public sealed class RemoteRepository(
 
         public Guid HostProxyId => repository.HostProxyId ?? Guid.Empty;
 
+        public string HostName => repository.HostName;
+
         public async Task<ReadOnlyMemory<byte>> BackupDiskOnHostAsync(DirectDiskRequest request, ReadOnlyMemory<byte> changes, IProgress<string>? progress, CancellationToken cancellationToken)
         {
             using var reply = await caller.CallAsync(RepoOp.BackupDisk, new BackupDiskArgs(handle, repository.RepositoryId, request), changes, cancellationToken, progress).ConfigureAwait(false);

@@ -9,5 +9,6 @@
     <ProjectReference Include="..\Backdafuckup.Tape\Backdafuckup.Tape.csproj" />
     <ProjectReference Include="..\Backdafuckup.Storage\Backdafuckup.Storage.csproj" />
     <ProjectReference Include="..\Backdafuckup.DataMover\Backdafuckup.DataMover.csproj" />
+    <ProjectReference Include="..\Backdafuckup.Lvhd\Backdafuckup.Lvhd.csproj" />
   </ItemGroup>
 </Project>

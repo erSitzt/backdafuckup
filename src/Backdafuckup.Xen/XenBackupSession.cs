@@ -7,6 +7,7 @@ using Backdafuckup.Core.DataMover;
 using Backdafuckup.Core.Extents;
 using Backdafuckup.Core.Hypervisor;
 using Backdafuckup.Core.Operations;
+using Backdafuckup.Core.Repository;
 using Backdafuckup.Nbd;
 using Backdafuckup.Core.Tls;
 using Backdafuckup.Xen.Xapi;
@@ -619,6 +620,12 @@ internal sealed class XenBackupSession : IVmBackupSession, Backdafuckup.Core.Arr
             return await XenHttpExport.OpenAsync(_owner, _xapi, _log, disk, state.SnapshotVdiRef, cancellationToken).ConfigureAwait(false);
         }
 
+        // The proxy that holds the repository connects to the NBD export itself (spec 2026-11-24-1246, stage 4).
+        if (options is { DirectSources: true, DirectProxyId: not null } && await NbdOnProxyAsync(disk, state, options, cancellationToken).ConfigureAwait(false) is { } onProxy)
+        {
+            return onProxy;
+        }
+
         try
         {
             return await OpenNbdAsync(disk, state, options, cancellationToken).ConfigureAwait(false);
@@ -640,6 +647,58 @@ internal sealed class XenBackupSession : IVmBackupSession, Backdafuckup.Core.Arr
         DiskTransportMode.HttpExportOnly => "mode HTTP export only",
         _ => "mode automatic: NBD, otherwise HTTP export",
     };
+
+    /// <summary>
+    /// The NBD endpoints the pool offers for the snapshot disk, for the proxy that holds the repository to connect to itself;
+    /// null when there is none it may use (then the disk takes the usual way, which says why).
+    /// </summary>
+    private async Task<IDiskSource?> NbdOnProxyAsync(SnapshotDisk disk, DiskState state, DiskReaderOptions options, CancellationToken cancellationToken)
+    {
+        var overview = await GetNbdOverviewAsync(cancellationToken).ConfigureAwait(false);
+        var infos = await _xapi.CallAsync("VDI.get_nbd_info", cancellationToken, state.SnapshotVdiRef).ConfigureAwait(false) as JsonArray ?? [];
+        var candidates = infos.OfType<JsonObject>().ToList();
+        var secure = candidates.Where(c => !string.IsNullOrWhiteSpace(c.Str("cert"))).ToList();
+        var usable = secure.Count > 0 ? secure : _owner.AllowInsecureNbd ? candidates : [];
+        if (usable.Count == 0)
+        {
+            return null;
+        }
+
+        var start = Random.Shared.Next(usable.Count);
+        var endpoints = usable.Skip(start).Concat(usable.Take(start)).Select(info =>
+        {
+            var pem = info.Str("cert");
+            var tls = !string.IsNullOrWhiteSpace(pem);
+            return new DirectNbdEndpoint(
+                info.Str("address"), NbdPort(info), info.Str("exportname"),
+                tls ? (string.IsNullOrWhiteSpace(info.Str("subject")) ? info.Str("address") : info.Str("subject")) : null,
+                tls ? CertificatePinning.SpkiSha256FromPem(pem) : null,
+                DescribeEndpoint(info, overview.InterfaceNames));
+        }).ToList();
+        _log.Info($"Disk {disk.Name}: XAPI VDI.get_nbd_info (snapshot disk {disk.SnapshotDiskId}) returned {candidates.Count} endpoint(s); " +
+                  $"the proxy that holds the repository connects to {(endpoints.Count == 1 ? "it" : "them")} itself: {string.Join(", ", endpoints.Select(e => e.Description))}.");
+        return new NbdOnProxy(disk.CapacityBytes, new DirectDiskSource
+        {
+            Kind = DirectSourceKinds.Nbd,
+            Endpoints = endpoints,
+            Connections = Math.Clamp(options.Connections, 1, 16),
+            MaxInFlightPerConnection = options.MaxInFlightPerConnection,
+        });
+    }
+
+    /// <summary>A snapshot disk the proxy holding the repository reads over NBD itself; it is not read here.</summary>
+    private sealed class NbdOnProxy(long capacity, DirectDiskSource direct) : IProxyDiskSource
+    {
+        public long Capacity => capacity;
+
+        public string TransportName => "nbd-direct";
+
+        public Core.Proxies.ProxyDiskLocation? Location => null;
+
+        public DirectDiskSource? Direct => direct;
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
 
     private async Task<IDiskSource> OpenNbdAsync(SnapshotDisk disk, DiskState state, DiskReaderOptions options, CancellationToken cancellationToken)
     {

@@ -307,7 +307,7 @@ public sealed class ArraySnapshotService(
             throw new LvhdRefusedException($"disk {disk.Name} is {disk.CapacityBytes} bytes, its chain on the LUN {chain.Capacity}");
         }
 
-        return new OpenedDisk(new LvhdDiskReader(chain, lun.Reader), chain.AllocatedExtents);
+        return new OpenedDisk(new LvhdDiskReader(chain, lun.Reader), chain.AllocatedExtents, lun, facts);
     }
 
     /// <summary>
@@ -332,7 +332,7 @@ public sealed class ArraySnapshotService(
             throw new VmfsRefusedException($"disk {disk.Name} ({path}) is {disk.CapacityBytes} bytes in vCenter, {opened.Capacity} on the LUN", VmfsRefusalKinds.Unsupported);
         }
 
-        return new OpenedDisk(opened, opened.AllocatedExtents);
+        return new OpenedDisk(opened, opened.AllocatedExtents, lun, facts);
     }
 
     private static async Task CloseAsync(IEnumerable<OpenedDisk> disks)
@@ -698,7 +698,9 @@ public sealed class ArraySnapshotService(
             throw new ArrayPathException($"Storage system {system.Name} ({system.Address}) reports no iSCSI port with a target name.", "array_error");
         }
 
-        (state.Proxy, state.HostName) = await ChooseProxyAsync(state.Array, system, [.. portals.Select(p => p.Address).Distinct(StringComparer.Ordinal)], log, ct).ConfigureAwait(false);
+        var preferred = members.Select(m => m.Context.PreferredProxyId).FirstOrDefault(id => id is not null);
+        (state.Proxy, state.HostName) = await ChooseProxyAsync(state.Array, system, [.. portals.Select(p => p.Address).Distinct(StringComparer.Ordinal)], preferred, log, ct)
+            .ConfigureAwait(false);
         MarkBusy(state.Proxy.Id);
 
         // Not sooner than the gap after the last VM snapshot: measured on VMFS, a disk's block map is in place on the LUN within
@@ -796,60 +798,95 @@ public sealed class ArraySnapshotService(
     /// <summary>A connected proxy with SAN access whose iSCSI initiator a host object of the array lists.</summary>
     /// <remarks>
     /// Of those, one that reaches the array's iSCSI addresses (each proxy tries a TCP connection, seconds, no login); one
-    /// that cannot say (an older agent) comes next; one that reaches none is named in the log and not used.
+    /// that cannot say (an older agent) comes next; one that reaches none is named in the log and not used. The proxy that
+    /// holds the job's repository (<paramref name="preferred"/>) is tried first, so the disks are backed up there; when it
+    /// is not used, the log says why.
     /// </remarks>
     private async Task<(ProxyInfo Proxy, string HostName)> ChooseProxyAsync(
-        IStorageArraySession array, StorageSystemEntity system, IReadOnlyList<string> portals, IOperationLog log, CancellationToken ct)
+        IStorageArraySession array, StorageSystemEntity system, IReadOnlyList<string> portals, Guid? preferred, IOperationLog log, CancellationToken ct)
     {
-        var connected = proxies.Connected();
-        var san = connected.Where(p => p.Capabilities.Contains(ProxyAgentProtocol.CapabilitySan, StringComparer.Ordinal) && p.InitiatorName is { Length: > 0 }).ToList();
-        if (san.Count == 0)
+        // Why the proxy holding the repository was not chosen, as found on the way.
+        string? notChosen = null;
+        var chosen = await ChooseAsync().ConfigureAwait(false);
+        if (preferred is { } wanted && chosen.Proxy.Id != wanted)
         {
-            var why = connected.Count == 0 ? "no proxy is connected" : string.Join("; ", connected.Select(p => $"{p.Name}: {p.SanRefusal?.Replace("\n", "; ", StringComparison.Ordinal) ?? "no SAN access"}"));
-            throw new ArrayPathException($"No proxy with SAN access ({why}).", "no_proxy");
+            var holder = proxies.Connected().FirstOrDefault(p => p.Id == wanted);
+            log.Info(holder is null
+                ? $"The proxy that holds the repository is not connected: proxy {chosen.Proxy.Name} reads from {Where(system)}, and the data passes this server."
+                : $"Proxy {holder.Name}, which holds the repository, does not read from {Where(system)} ({notChosen ?? "another proxy answered first"}): " +
+                  $"proxy {chosen.Proxy.Name} does, and the data passes this server.");
         }
 
-        var hosts = await array.ListHostsAsync(ct).ConfigureAwait(false);
-        var listed = san.OrderBy(p => Busy(p.Id))
-            .Select(p => (Proxy: p, Host: hosts.FirstOrDefault(h => h.IscsiNames.Contains(p.InitiatorName!, StringComparer.OrdinalIgnoreCase))))
-            .Where(c => c.Host is not null).ToList();
-        if (listed.Count == 0)
-        {
-            throw new ArrayPathException(
-                $"No host object on storage system {system.Name} ({system.Address}) lists the iSCSI initiator of a proxy with SAN access: " +
-                $"{string.Join(", ", san.Select(p => $"{p.Name} {p.InitiatorName}"))}.", "no_proxy");
-        }
+        return chosen;
 
-        var unknown = new List<(ProxyInfo Proxy, ArrayHost Host)>();
-        var unreachable = new List<string>();
-        foreach (var (proxy, host) in listed)
+        async Task<(ProxyInfo Proxy, string HostName)> ChooseAsync()
         {
-            var reach = await proxies.ProbeIscsiAsync(proxy.Id, portals, ct).ConfigureAwait(false);
-            if (reach is null)
+            var connected = proxies.Connected();
+            if (preferred is { } id && connected.FirstOrDefault(p => p.Id == id) is { } holder &&
+                (!holder.Capabilities.Contains(ProxyAgentProtocol.CapabilitySan, StringComparer.Ordinal) || holder.InitiatorName is not { Length: > 0 }))
             {
-                unknown.Add((proxy, host!));
+                notChosen = holder.SanRefusal?.Replace("\n", "; ", StringComparison.Ordinal) ?? "it has no SAN access";
             }
-            else if (reach.Reached.Count > 0)
+
+            var san = connected.Where(p => p.Capabilities.Contains(ProxyAgentProtocol.CapabilitySan, StringComparer.Ordinal) && p.InitiatorName is { Length: > 0 }).ToList();
+            if (san.Count == 0)
             {
-                if (unreachable.Count > 0)
+                var why = connected.Count == 0 ? "no proxy is connected" : string.Join("; ", connected.Select(p => $"{p.Name}: {p.SanRefusal?.Replace("\n", "; ", StringComparison.Ordinal) ?? "no SAN access"}"));
+                throw new ArrayPathException($"No proxy with SAN access ({why}).", "no_proxy");
+            }
+
+            var hosts = await array.ListHostsAsync(ct).ConfigureAwait(false);
+            if (preferred is { } holderId && san.FirstOrDefault(p => p.Id == holderId) is { } sanHolder &&
+                !hosts.Any(h => h.IscsiNames.Contains(sanHolder.InitiatorName!, StringComparer.OrdinalIgnoreCase)))
+            {
+                notChosen = $"no host object on {system.Name} lists its iSCSI initiator {sanHolder.InitiatorName}";
+            }
+
+            var listed = san.OrderBy(p => p.Id == preferred ? 0 : 1).ThenBy(p => Busy(p.Id))
+                .Select(p => (Proxy: p, Host: hosts.FirstOrDefault(h => h.IscsiNames.Contains(p.InitiatorName!, StringComparer.OrdinalIgnoreCase))))
+                .Where(c => c.Host is not null).ToList();
+            if (listed.Count == 0)
+            {
+                throw new ArrayPathException(
+                    $"No host object on storage system {system.Name} ({system.Address}) lists the iSCSI initiator of a proxy with SAN access: " +
+                    $"{string.Join(", ", san.Select(p => $"{p.Name} {p.InitiatorName}"))}.", "no_proxy");
+            }
+
+            var unknown = new List<(ProxyInfo Proxy, ArrayHost Host)>();
+            var unreachable = new List<string>();
+            foreach (var (proxy, host) in listed)
+            {
+                var reach = await proxies.ProbeIscsiAsync(proxy.Id, portals, ct).ConfigureAwait(false);
+                if (reach is null)
                 {
-                    log.Info($"Proxy {proxy.Name} reads from {Where(system)}; not used: {string.Join("; ", unreachable)}.");
+                    unknown.Add((proxy, host!));
                 }
+                else if (reach.Reached.Count > 0)
+                {
+                    if (unreachable.Count > 0)
+                    {
+                        log.Info($"Proxy {proxy.Name} reads from {Where(system)}; not used: {string.Join("; ", unreachable)}.");
+                    }
 
-                return (proxy, host!.Name);
+                    return (proxy, host!.Name);
+                }
+                else
+                {
+                    unreachable.Add($"{proxy.Name} reaches none of its iSCSI addresses ({string.Join(", ", reach.Unreached)}; its own addresses: {string.Join(", ", reach.Addresses)})");
+                    if (proxy.Id == preferred)
+                    {
+                        notChosen = $"it reaches none of the array's iSCSI addresses ({string.Join(", ", reach.Unreached)})";
+                    }
+                }
             }
-            else
+
+            if (unknown.Count > 0)
             {
-                unreachable.Add($"{proxy.Name} reaches none of its iSCSI addresses ({string.Join(", ", reach.Unreached)}; its own addresses: {string.Join(", ", reach.Addresses)})");
+                return (unknown[0].Proxy, unknown[0].Host.Name);
             }
-        }
 
-        if (unknown.Count > 0)
-        {
-            return (unknown[0].Proxy, unknown[0].Host.Name);
+            throw new ArrayPathException($"No proxy reaches the iSCSI addresses of {Where(system)}: {string.Join("; ", unreachable)}.", "no_proxy");
         }
-
-        throw new ArrayPathException($"No proxy reaches the iSCSI addresses of {Where(system)}: {string.Join("; ", unreachable)}.", "no_proxy");
     }
 
     /// <summary>Batches currently reading through a proxy (the least busy proxy is chosen).</summary>
@@ -1100,11 +1137,11 @@ public sealed class ArraySnapshotService(
         }
     }
 
-    /// <summary>A disk found on the LUN: its reader (owned by the lease) and the areas that hold data.</summary>
-    private sealed record OpenedDisk(IDiskReader Reader, IReadOnlyList<Core.Extents.DiskExtent> Allocated);
+    /// <summary>A disk found on the LUN: its reader (owned by the lease), the areas that hold data, its LUN and what the platform reported of it.</summary>
+    private sealed record OpenedDisk(IDiskReader Reader, IReadOnlyList<Core.Extents.DiskExtent> Allocated, Lun Lun, ArrayDiskFacts Facts);
 
     /// <summary>The lease's reader handed to the backup, which disposes what it is given; the lease closes the real one.</summary>
-    private sealed class BorrowedReader(IDiskReader inner) : IDiskReader
+    private class BorrowedReader(IDiskReader inner) : IDiskReader
     {
         public long Capacity => inner.Capacity;
 
@@ -1117,6 +1154,17 @@ public sealed class ArraySnapshotService(
         public ValueTask ReadAsync(long offset, Memory<byte> destination, CancellationToken cancellationToken) => inner.ReadAsync(offset, destination, cancellationToken);
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    /// <summary>
+    /// The lease's reader, and how the proxy the LUN is open on reads the disk itself (spec 2026-11-24-1246, stage 4): a
+    /// backup into a repository that proxy holds runs there; this reader is for the checks, and for a fallback here.
+    /// </summary>
+    private sealed class BorrowedOnProxy(IDiskReader inner, ProxyDiskLocation location, DirectDiskSource direct) : BorrowedReader(inner), IProxyDiskSource
+    {
+        public ProxyDiskLocation? Location => location;
+
+        public DirectDiskSource? Direct => direct;
     }
 
     /// <summary>One VM's disks read from the batch's LUNs; disposing gives its share of the batch back.</summary>
@@ -1153,8 +1201,26 @@ public sealed class ArraySnapshotService(
 
         public override ChangeToken? GetNewChangeToken(SnapshotDisk disk) => backup.GetNewChangeToken(disk);
 
-        public override Task<IDiskSource> OpenReaderAsync(SnapshotDisk disk, DiskReaderOptions options, CancellationToken cancellationToken) =>
-            Task.FromResult<IDiskSource>(new BorrowedReader(disks[disk.Key].Reader));
+        /// <summary>
+        /// The disk's reader; when the proxy the LUN is open on holds the repository and reads sources itself, also how it
+        /// reads the disk there (stage 4).
+        /// </summary>
+        public override Task<IDiskSource> OpenReaderAsync(SnapshotDisk disk, DiskReaderOptions options, CancellationToken cancellationToken)
+        {
+            var opened = disks[disk.Key];
+            if (options is { DirectSources: true, DirectProxyId: { } holder } && holder == state.Proxy.Id && opened.Lun.Disk.Location is { } location && location.ProxyId == holder)
+            {
+                return Task.FromResult<IDiskSource>(new BorrowedOnProxy(opened.Reader, location, new DirectDiskSource
+                {
+                    Kind = plan.Reader == ArrayReaderStates.Vmfs6 ? DirectSourceKinds.Vmfs : DirectSourceKinds.Lvhd,
+                    Handle = location.Handle,
+                    Array = opened.Facts,
+                    Where = $"array snapshot {opened.Lun.Snapshot.Name} ({opened.Lun.Disk.Description})",
+                }));
+            }
+
+            return Task.FromResult<IDiskSource>(new BorrowedReader(opened.Reader));
+        }
 
         public override async ValueTask DisposeAsync()
         {

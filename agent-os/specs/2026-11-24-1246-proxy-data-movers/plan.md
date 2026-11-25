@@ -236,3 +236,25 @@ after asking.
 - Job setting *Backup proxies* (`JobEntity.ProxyIds`, migration `JobProxies`, `VmBackupRequest.AllowedProxyIds`, job
   editor): automatic (empty) or a fixed list for HotAdd; SAN proxies stay automatic (array snapshots batch several jobs).
 - Not yet: SAN (array snapshots) and XCP-ng NBD read on the proxy (P4); proxy to proxy (P5).
+
+### P4 – direct backups from array snapshots and XCP-ng NBD on the proxy (2026-11-25)
+- `DirectDiskRequest.Source` (`DirectDiskSource`: kind `lvhd`/`vmfs` with the LUN's handle and the `ArrayDiskFacts` the
+  server checked, or `nbd` with the endpoints XAPI offers, the host key pinned) and `UnchangedCheckRegions`;
+  `DirectDiskAnswer.Verification`. `IProxyDiskSource.Location` is nullable (NBD: open nowhere) and has `Direct`.
+- Agent: `ProxyDirectDiskBackup` opens the VHD chain (`LvhdSnapshot` over the open LUN; `DiskReaderBlockSource` and
+  `LvhdDiskReader` moved to Lvhd), the VMDK (`OpenVmfsReader`, one volume per LUN shared while its disks are backed up)
+  or an NBD pool (endpoints in the server's order); refusals before anything is written are
+  `DirectSourceUnavailableException` (carried across the protocol). Capability `direct-sources-v1`
+  (`RepositoryHost.ReadsSources`). `UnchangedRegionCheck` moved to DataMover and runs in `HostedDiskBackup`.
+- The single-file agent carries OpenVmfs's native library as a resource (`NativeLibraries`, a `DllImportResolver`): written
+  to `<program dir>/native/<hash>/` on first use, older versions removed; a self-update replaces only the program file.
+- Server: `DiskReaderOptions.DirectSources` (the holder has the capability and the job's proxy list includes it);
+  `VmSnapshotContext.PreferredProxyId` → `ArraySnapshotService` tries the holder first for the batch and logs why not;
+  the lease returns a reader that is also an `IProxyDiskSource` when the LUN is open on the holder; Xen returns the NBD
+  endpoints (`NbdOnProxy`) instead of connecting. The runner falls back to reading here on
+  `DirectSourceUnavailableException` (with a warning) and takes the unchanged check from the proxy's answer.
+- Tests: `ApiIntegrationTests.DirectSources.cs` (XCP-ng NBD on the proxy full + incremental, fallback when the proxy reaches
+  no endpoint, LUN SR from an array snapshot on the SAN proxy holding the repository with the server reading metadata only,
+  the holder named when another proxy reads), `ProxyDirectDiskBackupTests` (VMFS disks sharing one volume, the unchanged
+  check on the proxy, refusals).
+- Not yet: lab PR10–PR12; proxy to proxy (P5).

@@ -111,6 +111,7 @@ public sealed class ProxyAgentClient(
                 .. sanRefusal is null ? [ProxyAgentProtocol.CapabilitySan] : Array.Empty<string>(),
                 .. tape is not null ? [ProxyAgentProtocol.CapabilityTape] : Array.Empty<string>(),
                 .. repositories is not null ? [ProxyAgentProtocol.CapabilityRepository] : Array.Empty<string>(),
+                .. repositories?.Host.ReadsSources == true ? [ProxyAgentProtocol.CapabilityDirectSources] : Array.Empty<string>(),
                 .. disks is not null ? [ProxyAgentProtocol.CapabilityRepositoryDisks] : Array.Empty<string>(),
             ],
             RepositoryDisks = disks?.List(),

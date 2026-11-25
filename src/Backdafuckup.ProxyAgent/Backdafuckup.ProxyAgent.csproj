@@ -15,6 +15,15 @@
     <ProjectReference Include="..\Backdafuckup.Core\Backdafuckup.Core.csproj" />
     <ProjectReference Include="..\Backdafuckup.Proxy\Backdafuckup.Proxy.csproj" />
     <ProjectReference Include="..\Backdafuckup.Contracts\Backdafuckup.Contracts.csproj" />
+    <ProjectReference Include="..\Backdafuckup.Vmfs\Backdafuckup.Vmfs.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The VMFS reader's native library goes inside the one file as a resource (NativeLibraries writes it out when needed):
+         an update replaces only the program file. -->
+    <PackageReference Include="OpenVmfs" GeneratePathProperty="true" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <EmbeddedResource Include="$(PkgOpenVmfs)/runtimes/$(RuntimeIdentifier)/native/*" LogicalName="native/%(Filename)%(Extension)" Visible="false" />
   </ItemGroup>
   <ItemGroup>
     <!-- The Windows service (ServiceBase); not used on Linux. -->

@@ -7,12 +7,14 @@ using Backdafuckup.Core.Repository;
 namespace Backdafuckup.DataMover;
 
 /// <summary>The answer of a disk backup run where the repository is: the disk's index reference, its statistics and counters.</summary>
-public sealed record DirectDiskAnswer(ManifestIndexRef Index, DiskBackupStats Stats, DiskBackupCounters Counters);
+/// <param name="Verification">The check of unchanged regions against the base restore point, if one was asked for and made.</param>
+public sealed record DirectDiskAnswer(ManifestIndexRef Index, DiskBackupStats Stats, DiskBackupCounters Counters, DiskVerification? Verification = null);
 
 /// <summary>
-/// A disk backup run on the machine that holds the repository (spec 2026-11-24-1246, stage 3): the proxy reads the disk
-/// open there, the pipeline hashes, deduplicates, compresses and stores into the restore point's writer, and the disk's
-/// index is written; the server gets the index reference, statistics and counters, and progress as it goes.
+/// A disk backup run on the machine that holds the repository (spec 2026-11-24-1246, stages 3 and 4): the proxy reads the
+/// disk, the pipeline hashes, deduplicates, compresses and stores into the restore point's writer, and the disk's index
+/// is written; the server gets the index reference, statistics and counters, and progress as it goes. An experimental
+/// reader's check of unchanged regions runs there too, so their data does not pass the server either.
 /// </summary>
 public static class HostedDiskBackup
 {
@@ -54,8 +56,11 @@ public static class HostedDiskBackup
                 Progress = new Throttled(progress),
             },
             cancellationToken).ConfigureAwait(false);
+        var verification = request.UnchangedCheckRegions > 0 && baseIndex is not null
+            ? await UnchangedRegionCheck.RunAsync(reader, changes, baseIndex, request.UnchangedCheckRegions, cancellationToken).ConfigureAwait(false)
+            : null;
         var indexRef = await writer.WriteDiskIndexAsync(request.DiskKey, result.Index, cancellationToken).ConfigureAwait(false);
-        return JsonSerializer.SerializeToUtf8Bytes(new DirectDiskAnswer(indexRef, result.Stats, result.Counters), Json);
+        return JsonSerializer.SerializeToUtf8Bytes(new DirectDiskAnswer(indexRef, result.Stats, result.Counters, verification), Json);
     }
 
     /// <summary>The pipeline's progress as JSON, at most once a second (and the last one).</summary>

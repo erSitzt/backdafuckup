@@ -45,6 +45,9 @@ public sealed record BackupDiskArgs(long Handle, Guid RepositoryId, DirectDiskRe
 /// </summary>
 public interface IDirectDiskBackup
 {
+    /// <summary>Whether it also reads sources itself (<see cref="DirectDiskRequest.Source"/>: array snapshot LUNs, NBD exports), stage 4.</summary>
+    bool ReadsSources => false;
+
     Task<ReadOnlyMemory<byte>> BackupAsync(
         DirectDiskRequest request, ReadOnlyMemory<byte> changes, IBackupRepository repository, IRepositoryWriter writer, IProgress<string> progress, CancellationToken cancellationToken);
 }

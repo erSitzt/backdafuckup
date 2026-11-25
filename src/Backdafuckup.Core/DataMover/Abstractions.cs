@@ -22,7 +22,12 @@ public enum DiskTransportMode
 /// The proxy that holds the target repository: a disk opened on that very proxy is not read through tunnels, the source
 /// is returned as an <see cref="IProxyDiskSource"/> for a backup there (spec 2026-11-24-1246, stage 3).
 /// </param>
-public sealed record DiskReaderOptions(int Connections = 4, int MaxInFlightPerConnection = 4, DiskTransportMode Transport = DiskTransportMode.Automatic, Guid? DirectProxyId = null);
+/// <param name="DirectSources">
+/// That proxy also reads sources itself (stage 4): the disks of an array snapshot LUN open there, and the hypervisor's
+/// NBD exports (a source that offers them returns their description instead of connecting).
+/// </param>
+public sealed record DiskReaderOptions(
+    int Connections = 4, int MaxInFlightPerConnection = 4, DiskTransportMode Transport = DiskTransportMode.Automatic, Guid? DirectProxyId = null, bool DirectSources = false);
 
 /// <summary>The data of a snapshot disk: either random access (<see cref="IDiskReader"/>) or a stream (<see cref="ISequentialDiskReader"/>).</summary>
 public interface IDiskSource : IAsyncDisposable
@@ -34,12 +39,17 @@ public interface IDiskSource : IAsyncDisposable
 }
 
 /// <summary>
-/// A source open on a backup proxy (a hot-added disk) for a backup there by the repository the same proxy holds, without
-/// the data passing the server (spec 2026-11-24-1246, stage 3); it is not read through the server.
+/// A source the proxy holding the repository reads itself, for a backup there without the data passing the server (spec
+/// 2026-11-24-1246): a disk open on that proxy (a hot-added disk, stage 3; an array snapshot LUN, stage 4), or one the
+/// proxy reaches on its own (the hypervisor's NBD export, stage 4).
 /// </summary>
 public interface IProxyDiskSource : IDiskSource
 {
-    Proxies.ProxyDiskLocation Location { get; }
+    /// <summary>Where it is open on a proxy; null: open nowhere yet, the proxy holding the repository reads it as <see cref="Direct"/> says.</summary>
+    Proxies.ProxyDiskLocation? Location { get; }
+
+    /// <summary>How the proxy reads it; null: the device under <see cref="Location"/>'s handle as it is.</summary>
+    Repository.DirectDiskSource? Direct => null;
 }
 
 /// <summary>Random-access, thread-safe reader for a (snapshot) disk.</summary>
@@ -150,9 +160,13 @@ public interface ISnapshotLifecycleHook
 /// When the array path fails for the VM (snapshot, presentation, the disks on the LUN, verify mode, the early release), read it
 /// from its VM snapshot as usual (true) or fail it (false: the job's "Failover to standard backup" is off).
 /// </param>
+/// <param name="PreferredProxyId">
+/// The proxy that holds the target repository: preferred for reading the array snapshot, so the disks are backed up there
+/// (spec 2026-11-24-1246, stage 4); null: none.
+/// </param>
 public sealed record VmSnapshotContext(
     Guid SessionId, Guid JobId, Guid ConnectionId, IHypervisorSession Hypervisor, IVmBackupSession Session, IReadOnlyDictionary<string, ChangeToken?> Previous, int MaxPeers = 1,
-    int RunVms = 0, int Attempt = 1, Guid? GroupId = null, int GroupSize = 0, bool FailoverToStandard = true);
+    int RunVms = 0, int Attempt = 1, Guid? GroupId = null, int GroupSize = 0, bool FailoverToStandard = true, Guid? PreferredProxyId = null);
 
 /// <summary>
 /// The disks of one VM read from an array snapshot instead of from the VM snapshot: their changed extents (asked while the

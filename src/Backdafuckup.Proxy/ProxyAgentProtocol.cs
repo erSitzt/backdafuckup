@@ -48,6 +48,9 @@ public static class ProxyAgentProtocol
     /// <summary>The proxy can prepare repository disks (<see cref="ProxyMessageTypes.DiskScan"/>, <see cref="ProxyMessageTypes.DiskPrepare"/>).</summary>
     public const string CapabilityRepositoryDisks = Core.Proxies.ProxyCapabilities.RepositoryDisks;
 
+    /// <summary>Backs up disks it reads itself (array snapshot LUNs, NBD exports) into a repository it holds (stage 4).</summary>
+    public const string CapabilityDirectSources = Core.Proxies.ProxyCapabilities.DirectSources;
+
     public const string EnrollPath = "api/agent/proxies/enroll";
 
     /// <summary>The agent's program file of the server's package, for its self-update (authenticated with the agent key).</summary>

@@ -30,6 +30,12 @@ public static class ProxyCapabilities
 
     /// <summary>Can make a blank LUN of a target into a repository disk (iSCSI login at boot, file system, mount; spec 2026-11-24-1246, stage 2).</summary>
     public const string RepositoryDisks = "repository-disks-v1";
+
+    /// <summary>
+    /// Backs up disks it reads itself into a repository it holds: the disks of an array snapshot LUN open there (LVHD, VMFS)
+    /// and the hypervisor's NBD exports (spec 2026-11-24-1246, stage 4).
+    /// </summary>
+    public const string DirectSources = "direct-sources-v1";
 }
 
 /// <summary>Where a proxy agent runs: the .NET runtime identifier of its build.</summary>

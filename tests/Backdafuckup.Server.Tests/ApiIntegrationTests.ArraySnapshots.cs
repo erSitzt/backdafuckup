@@ -433,47 +433,9 @@ public sealed partial class ApiIntegrationTests
         system = await Read<StorageSystemDto>(client.PutAsJsonAsync($"/api/storage-systems/{system.Id}/options", system.Options with { ExperimentalReaders = true, BatchWindowSeconds = 0 }, Ct));
         Assert.True(system.Options.ExperimentalReaders);
 
-        // The SR's LUN as the array snapshot holds it: the snapshot VDI (a deflated, empty leaf) on its chain of base copies, the
-        // oldest a dynamic VHD with the disk's data, each newer one a differencing VHD with what changed since.
+        // The SR's LUN as the array snapshot holds it.
         byte[]? captured = null;
-        SanProxies.LunBuilder = wwn =>
-        {
-            var vdis = _pool.Records("VDI");
-            var snapshot = vdis.Last(v => v.Str("SR") == srRef && v["is_a_snapshot"]!.GetValue<bool>() && v.Str("type") == "user");
-            var chain = new List<JsonObject>();
-            for (var parent = ((JsonObject)snapshot["sm_config"]!)["vhd-parent"]?.GetValue<string>(); parent is not null;)
-            {
-                var member = vdis.Single(v => v.Str("uuid") == parent);
-                chain.Add(member);
-                parent = (member["sm_config"] as JsonObject)?["vhd-parent"]?.GetValue<string>();
-            }
-
-            captured = _pool.VdiData(chain[0].Str("uuid"));
-            var size = captured.LongLength;
-            var volumes = new List<PvBuilder.Volume> { new("MGT", Extents: 1) };
-            var ids = chain.Select(_ => Guid.NewGuid()).ToList();
-            for (var i = chain.Count - 1; i >= 0; i--)
-            {
-                var data = _pool.VdiData(chain[i].Str("uuid"));
-                var below = i == chain.Count - 1 ? new byte[size] : _pool.VdiData(chain[i + 1].Str("uuid"));
-                var sectors = new Dictionary<long, byte[]>();
-                for (long sector = 0; sector < size / 512; sector++)
-                {
-                    var bytes = data.AsSpan((int)(sector * 512), 512);
-                    if (!bytes.SequenceEqual(below.AsSpan((int)(sector * 512), 512)))
-                    {
-                        sectors[sector] = bytes.ToArray();
-                    }
-                }
-
-                var vhd = VhdBuilder.Build(size, LvhdBlock, ids[i], i == chain.Count - 1 ? null : ids[i + 1], sectors);
-                volumes.Add(new PvBuilder.Volume($"VHD-{chain[i].Str("uuid")}", vhd, Extents: (size + Testing.Xapi.FakeXenPool.LvhdOverhead) / PvBuilder.ExtentBytes));
-            }
-
-            var leafVhd = VhdBuilder.Build(size, LvhdBlock, Guid.NewGuid(), ids[0], new Dictionary<long, byte[]>());
-            volumes.Add(new PvBuilder.Volume($"VHD-{snapshot.Str("uuid")}", leafVhd, Extents: Testing.Xapi.FakeXenPool.LvhdOverhead / PvBuilder.ExtentBytes));
-            return PvBuilder.Build($"VG_XenStorage-{srUuid}", volumes);
-        };
+        SanProxies.LunBuilder = LvhdLunBuilder(srRef, srUuid, data => captured = data);
 
         var created = await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", new SaveJobDto
         {
@@ -539,6 +501,51 @@ public sealed partial class ApiIntegrationTests
         await using var check = await _factory!.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync(Ct);
         Assert.All(await check.Artifacts.Where(a => a.StorageSystemId == system.Id).ToListAsync(Ct), a => Assert.Equal(ArtifactState.Done, a.State));
     }
+
+    /// <summary>
+    /// The SR's LUN as the array snapshot holds it: the snapshot VDI (a deflated, empty leaf) on its chain of base copies, the
+    /// oldest a dynamic VHD with the disk's data, each newer one a differencing VHD with what changed since. <paramref name="captured"/>
+    /// gets what the disk reads as.
+    /// </summary>
+    private Func<string, byte[]?> LvhdLunBuilder(string srRef, string srUuid, Action<byte[]> captured) => wwn =>
+        {
+            var vdis = _pool.Records("VDI");
+            var snapshot = vdis.Last(v => v.Str("SR") == srRef && v["is_a_snapshot"]!.GetValue<bool>() && v.Str("type") == "user");
+            var chain = new List<JsonObject>();
+            for (var parent = ((JsonObject)snapshot["sm_config"]!)["vhd-parent"]?.GetValue<string>(); parent is not null;)
+            {
+                var member = vdis.Single(v => v.Str("uuid") == parent);
+                chain.Add(member);
+                parent = (member["sm_config"] as JsonObject)?["vhd-parent"]?.GetValue<string>();
+            }
+
+            var data0 = _pool.VdiData(chain[0].Str("uuid"));
+            captured(data0);
+            var size = data0.LongLength;
+            var volumes = new List<PvBuilder.Volume> { new("MGT", Extents: 1) };
+            var ids = chain.Select(_ => Guid.NewGuid()).ToList();
+            for (var i = chain.Count - 1; i >= 0; i--)
+            {
+                var data = _pool.VdiData(chain[i].Str("uuid"));
+                var below = i == chain.Count - 1 ? new byte[size] : _pool.VdiData(chain[i + 1].Str("uuid"));
+                var sectors = new Dictionary<long, byte[]>();
+                for (long sector = 0; sector < size / 512; sector++)
+                {
+                    var bytes = data.AsSpan((int)(sector * 512), 512);
+                    if (!bytes.SequenceEqual(below.AsSpan((int)(sector * 512), 512)))
+                    {
+                        sectors[sector] = bytes.ToArray();
+                    }
+                }
+
+                var vhd = VhdBuilder.Build(size, LvhdBlock, ids[i], i == chain.Count - 1 ? null : ids[i + 1], sectors);
+                volumes.Add(new PvBuilder.Volume($"VHD-{chain[i].Str("uuid")}", vhd, Extents: (size + Testing.Xapi.FakeXenPool.LvhdOverhead) / PvBuilder.ExtentBytes));
+            }
+
+            var leafVhd = VhdBuilder.Build(size, LvhdBlock, Guid.NewGuid(), ids[0], new Dictionary<long, byte[]>());
+            volumes.Add(new PvBuilder.Volume($"VHD-{snapshot.Str("uuid")}", leafVhd, Extents: Testing.Xapi.FakeXenPool.LvhdOverhead / PvBuilder.ExtentBytes));
+            return PvBuilder.Build($"VG_XenStorage-{srUuid}", volumes);
+        };
 
     private static VmSnapshotContext Context(Guid connectionId, ArrayFakeSession backup) =>
         new(Guid.CreateVersion7(), Guid.CreateVersion7(), connectionId, null!, backup, new Dictionary<string, ChangeToken?> { ["0"] = new ChangeToken("xen-cbt", "previous") }, MaxPeers: 1);
@@ -808,7 +815,18 @@ public sealed partial class ApiIntegrationTests
     /// </summary>
     private sealed class FakeSanProxies(Testing.Arrays.FakeAlletra array) : IProxyPool
     {
-        public Guid ProxyId { get; } = Guid.CreateVersion7();
+        /// <summary>The proxy's id (a test sets an enrolled proxy's, so its agent holds a repository and backs the disks up there).</summary>
+        public Guid ProxyId { get; set; } = Guid.CreateVersion7();
+
+        public List<string> Capabilities { get; } = [ProxyAgentProtocol.CapabilityHotAdd, ProxyAgentProtocol.CapabilitySan];
+
+        /// <summary>The LUNs open on the proxy, by the handle the server knows them by (an agent in the test reads them there).</summary>
+        public System.Collections.Concurrent.ConcurrentDictionary<string, Testing.Proxy.MemoryOpenDevice> Open { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Bytes the server read from LUNs through the proxy (the fake's tunnel).</summary>
+        public long ServerReadBytes => Interlocked.Read(ref _serverReadBytes);
+
+        private long _serverReadBytes;
 
         public string Initiator { get; set; } = ProxyIqn;
 
@@ -824,8 +842,10 @@ public sealed partial class ApiIntegrationTests
 
         public bool Released { get; private set; }
 
-        public IReadOnlyList<ProxyInfo> Connected() =>
-            [new ProxyInfo(ProxyId, "proxy01", "proxy01", null, null, [ProxyAgentProtocol.CapabilityHotAdd, ProxyAgentProtocol.CapabilitySan], Initiator)];
+        /// <summary>Other connected proxies (without SAN access), e.g. one holding a repository.</summary>
+        public List<ProxyInfo> Others { get; } = [];
+
+        public IReadOnlyList<ProxyInfo> Connected() => [new ProxyInfo(ProxyId, "proxy01", "proxy01", null, null, [.. Capabilities], Initiator), .. Others];
 
         /// <summary>Thrown by the login (the agent's error reply), if set.</summary>
         public Exception? LoginFailure { get; set; }
@@ -865,28 +885,33 @@ public sealed partial class ApiIntegrationTests
             Attached++;
             var lun = new byte[sizeBytes];
             content.CopyTo(lun, 0);
-            return Task.FromResult<IProxyDisk>(new Disk(this, lun, serial));
+            var handle = $"lun-{Attached}";
+            Open[handle] = new Testing.Proxy.MemoryOpenDevice($"sd{(char)('b' + Attached)}", lun, serial);
+            return Task.FromResult<IProxyDisk>(new Disk(this, lun, serial, handle));
         }
 
-        private sealed class Disk(FakeSanProxies owner, byte[] lun, string serial) : IProxyDisk
+        private sealed class Disk(FakeSanProxies owner, byte[] lun, string serial, string handle) : IProxyDisk
         {
+            public ProxyDiskLocation? Location => new(owner.ProxyId, "proxy01", handle);
+
             public string Description => $"proxy proxy01 /dev/disk/by-id/wwn-0x{serial}";
 
             public long SizeBytes => lun.Length;
 
             public Task<IDiskReader> OpenReaderAsync(int connections, int maxInFlightPerConnection, CancellationToken cancellationToken) =>
-                Task.FromResult<IDiskReader>(new MemoryReader(lun));
+                Task.FromResult<IDiskReader>(new MemoryReader(lun, owner));
 
             public Task<IDiskBlockWriter> OpenWriterAsync(int connections, int maxInFlightPerConnection, CancellationToken cancellationToken) => throw new NotSupportedException();
 
             public ValueTask DisposeAsync()
             {
                 owner.Released = true;
+                owner.Open.TryRemove(handle, out _);
                 return ValueTask.CompletedTask;
             }
         }
 
-        private sealed class MemoryReader(byte[] data) : IDiskReader
+        private sealed class MemoryReader(byte[] data, FakeSanProxies owner) : IDiskReader
         {
             public long Capacity => data.Length;
 
@@ -899,6 +924,7 @@ public sealed partial class ApiIntegrationTests
             public ValueTask ReadAsync(long offset, Memory<byte> destination, CancellationToken cancellationToken)
             {
                 data.AsMemory((int)offset, destination.Length).CopyTo(destination);
+                Interlocked.Add(ref owner._serverReadBytes, destination.Length);
                 return ValueTask.CompletedTask;
             }
 

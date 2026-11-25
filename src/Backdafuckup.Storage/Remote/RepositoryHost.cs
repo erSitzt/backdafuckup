@@ -20,6 +20,9 @@ public sealed class RepositoryHost(TimeProvider? time = null, Action<string>? lo
     /// <summary>Disk backups run here (stage 3); null: this host stores only what the server sends.</summary>
     internal IDirectDiskBackup? Direct => direct;
 
+    /// <summary>Whether its direct backups also read sources themselves (array snapshot LUNs, NBD exports; stage 4).</summary>
+    public bool ReadsSources => direct?.ReadsSources == true;
+
     private readonly ConcurrentDictionary<Guid, Lazy<Task<LocalDirectoryRepository>>> _repositories = new();
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly Action<string> _log = log ?? (_ => { });

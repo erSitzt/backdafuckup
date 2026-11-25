@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Backdafuckup.Contracts;
+using Backdafuckup.Core.Arrays;
 using Backdafuckup.Core.Hypervisor;
 using Backdafuckup.Core.Proxies;
 using Backdafuckup.Core.Tls;
@@ -93,6 +94,8 @@ internal static class Program
                     }
 
                     return 0;
+                case "vmfs-check":
+                    return await VmfsCheckAsync(stop.Token).ConfigureAwait(false);
                 case "install" when OperatingSystem.IsWindows():
                     var install = EnrollArguments(args);
                     return await WindowsAgent.InstallAsync(token => EnrollAsync(install, AgentPaths.Config, token), stop.Token).ConfigureAwait(false);
@@ -101,7 +104,7 @@ internal static class Program
                 case "run" or null:
                     return await RunAsync(configPath, version, code => Environment.Exit(code), stop.Token).ConfigureAwait(false);
                 default:
-                    Console.Error.WriteLine("Usage: backdafuckup-proxy enroll --server URL --proxy ID --token TOKEN --pins SPKI | run [--console] | devices | prepare-san [--dry-run] " +
+                    Console.Error.WriteLine("Usage: backdafuckup-proxy enroll --server URL --proxy ID --token TOKEN --pins SPKI | run [--console] | devices | prepare-san [--dry-run] | vmfs-check " +
                                             "| install --server URL --proxy ID --token TOKEN --pins SPKI (Windows) | uninstall (Windows) [--config FILE]");
                     return 2;
             }
@@ -111,6 +114,51 @@ internal static class Program
             Console.Error.WriteLine(ex.Message);
             return 2;
         }
+    }
+
+    /// <summary>
+    /// Whether the VMFS reader works in this build: its native library is loaded (from the agent's resources) and asked to
+    /// open an empty device, which it refuses as no VMFS volume.
+    /// </summary>
+    private static async Task<int> VmfsCheckAsync(CancellationToken cancellationToken)
+    {
+        NativeLibraries.Register(Console.WriteLine);
+        try
+        {
+            await using var volume = await new Backdafuckup.Vmfs.OpenVmfsReader().OpenVolumeAsync(new EmptyDevice(), "an empty test device", cancellationToken).ConfigureAwait(false);
+            Console.Error.WriteLine("VMFS reader: an empty device was taken for a VMFS volume.");
+            return 1;
+        }
+        catch (VmfsRefusedException ex)
+        {
+            Console.WriteLine($"VMFS reader: OpenVmfs {Backdafuckup.Vmfs.OpenVmfsReader.LibraryVersion}, native library loaded ({ex.Kind}: {ex.Message}).");
+            return 0;
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
+        {
+            Console.Error.WriteLine($"VMFS reader: its native library does not load: {ex.Message}");
+            return 1;
+        }
+    }
+
+    /// <summary>16 MiB of zeros.</summary>
+    private sealed class EmptyDevice : Backdafuckup.Core.DataMover.IDiskReader
+    {
+        public long Capacity => 16L << 20;
+
+        public string TransportName => "test";
+
+        public int MaxRequestBytes => 1 << 20;
+
+        public int MaxConcurrentRequests => 1;
+
+        public ValueTask ReadAsync(long offset, Memory<byte> destination, CancellationToken cancellationToken)
+        {
+            destination.Span.Clear();
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     /// <summary>The arguments of enroll and install.</summary>
@@ -207,7 +255,9 @@ internal static class Program
         // The repository role (spec 2026-11-24-1246): repositories on this machine, served to the server while it says so;
         // disks the server had this agent open are backed up into them right here (stage 3, direct).
         ProxyAgentClient? agentClient = null;
-        var direct = new ProxyDirectDiskBackup(handle => agentClient?.Device(handle), line => AgentLog.Write($"repository: {line}"));
+        // Stage 4: also disks on array snapshot LUNs open here (LVHD, VMFS) and the hypervisor's NBD exports.
+        NativeLibraries.Register(line => AgentLog.Write(line));
+        var direct = new ProxyDirectDiskBackup(handle => agentClient?.Device(handle), line => AgentLog.Write($"repository: {line}"), new Backdafuckup.Vmfs.OpenVmfsReader());
         await using var repositories = new ProxyRepositoryRole(
             new Backdafuckup.Storage.Remote.RepositoryHost(log: line => AgentLog.Write($"repository: {line}"), checkPath: disks is null ? null : disks.PathRefusal, direct: direct),
             (session, lane, lanes, ct) => ConnectAsync(new Uri(server, ProxyAgentProtocol.RepositoryPath(config.ProxyId, session, lane, lanes)), config.AgentKey, config.ServerPins, ct),

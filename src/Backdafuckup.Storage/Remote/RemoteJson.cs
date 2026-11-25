@@ -52,6 +52,7 @@ public static class RemoteJson
             nameof(DirectoryNotFoundException) => new DirectoryNotFoundException(error.Message),
             nameof(UnauthorizedAccessException) => new UnauthorizedAccessException(error.Message),
             nameof(OperationCanceledException) or nameof(TaskCanceledException) => new OperationCanceledException(error.Message),
+            nameof(DirectSourceUnavailableException) => new DirectSourceUnavailableException(error.Message),
             _ => new RemoteRepositoryException(error.Type, error.Message),
         };
     }
