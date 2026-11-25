@@ -197,7 +197,8 @@ after asking.
   every 5 minutes (`ProxyAgents.UpdateRetryInterval`) while connected. No drain: sessions are not held back for an update.
 - Lab (runbook PR1–PR3, 2026-11-24): passed on the Linux test proxy.
 - Not yet: micro-batching of reuse checks across parallel puts (one round trip per changed chunk now), fault-injection tests,
-  lab throughput (runbook PR1–PR3).
+  lab throughput (runbook PR1–PR3). (All three done since: `ReuseBatcher`, `RemoteFaultTests` — the commit's answer lost,
+  the connection broken mid-backup and mid-stream —, PR15.)
 
 ### P2 – repository disks, Linux (2026-11-24)
 - `Proxy/RepositoryDisks.cs`: `IRepositoryDisks`, `LinuxRepositoryDisks` (scan of the admin's target: discovery `-o new` and
