@@ -329,7 +329,8 @@ internal static class Program
                 prepare ? ct => new WindowsSanPreparation(powershell, line => AgentLog.Write($"prepare-san: {line}")).RunAsync(dryRun: false, ct) : null,
                 tape.SetAsync,
                 repositories,
-                disks);
+                disks,
+                new UnsupportedTapeIscsi());
         }
         else
         {
@@ -345,7 +346,8 @@ internal static class Program
                 prepare ? ct => PrepareSanAsync(program!, ct) : null,
                 tape.SetAsync,
                 repositories,
-                disks);
+                disks,
+                new LinuxTapeIscsi(devicesOpen: () => tapeDevices.Any));
         }
 
         agentClient = client;

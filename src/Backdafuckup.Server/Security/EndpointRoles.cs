@@ -123,6 +123,9 @@ public static class EndpointRoles
         ["POST /api/proxies/{id:guid}/renew"] = Security.Policies.Administer,
         ["PUT /api/proxies/{id:guid}/repository-disks"] = Security.Policies.Administer, // lets the proxy partition and format LUNs
         ["PUT /api/proxies/{id:guid}/automatic"] = Security.Policies.Administer, // which proxies jobs pick automatically
+        ["POST /api/proxies/{id:guid}/tape/iscsi/discover"] = Security.Policies.Administer,
+        ["POST /api/proxies/{id:guid}/tape/iscsi/connect"] = Security.Policies.Administer, // logs the proxy in to targets, also at boot
+        ["POST /api/proxies/{id:guid}/tape/iscsi/disconnect"] = Security.Policies.Administer,
         ["GET /api/proxies/{id:guid}/repository-disks"] = Security.Policies.Administer,
         ["POST /api/proxies/{id:guid}/repository-disks/scan"] = Security.Policies.Administer, // logs the proxy in to a target
         ["POST /api/proxies/{id:guid}/repository-disks"] = Security.Policies.Administer, // partitions, formats and mounts a LUN

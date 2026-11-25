@@ -1,0 +1,140 @@
+@* An iSCSI tape library (a VTL, an iSCSI bridge) connected on a backup proxy: list the portal's targets, show the commands, connect or disconnect. *@
+@inject ApiClient Api
+@inject ISnackbar Snackbar
+
+<MudPaper Class="pa-4 mb-4" Elevation="2">
+    <div class="d-flex align-center mb-2">
+        <MudText Typo="Typo.h6">iSCSI tape library on @Proxy.Name</MudText>
+        <MudSpacer />
+        <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="Closed" aria-label="Close" />
+    </div>
+    <MudText Typo="Typo.body2" Class="mb-3">
+        A library that publishes its changer and drives as iSCSI targets: the proxy logs in to the targets you choose, also at every boot, and they become tape
+        devices of its machine. Then scan the proxy under <em>Tape → Add library</em>. Allow only this proxy's initiator on the library's targets; a library
+        connected to two hosts at once is used by both.
+    </MudText>
+    <div class="d-flex flex-wrap align-center gap-2 mb-3">
+        <MudTextField @bind-Value="_portal" Label="Portal (address, or address:port)" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:320px" />
+        <MudButton Variant="Variant.Outlined" Disabled="@(_busy || string.IsNullOrWhiteSpace(_portal))" OnClick="DiscoverAsync">List targets</MudButton>
+    </div>
+
+    @if (_targets is { } targets)
+    {
+        @if (targets.Count == 0)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">The portal lists no target for this proxy (check the library's ACL for its initiator).</MudAlert>
+        }
+        else
+        {
+            <div style="overflow-x:auto"><MudSimpleTable Dense="true" Class="mb-3">
+                <thead><tr><th></th><th>Target</th><th>Session</th><th>At boot</th></tr></thead>
+                <tbody>
+                    @foreach (var target in targets)
+                    {
+                        <tr>
+                            <td><MudCheckBox T="bool" Value="@_chosen.Contains(target.Iqn)" ValueChanged="@(on => Choose(target.Iqn, on))" Size="Size.Small" /></td>
+                            <td class="mono">@target.Iqn</td>
+                            <td><StateChip State="@(target.LoggedIn ? "Online" : "Offline")" Label="@(target.LoggedIn ? "logged in" : "none")" /></td>
+                            <td>@(target.AtBoot ? "yes" : "no")</td>
+                        </tr>
+                    }
+                </tbody>
+            </MudSimpleTable></div>
+            <div class="d-flex flex-wrap gap-2">
+                <MudButton Variant="Variant.Outlined" Disabled="@(_busy || _chosen.Count == 0)" OnClick="@(() => RunAsync(connect: true, dryRun: true))">Show commands</MudButton>
+                <RoleGate Min="@UserRoles.Administrator">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _chosen.Count == 0 || _shown != true)" OnClick="@(() => RunAsync(connect: true, dryRun: false))">Connect</MudButton>
+                </RoleGate>
+                <MudSpacer />
+                <MudButton Variant="Variant.Text" Disabled="@(_busy || _chosen.Count == 0)" OnClick="@(() => RunAsync(connect: false, dryRun: true))">Show disconnect</MudButton>
+                <RoleGate Min="@UserRoles.Administrator">
+                    <MudButton Variant="Variant.Text" Color="Color.Error" Disabled="@(_busy || _chosen.Count == 0 || _shown != false)" OnClick="@(() => RunAsync(connect: false, dryRun: false))">Disconnect</MudButton>
+                </RoleGate>
+            </div>
+        }
+    }
+
+    @if (_output is { Count: > 0 })
+    {
+        <pre class="mono pa-2 mt-3 mb-0" style="white-space:pre-wrap; overflow-x:auto; font-size:12px; background:var(--mud-palette-background-gray)">@string.Join('\n', _output)</pre>
+    }
+</MudPaper>
+
+@code {
+    [Parameter, EditorRequired] public ProxyDto Proxy { get; set; } = default!;
+
+    [Parameter] public EventCallback Closed { get; set; }
+
+    private string _portal = string.Empty;
+    private List<ProxyTapeIscsiTargetDto>? _targets;
+    private readonly HashSet<string> _chosen = new(StringComparer.Ordinal);
+    private List<string>? _output;
+
+    /// <summary>Which commands the last dry run showed for the chosen targets: true connect, false disconnect, null none.</summary>
+    private bool? _shown;
+    private bool _busy;
+
+    private void Choose(string iqn, bool on)
+    {
+        if (on)
+        {
+            _chosen.Add(iqn);
+        }
+        else
+        {
+            _chosen.Remove(iqn);
+        }
+
+        (_shown, _output) = (null, null);
+    }
+
+    private async Task DiscoverAsync()
+    {
+        _busy = true;
+        try
+        {
+            _targets = await Api.PostAsync<List<ProxyTapeIscsiTargetDto>>($"api/proxies/{Proxy.Id}/tape/iscsi/discover", new ProxyTapeIscsiDiscoverDto(_portal.Trim()));
+            _chosen.Clear();
+            (_shown, _output) = (null, null);
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RunAsync(bool connect, bool dryRun)
+    {
+        _busy = true;
+        try
+        {
+            var result = await Api.PostAsync<ProxyTapeIscsiResultDto>(
+                $"api/proxies/{Proxy.Id}/tape/iscsi/{(connect ? "connect" : "disconnect")}", new ProxyTapeIscsiDto(_portal.Trim(), [.. _chosen], dryRun));
+            _output = [.. result.Output];
+            if (result.Targets.Count > 0)
+            {
+                _targets = [.. result.Targets];
+            }
+
+            _shown = dryRun && result.Succeeded ? connect : null;
+            if (!dryRun)
+            {
+                Snackbar.Add(result.Succeeded
+                    ? connect ? "Connected. Scan the proxy under Tape → Add library." : "Disconnected."
+                    : result.Output.LastOrDefault() ?? "It did not work.", result.Succeeded ? Severity.Success : Severity.Error);
+            }
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

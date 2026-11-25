@@ -39,6 +39,15 @@ public static class ProxyEndpoints
         proxies.MapPut("/{id:guid}/repository-disks", (Guid id, SetProxyRepositoryDisksDto request, ProxyAgents agents, CancellationToken ct) =>
             Run(async () => Results.Ok(await agents.SetRepositoryDisksAsync(id, request.Enabled, ct))))
             .WithDescription("Lets a proxy prepare repository disks (log in to a target you name, partition, format and mount a blank LUN of it), or not. Off by default.");
+        proxies.MapPost("/{id:guid}/tape/iscsi/discover", (Guid id, ProxyTapeIscsiDiscoverDto request, ProxyAgents agents, CancellationToken ct) =>
+            Run(async () => Results.Ok(await agents.DiscoverTapeIscsiAsync(id, request.Portal, ct))))
+            .WithDescription("Lists the targets an iSCSI tape library (a VTL, an iSCSI bridge) publishes at the portal, as the proxy sees them, with whether it is logged in to each and does so at boot. Tape must be on for the proxy.");
+        proxies.MapPost("/{id:guid}/tape/iscsi/connect", (Guid id, ProxyTapeIscsiDto request, ProxyAgents agents, CancellationToken ct) =>
+            Run(async () => Results.Ok(await agents.TapeIscsiAsync(id, request, connect: true, ct))))
+            .WithDescription("Has the proxy log in to these targets of an iSCSI tape library, also at boot (dryRun: only the commands). Its changer and drives then show up when the proxy is scanned as a tape host. Linux proxies.");
+        proxies.MapPost("/{id:guid}/tape/iscsi/disconnect", (Guid id, ProxyTapeIscsiDto request, ProxyAgents agents, CancellationToken ct) =>
+            Run(async () => Results.Ok(await agents.TapeIscsiAsync(id, request, connect: false, ct))))
+            .WithDescription("Has the proxy log out of these targets and no longer log in at boot (dryRun: only the commands); refused while the server has tape devices of the proxy open.");
         proxies.MapPut("/{id:guid}/automatic", (Guid id, SetProxyAutomaticDto request, ProxyAgents agents, CancellationToken ct) =>
             Run(async () => Results.Ok(await agents.SetAutomaticAsync(id, request.ExcludeFromAutomatic, ct))))
             .WithDescription("Leaves a proxy out of automatic proxy selection (excludeFromAutomatic: true), or lets it be picked again. Left out, it reads sources and moves " +

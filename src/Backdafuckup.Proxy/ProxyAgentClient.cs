@@ -32,7 +32,8 @@ public sealed record ProxyHostInfo(
 public sealed class ProxyAgentClient(
     ProxyAgentSettings settings, ProxyHostInfo host, IBlockDevices devices, Func<Uri, string, CancellationToken, Task<WebSocket>> connect, Action<string> log,
     IIscsiInitiator? iscsi = null, Func<CancellationToken, Task<IReadOnlyList<string>>>? sanCheck = null, Func<ProxyAgentMessage, Task>? update = null,
-    Func<CancellationToken, Task>? prepareSan = null, Func<bool, Task>? tape = null, ProxyRepositoryRole? repositories = null, IRepositoryDisks? disks = null)
+    Func<CancellationToken, Task>? prepareSan = null, Func<bool, Task>? tape = null, ProxyRepositoryRole? repositories = null, IRepositoryDisks? disks = null,
+    ITapeIscsi? tapeIscsi = null)
 {
     private readonly ConcurrentDictionary<string, OpenHandle> _handles = new(StringComparer.Ordinal);
 
@@ -114,6 +115,7 @@ public sealed class ProxyAgentClient(
                 .. repositories?.Host.ReadsSources == true ? [ProxyAgentProtocol.CapabilityDirectSources] : Array.Empty<string>(),
                 .. repositories is { Host.WritesElsewhere: true, CanListen: true } ? [ProxyAgentProtocol.CapabilityProxyToProxy] : Array.Empty<string>(),
                 .. disks is not null ? [ProxyAgentProtocol.CapabilityRepositoryDisks] : Array.Empty<string>(),
+                .. tape is not null && tapeIscsi is not null and not UnsupportedTapeIscsi ? [ProxyAgentProtocol.CapabilityTapeIscsi] : Array.Empty<string>(),
             ],
             RepositoryDisks = disks?.List(),
             Devices = await devices.ListAsync(cancellationToken).ConfigureAwait(false),
@@ -251,6 +253,11 @@ public sealed class ProxyAgentClient(
                 },
                 ProxyMessageTypes.DiskPrepare when disks is not null => await DiskPrepareAsync(disks, command, cancellationToken).ConfigureAwait(false),
                 ProxyMessageTypes.DiskRemove when disks is not null => await DiskRemoveAsync(disks, command, cancellationToken).ConfigureAwait(false),
+                ProxyMessageTypes.TapeIscsiDiscover when tapeIscsi is not null => Reply(command) with
+                {
+                    TapeTargets = await tapeIscsi.DiscoverAsync(command.Portal ?? string.Empty, cancellationToken).ConfigureAwait(false),
+                },
+                ProxyMessageTypes.TapeIscsiConnect or ProxyMessageTypes.TapeIscsiDisconnect when tapeIscsi is not null => await TapeIscsiAsync(tapeIscsi, command, cancellationToken).ConfigureAwait(false),
                 _ => Error(command, $"unknown command '{command.Type}'"),
             };
         }
@@ -492,6 +499,25 @@ public sealed class ProxyAgentClient(
         }
 
         return Reply(command) with { Succeeded = result.Succeeded, Output = result.Output, RepositoryDisks = repositoryDisks.List() };
+    }
+
+    /// <summary>Connects or disconnects an iSCSI tape library's targets (or says how).</summary>
+    private async Task<ProxyAgentMessage> TapeIscsiAsync(ITapeIscsi tapeIscsi, ProxyAgentMessage command, CancellationToken cancellationToken)
+    {
+        var dryRun = command.DryRun is true;
+        var connect = command.Type == ProxyMessageTypes.TapeIscsiConnect;
+        var portal = command.Portal ?? string.Empty;
+        var targets = command.Targets ?? [];
+        log($"iSCSI tape library at {portal}: {(dryRun ? "dry run of " : string.Empty)}{(connect ? "connecting" : "disconnecting")} {string.Join(", ", targets)}.");
+        var result = connect
+            ? await tapeIscsi.ConnectAsync(portal, targets, dryRun, cancellationToken).ConfigureAwait(false)
+            : await tapeIscsi.DisconnectAsync(portal, targets, dryRun, cancellationToken).ConfigureAwait(false);
+        foreach (var line in dryRun ? [] : result.Output)
+        {
+            log($"iSCSI tape library at {portal}: {line}");
+        }
+
+        return Reply(command) with { Succeeded = result.Succeeded, Output = result.Output, TapeTargets = result.Targets };
     }
 
     private static ProxyAgentMessage Reply(ProxyAgentMessage command) => new() { Type = ProxyMessageTypes.Reply, Id = command.Id };

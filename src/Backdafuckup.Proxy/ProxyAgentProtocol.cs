@@ -54,6 +54,9 @@ public static class ProxyAgentProtocol
     /// <summary>Writes a disk it reads into another proxy's repository through that proxy's data port, and has one itself (stage 5).</summary>
     public const string CapabilityProxyToProxy = Core.Proxies.ProxyCapabilities.ProxyToProxy;
 
+    /// <summary>Connects an iSCSI tape library's targets itself (<see cref="ProxyMessageTypes.TapeIscsiConnect"/>).</summary>
+    public const string CapabilityTapeIscsi = Core.Proxies.ProxyCapabilities.TapeIscsi;
+
     public const string EnrollPath = "api/agent/proxies/enroll";
 
     /// <summary>The agent's program file of the server's package, for its self-update (authenticated with the agent key).</summary>
@@ -126,6 +129,19 @@ public static class ProxyMessageTypes
 
     /// <summary>Server → agent: log in to an array's iSCSI target at these portals (once), then rescan its sessions.</summary>
     public const string IscsiLogin = "iscsi-login";
+
+    /// <summary>Server → agent: the targets an iSCSI tape library publishes at <see cref="ProxyAgentMessage.Portal"/> (<see cref="ProxyAgentMessage.TapeTargets"/>).</summary>
+    public const string TapeIscsiDiscover = "tape-iscsi-discover";
+
+    /// <summary>
+    /// Server → agent: log in to these targets of an iSCSI tape library (<see cref="ProxyAgentMessage.Targets"/>), also at
+    /// boot; with <see cref="ProxyAgentMessage.DryRun"/> only say how. Reply: <see cref="ProxyAgentMessage.Output"/>,
+    /// <see cref="ProxyAgentMessage.Succeeded"/>, the portal's targets.
+    /// </summary>
+    public const string TapeIscsiConnect = "tape-iscsi-connect";
+
+    /// <summary>Server → agent: log out of these targets and no longer at boot (or say how); refused while tape devices are open.</summary>
+    public const string TapeIscsiDisconnect = "tape-iscsi-disconnect";
 
     /// <summary>
     /// Server → agent: whether a TCP connection to each portal opens (nothing is logged in to); the reply has
@@ -244,6 +260,15 @@ public sealed record ProxyAgentMessage
 
     /// <summary>disk-prepare reply: whether it worked (a refusal or failure has its reason in the last line of <see cref="Output"/>).</summary>
     public bool? Succeeded { get; init; }
+
+    /// <summary>tape-iscsi-*: the iSCSI library's portal (address or address:port).</summary>
+    public string? Portal { get; init; }
+
+    /// <summary>tape-iscsi-connect, -disconnect: the targets to log in to or out of.</summary>
+    public IReadOnlyList<string>? Targets { get; init; }
+
+    /// <summary>tape-iscsi-* reply: the portal's targets and their state.</summary>
+    public IReadOnlyList<ProxyTapeIscsiTarget>? TapeTargets { get; init; }
 }
 
 /// <summary>Whether a TCP connection to an iSCSI portal ("address:port") opened; <see cref="Error"/> says why not.</summary>

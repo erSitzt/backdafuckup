@@ -22,6 +22,11 @@
     </MudPaper>
 }
 
+@if (_iscsiFor is { } iscsiFor)
+{
+    <ProxyTapeIscsiPanel Proxy="iscsiFor" Closed="@(() => _iscsiFor = null)" />
+}
+
 @if (_disksFor is { } disksFor)
 {
     <ProxyRepositoryDisksPanel Proxy="@(_proxies?.FirstOrDefault(p => p.Id == disksFor.Id) ?? disksFor)" Closed="@(() => _disksFor = null)" Changed="LoadAsync" />
@@ -217,6 +222,12 @@ else if (_proxies.Count > 0)
                     <MudIconButton Icon="@AppIcons.Tape" Size="Size.Small" Color="@(context.TapeEnabled ? Color.Primary : Color.Default)" OnClick="@(() => SetTapeAsync(context))" Disabled="_busy"
                                    aria-label="@(context.TapeEnabled ? "Tape off" : "Tape on")" />
                 </MudTooltip></RoleGate>
+                @if (context.TapeEnabled && context.Capabilities.Contains("tape-iscsi-v1"))
+                {
+                    <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="iSCSI tape library: connect the targets of a VTL or iSCSI bridge on this proxy">
+                        <MudIconButton Icon="@Icons.Material.Filled.SettingsEthernet" Size="Size.Small" OnClick="@(() => _iscsiFor = context)" Disabled="_busy" aria-label="iSCSI tape library" />
+                    </MudTooltip></RoleGate>
+                }
                 @if (context.Capabilities.Contains("repository-disks-v1"))
                 {
                     <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="Repository disks: make a blank LUN of your storage a disk for repositories on this proxy">
@@ -277,6 +288,7 @@ else if (_proxies.Count > 0)
     private ProxyPackageDto? _package;
     private ProxyInstallDto? _install;
     private ProxyDto? _disksFor;
+    private ProxyDto? _iscsiFor;
     private string _os = "linux";
     private bool _adding;
     private bool _busy;

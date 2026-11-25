@@ -566,6 +566,68 @@ public sealed class ProxyAgents(
         return (proxy, connection);
     }
 
+    /// <summary>The targets an iSCSI tape library publishes at the portal, as the proxy sees them.</summary>
+    public async Task<IReadOnlyList<ProxyTapeIscsiTargetDto>> DiscoverTapeIscsiAsync(Guid proxyId, string portal, CancellationToken cancellationToken)
+    {
+        var (proxy, connection) = await TapeIscsiConnectionAsync(proxyId, cancellationToken).ConfigureAwait(false);
+        logger.LogInformation("Proxy {Proxy}: listing the iSCSI tape targets at {Portal}.", proxy.Name, portal);
+        var reply = await DiskCommandAsync(connection, new ProxyAgentMessage { Type = ProxyMessageTypes.TapeIscsiDiscover, Portal = portal?.Trim() }, TimeSpan.FromMinutes(1), cancellationToken)
+            .ConfigureAwait(false);
+        return [.. (reply.TapeTargets ?? []).Select(ToDto)];
+    }
+
+    /// <summary>
+    /// Connects (or disconnects) targets of an iSCSI tape library on the proxy, also at boot, or shows how: its changer
+    /// and drives become tape devices of the proxy's machine, found by the next scan of the proxy as a tape host.
+    /// </summary>
+    public async Task<ProxyTapeIscsiResultDto> TapeIscsiAsync(Guid proxyId, ProxyTapeIscsiDto request, bool connect, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var (proxy, connection) = await TapeIscsiConnectionAsync(proxyId, cancellationToken).ConfigureAwait(false);
+        if (request.Targets is not { Count: > 0 })
+        {
+            throw new ProxyRequestException("Name the targets of the library (its changer and drives), as the portal lists them.", StatusCodes.Status400BadRequest);
+        }
+
+        if (!request.DryRun)
+        {
+            logger.LogWarning("Proxy {Proxy}: {Action} iSCSI tape targets {Targets} at {Portal}.", proxy.Name, connect ? "connecting" : "disconnecting", string.Join(", ", request.Targets), request.Portal);
+        }
+
+        var reply = await DiskCommandAsync(connection, new ProxyAgentMessage
+        {
+            Type = connect ? ProxyMessageTypes.TapeIscsiConnect : ProxyMessageTypes.TapeIscsiDisconnect, Portal = request.Portal?.Trim(), Targets = request.Targets, DryRun = request.DryRun,
+        }, TimeSpan.FromMinutes(3), cancellationToken).ConfigureAwait(false);
+        return new ProxyTapeIscsiResultDto(reply.Succeeded is true, reply.Output ?? [], [.. (reply.TapeTargets ?? []).Select(ToDto)]);
+    }
+
+    private async Task<(ProxyEntity Proxy, ProxyConnection Connection)> TapeIscsiConnectionAsync(Guid proxyId, CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var proxy = await db.Proxies.AsNoTracking().FirstOrDefaultAsync(p => p.Id == proxyId, cancellationToken).ConfigureAwait(false)
+            ?? throw new ProxyRequestException($"Proxy {proxyId} does not exist.", StatusCodes.Status404NotFound);
+        if (!proxy.TapeEnabled)
+        {
+            throw new ProxyRequestException($"Tape is off for proxy {proxy.Name}: turn it on first.", StatusCodes.Status409Conflict);
+        }
+
+        if (!_connections.TryGetValue(proxyId, out var connection))
+        {
+            throw new ProxyRequestException($"Proxy {proxy.Name} is not connected.", StatusCodes.Status409Conflict);
+        }
+
+        if (connection.Hello.Capabilities?.Contains(ProxyAgentProtocol.CapabilityTapeIscsi) != true)
+        {
+            throw new ProxyRequestException(
+                $"The agent of proxy {proxy.Name} ({connection.Hello.AgentVersion}) cannot connect iSCSI tape libraries (on Windows: connect the targets as favorites in the iSCSI initiator; an older agent gets it with its next update).",
+                StatusCodes.Status409Conflict);
+        }
+
+        return (proxy, connection);
+    }
+
+    private static ProxyTapeIscsiTargetDto ToDto(ProxyTapeIscsiTarget target) => new(target.Iqn, target.LoggedIn, target.AtBoot);
+
     private static async Task<ProxyAgentMessage> DiskCommandAsync(ProxyConnection connection, ProxyAgentMessage command, TimeSpan timeout, CancellationToken cancellationToken)
     {
         try

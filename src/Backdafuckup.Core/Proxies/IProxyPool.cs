@@ -47,6 +47,9 @@ public static class ProxyCapabilities
     /// port (TCP 9556), and opens such a port while it holds repositories.
     /// </summary>
     public const string ProxyToProxy = "proxy-to-proxy-v1";
+
+    /// <summary>Connects the targets of an iSCSI tape library itself, also at boot (a VTL or an iSCSI bridge), so they become its tape devices.</summary>
+    public const string TapeIscsi = "tape-iscsi-v1";
 }
 
 /// <summary>Where a proxy agent runs: the .NET runtime identifier of its build.</summary>

@@ -63,6 +63,18 @@ public sealed record PrepareProxyDiskDto(string Name, string TargetIqn, IReadOnl
 /// <summary>What preparing (or the dry run) did, line by line; the last line has the reason when it did not work.</summary>
 public sealed record PrepareProxyDiskResultDto(bool Succeeded, IReadOnlyList<string> Output, ProxyRepositoryDiskDto? Disk);
 
+/// <summary>The portal of an iSCSI tape library (address, or address:port) whose targets the proxy lists.</summary>
+public sealed record ProxyTapeIscsiDiscoverDto(string Portal);
+
+/// <summary>Connect (or disconnect) these targets of an iSCSI tape library on the proxy, or only show how.</summary>
+public sealed record ProxyTapeIscsiDto(string Portal, IReadOnlyList<string> Targets, bool DryRun);
+
+/// <summary>A target of an iSCSI tape library: whether the proxy has a session to it, and whether it logs in at boot.</summary>
+public sealed record ProxyTapeIscsiTargetDto(string Iqn, bool LoggedIn, bool AtBoot);
+
+/// <summary>What connecting or disconnecting did (or would do), line by line, and the portal's targets afterwards.</summary>
+public sealed record ProxyTapeIscsiResultDto(bool Succeeded, IReadOnlyList<string> Output, IReadOnlyList<ProxyTapeIscsiTargetDto> Targets);
+
 /// <summary>Take a repository disk out of use (or with <paramref name="DryRun"/> only list how); confirmed by typing the disk's name.</summary>
 public sealed record RemoveProxyDiskDto(bool DryRun, string? ConfirmName = null);
 

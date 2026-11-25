@@ -23,6 +23,9 @@ public sealed class LocalTapeDevices
 
     /// <summary>The device the server opened under <paramref name="id"/>, or null when it is closed (or never was).</summary>
     public IScsiDevice? Get(Guid id) => _open.GetValueOrDefault(id);
+
+    /// <summary>Whether the server has any device open.</summary>
+    public bool Any => !_open.IsEmpty;
 }
 
 /// <summary>A device the server opened through an agent that also uses it locally, under <see cref="LocalId"/>.</summary>
