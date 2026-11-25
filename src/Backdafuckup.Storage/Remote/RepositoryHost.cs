@@ -710,10 +710,21 @@ public sealed class RepositoryHost(
 
                 case RepoOp.TryReuse:
                 {
-                    var writer = Held<IRepositoryWriter>(Args<HandleArgs>(request).Handle);
+                    var handle = Args<HandleArgs>(request).Handle;
                     var ids = ChunkIds.Unpack(request.Data.Span);
                     var reused = new bool[ids.Length];
-                    await writer.TryReuseChunksAsync(ids, reused, ct).ConfigureAwait(false);
+                    if (Imported(handle) is { } import)
+                    {
+                        for (var i = 0; i < ids.Length; i++)
+                        {
+                            reused[i] = import.TryReuse(ids[i]);
+                        }
+                    }
+                    else
+                    {
+                        await Held<IRepositoryWriter>(handle).TryReuseChunksAsync(ids, reused, ct).ConfigureAwait(false);
+                    }
+
                     var answer = new byte[ids.Length];
                     for (var i = 0; i < ids.Length; i++)
                     {
@@ -727,8 +738,65 @@ public sealed class RepositoryHost(
                 case RepoOp.PutEncoded:
                 {
                     var args = Args<ChunkArgs>(request);
-                    var result = await Held<IRepositoryWriter>(args.Handle).PutEncodedChunkAsync(ChunkIds.FromHex(args.Chunk), request.Data, ct).ConfigureAwait(false);
+                    var result = Imported(args.Handle) is { } import
+                        ? await import.Put(ChunkIds.FromHex(args.Chunk), request.Data, ct).ConfigureAwait(false)
+                        : await Held<IRepositoryWriter>(args.Handle).PutEncodedChunkAsync(ChunkIds.FromHex(args.Chunk), request.Data, ct).ConfigureAwait(false);
                     await ReplyAsync(lane, request, result).ConfigureAwait(false);
+                    break;
+                }
+
+                // Copies into a repository here (moves between extents, restores from tape, copies): stored chunks, files, then the manifest.
+                case RepoOp.BeginImport:
+                {
+                    var args = Args<IdArgs>(request);
+                    var original = JsonSerializer.Deserialize(request.Data.Span, CoreJsonContext.Default.RestorePointManifest) ?? throw new InvalidDataException("No manifest.");
+                    await ReplyAsync(lane, request, Hold(host.Repository(args.RepositoryId).BeginImport(args.Id, original))).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.BeginSqlImport:
+                {
+                    var args = Args<IdArgs>(request);
+                    var original = JsonSerializer.Deserialize(request.Data.Span, SqlBackupJsonContext.Default.SqlBackupManifest) ?? throw new InvalidDataException("No manifest.");
+                    await ReplyAsync(lane, request, Hold(host.Repository(args.RepositoryId).BeginSqlImport(args.Id, original))).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.ImportWriteFile:
+                {
+                    var args = Args<KeyArgs>(request);
+                    var import = Imported(args.Handle) ?? throw new KeyNotFoundException($"Handle {args.Handle} is no import on this host.");
+                    await import.WriteFile(args.Key, request.Data, ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, null).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.ImportCommit:
+                {
+                    // The caller adjusted the manifest already (an adjustment cannot travel); the host sets this repository's ids again.
+                    var args = Args<HandleArgs>(request);
+                    switch (_handles.TryGetValue(args.Handle, out var held) ? held : null)
+                    {
+                        case IRestorePointImport points:
+                        {
+                            var manifest = JsonSerializer.Deserialize(request.Data.Span, CoreJsonContext.Default.RestorePointManifest) ?? throw new InvalidDataException("No manifest.");
+                            var info = await points.CommitAsync(_ => manifest, ct).ConfigureAwait(false);
+                            await ReplyAsync(lane, request, new CommitAnswer(info.Path), ManifestJson(info.Manifest)).ConfigureAwait(false);
+                            break;
+                        }
+
+                        case ISqlBackupImport sql:
+                        {
+                            var manifest = JsonSerializer.Deserialize(request.Data.Span, SqlBackupJsonContext.Default.SqlBackupManifest) ?? throw new InvalidDataException("No manifest.");
+                            var info = await sql.CommitAsync(_ => manifest, ct).ConfigureAwait(false);
+                            await ReplyAsync(lane, request, new CommitAnswer(info.Path), SqlManifestJson(info.Manifest)).ConfigureAwait(false);
+                            break;
+                        }
+
+                        default:
+                            throw new KeyNotFoundException($"Handle {args.Handle} is no import on this host.");
+                    }
+
                     break;
                 }
 
@@ -950,6 +1018,20 @@ public sealed class RepositoryHost(
                     throw new UnauthorizedAccessException($"Operation {op} is not allowed on a connection that writes into restore point {lent.Writer.RestorePointId} of another host.");
             }
         }
+
+        /// <summary>A restore point or SQL Server backup coming in under the handle, as its chunks and files are put; null: none.</summary>
+        private ImportSink? Imported(long handle) => _handles.TryGetValue(handle, out var held)
+            ? held switch
+            {
+                IRestorePointImport point => new ImportSink(point.TryReuseChunk, point.PutEncodedChunkAsync, point.WriteFileAsync),
+                ISqlBackupImport sql => new ImportSink(sql.TryReuseChunk, sql.PutEncodedChunkAsync, sql.WriteFileAsync),
+                _ => null,
+            }
+            : null;
+
+        private sealed record ImportSink(
+            Func<ChunkId, bool> TryReuse, Func<ChunkId, ReadOnlyMemory<byte>, CancellationToken, ValueTask<ChunkPutResult>> Put,
+            Func<string, ReadOnlyMemory<byte>, CancellationToken, Task> WriteFile);
 
         private HandleAnswer Hold(object held)
         {

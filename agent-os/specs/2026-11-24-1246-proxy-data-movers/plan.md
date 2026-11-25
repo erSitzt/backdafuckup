@@ -287,6 +287,14 @@ after asking.
   verify; unreachable port: fallback and memory).
 - Lab (2026-11-25): PR13 (HotAdd on the Linux test proxy into the Windows lab proxy's repository; active full 383 MB/s,
   verify clean) and PR14 (blocked data port: fallback and memory) passed.
+- Imports into repositories on proxies (2026-11-25): `BeginImport`/`BeginSqlImport` (80/81) with the original manifest,
+  reuse and stored records through `TryReuse`/`PutEncoded` on the import's handle, `ImportWriteFile` (82), `ImportCommit`
+  (83) with the manifest adjusted on the caller's side (an adjustment cannot travel), the host setting the new ids again;
+  contract test for local and remote (uncommitted leaves nothing, reuse kept through GC).
+- Repository disks (2026-11-25): the server polls `disk-list` every minute, a proxy repository on a disk with a problem
+  is *Offline* with the reason (`ProxyAgents.RepositoryDiskProblem`), gauge `bdfu_proxy_repository_disk_up`, alert
+  `BackdafuckupRepositoryDiskDown`; removal (`disk-remove`, `POST …/repository-disks/{name}/remove`, dry run, name to
+  confirm, refused while a repository lies on it). Lab PR16/PR17.
 - Follow-ups (2026-11-25): `ReuseBatcher` in the remote writer (the parallel puts' "have?" questions share round trips:
   one in flight plus one, the rest wait and go together, up to 256; no timer, a 1 ms wait takes 15 ms on Windows); NBD
   read by another proxy for a holder that cannot (`NbdOnProxiesAsync`: the holder, then each connected proxy with both

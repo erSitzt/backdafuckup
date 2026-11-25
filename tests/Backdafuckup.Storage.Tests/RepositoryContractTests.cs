@@ -77,6 +77,74 @@ public abstract class RepositoryContractTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_restore_point_comes_in_as_stored_chunks_and_files_and_an_uncommitted_one_leaves_nothing()
+    {
+        var repo = await CreateAsync();
+        var transfer = (IRepositoryTransfer)repo;
+        var sourceRoot = Path.Combine(Path.GetTempPath(), "bdfu-import-source-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            // The restore point in another repository: its files and stored chunks, as a move or a restore from tape brings them.
+            await using var source = await LocalDirectoryRepository.CreateAsync(sourceRoot, Ct, ChunkSize, 3, Time);
+            var disk = RandomNumberGenerator.GetBytes(ChunkSize * 5);
+            var sourceId = await BackupAsync(source, "vm-1", disk);
+            var files = await source.ReadRestorePointFilesAsync(sourceId, Ct);
+            var original = System.Text.Json.JsonSerializer.Deserialize(files[0].Content, CoreJsonContext.Default.RestorePointManifest)!;
+            var stored = new List<(ChunkId Id, byte[] Record)>();
+            await foreach (var chunk in ((IChunkLocator)source).ReadStoredAsync(((IChunkLocator)source).PlanRead(await source.ListRestorePointChunksAsync(sourceId, Ct)), Ct))
+            {
+                stored.Add((chunk.Id, chunk.Record.ToArray()));
+            }
+
+            // Not committed: nothing is left of it.
+            var dropped = Guid.NewGuid();
+            await using (var import = transfer.BeginImport(dropped, original))
+            {
+                await import.PutEncodedChunkAsync(stored[0].Id, stored[0].Record, Ct);
+            }
+
+            Assert.False(await transfer.ContainsRestorePointAsync(dropped, Ct));
+
+            // Committed: the chunks once (one already there is reused and kept through GC), its files, the manifest under the new id, adjusted.
+            var id = Guid.NewGuid();
+            await using (var import = transfer.BeginImport(id, original))
+            {
+                Assert.Equal(id, import.RestorePointId);
+                foreach (var (chunk, record) in stored)
+                {
+                    if (!import.TryReuseChunk(chunk))
+                    {
+                        Assert.Equal(ChunkPutOutcome.Stored, (await import.PutEncodedChunkAsync(chunk, record, Ct)).Outcome);
+                    }
+                }
+
+                Assert.True(import.TryReuseChunk(stored[0].Id));
+                await repo.CollectGarbageAsync(null, Ct);
+                await Assert.ThrowsAsync<InvalidDataException>(() => import.CommitAsync(null, Ct)); // its files are not there yet
+                foreach (var file in files.Skip(1))
+                {
+                    await import.WriteFileAsync(file.Name, file.Content, Ct);
+                }
+
+                var info = await import.CommitAsync(m => m with { Vm = m.Vm with { Name = "vm-1 (copied)" } }, Ct);
+                Assert.Equal((id, repo.Info.RepositoryId, "vm-1 (copied)"), (info.Manifest.RestorePointId, info.Manifest.RepositoryId, info.Manifest.Vm.Name));
+            }
+
+            var verify = await repo.VerifyAsync(id, VerifyDepth.Full, null, Ct);
+            Assert.True(verify.Ok, string.Join("; ", verify.Problems));
+            await using var reader = await repo.OpenRestorePointAsync(id, Ct);
+            Assert.Equal(disk, await RestoreAsync(reader.Chunks, await reader.ReadDiskIndexAsync("0", Ct)));
+        }
+        finally
+        {
+            if (Directory.Exists(sourceRoot))
+            {
+                Directory.Delete(sourceRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public async Task A_pinned_restore_point_cannot_be_deleted_and_an_unknown_one_cannot_be_pinned()
     {
         var repo = await CreateAsync();

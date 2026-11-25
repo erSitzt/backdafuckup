@@ -285,8 +285,18 @@ public sealed class RemoteRepository(
         return ChunkIds.Unpack(reply.Data.Span);
     }
 
-    public IRestorePointImport BeginImport(Guid restorePointId, RestorePointManifest original) =>
-        throw new NotSupportedException($"Copies into a repository on {name} (moves, restores from tape) come with a later version.");
+    public IRestorePointImport BeginImport(Guid restorePointId, RestorePointManifest original)
+    {
+        ArgumentNullException.ThrowIfNull(original);
+        return Task.Run(async () =>
+        {
+            var caller = await EnsureOpenAsync(CancellationToken.None).ConfigureAwait(false);
+            using var reply = await caller.CallAsync(
+                RepoOp.BeginImport, new IdArgs(repositoryId, restorePointId), JsonSerializer.SerializeToUtf8Bytes(original, CoreJsonContext.Default.RestorePointManifest),
+                CancellationToken.None).ConfigureAwait(false);
+            return new RemoteImport(this, caller, RepositoryCaller.Read<HandleAnswer>(reply).Handle, restorePointId, original);
+        }).GetAwaiter().GetResult();
+    }
 
     public async Task<IReadOnlyList<RepositoryFile>> ReadSqlBackupFilesAsync(Guid sqlBackupId, CancellationToken cancellationToken) =>
         await ReadFilesAsync(RepoOp.ReadSqlBackupFiles, sqlBackupId, cancellationToken).ConfigureAwait(false);
@@ -298,8 +308,18 @@ public sealed class RemoteRepository(
         return ChunkIds.Unpack(reply.Data.Span);
     }
 
-    public ISqlBackupImport BeginSqlImport(Guid sqlBackupId, SqlBackupManifest original) =>
-        throw new NotSupportedException($"Copies into a repository on {name} (moves, restores from tape) come with a later version.");
+    public ISqlBackupImport BeginSqlImport(Guid sqlBackupId, SqlBackupManifest original)
+    {
+        ArgumentNullException.ThrowIfNull(original);
+        return Task.Run(async () =>
+        {
+            var caller = await EnsureOpenAsync(CancellationToken.None).ConfigureAwait(false);
+            using var reply = await caller.CallAsync(
+                RepoOp.BeginSqlImport, new IdArgs(repositoryId, sqlBackupId), JsonSerializer.SerializeToUtf8Bytes(original, SqlBackupJsonContext.Default.SqlBackupManifest),
+                CancellationToken.None).ConfigureAwait(false);
+            return new RemoteSqlImport(this, caller, RepositoryCaller.Read<HandleAnswer>(reply).Handle, sqlBackupId, original);
+        }).GetAwaiter().GetResult();
+    }
 
     public bool ContainsRestorePoint(Guid restorePointId) => ContainsRestorePointAsync(restorePointId, CancellationToken.None).AsTask().GetAwaiter().GetResult();
 
@@ -566,6 +586,77 @@ public sealed class RemoteRepository(
         }
 
         /// <summary>Uncommitted, the host discards the restore point.</summary>
+        public async ValueTask DisposeAsync() => await ReleaseAsync(caller, handle).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// A restore point coming in on the host (a move, a restore from tape, a copy): chunks as stored records, its files, then
+    /// the manifest, adjusted here (the adjustment cannot travel) and written there under the new id.
+    /// </summary>
+    private sealed class RemoteImport(RemoteRepository repository, RepositoryCaller caller, long handle, Guid id, RestorePointManifest original) : IRestorePointImport
+    {
+        public Guid RestorePointId => id;
+
+        public bool TryReuseChunk(ChunkId chunk) => Task.Run(async () =>
+        {
+            using var reply = await caller.CallAsync(RepoOp.TryReuse, new HandleArgs(handle), ChunkIds.Pack([chunk]), CancellationToken.None).ConfigureAwait(false);
+            return reply.Data.Length == 1 && reply.Data.Span[0] != 0;
+        }).GetAwaiter().GetResult();
+
+        public async ValueTask<ChunkPutResult> PutEncodedChunkAsync(ChunkId chunk, ReadOnlyMemory<byte> stored, CancellationToken cancellationToken)
+        {
+            using var reply = await caller.CallAsync(RepoOp.PutEncoded, new ChunkArgs(handle, ChunkIds.Hex(chunk)), stored, cancellationToken).ConfigureAwait(false);
+            return RepositoryCaller.Read<ChunkPutResult>(reply);
+        }
+
+        public async Task WriteFileAsync(string name, ReadOnlyMemory<byte> content, CancellationToken cancellationToken)
+        {
+            using var reply = await caller.CallAsync(RepoOp.ImportWriteFile, new KeyArgs(handle, name), content, cancellationToken).ConfigureAwait(false);
+        }
+
+        public async Task<ManifestInfo> CommitAsync(Func<RestorePointManifest, RestorePointManifest>? adjust, CancellationToken cancellationToken)
+        {
+            var manifest = original with { RestorePointId = id, RepositoryId = repository.Info.RepositoryId };
+            manifest = adjust?.Invoke(manifest) ?? manifest;
+            using var reply = await caller.CallAsync(
+                RepoOp.ImportCommit, new HandleArgs(handle), JsonSerializer.SerializeToUtf8Bytes(manifest, CoreJsonContext.Default.RestorePointManifest), cancellationToken).ConfigureAwait(false);
+            return new ManifestInfo(id, $"{repository.HostName}:{RepositoryCaller.Read<CommitAnswer>(reply).Path}", Manifest(reply.Data.Span));
+        }
+
+        /// <summary>Uncommitted, the host discards what came in.</summary>
+        public async ValueTask DisposeAsync() => await ReleaseAsync(caller, handle).ConfigureAwait(false);
+    }
+
+    private sealed class RemoteSqlImport(RemoteRepository repository, RepositoryCaller caller, long handle, Guid id, SqlBackupManifest original) : ISqlBackupImport
+    {
+        public Guid SqlBackupId => id;
+
+        public bool TryReuseChunk(ChunkId chunk) => Task.Run(async () =>
+        {
+            using var reply = await caller.CallAsync(RepoOp.TryReuse, new HandleArgs(handle), ChunkIds.Pack([chunk]), CancellationToken.None).ConfigureAwait(false);
+            return reply.Data.Length == 1 && reply.Data.Span[0] != 0;
+        }).GetAwaiter().GetResult();
+
+        public async ValueTask<ChunkPutResult> PutEncodedChunkAsync(ChunkId chunk, ReadOnlyMemory<byte> stored, CancellationToken cancellationToken)
+        {
+            using var reply = await caller.CallAsync(RepoOp.PutEncoded, new ChunkArgs(handle, ChunkIds.Hex(chunk)), stored, cancellationToken).ConfigureAwait(false);
+            return RepositoryCaller.Read<ChunkPutResult>(reply);
+        }
+
+        public async Task WriteFileAsync(string name, ReadOnlyMemory<byte> content, CancellationToken cancellationToken)
+        {
+            using var reply = await caller.CallAsync(RepoOp.ImportWriteFile, new KeyArgs(handle, name), content, cancellationToken).ConfigureAwait(false);
+        }
+
+        public async Task<SqlBackupInfo> CommitAsync(Func<SqlBackupManifest, SqlBackupManifest>? adjust, CancellationToken cancellationToken)
+        {
+            var manifest = original with { SqlBackupId = id, RepositoryId = repository.Info.RepositoryId };
+            manifest = adjust?.Invoke(manifest) ?? manifest;
+            using var reply = await caller.CallAsync(
+                RepoOp.ImportCommit, new HandleArgs(handle), JsonSerializer.SerializeToUtf8Bytes(manifest, SqlBackupJsonContext.Default.SqlBackupManifest), cancellationToken).ConfigureAwait(false);
+            return new SqlBackupInfo(id, $"{repository.HostName}:{RepositoryCaller.Read<CommitAnswer>(reply).Path}", SqlManifest(reply.Data.Span));
+        }
+
         public async ValueTask DisposeAsync() => await ReleaseAsync(caller, handle).ConfigureAwait(false);
     }
 
