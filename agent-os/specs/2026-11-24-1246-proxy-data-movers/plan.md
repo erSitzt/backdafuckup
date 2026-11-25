@@ -257,4 +257,8 @@ after asking.
   no endpoint, LUN SR from an array snapshot on the SAN proxy holding the repository with the server reading metadata only,
   the holder named when another proxy reads), `ProxyDirectDiskBackupTests` (VMFS disks sharing one volume, the unchanged
   check on the proxy, refusals).
-- Not yet: lab PR10–PR12; proxy to proxy (P5).
+- `DirectSourceMemory` (after PR11): a proxy that reached no NBD endpoint is not asked again for an hour per pool.
+- Lab (2026-11-25): PR10 (NBD on the Linux test proxy, 106 MB/s, verify clean) and PR11 (fallback) passed; `vmfs-check`
+  loads the embedded native library on the Linux and the Windows lab proxy.
+- Not yet: PR12 (array snapshots on a SAN proxy that holds a repository: a production proxy, asked first); proxy to
+  proxy (P5).
