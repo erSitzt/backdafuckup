@@ -281,10 +281,13 @@ internal static class Program
         var prepare = config.PrepareSan is not false && Environment.GetEnvironmentVariable("BDFU_PROXY_PREPARE_SAN") != "0" && program is not null;
         Func<ProxyAgentMessage, Task>? update = hash is null || program is null ? null : offer => UpdateAsync(server, config, program, offer, restart);
         // The tape role (off until the console turns tape on for this proxy): the machine's tape drives and changers.
+        // The tape drives the server opens here are known to the repository host too: an archive file of a tape job goes
+        // from a repository on this proxy to its own drive (tape on the proxy).
+        var tapeDevices = new Backdafuckup.Tape.Agent.LocalTapeDevices();
         await using var tape = new ProxyTapeRole(
             new Backdafuckup.Tape.Devices.LocalTapeHost($"proxy {Environment.MachineName}"),
             ct => ConnectAsync(new Uri(server, ProxyAgentProtocol.TapePath(config.ProxyId)), config.AgentKey, config.ServerPins, ct),
-            server.ToString(), version, line => AgentLog.Write($"tape: {line}"));
+            server.ToString(), version, line => AgentLog.Write($"tape: {line}")) { Local = tapeDevices };
         // Repository disks (Linux): blank LUNs made into mounted file systems for repositories; a repository on one opens
         // only while it is mounted.
         var localDisks = OperatingSystem.IsWindows() || program is null ? null : new LinuxRepositoryDisks(new LinuxBlockDevices());
@@ -303,7 +306,8 @@ internal static class Program
         // holds repositories (port BDFU_PROXY_DATA_PORT, 9556 by default).
         await using var repositories = new ProxyRepositoryRole(
             new Backdafuckup.Storage.Remote.RepositoryHost(
-                log: line => AgentLog.Write($"repository: {line}"), checkPath: disks is null ? null : disks.PathRefusal, direct: direct, connectData: ProxyDataPort.ConnectAsync),
+                log: line => AgentLog.Write($"repository: {line}"), checkPath: disks is null ? null : disks.PathRefusal, direct: direct, connectData: ProxyDataPort.ConnectAsync,
+                tapeArchives: new ProxyTapeArchives(tapeDevices, line => AgentLog.Write($"tape: {line}"))),
             (session, lane, lanes, ct) => ConnectAsync(new Uri(server, ProxyAgentProtocol.RepositoryPath(config.ProxyId, session, lane, lanes)), config.AgentKey, config.ServerPins, ct),
             line => AgentLog.Write(line),
             OpenDataPortAsync);

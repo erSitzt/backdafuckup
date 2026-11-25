@@ -121,6 +121,7 @@ internal sealed class TapeSetWriter(
         var total = progress is null || queue.Count == 0 ? 0 : (await locator.PlanReadAsync(queue, cancellationToken).ConfigureAwait(false)).StoredBytes;
         long committedBytes = 0;
         progress?.Invoke(0, total);
+        var onProxy = 0;
         while (queue.Count > 0)
         {
             await EnsureTapeAsync(cancellationToken).ConfigureAwait(false);
@@ -130,47 +131,37 @@ internal sealed class TapeSetWriter(
                 continue;
             }
 
-            var (file, start, number) = await BeginFileAsync(TapeFileTypes.Archive, null, cancellationToken).ConfigureAwait(false);
-            var written = new List<ChunkLocation>();
-            long fileBytes = 0;
-            var stopped = false;
+            var number = _fileNumber;
             try
             {
-                var limit = Available - (2L * context.Pool.BlockSize);
-                var plan = await locator.PlanReadAsync(queue, cancellationToken).ConfigureAwait(false);
-                await foreach (var chunk in locator.ReadStoredAsync(plan, cancellationToken).ConfigureAwait(false))
+                var committed = committedBytes;
+                void Progress(long fileBytes) => progress?.Invoke(Math.Min(committed + fileBytes, total), total);
+                ArchiveWritten archive;
+                if (HostedHere(locator) is { } hosted)
                 {
-                    var body = TapeEntries.EncodeChunk(chunk.Id, chunk.Record.Span);
-                    var length = TapeFormat.RecordHeaderSize + body.Length + (_cipher?.Overhead ?? 0);
-                    if (file.EarlyWarning || file.BytesWritten + length >= limit)
-                    {
-                        stopped = true;
-                        break;
-                    }
-
-                    var position = await file.WriteRecordAsync(TapeFormat.Chunk, body, encrypt: true, cancellationToken).ConfigureAwait(false);
-                    written.Add(new ChunkLocation(chunk.Id, _tape!.Sequence!.Value, number, position.Block, position.Offset, length));
-                    fileBytes += chunk.Record.Length;
-                    progress?.Invoke(Math.Min(committedBytes + fileBytes, total), total);
+                    archive = await WriteArchiveOnProxyAsync(hosted.Repository, hosted.Device, queue, Progress, cancellationToken).ConfigureAwait(false);
+                    onProxy++;
+                }
+                else
+                {
+                    archive = await WriteArchiveAsync(locator, queue, Progress, cancellationToken).ConfigureAwait(false);
                 }
 
-                await file.WriteRecordAsync(TapeFormat.ArchiveIndex, ChunkLocations.Encode(written), encrypt: true, cancellationToken).ConfigureAwait(false);
-                var summary = await file.FinishAsync(synchronize: false, cancellationToken).ConfigureAwait(false);
-                Finished(summary, TapeFileTypes.Archive, start, number, null);
-                foreach (var location in written)
+                Finished(archive.Summary, TapeFileTypes.Archive, archive.StartBlock, number, null);
+                foreach (var location in archive.Written)
                 {
                     context.Index.Add(location);
                     locations[location.Id] = location;
                     newBytes += location.Length;
                 }
 
-                committedBytes += fileBytes;
+                committedBytes += archive.ChunkBytes;
 
-                var done = written.Select(l => l.Id).ToHashSet();
+                var done = archive.Written.Select(l => l.Id).ToHashSet();
                 queue.RemoveAll(done.Contains);
-                if (stopped || file.EarlyWarning)
+                if (archive.Stopped || archive.EarlyWarning)
                 {
-                    await ChangeTapeAsync(file.EarlyWarning ? $"{_tape!.Barcode} reached its early-warning zone" : $"{_tape!.Barcode} is nearly full", cancellationToken).ConfigureAwait(false);
+                    await ChangeTapeAsync(archive.EarlyWarning ? $"{_tape!.Barcode} reached its early-warning zone" : $"{_tape!.Barcode} is nearly full", cancellationToken).ConfigureAwait(false);
                 }
             }
             catch (TapeFullException ex)
@@ -269,7 +260,8 @@ internal sealed class TapeSetWriter(
         var seconds = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds;
         var onTape = _bytesWritten - writtenBefore;
         Log.Info($"{source.VmName} ({(source.Kind == TapeFileTypes.Sql ? $"SQL Server backup ({source.ObjectKind})" : "restore point")} of {source.CreatedUtc:yyyy-MM-dd HH:mm} UTC) is on tape: {Format(newBytes)} of new chunks, {reused} chunk(s) the set had already; tapes {string.Join(", ", needed.Select(s => $"#{s}"))}. " +
-            $"{Format(onTape)} written in {MetricsText.Duration(seconds)} ({MetricsText.Rate(onTape / Math.Max(0.001, seconds))}); waiting for the drive took {MetricsText.Duration((_clock.Elapsed - driveBefore).TotalSeconds)} of it, the rest went to reading the repository.");
+            $"{Format(onTape)} written in {MetricsText.Duration(seconds)} ({MetricsText.Rate(onTape / Math.Max(0.001, seconds))}); waiting for the drive took {MetricsText.Duration((_clock.Elapsed - driveBefore).TotalSeconds)} of it, the rest went to reading the repository." +
+            (onProxy > 0 ? $" The proxy that holds the repository wrote its chunks to the drive itself ({onProxy} archive file(s)): they did not pass this server." : ""));
     }
 
     /// <summary>The catalog on the current tape, then the tape back into its slot.</summary>
@@ -297,6 +289,102 @@ internal sealed class TapeSetWriter(
     internal long Reserve(long? capacity) => Math.Max(options.ReserveMiB * 1024L * 1024, (capacity ?? 0) / 400);
 
     private static string Format(long bytes) => VmBackupTask.Format(bytes);
+
+    /// <summary>Ids sent to a proxy for one archive file at most (a file holds what fits on the tape anyway).</summary>
+    private const int MaxArchiveIds = 262_144;
+
+    /// <summary>An archive file written: its summary, where it starts, the chunks in it, and whether the tape is nearly full.</summary>
+    private sealed record ArchiveWritten(TapeFileSummary Summary, long StartBlock, IReadOnlyList<ChunkLocation> Written, long ChunkBytes, bool Stopped, bool EarlyWarning);
+
+    /// <summary>
+    /// The repository and the drive when both are on the same proxy and its agent writes archive files itself (tape on
+    /// the proxy, spec 2026-11-24-1246); null: this server writes them.
+    /// </summary>
+    private (Storage.Remote.RemoteRepository Repository, Guid Device)? HostedHere(IChunkLocator locator) =>
+        locator is Storage.Remote.RemoteRepository { HostProxyId: { } holder } remote && TapeHostIds.ProxyOf(context.Library.Host) == holder && _drive?.LocalId is { } device
+            ? (remote, device)
+            : null;
+
+    /// <summary>An archive file with as many of <paramref name="queue"/>'s chunks as fit on the tape, written by this server.</summary>
+    private async Task<ArchiveWritten> WriteArchiveAsync(IChunkLocator locator, List<ChunkId> queue, Action<long> progress, CancellationToken cancellationToken)
+    {
+        var (file, start, number) = await BeginFileAsync(TapeFileTypes.Archive, null, cancellationToken).ConfigureAwait(false);
+        var written = new List<ChunkLocation>();
+        long fileBytes = 0;
+        var stopped = false;
+        var limit = Available - (2L * context.Pool.BlockSize);
+        var plan = await locator.PlanReadAsync(queue, cancellationToken).ConfigureAwait(false);
+        await foreach (var chunk in locator.ReadStoredAsync(plan, cancellationToken).ConfigureAwait(false))
+        {
+            var body = TapeEntries.EncodeChunk(chunk.Id, chunk.Record.Span);
+            var length = TapeFormat.RecordHeaderSize + body.Length + (_cipher?.Overhead ?? 0);
+            if (file.EarlyWarning || file.BytesWritten + length >= limit)
+            {
+                stopped = true;
+                break;
+            }
+
+            var position = await file.WriteRecordAsync(TapeFormat.Chunk, body, encrypt: true, cancellationToken).ConfigureAwait(false);
+            written.Add(new ChunkLocation(chunk.Id, _tape!.Sequence!.Value, number, position.Block, position.Offset, length));
+            fileBytes += chunk.Record.Length;
+            progress(fileBytes);
+        }
+
+        await file.WriteRecordAsync(TapeFormat.ArchiveIndex, ChunkLocations.Encode(written), encrypt: true, cancellationToken).ConfigureAwait(false);
+        var summary = await file.FinishAsync(synchronize: false, cancellationToken).ConfigureAwait(false);
+        return new ArchiveWritten(summary, start, written, fileBytes, stopped, file.EarlyWarning);
+    }
+
+    /// <summary>
+    /// The same archive file, written by the proxy that holds the repository and the drive: the chunks go from its
+    /// disk to its drive. This server's view of the tape follows afterwards (its position).
+    /// </summary>
+    private async Task<ArchiveWritten> WriteArchiveOnProxyAsync(
+        Storage.Remote.RemoteRepository repository, Guid device, List<ChunkId> queue, Action<long> progress, CancellationToken cancellationToken)
+    {
+        var header = new TapeFileHeader
+        {
+            Type = TapeFileTypes.Archive, FileId = NewFileId(), SetId = Set.Id, Sequence = _tape!.Sequence!.Value, FileNumber = _fileNumber, CreatedUtc = time.GetUtcNow(),
+        };
+        var key = context.Pool.Encryption == TapeEncryption.Software ? TapeKeys.SetKey(context.Kek!, Set.Id, TapeKeys.SoftwarePurpose) : null;
+        try
+        {
+            var batch = queue.Count > MaxArchiveIds ? queue.GetRange(0, MaxArchiveIds) : queue;
+            var (answer, table) = await repository.WriteTapeArchiveAsync(
+                new Storage.Remote.TapeArchiveArgs(
+                    Guid.Empty, device, context.Pool.BlockSize, TapeJson.ToText(header), key, Set.Id, Available - (2L * context.Pool.BlockSize), header.Sequence, header.FileNumber),
+                batch, new BytesProgress(progress), cancellationToken).ConfigureAwait(false);
+            _clock.Add(TimeSpan.FromSeconds(answer.DriveSeconds));
+            if (answer.TapeFull is { } full)
+            {
+                throw new TapeFullException(full);
+            }
+
+            await _drive!.Drive.ReadPositionAsync(cancellationToken).ConfigureAwait(false);
+            return new ArchiveWritten(
+                new TapeFileSummary(answer.FileId, answer.Blocks, answer.Bytes, answer.Records, answer.Sha256), answer.StartBlock, ChunkLocations.Decode(table), answer.ChunkBytes,
+                answer.Stopped, answer.EarlyWarning);
+        }
+        finally
+        {
+            if (key is not null)
+            {
+                CryptographicOperations.ZeroMemory(key);
+            }
+        }
+    }
+
+    /// <summary>The proxy's progress lines (stored bytes written so far).</summary>
+    private sealed class BytesProgress(Action<long> report) : IProgress<string>
+    {
+        public void Report(string value)
+        {
+            if (long.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var bytes))
+            {
+                report(bytes);
+            }
+        }
+    }
 
     private async Task<(TapeFileWriter Writer, long StartBlock, int FileNumber)> BeginFileAsync(string type, Guid? copyId, CancellationToken cancellationToken)
     {

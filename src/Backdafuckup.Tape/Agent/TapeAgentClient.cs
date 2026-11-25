@@ -23,6 +23,9 @@ public sealed class TapeAgentClient(ITapeHost host, Func<CancellationToken, Task
     /// </summary>
     public bool DiscoverOnHello { get; init; } = true;
 
+    /// <summary>Where the devices opened for the server are registered for other parts of the agent; null: nowhere.</summary>
+    public LocalTapeDevices? Local { get; init; }
+
     /// <summary>Runs until stopped; connection errors are logged and retried.</summary>
     public async Task RunAsync(CancellationToken cancellationToken)
     {
@@ -119,7 +122,16 @@ public sealed class TapeAgentClient(ITapeHost host, Func<CancellationToken, Task
 
             foreach (var (_, open) in handles)
             {
+                Unregister(open);
                 await open.Device.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+
+        void Unregister(OpenDevice open)
+        {
+            if (open.LocalId is { } id)
+            {
+                Local?.Unregister(id);
             }
         }
 
@@ -149,19 +161,24 @@ public sealed class TapeAgentClient(ITapeHost host, Func<CancellationToken, Task
                     case TapeAgentMessageTypes.Open:
                         var device = await host.OpenAsync(request.Serial ?? string.Empty, session.Token).ConfigureAwait(false);
                         var handle = Interlocked.Increment(ref nextHandle);
-                        var opened = new OpenDevice(device, System.Threading.Channels.Channel.CreateUnbounded<(TapeAgentMessage, byte[])>(new() { SingleReader = true, SingleWriter = true }));
+                        var opened = new OpenDevice(device, System.Threading.Channels.Channel.CreateUnbounded<(TapeAgentMessage, byte[])>(new() { SingleReader = true, SingleWriter = true }))
+                        {
+                            LocalId = Local?.Register(device),
+                        };
                         opened.Worker = Task.Run(() => WorkAsync(opened), CancellationToken.None);
                         handles[handle] = opened;
                         log($"Opened {device.Path} (serial {request.Serial}) for the backup server.");
                         await Reply(new TapeAgentMessage
                         {
                             Type = TapeAgentMessageTypes.Opened, Id = request.Id, Handle = handle, Path = device.Path, MaxTransfer = Math.Min(device.MaxTransferLength, MaxData),
+                            LocalId = opened.LocalId,
                         }).ConfigureAwait(false);
                         break;
 
                     case TapeAgentMessageTypes.Close:
                         if (handles.TryRemove(request.Handle, out var closing))
                         {
+                            Unregister(closing);
                             closing.Queue.Writer.TryComplete();
                             await closing.Worker.WaitAsync(session.Token).ConfigureAwait(false);
                             await closing.Device.DisposeAsync().ConfigureAwait(false);
@@ -277,5 +294,7 @@ public sealed class TapeAgentClient(ITapeHost host, Func<CancellationToken, Task
         public System.Threading.Channels.Channel<(TapeAgentMessage Header, byte[] Data)> Queue => queue;
 
         public Task Worker { get; set; } = Task.CompletedTask;
+
+        public Guid? LocalId { get; init; }
     }
 }

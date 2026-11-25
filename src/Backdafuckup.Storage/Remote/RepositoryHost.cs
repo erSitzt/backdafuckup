@@ -20,9 +20,12 @@ namespace Backdafuckup.Storage.Remote;
 /// </param>
 public sealed class RepositoryHost(
     TimeProvider? time = null, Action<string>? log = null, Func<string, string?>? checkPath = null, IDirectDiskBackup? direct = null,
-    Func<AttachArgs, CancellationToken, Task<IReadOnlyList<RepositoryLane>>>? connectData = null)
+    Func<AttachArgs, CancellationToken, Task<IReadOnlyList<RepositoryLane>>>? connectData = null, IHostedTapeArchives? tapeArchives = null)
     : IAsyncDisposable
 {
+    /// <summary>Tape archive files written here from a repository to a drive of this machine; null: not on this machine.</summary>
+    internal IHostedTapeArchives? TapeArchives => tapeArchives;
+
     /// <summary>How long a token may wait for its connection.</summary>
     public static readonly TimeSpan TokenLifetime = TimeSpan.FromMinutes(5);
 
@@ -594,6 +597,15 @@ public sealed class RepositoryHost(
                 case RepoOp.CollectGarbage:
                     await ReplyAsync(lane, request, await host.Repository(Args<RepoArgs>(request).RepositoryId).CollectGarbageAsync(progress, ct).ConfigureAwait(false)).ConfigureAwait(false);
                     break;
+                case RepoOp.WriteTapeArchive:
+                {
+                    var args = Args<TapeArchiveArgs>(request);
+                    var archives = host.TapeArchives ?? throw new NotSupportedException("The agent on this machine cannot write tape archives from its repositories.");
+                    var (answer, locations) = await archives.WriteAsync(host.Repository(args.RepositoryId), args, ChunkIds.Unpack(request.Data.Span), progress, ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, answer, locations).ConfigureAwait(false);
+                    break;
+                }
+
                 case RepoOp.Verify:
                 {
                     var args = Args<VerifyArgs>(request);

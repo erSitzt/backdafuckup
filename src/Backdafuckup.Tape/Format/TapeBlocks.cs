@@ -140,6 +140,9 @@ public sealed class TransferClock
     public TimeSpan Elapsed => TimeSpan.FromSeconds(Interlocked.Read(ref _ticks) / (double)System.Diagnostics.Stopwatch.Frequency);
 
     public void Add(long startTimestamp) => Interlocked.Add(ref _ticks, System.Diagnostics.Stopwatch.GetTimestamp() - startTimestamp);
+
+    /// <summary>Time a drive took elsewhere (on the proxy that wrote a file itself).</summary>
+    public void Add(TimeSpan elapsed) => Interlocked.Add(ref _ticks, (long)(elapsed.TotalSeconds * System.Diagnostics.Stopwatch.Frequency));
 }
 
 /// <summary>A file was cut off (a filemark or the end of data before its trailer): it is torn and is not used.</summary>

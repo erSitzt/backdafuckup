@@ -72,7 +72,7 @@ public sealed class TapeAgentConnection(WebSocket socket, string name, TapeAgent
     {
         var (reply, _) = await RequestAsync(new TapeAgentMessage { Type = TapeAgentMessageTypes.Open, Serial = serial }, default, RequestTimeout, cancellationToken).ConfigureAwait(false);
         var opened = Expect(reply, TapeAgentMessageTypes.Opened);
-        return new AgentScsiDevice(this, opened.Handle, $"{name}: {opened.Path}", opened.MaxTransfer);
+        return new AgentScsiDevice(this, opened.Handle, $"{name}: {opened.Path}", opened.MaxTransfer) { LocalId = opened.LocalId };
     }
 
     /// <summary>The agent runs posted commands in order and in chains (protocol 2).</summary>
@@ -169,8 +169,10 @@ public sealed class TapeAgentConnection(WebSocket socket, string name, TapeAgent
             : throw new InvalidDataException($"The {name} answered '{reply.Type}' instead of '{type}'.");
 
     /// <summary>A device opened on the agent; commands go through the control connection.</summary>
-    private sealed class AgentScsiDevice(TapeAgentConnection connection, long handle, string path, int maxTransfer) : IPipelinedScsiDevice
+    private sealed class AgentScsiDevice(TapeAgentConnection connection, long handle, string path, int maxTransfer) : IPipelinedScsiDevice, ILocallyKnownDevice
     {
+        public Guid? LocalId { get; init; }
+
         private const int MaxData = 1024 * 1024;
         private int _closed;
 

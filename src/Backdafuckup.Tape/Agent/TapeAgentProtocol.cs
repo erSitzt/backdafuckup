@@ -87,6 +87,9 @@ public sealed record TapeAgentMessage
 
     public int MaxTransfer { get; init; }
 
+    /// <summary>The agent's local id of an opened device (an agent that also uses it itself, see <see cref="LocalTapeDevices"/>).</summary>
+    public Guid? LocalId { get; init; }
+
     public string? Name { get; init; }
 
     public byte[]? Cdb { get; init; }

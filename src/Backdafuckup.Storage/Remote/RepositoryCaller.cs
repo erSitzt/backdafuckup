@@ -84,6 +84,9 @@ public enum RepoOp : ushort
     BeginSqlImport = 81,
     ImportWriteFile = 82,
     ImportCommit = 83,
+
+    // Tape on the proxy
+    WriteTapeArchive = 90,
 }
 
 /// <summary>The operation failed on the host; <see cref="RemoteType"/> names the host's exception.</summary>

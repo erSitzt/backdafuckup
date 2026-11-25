@@ -243,6 +243,21 @@ public sealed class RemoteRepository(
 
     public ChunkReadPlan PlanRead(IEnumerable<ChunkId> ids) => PlanReadAsync([.. ids], CancellationToken.None).AsTask().GetAwaiter().GetResult();
 
+    /// <summary>
+    /// Has the proxy write one tape archive file from this repository to a drive it has open (tape on the proxy); the
+    /// answer and the chunk location table of the chunks written.
+    /// </summary>
+    public async Task<(TapeArchiveAnswer Answer, byte[] Locations)> WriteTapeArchiveAsync(
+        TapeArchiveArgs args, IReadOnlyList<ChunkId> chunks, IProgress<string>? progress, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        ArgumentNullException.ThrowIfNull(chunks);
+        var caller = await EnsureOpenAsync(cancellationToken).ConfigureAwait(false);
+        using var reply = await caller.CallAsync(
+            RepoOp.WriteTapeArchive, args with { RepositoryId = repositoryId }, ChunkIds.Pack([.. chunks]), cancellationToken, progress).ConfigureAwait(false);
+        return (RepositoryCaller.Read<TapeArchiveAnswer>(reply), reply.Data.ToArray());
+    }
+
     /// <summary>The host plans; the summary comes back, and the plan carries the ids, which the host plans again when it is read.</summary>
     public async ValueTask<ChunkReadPlan> PlanReadAsync(IReadOnlyCollection<ChunkId> ids, CancellationToken cancellationToken)
     {

@@ -306,6 +306,15 @@ after asking.
   repository is opened. Moves need nothing new: imports into a proxy repository and reads from it already work through
   the server. Console: *On* in both add-extent dialogs, the proxy's name on the extents. Tests: extent on a proxy
   (placement, same-volume refusal, moves both ways, offline), a proxy repository converted into a scale-out.
+- Tape on the proxy (2026-11-25): when the restore point's repository and the job's drive are on the same proxy,
+  `TapeSetWriter` has the proxy write each archive file (`RepoOp.WriteTapeArchive` 90, `IHostedTapeArchives`,
+  `ProxyTapeArchives`): the agent registers the devices its tape channel opens for the server (`LocalTapeDevices`, the
+  `Opened` reply's `LocalId`), the repository host reads the chunks locally and writes them through its own `TapeDrive`
+  on that device, with the header and software key from the server; it answers the file summary and the chunk location
+  table (or "tape full"), and the server records the file, follows the drive's position and does the rest as before.
+  Test: a proxy with repository and fake library, encrypted set over several tapes, import back byte for byte.
+- Proxy switch "only when named" (2026-11-25): automatic selection (HotAdd, NBD readers and movers, SAN proxy) leaves
+  such a proxy out; jobs naming it still use it; a shared storage snapshot may use it when one of its jobs names it.
 - Repository disks (2026-11-25): the server polls `disk-list` every minute, a proxy repository on a disk with a problem
   is *Offline* with the reason (`ProxyAgents.RepositoryDiskProblem`), gauge `bdfu_proxy_repository_disk_up`, alert
   `BackdafuckupRepositoryDiskDown`; removal (`disk-remove`, `POST …/repository-disks/{name}/remove`, dry run, name to

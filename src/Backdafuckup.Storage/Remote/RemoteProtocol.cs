@@ -86,3 +86,36 @@ public static class StoredItem
 {
     public const int HeaderSize = ChunkId.Size + 4;
 }
+
+/// <summary>
+/// An archive file of a tape set, written on the repository's machine from its repository to a tape drive open there
+/// (spec 2026-11-24-1246, tape on the proxy): the chunks never cross the network.
+/// </summary>
+/// <param name="DeviceId">The drive as the machine's tape channel opened it for the server.</param>
+/// <param name="BlockSize">The media pool's block size.</param>
+/// <param name="HeaderJson">The file's header, as the tape format writes it.</param>
+/// <param name="Key">The set's key for software encryption, or null (the key travels only over the server's TLS connection).</param>
+/// <param name="Limit">Bytes the file may take at most (the tape's room less the reserve).</param>
+/// <param name="Sequence">The tape's number in its set (for the chunk locations).</param>
+public sealed record TapeArchiveArgs(
+    Guid RepositoryId, Guid DeviceId, int BlockSize, string HeaderJson, byte[]? Key, Guid SetId, long Limit, int Sequence, int FileNumber);
+
+/// <summary>
+/// The archive file written: its summary as the tape format reports it, the stored bytes of its chunks, whether it
+/// stopped before every chunk was in (the tape nearly full, or its early warning), and how long the drive took. With
+/// <paramref name="TapeFull"/> the file was cut off by the end of the tape and counts for nothing.
+/// </summary>
+/// <param name="StartBlock">The block the file starts at.</param>
+public sealed record TapeArchiveAnswer(
+    long StartBlock, ulong FileId, uint Blocks, long Bytes, long Records, string Sha256, long ChunkBytes, bool Stopped, bool EarlyWarning, double DriveSeconds, string? TapeFull = null);
+
+/// <summary>Writes tape archive files from the machine's repositories to its own tape drives (the proxy's agent).</summary>
+public interface IHostedTapeArchives
+{
+    /// <summary>
+    /// Writes one archive file with as many of <paramref name="chunks"/> as fit, in that order; the reply's data is the
+    /// tape format's chunk location table of those written. Progress reports the stored bytes written so far.
+    /// </summary>
+    Task<(TapeArchiveAnswer Answer, byte[] Locations)> WriteAsync(
+        IChunkLocator repository, TapeArchiveArgs args, IReadOnlyList<ChunkId> chunks, IProgress<string>? progress, CancellationToken cancellationToken);
+}

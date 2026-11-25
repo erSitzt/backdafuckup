@@ -60,6 +60,9 @@ public sealed class OpenedDrive(IScsiDevice device, TapeDrive drive) : IAsyncDis
 {
     public TapeDrive Drive => drive;
 
+    /// <summary>The id under which the agent that opened the drive uses it itself (a proxy writing tape archives from its repository); null otherwise.</summary>
+    public Guid? LocalId => (device as Backdafuckup.Tape.Agent.ILocallyKnownDevice)?.LocalId;
+
     public ValueTask DisposeAsync() => device.DisposeAsync();
 }
 
