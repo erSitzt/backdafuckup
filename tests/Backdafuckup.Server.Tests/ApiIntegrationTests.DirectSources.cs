@@ -137,6 +137,46 @@ public sealed partial class ApiIntegrationTests
     }
 
     [Fact]
+    public async Task A_proxy_left_out_of_automatic_selection_reads_only_for_jobs_that_name_it()
+    {
+        var client = await SignedInClientAsync();
+        var holder = await StartSourceProxyAsync(client, "repo-no-nbd2", connectNbd: (options, _) =>
+            Task.FromException<NbdClient>(new NbdException($"cannot connect to {options.Host}:{options.Port}", new SocketException((int)SocketError.TimedOut))), addresses: ["127.0.0.1"]);
+        var reader = await StartSourceProxyAsync(client, "production-proxy");
+        try
+        {
+            var excluded = await Read<ProxyDto>(client.PutAsJsonAsync($"/api/proxies/{reader.Id}/automatic", new SetProxyAutomaticDto(true), Ct));
+            Assert.True(excluded.ExcludeFromAutomatic);
+            var (vm, disks) = _pool.AddVm("app-named", 8L << 20);
+            _pool.WriteDisk(disks[0], 1L << 20, RandomNumberGenerator.GetBytes(2 << 20));
+            var job = await XenJobIntoProxyAsync(client, holder.Id, vm, "app-named");
+
+            // Automatic: the holder cannot reach NBD, and the only other proxy is left out, so the disk goes through this server.
+            var run = await RunVsphereJobAsync(client, job);
+            Assert.DoesNotContain(run.Log, l => l.Contains("production-proxy", StringComparison.Ordinal));
+            Assert.DoesNotContain(reader.Log, l => l.Contains("over NBD from", StringComparison.Ordinal));
+            await AssertXenPointMatchesAsync(client, job, disks[0]);
+
+            // A job that names it uses it.
+            var saved = (await client.GetFromJsonAsync<System.Text.Json.Nodes.JsonObject>($"/api/jobs/{job}", Ct))!;
+            saved["proxyIds"] = new System.Text.Json.Nodes.JsonArray(holder.Id.ToString(), reader.Id.ToString());
+            (await client.PutAsJsonAsync($"/api/jobs/{job}", saved, Ct)).EnsureSuccessStatusCode();
+            _pool.WriteDisk(disks[0], 5L << 20, RandomNumberGenerator.GetBytes(64 << 10));
+            var named = await RunVsphereJobAsync(client, job);
+            Assert.Contains(named.Log, l => l.Contains("backed up on proxy production-proxy, which reads it over NBD and sends it to proxy repo-no-nbd2 directly", StringComparison.Ordinal));
+            await AssertXenPointMatchesAsync(client, job, disks[0]);
+
+            // Back on: automatic selection may pick it again.
+            Assert.False((await Read<ProxyDto>(client.PutAsJsonAsync($"/api/proxies/{reader.Id}/automatic", new SetProxyAutomaticDto(false), Ct))).ExcludeFromAutomatic);
+        }
+        finally
+        {
+            await reader.StopAsync();
+            await holder.StopAsync();
+        }
+    }
+
+    [Fact]
     public async Task A_vm_on_a_lun_sr_is_read_from_the_array_snapshot_by_the_proxy_that_holds_the_repository()
     {
         var client = await SignedInClientAsync();

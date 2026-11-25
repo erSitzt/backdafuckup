@@ -169,7 +169,8 @@ public interface ISnapshotLifecycleHook
 /// </param>
 public sealed record VmSnapshotContext(
     Guid SessionId, Guid JobId, Guid ConnectionId, IHypervisorSession Hypervisor, IVmBackupSession Session, IReadOnlyDictionary<string, ChangeToken?> Previous, int MaxPeers = 1,
-    int RunVms = 0, int Attempt = 1, Guid? GroupId = null, int GroupSize = 0, bool FailoverToStandard = true, Guid? PreferredProxyId = null);
+    int RunVms = 0, int Attempt = 1, Guid? GroupId = null, int GroupSize = 0, bool FailoverToStandard = true, Guid? PreferredProxyId = null,
+    IReadOnlyList<Guid>? AllowedProxyIds = null);
 
 /// <summary>
 /// The disks of one VM read from an array snapshot instead of from the VM snapshot: their changed extents (asked while the

@@ -31,7 +31,8 @@ public sealed record ProxyDto(
     bool TapeEnabled = false,
     bool TapeConnected = false,
     bool RepositoryDisksEnabled = false,
-    IReadOnlyList<ProxyRepositoryDiskDto>? RepositoryDisks = null);
+    IReadOnlyList<ProxyRepositoryDiskDto>? RepositoryDisks = null,
+    bool ExcludeFromAutomatic = false);
 
 public sealed record CreateProxyDto(string Name);
 
@@ -40,6 +41,9 @@ public sealed record SetProxyTapeDto(bool Enabled);
 
 /// <summary>Whether the proxy may prepare repository disks (log in to a target, partition, format and mount a blank LUN); off by default.</summary>
 public sealed record SetProxyRepositoryDisksDto(bool Enabled);
+
+/// <summary>Whether jobs and restores that choose their proxies automatically leave the proxy out (it serves only those that name it).</summary>
+public sealed record SetProxyAutomaticDto(bool ExcludeFromAutomatic);
 
 /// <summary>A repository disk of a proxy: a LUN with one file system, mounted at <paramref name="MountPath"/> for repositories.</summary>
 /// <param name="Problem">Why it cannot be used now (not mounted, another file system there, no answer), or null.</param>

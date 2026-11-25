@@ -107,14 +107,22 @@ internal static class VSphereHotAdd
 
     /// <summary>
     /// The connected proxies with HotAdd that run as VMs of this vCenter, found by their SMBIOS UUID (as shown, and with
-    /// the first three groups byte-swapped); the others with the reason they cannot serve.
+    /// the first three groups byte-swapped); the others with the reason they cannot serve. With <paramref name="allowed"/>
+    /// only those, without it only those automatic proxy selection may pick.
     /// </summary>
-    public static async Task<(IReadOnlyList<ProxyVm> Usable, IReadOnlyList<string> Refused)> ResolveAsync(VimSession vim, IProxyPool pool, CancellationToken cancellationToken)
+    public static async Task<(IReadOnlyList<ProxyVm> Usable, IReadOnlyList<string> Refused)> ResolveAsync(
+        VimSession vim, IProxyPool pool, CancellationToken cancellationToken, IReadOnlyCollection<Guid>? allowed = null)
     {
         var usable = new List<ProxyVm>();
         var refused = new List<string>();
         foreach (var proxy in pool.Connected())
         {
+            if (!proxy.UsableFor(allowed))
+            {
+                refused.Add(allowed is { Count: > 0 } ? $"proxy {proxy.Name} is not one of the job's proxies" : $"proxy {proxy.Name} is left out of automatic proxy selection");
+                continue;
+            }
+
             if (!proxy.Capabilities.Contains(ProxyCapabilities.HotAdd))
             {
                 refused.Add($"proxy {proxy.Name} (host {proxy.HostName}) cannot hot-add disks");

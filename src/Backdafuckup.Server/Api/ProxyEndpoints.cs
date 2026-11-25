@@ -39,6 +39,10 @@ public static class ProxyEndpoints
         proxies.MapPut("/{id:guid}/repository-disks", (Guid id, SetProxyRepositoryDisksDto request, ProxyAgents agents, CancellationToken ct) =>
             Run(async () => Results.Ok(await agents.SetRepositoryDisksAsync(id, request.Enabled, ct))))
             .WithDescription("Lets a proxy prepare repository disks (log in to a target you name, partition, format and mount a blank LUN of it), or not. Off by default.");
+        proxies.MapPut("/{id:guid}/automatic", (Guid id, SetProxyAutomaticDto request, ProxyAgents agents, CancellationToken ct) =>
+            Run(async () => Results.Ok(await agents.SetAutomaticAsync(id, request.ExcludeFromAutomatic, ct))))
+            .WithDescription("Leaves a proxy out of automatic proxy selection (excludeFromAutomatic: true), or lets it be picked again. Left out, it reads sources and moves " +
+                             "data only for jobs that name it in their proxy list; repositories and tape it holds are served as before.");
         proxies.MapGet("/{id:guid}/repository-disks", (Guid id, ProxyAgents agents, CancellationToken ct) => Run(async () => Results.Ok(await agents.ListDisksAsync(id, ct))))
             .WithDescription("The proxy's repository disks and their state now, as its agent sees them.");
         proxies.MapPost("/{id:guid}/repository-disks/scan", (Guid id, ScanProxyDisksDto request, ProxyAgents agents, CancellationToken ct) =>

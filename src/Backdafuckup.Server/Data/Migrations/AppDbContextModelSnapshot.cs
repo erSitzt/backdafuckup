@@ -1603,6 +1603,10 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("enrolled_utc");
 
+                    b.Property<bool>("ExcludeFromAutomatic")
+                        .HasColumnType("boolean")
+                        .HasColumnName("exclude_from_automatic");
+
                     b.Property<string>("HostName")
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)")

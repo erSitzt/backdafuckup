@@ -192,7 +192,7 @@ public sealed class ProxyAgents(
         }
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var connection = new ProxyConnection(proxy.Id, proxy.Name, socket, hello, stop);
+        var connection = new ProxyConnection(proxy.Id, proxy.Name, socket, hello, stop) { Automatic = !proxy.ExcludeFromAutomatic };
         if (_connections.TryGetValue(proxy.Id, out var older))
         {
             await older.Stop.CancelAsync().ConfigureAwait(false);
@@ -317,6 +317,26 @@ public sealed class ProxyAgents(
         proxy.RepositoryDisksEnabled = enabled;
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         logger.LogInformation("Proxy {Proxy}: preparing repository disks turned {State}.", proxy.Name, enabled ? "on" : "off");
+        return ToDto(proxy);
+    }
+
+    /// <summary>
+    /// Leaves the proxy out of automatic proxy selection, or not: jobs and restores that choose automatically no longer
+    /// pick it (those that name it still use it); repositories and tape it holds are served as before.
+    /// </summary>
+    public async Task<ProxyDto> SetAutomaticAsync(Guid proxyId, bool exclude, CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var proxy = await db.Proxies.FirstOrDefaultAsync(p => p.Id == proxyId, cancellationToken).ConfigureAwait(false)
+            ?? throw new ProxyRequestException($"Proxy {proxyId} does not exist.", StatusCodes.Status404NotFound);
+        proxy.ExcludeFromAutomatic = exclude;
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        if (_connections.TryGetValue(proxyId, out var connection))
+        {
+            connection.Automatic = !exclude;
+        }
+
+        logger.LogInformation("Proxy {Proxy}: automatic selection {State}.", proxy.Name, exclude ? "leaves it out" : "may pick it");
         return ToDto(proxy);
     }
 
@@ -800,7 +820,7 @@ public sealed class ProxyAgents(
 
     public IReadOnlyList<ProxyInfo> Connected() =>
         [.. _connections.Values.Select(c => new ProxyInfo(c.ProxyId, c.Name, c.Hello.HostName, c.Hello.SmbiosUuid, c.Hello.BiosSerial, c.Hello.Capabilities ?? [], c.Hello.InitiatorName, c.Hello.SanRefusal,
-            ProxyPlatforms.Of(c.Hello.Platform)))];
+            ProxyPlatforms.Of(c.Hello.Platform), c.Automatic))];
 
     public async Task LoginIscsiAsync(Guid proxyId, IReadOnlyList<string> portals, string targetIqn, CancellationToken cancellationToken)
     {
@@ -948,7 +968,7 @@ public sealed class ProxyAgents(
             hello?.SmbiosUuid ?? proxy.SmbiosUuid, hello?.Addresses ?? [], hello?.Capabilities ?? [], hello?.Devices?.Count ?? 0,
             connection is not null ? time.GetUtcNow() : proxy.LastSeenUtc, proxy.LastAddress, proxy.CreatedUtc, proxy.InstallTokenExpiresUtc, hello?.InitiatorName, hello?.SanRefusal,
             hello is not null ? ProxyPlatforms.Of(hello.Platform) : proxy.Platform, proxy.TapeEnabled, tapeChannels.Connection(proxy.Id) is not null,
-            proxy.RepositoryDisksEnabled, (connection?.RepositoryDisks ?? hello?.RepositoryDisks)?.Select(ToDto).ToList());
+            proxy.RepositoryDisksEnabled, (connection?.RepositoryDisks ?? hello?.RepositoryDisks)?.Select(ToDto).ToList(), proxy.ExcludeFromAutomatic);
     }
 
     /// <summary>The install answer: the enroll command, and the one-liner and script when the server has an agent package.</summary>
@@ -1117,6 +1137,9 @@ internal sealed class ProxyConnection(Guid proxyId, string name, WebSocket socke
 
     /// <summary>The proxy's repository disks as last reported (the hello, then every disk list or preparation).</summary>
     public IReadOnlyList<ProxyRepositoryDisk>? RepositoryDisks { get; set; } = hello.RepositoryDisks;
+
+    /// <summary>Whether automatic proxy selection may pick it (the proxy's setting, kept current while it is connected).</summary>
+    public bool Automatic { get; set; } = true;
 
     /// <summary>The data port the agent opened for other proxies (stage 5), and its TLS key; null: none.</summary>
     public (int Port, string Pin)? Data { get; set; }

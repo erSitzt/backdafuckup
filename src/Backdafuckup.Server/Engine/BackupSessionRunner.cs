@@ -515,7 +515,7 @@ internal sealed class VmBackupTask(
                 _arrayLease = await arrayHook.OnVmSnapshotCreatedAsync(
                     new VmSnapshotContext(
                         session.Id, job.Id, job.ConnectionId, hypervisor, backup, previous, maxPeers, runVms, attempt, _phases.GroupId, _phases.GroupSize, job.FailoverToStandardBackup,
-                        HostProxy(writer)),
+                        HostProxy(writer), job.ProxyIds.Count > 0 ? job.ProxyIds : null),
                     _log, cancellationToken).ConfigureAwait(false);
             }
 
@@ -1193,7 +1193,7 @@ internal sealed class VmBackupTask(
         // snapshot LUNs, NBD exports) when its agent can and the job's proxies include it.
         var holder = HostProxy(writer);
         var connected = proxies?.Connected() ?? [];
-        bool Allowed(Guid id) => job.ProxyIds.Count == 0 || job.ProxyIds.Contains(id);
+        bool Allowed(Guid id) => connected.FirstOrDefault(p => p.Id == id)?.UsableFor(job.ProxyIds) ?? (job.ProxyIds.Count == 0 || job.ProxyIds.Contains(id));
         bool Can(ProxyInfo p, string capability) => p.Capabilities.Contains(capability, StringComparer.Ordinal);
         var holderReads = holder is { } holderId && Allowed(holderId) && connected.Any(p => p.Id == holderId && Can(p, ProxyCapabilities.DirectSources));
 

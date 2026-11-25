@@ -476,11 +476,11 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
                 return _proxy;
             }
 
-            var (usable, refused) = await VSphereHotAdd.ResolveAsync(Vim, pool, cancellationToken).ConfigureAwait(false);
+            var (usable, refused) = await VSphereHotAdd.ResolveAsync(Vim, pool, cancellationToken, _allowedProxyIds).ConfigureAwait(false);
             if (_allowedProxyIds is { Count: > 0 } allowed)
             {
                 var names = pool.Connected().Where(p => allowed.Contains(p.Id)).Select(p => p.Name).ToList();
-                usable = [.. usable.Where(p => allowed.Contains(p.Proxy.Id))];
+                refused = [.. refused.Where(r => !r.EndsWith(" is not one of the job's proxies", StringComparison.Ordinal))];
                 if (usable.Count == 0)
                 {
                     throw new InvalidOperationException(

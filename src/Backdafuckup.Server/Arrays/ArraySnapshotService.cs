@@ -699,7 +699,10 @@ public sealed class ArraySnapshotService(
         }
 
         var preferred = members.Select(m => m.Context.PreferredProxyId).FirstOrDefault(id => id is not null);
-        (state.Proxy, state.HostName) = await ChooseProxyAsync(state.Array, system, [.. portals.Select(p => p.Address).Distinct(StringComparer.Ordinal)], preferred, log, ct)
+        // The SAN proxy is chosen automatically (one array snapshot serves the VMs of several jobs); one left out of automatic
+        // selection is a candidate when one of these jobs names it.
+        var named = members.SelectMany(m => m.Context.AllowedProxyIds ?? []).ToHashSet();
+        (state.Proxy, state.HostName) = await ChooseProxyAsync(state.Array, system, [.. portals.Select(p => p.Address).Distinct(StringComparer.Ordinal)], preferred, named, log, ct)
             .ConfigureAwait(false);
         MarkBusy(state.Proxy.Id);
 
@@ -803,7 +806,7 @@ public sealed class ArraySnapshotService(
     /// is not used, the log says why.
     /// </remarks>
     private async Task<(ProxyInfo Proxy, string HostName)> ChooseProxyAsync(
-        IStorageArraySession array, StorageSystemEntity system, IReadOnlyList<string> portals, Guid? preferred, IOperationLog log, CancellationToken ct)
+        IStorageArraySession array, StorageSystemEntity system, IReadOnlyList<string> portals, Guid? preferred, IReadOnlySet<Guid> named, IOperationLog log, CancellationToken ct)
     {
         // Why the proxy holding the repository was not chosen, as found on the way.
         string? notChosen = null;
@@ -821,17 +824,26 @@ public sealed class ArraySnapshotService(
 
         async Task<(ProxyInfo Proxy, string HostName)> ChooseAsync()
         {
-            var connected = proxies.Connected();
-            if (preferred is { } id && connected.FirstOrDefault(p => p.Id == id) is { } holder &&
-                (!holder.Capabilities.Contains(ProxyAgentProtocol.CapabilitySan, StringComparer.Ordinal) || holder.InitiatorName is not { Length: > 0 }))
+            // Those automatic selection may pick, and those the jobs name.
+            var all = proxies.Connected();
+            var connected = all.Where(p => p.Automatic || named.Contains(p.Id)).ToList();
+            if (preferred is { } id && all.FirstOrDefault(p => p.Id == id) is { } holder)
             {
-                notChosen = holder.SanRefusal?.Replace("\n", "; ", StringComparison.Ordinal) ?? "it has no SAN access";
+                if (!holder.Automatic && !named.Contains(holder.Id))
+                {
+                    notChosen = "it is left out of automatic proxy selection";
+                }
+                else if (!holder.Capabilities.Contains(ProxyAgentProtocol.CapabilitySan, StringComparer.Ordinal) || holder.InitiatorName is not { Length: > 0 })
+                {
+                    notChosen = holder.SanRefusal?.Replace("\n", "; ", StringComparison.Ordinal) ?? "it has no SAN access";
+                }
             }
 
             var san = connected.Where(p => p.Capabilities.Contains(ProxyAgentProtocol.CapabilitySan, StringComparer.Ordinal) && p.InitiatorName is { Length: > 0 }).ToList();
             if (san.Count == 0)
             {
-                var why = connected.Count == 0 ? "no proxy is connected" : string.Join("; ", connected.Select(p => $"{p.Name}: {p.SanRefusal?.Replace("\n", "; ", StringComparison.Ordinal) ?? "no SAN access"}"));
+                var why = all.Count == 0 ? "no proxy is connected" : string.Join("; ", all.Select(p =>
+                    $"{p.Name}: {(!p.Automatic && !named.Contains(p.Id) ? "left out of automatic proxy selection" : p.SanRefusal?.Replace("\n", "; ", StringComparison.Ordinal) ?? "no SAN access")}"));
                 throw new ArrayPathException($"No proxy with SAN access ({why}).", "no_proxy");
             }
 

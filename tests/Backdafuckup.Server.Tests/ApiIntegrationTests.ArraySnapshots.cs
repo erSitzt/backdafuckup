@@ -203,6 +203,29 @@ public sealed partial class ApiIntegrationTests
     }
 
     [Fact]
+    public async Task A_san_proxy_left_out_of_automatic_selection_reads_only_for_a_job_that_names_it()
+    {
+        var (service, array, pool, srUuid, connectionId, _) = await ArraySetupAsync();
+        var (leaf, baseVdi, image, _) = LvhdImage(srUuid);
+        pool.Luns[SrWwn.ToLowerInvariant()] = image;
+        pool.Automatic = false;
+
+        // A job without a proxy list: the only SAN proxy is left out, the VM is read normally and the log says why.
+        var backup = new ArrayFakeSession(srUuid, leaf, baseVdi, image);
+        var log = new RecordingLog();
+        Assert.Null(await service.OnVmSnapshotCreatedAsync(Context(connectionId, backup), log, Ct));
+        Assert.False(backup.Released);
+        Assert.Contains(log.Entries, e => e.Message.Contains("No proxy with SAN access (proxy01: left out of automatic proxy selection)", StringComparison.Ordinal));
+        await WaitUntilAsync(() => !array.Volumes.Values.Any(v => v["copyOfID"] is not null));
+
+        // A job that names it: read from the array snapshot through it.
+        var named = new ArrayFakeSession(srUuid, leaf, baseVdi, image);
+        await using var lease = await service.OnVmSnapshotCreatedAsync(Context(connectionId, named) with { AllowedProxyIds = [pool.ProxyId] }, new RecordingLog(), Ct);
+        Assert.NotNull(lease);
+        Assert.True(named.Released);
+    }
+
+    [Fact]
     public async Task Without_failover_to_standard_backup_a_failed_array_path_fails_the_vm_instead_of_reading_its_vm_snapshot()
     {
         var (service, array, pool, srUuid, connectionId, systemId) = await ArraySetupAsync();
@@ -845,7 +868,10 @@ public sealed partial class ApiIntegrationTests
         /// <summary>Other connected proxies (without SAN access), e.g. one holding a repository.</summary>
         public List<ProxyInfo> Others { get; } = [];
 
-        public IReadOnlyList<ProxyInfo> Connected() => [new ProxyInfo(ProxyId, "proxy01", "proxy01", null, null, [.. Capabilities], Initiator), .. Others];
+        /// <summary>Whether automatic proxy selection may pick proxy01 (false: only when a job names it).</summary>
+        public bool Automatic { get; set; } = true;
+
+        public IReadOnlyList<ProxyInfo> Connected() => [new ProxyInfo(ProxyId, "proxy01", "proxy01", null, null, [.. Capabilities], Initiator, Automatic: Automatic), .. Others];
 
         /// <summary>Thrown by the login (the agent's error reply), if set.</summary>
         public Exception? LoginFailure { get; set; }

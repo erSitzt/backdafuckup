@@ -122,6 +122,7 @@ public static class EndpointRoles
         ["PUT /api/proxies/{id:guid}/tape"] = Security.Policies.Administer, // lets the proxy serve its machine's tape devices
         ["POST /api/proxies/{id:guid}/renew"] = Security.Policies.Administer,
         ["PUT /api/proxies/{id:guid}/repository-disks"] = Security.Policies.Administer, // lets the proxy partition and format LUNs
+        ["PUT /api/proxies/{id:guid}/automatic"] = Security.Policies.Administer, // which proxies jobs pick automatically
         ["GET /api/proxies/{id:guid}/repository-disks"] = Security.Policies.Administer,
         ["POST /api/proxies/{id:guid}/repository-disks/scan"] = Security.Policies.Administer, // logs the proxy in to a target
         ["POST /api/proxies/{id:guid}/repository-disks"] = Security.Policies.Administer, // partitions, formats and mounts a LUN

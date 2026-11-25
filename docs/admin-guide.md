@@ -879,6 +879,11 @@ A job uses a connected proxy whose VM is powered on, has a free SCSI place and s
 
 **Backup proxies of a job** (*Jobs → job → Advanced → Backup proxies*): *Automatic* (none chosen) as above, or a fixed list: only those proxies read the job's disks by HotAdd, in the same order of preference; if none of them can, the VM fails with the reason. The proxy that holds the job's repository reads XCP-ng disks over NBD only if the list includes it. Backups from storage snapshots choose their SAN proxy automatically (one array snapshot serves the VMs of several jobs), the proxy holding the repository first.
 
+**Only when named** (*Backup Infrastructure → Proxies → hand icon*, `PUT /api/proxies/{id}/automatic`): automatic selection leaves the proxy out, for backups and restores alike. Use it for a proxy that should serve only certain jobs (a production machine, a proxy being brought in):
+- It reads sources (HotAdd, NBD, storage snapshots) and moves data only for jobs that name it in their proxy list. A storage snapshot shared by several jobs may use it as soon as one of them names it.
+- Repositories and tape it holds are served as before. Disks for a repository on it are written through this server or from another proxy, unless the job names it.
+- The proxy list shows it as *only when named*.
+
 ### Windows proxy (physical servers with SAN access)
 
 A physical Windows server that already reaches the arrays over iSCSI can read array snapshots for *Backup from storage snapshots*, for instance a backup proxy of another product. It does no HotAdd and no restores.

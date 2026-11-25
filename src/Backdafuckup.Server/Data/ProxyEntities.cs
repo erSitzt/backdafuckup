@@ -48,4 +48,10 @@ public sealed class ProxyEntity
     /// LUN of it (spec 2026-11-24-1246, stage 2). Off by default; the console turns it on per proxy.
     /// </summary>
     public bool RepositoryDisksEnabled { get; set; }
+
+    /// <summary>
+    /// Jobs and restores that choose their proxies automatically leave this proxy out: it reads sources and moves data only
+    /// for jobs that name it. Repositories and tape it holds are served as before. Off by default.
+    /// </summary>
+    public bool ExcludeFromAutomatic { get; set; }
 }

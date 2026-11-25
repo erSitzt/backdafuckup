@@ -182,6 +182,11 @@ else if (_proxies.Count > 0)
                         @repositoryDisks.Count repository disk@(repositoryDisks.Count == 1 ? "" : "s")
                     </MudChip>
                 }
+                @if (context.ExcludeFromAutomatic)
+                {
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="Color.Info"
+                             title="Jobs and restores that choose their proxies automatically leave it out; jobs that name it in their proxy list use it">only when named</MudChip>
+                }
                 @if (context.TapeEnabled)
                 {
                     <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="@(context.TapeConnected ? Color.Success : Color.Warning)"
@@ -203,6 +208,11 @@ else if (_proxies.Count > 0)
                 }
             </MudTd>
             <MudTd Style="text-align:right; white-space:nowrap">
+                <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="@(context.ExcludeFromAutomatic ? "Automatic selection may pick it again" : "Leave it out of automatic proxy selection: only jobs that name it use it")">
+                    <MudIconButton Icon="@(context.ExcludeFromAutomatic ? Icons.Material.Filled.PanToolAlt : Icons.Material.Outlined.PanToolAlt)" Size="Size.Small"
+                                   Color="@(context.ExcludeFromAutomatic ? Color.Primary : Color.Default)" OnClick="@(() => SetAutomaticAsync(context))" Disabled="_busy"
+                                   aria-label="@(context.ExcludeFromAutomatic ? "Automatic selection on" : "Only when named")" />
+                </MudTooltip></RoleGate>
                 <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="@(context.TapeEnabled ? "Tape off: the proxy no longer serves tape devices" : "Tape on: the proxy's tape drives and changers become a tape host")">
                     <MudIconButton Icon="@AppIcons.Tape" Size="Size.Small" Color="@(context.TapeEnabled ? Color.Primary : Color.Default)" OnClick="@(() => SetTapeAsync(context))" Disabled="_busy"
                                    aria-label="@(context.TapeEnabled ? "Tape off" : "Tape on")" />
@@ -368,6 +378,23 @@ else if (_proxies.Count > 0)
         {
             await Api.PutAsync<ProxyDto>($"api/proxies/{proxy.Id}/tape", new SetProxyTapeDto(on));
             Snackbar.Add(on ? $"Tape is on for {proxy.Name}." : $"Tape is off for {proxy.Name}.", Severity.Success);
+        });
+    }
+
+    private async Task SetAutomaticAsync(ProxyDto proxy)
+    {
+        var exclude = !proxy.ExcludeFromAutomatic;
+        if (exclude && await Dialogs.ShowMessageBoxAsync("Only when named",
+                $"Jobs and restores that choose their proxies automatically then leave {proxy.Name} out: it reads sources (HotAdd, storage snapshots, NBD) and moves data " +
+                "only for jobs that name it in their proxy list. Repositories and tape it holds are served as before.", yesText: "Only when named", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            await Api.PutAsync<ProxyDto>($"api/proxies/{proxy.Id}/automatic", new SetProxyAutomaticDto(exclude));
+            Snackbar.Add(exclude ? $"{proxy.Name} is used only by jobs that name it." : $"Automatic selection may pick {proxy.Name} again.", Severity.Success);
         });
     }
 
