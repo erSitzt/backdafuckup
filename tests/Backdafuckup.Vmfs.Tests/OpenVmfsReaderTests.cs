@@ -21,7 +21,7 @@ public sealed class OpenVmfsReaderTests
         await using var lun = VmfsFixtures.Open("fixture-chain-esxi8-v1");
         await using var volume = await new OpenVmfsReader().OpenVolumeAsync(lun, "fixture-chain-esxi8-v1", Ct);
         Assert.Equal($"VMFS 6.82 (OpenVmfs {OpenVmfsReader.LibraryVersion})", volume.FormatVersion);
-        Assert.StartsWith("0.4.0", OpenVmfsReader.LibraryVersion, StringComparison.Ordinal);
+        Assert.StartsWith("0.4.2", OpenVmfsReader.LibraryVersion, StringComparison.Ordinal);
 
         // The base, then each level of the chain against ESXi's consolidated clone of that level.
         foreach (var (descriptor, expected) in new[]
