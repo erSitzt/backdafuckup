@@ -489,11 +489,11 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
             if (_preferredProxyId is { } preferred && chosen is not null && chosen.Proxy.Id != preferred)
             {
                 var holder = usable.FirstOrDefault(p => p.Proxy.Id == preferred);
+                // Where the data goes then (from proxy to proxy, or through the server) each disk's line says.
                 _log.Info(holder is null
                     ? $"The proxy that holds the repository cannot read the disks of {VmInfo.Name} by HotAdd (not connected, or not a VM in this vCenter): " +
-                      $"proxy {chosen.Proxy.Name} reads them, and their data goes through the server."
-                    : $"Proxy {holder.Proxy.Name}, which holds the repository, does not see every datastore of {VmInfo.Name}: proxy {chosen.Proxy.Name} reads the disks, " +
-                      "and their data goes through the server.");
+                      $"proxy {chosen.Proxy.Name} reads them."
+                    : $"Proxy {holder.Proxy.Name}, which holds the repository, does not see every datastore of {VmInfo.Name}: proxy {chosen.Proxy.Name} reads the disks.");
             }
 
             if (chosen is null)

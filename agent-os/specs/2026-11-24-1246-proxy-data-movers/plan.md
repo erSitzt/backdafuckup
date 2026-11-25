@@ -285,5 +285,7 @@ after asking.
   the pinned key and token; another key, a spent token, a closed port refused with the reason),
   `ApiIntegrationTests.ProxyToProxy.cs` (vSphere HotAdd on one proxy into another's repository: full, incremental,
   verify; unreachable port: fallback and memory).
-- Not yet: lab PR13/PR14; NBD sources read by a proxy other than the holder (the holder reads them itself, or the server);
+- Lab (2026-11-25): PR13 (HotAdd on the Linux test proxy into the Windows lab proxy's repository; active full 383 MB/s,
+  verify clean) and PR14 (blocked data port: fallback and memory) passed.
+- Not yet: NBD sources read by a proxy other than the holder (the holder reads them itself, or the server);
   the HotAdd reader still opens its tunnel to the server (unused when the proxy sends the disk on).
