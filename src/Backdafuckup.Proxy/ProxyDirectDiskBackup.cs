@@ -176,7 +176,6 @@ public sealed class ProxyDirectDiskBackup(
         NbdException { InnerException: SocketException socket } => $"{socket.Message} ({socket.SocketErrorCode})",
         SocketException socket => $"{socket.Message} ({socket.SocketErrorCode})",
         AuthenticationException => $"the TLS handshake failed, the server's certificate is not the one the platform reported ({ex.Message})",
-        TimeoutException => $"no answer in time ({ex.Message})",
         _ => ex.Message,
     };
 
