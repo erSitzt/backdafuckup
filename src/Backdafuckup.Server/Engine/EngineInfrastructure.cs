@@ -294,6 +294,13 @@ public sealed class RepositoryManager(
             throw new InvalidOperationException($"{entity.Name} is a scale-out repository: its data is on its extents, which are opened one by one.");
         }
 
+        // An extent in maintenance is not opened, on this server or on a proxy.
+        if (entity.Maintenance)
+        {
+            var scaleOut = entity.ScaleOutId is { } scaleOutId ? await db.Repositories.Where(r => r.Id == scaleOutId).Select(r => r.Name).FirstOrDefaultAsync().ConfigureAwait(false) : null;
+            throw new RepositoryUnavailableException(MaintenanceReason(entity, scaleOut));
+        }
+
         // A repository on a backup proxy (spec 2026-11-24-1246): only its agent opens it; it is reached through the proxy.
         if (entity.HostProxyId is { } proxyId)
         {
@@ -317,12 +324,6 @@ public sealed class RepositoryManager(
             }
 
             return remote;
-        }
-
-        if (entity.Maintenance)
-        {
-            var scaleOut = entity.ScaleOutId is { } scaleOutId ? await db.Repositories.Where(r => r.Id == scaleOutId).Select(r => r.Name).FirstOrDefaultAsync().ConfigureAwait(false) : null;
-            throw new RepositoryUnavailableException(MaintenanceReason(entity, scaleOut));
         }
 
         var repository = await LocalDirectoryRepository.OpenAsync(entity.Path, CancellationToken.None, time).ConfigureAwait(false);

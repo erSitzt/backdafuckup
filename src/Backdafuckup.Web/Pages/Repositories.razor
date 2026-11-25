@@ -21,30 +21,11 @@
         </MudText>
         <MudGrid>
             <MudItem xs="12" md="4"><MudTextField @bind-Value="_name" Label="Name" Variant="Variant.Outlined" /></MudItem>
-            <MudItem xs="12" md="4">
-                <MudSelect T="Guid?" @bind-Value="_hostProxyId" Label="On" Variant="Variant.Outlined"
-                           ToStringFunc="@(id => id is null ? "this backup server" : $"proxy {_hosts.FirstOrDefault(p => p.Id == id)?.Name}")"
-                           HelperText="@(_hostProxyId is null ? "A volume of this server." : "A path on that proxy's machine. Browsing files and instant recovery from it come with a later version.")">
-                    <MudSelectItem T="Guid?" Value="@((Guid?)null)">this backup server</MudSelectItem>
-                    @foreach (var proxy in _hosts)
-                    {
-                        <MudSelectItem T="Guid?" Value="@((Guid?)proxy.Id)">proxy @proxy.Name@(proxy.Online ? "" : " (offline)")</MudSelectItem>
-                    }
-                </MudSelect>
-            </MudItem>
+            <MudItem xs="12" md="4"><RepositoryHostSelect @bind-Value="_hostProxyId" Hosts="_hosts" /></MudItem>
             <MudItem xs="12" md="4"><MudTextField @bind-Value="_path" Label="@(_hostProxyId is null ? "Path (e.g. /mnt/backup/repo1)" : "Path on the proxy (e.g. /srv/backup/repo1 or R:\\repo1)")" Variant="Variant.Outlined" /></MudItem>
-            @if (_hostProxyId is { } hostProxy && _hosts.FirstOrDefault(p => p.Id == hostProxy)?.RepositoryDisks is { Count: > 0 } repositoryDisks)
+            @if (_hostProxyId is { } hostProxy)
             {
-                <MudItem xs="12">
-                    <div class="d-flex flex-wrap align-center gap-1">
-                        <span class="caption">Repository disks of the proxy:</span>
-                        @foreach (var disk in repositoryDisks)
-                        {
-                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Disabled="@(!disk.Mounted)" OnClick="@(() => _path = disk.MountPath)"
-                                     title="@(disk.Problem ?? $"Use {disk.MountPath}")">@disk.Name · @(disk.Mounted ? $"{Fmt.Bytes(disk.FreeBytes)} free" : "not mounted")</MudChip>
-                        }
-                    </div>
-                </MudItem>
+                <MudItem xs="12"><RepositoryDiskChips Proxy="@_hosts.FirstOrDefault(p => p.Id == hostProxy)" Picked="@(path => _path = path)" /></MudItem>
             }
             <MudItem xs="12" md="4">
                 <MudSelect T="int" @bind-Value="_chunkKiB" Label="Block size" Variant="Variant.Outlined">
@@ -92,7 +73,12 @@
                 <MudItem xs="12" md="4"><MudTextField @bind-Value="_scaleOutName" Label="Name of the scale-out repository" Variant="Variant.Outlined" /></MudItem>
             }
             <MudItem xs="12" md="4"><MudTextField @bind-Value="_extentName" Label="Name of the new extent" Variant="Variant.Outlined" /></MudItem>
-            <MudItem xs="12" md="@(owner.Kind == "ScaleOut" ? 8 : 4)"><MudTextField @bind-Value="_extentPath" Label="Path on another volume" Variant="Variant.Outlined" /></MudItem>
+            <MudItem xs="12" md="4"><RepositoryHostSelect @bind-Value="_extentHost" Hosts="_hosts" /></MudItem>
+            <MudItem xs="12" md="@(owner.Kind == "ScaleOut" ? 4 : 12)"><MudTextField @bind-Value="_extentPath" Label="@(_extentHost is null ? "Path on another volume" : "Path on the proxy, on another volume")" Variant="Variant.Outlined" /></MudItem>
+            @if (_extentHost is { } extentHost)
+            {
+                <MudItem xs="12"><RepositoryDiskChips Proxy="@_hosts.FirstOrDefault(p => p.Id == extentHost)" Picked="@(path => _extentPath = path)" /></MudItem>
+            }
         </MudGrid>
         <div class="d-flex gap-2 mt-4">
             <MudButton OnClick="@(() => _extentFor = null)">Cancel</MudButton>
@@ -148,7 +134,7 @@ else
                     {
                         <MudMenuItem Icon="@Icons.Material.Filled.OpenInNew" Href="@($"/infrastructure/repositories/{context.Id}")">Open: chains, rebalance, settings</MudMenuItem>
                     }
-                    <MudMenuItem title="@(context.HostProxyId is not null ? "A repository on a proxy cannot be an extent yet" : Auth.Needs(UserRoles.Administrator))" Disabled="@(!Auth.Can(UserRoles.Administrator) || context.HostProxyId is not null)" Icon="@Icons.Material.Filled.AddBox" OnClick="@(() => StartExtent(context))">@(context.Kind == "ScaleOut" ? "Add extent…" : "Add extent (makes it a scale-out repository)…")</MudMenuItem>
+                    <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.AddBox" OnClick="@(() => StartExtentAsync(context))">@(context.Kind == "ScaleOut" ? "Add extent…" : "Add extent (makes it a scale-out repository)…")</MudMenuItem>
                     <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.CleaningServices" OnClick="@(() => CollectGarbageAsync(context))">Remove unreferenced data now</MudMenuItem>
                     <MudMenuItem title="@Auth.Needs(UserRoles.Operator)" Disabled="@(!Auth.Can(UserRoles.Operator))" Icon="@Icons.Material.Filled.Sync" OnClick="@(() => RescanAsync(context))">Import restore points missing in the catalog</MudMenuItem>
                     @if (context.Kind == "ScaleOut")
@@ -203,15 +189,18 @@ else
     private string _scaleOutName = string.Empty;
     private string _extentName = string.Empty;
     private string _extentPath = string.Empty;
+    private Guid? _extentHost;
 
     protected override Task OnInitializedAsync() => LoadAsync();
 
-    private void StartExtent(RepositoryDto owner)
+    private async Task StartExtentAsync(RepositoryDto owner)
     {
         _extentFor = owner;
         _scaleOutName = owner.Kind == "ScaleOut" ? string.Empty : $"{owner.Name} (scale-out)";
         _extentName = string.Empty;
         _extentPath = string.Empty;
+        _extentHost = null;
+        await LoadProxiesAsync();
     }
 
     private async Task AddExtentAsync()
@@ -222,7 +211,7 @@ else
             var owner = _extentFor!;
             await Api.PostAsync($"api/repositories/{owner.Id}/extents", new AddExtentDto
             {
-                Name = _extentName.Trim(), Path = _extentPath.Trim(), ScaleOutName = owner.Kind == "ScaleOut" ? null : _scaleOutName.Trim(),
+                Name = _extentName.Trim(), Path = _extentPath.Trim(), ScaleOutName = owner.Kind == "ScaleOut" ? null : _scaleOutName.Trim(), HostProxyId = _extentHost,
             });
             Snackbar.Add(owner.Kind == "ScaleOut" ? $"Extent {_extentName} added to {owner.Name}." : $"{owner.Name} is now an extent of {_scaleOutName}, with {_extentName}.", Severity.Success);
             _extentFor = null;

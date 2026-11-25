@@ -1,0 +1,19 @@
+@* Where a repository or an extent lives: this backup server, or a backup proxy that can hold repositories. *@
+<MudSelect T="Guid?" Value="Value" ValueChanged="ValueChanged" Label="On" Variant="Variant.Outlined"
+           ToStringFunc="@(id => id is null ? "this backup server" : $"proxy {Hosts.FirstOrDefault(p => p.Id == id)?.Name}")"
+           HelperText="@(Value is null ? "A volume of this server." : "A path on that proxy's machine; its agent creates the repository there (or finds one).")">
+    <MudSelectItem T="Guid?" Value="@((Guid?)null)">this backup server</MudSelectItem>
+    @foreach (var proxy in Hosts)
+    {
+        <MudSelectItem T="Guid?" Value="@((Guid?)proxy.Id)">proxy @proxy.Name@(proxy.Online ? "" : " (offline)")</MudSelectItem>
+    }
+</MudSelect>
+
+@code {
+    [Parameter] public Guid? Value { get; set; }
+
+    [Parameter] public EventCallback<Guid?> ValueChanged { get; set; }
+
+    /// <summary>The proxies with the repository role.</summary>
+    [Parameter] public IReadOnlyList<ProxyDto> Hosts { get; set; } = [];
+}

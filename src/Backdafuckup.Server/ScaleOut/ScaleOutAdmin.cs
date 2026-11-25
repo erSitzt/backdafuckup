@@ -30,9 +30,10 @@ public sealed class ScaleOutRequestException(string message, int statusCode = St
 public sealed class ScaleOutAdmin(
     IDbContextFactory<AppDbContext> dbFactory,
     RepositoryManager repositories,
-    IVolumeSpace volumes,
+    ExtentSpace volumes,
     TimeProvider time,
-    IOptions<ScaleOutOptions> options)
+    IOptions<ScaleOutOptions> options,
+    Proxies.ProxyAgents? proxies = null)
 {
     /// <summary>
     /// Adds a directory as an extent of the scale-out repository <paramref name="repositoryId"/>, or converts the
@@ -82,55 +83,68 @@ public sealed class ScaleOutAdmin(
             }
         }
 
-        var path = Path.GetFullPath(request.Path.Trim());
-        var all = await db.Repositories.Where(r => r.Kind == RepositoryKind.LocalDirectory).Select(r => new { r.Name, r.Path }).ToListAsync(cancellationToken).ConfigureAwait(false);
-        if (all.FirstOrDefault(r => SamePathOrNested(r.Path, path)) is { } clash)
+        // On this server, or on a backup proxy (spec 2026-11-24-1246): a path of that machine, created or found there by its agent.
+        var proxyId = request.HostProxyId;
+        var path = proxyId is null ? Path.GetFullPath(request.Path.Trim()) : request.Path.Trim();
+        if (proxyId is { } onProxy)
         {
-            throw new ScaleOutRequestException($"{path} is or overlaps the directory of repository {clash.Name} ({clash.Path}).", StatusCodes.Status409Conflict);
+            if (!(path.StartsWith('/') || (path.Length > 2 && path[1] == ':' && path[2] is '\\' or '/')))
+            {
+                throw new ScaleOutRequestException($"'{path}' is no absolute path on the proxy (/srv/backups/extent1, or R:\\extent1).");
+            }
+
+            var held = await db.Repositories.Where(r => r.HostProxyId == onProxy).Select(r => new { r.Name, r.Path }).ToListAsync(cancellationToken).ConfigureAwait(false);
+            if (held.FirstOrDefault(r => ExtentSpace.ProxyPathsOverlap(r.Path, path)) is { } clashOnProxy)
+            {
+                throw new ScaleOutRequestException($"{path} is or overlaps the directory of repository {clashOnProxy.Name} ({clashOnProxy.Path}) on that proxy.", StatusCodes.Status409Conflict);
+            }
+        }
+        else
+        {
+            var all = await db.Repositories.Where(r => r.Kind == RepositoryKind.LocalDirectory && r.HostProxyId == null).Select(r => new { r.Name, r.Path }).ToListAsync(cancellationToken).ConfigureAwait(false);
+            if (all.FirstOrDefault(r => SamePathOrNested(r.Path, path)) is { } clash)
+            {
+                throw new ScaleOutRequestException($"{path} is or overlaps the directory of repository {clash.Name} ({clash.Path}).", StatusCodes.Status409Conflict);
+            }
         }
 
         if (!options.Value.AllowSameVolume)
         {
-            Directory.CreateDirectory(path);
-            var volume = volumes.VolumeOf(path);
-            if (volume is not null && extents.FirstOrDefault(e => volumes.VolumeOf(e.Path) == volume) is { } same)
+            if (proxyId is null)
+            {
+                Directory.CreateDirectory(path);
+            }
+
+            var volume = volumes.VolumeOf(proxyId, path);
+            if (volume is not null && extents.FirstOrDefault(e => volumes.VolumeOf(e.HostProxyId, e.Path) == volume) is { } same)
             {
                 throw new ScaleOutRequestException(
                     $"{path} is on the same volume ({volume}) as extent {same.Name} ({same.Path}); extents must be on different volumes, or their free space counts twice.");
             }
         }
 
-        var existing = File.Exists(Path.Combine(path, LocalDirectoryRepository.DescriptorFileName));
         var chunkSize = target.ChunkSize;
         var compression = target.CompressionLevel;
-        LocalDirectoryRepository directory;
-        try
-        {
-            directory = existing
-                ? await LocalDirectoryRepository.OpenAsync(path, cancellationToken, time).ConfigureAwait(false)
-                : await LocalDirectoryRepository.CreateAsync(path, cancellationToken, chunkSize, compression, time, request.PackSizeMiB * 1024L * 1024).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
-        {
-            throw new ScaleOutRequestException($"The directory {path} cannot be used: {ex.Message}");
-        }
-
+        var directory = proxyId is { } holder
+            ? await OnProxyAsync(holder, path, chunkSize, compression, request.PackSizeMiB, cancellationToken).ConfigureAwait(false)
+            : await OnServerAsync(path, chunkSize, compression, request.PackSizeMiB, cancellationToken).ConfigureAwait(false);
+        var existing = directory.Existing;
         BackupRepositoryEntity extent;
         BackupRepositoryEntity scaleOut;
-        await using (directory)
+        var kept = false;
+        try
         {
-            if (directory.Info.ChunkSize != chunkSize)
+            if (directory.ChunkSize != chunkSize)
             {
                 throw new ScaleOutRequestException(
-                    $"{path} holds a repository with chunks of {directory.Info.ChunkSize / 1024} KiB; the extents of {(converting ? target.Name : target.Name)} use {chunkSize / 1024} KiB. Restore points move between extents only with equal chunk sizes.");
+                    $"{path} holds a repository with chunks of {directory.ChunkSize / 1024} KiB; the extents of {(converting ? target.Name : target.Name)} use {chunkSize / 1024} KiB. Restore points move between extents only with equal chunk sizes.");
             }
 
-            if (await db.Repositories.AnyAsync(r => r.RepositoryUuid == directory.Info.RepositoryId, cancellationToken).ConfigureAwait(false))
+            if (await db.Repositories.AnyAsync(r => r.RepositoryUuid == directory.RepositoryUuid, cancellationToken).ConfigureAwait(false))
             {
                 throw new ScaleOutRequestException($"The repository in {path} is registered already.", StatusCodes.Status409Conflict);
             }
 
-            var stats = directory.GetStorageStats();
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
             if (converting)
             {
@@ -176,23 +190,94 @@ public sealed class ScaleOutAdmin(
 
             extent = new BackupRepositoryEntity
             {
+                Id = directory.Id,
                 Name = name,
-                Path = path,
-                RepositoryUuid = directory.Info.RepositoryId,
-                ChunkSize = directory.Info.ChunkSize,
-                CompressionLevel = directory.Info.CompressionLevel,
+                Path = directory.Location,
+                HostProxyId = proxyId,
+                RepositoryUuid = directory.RepositoryUuid,
+                ChunkSize = directory.ChunkSize,
+                CompressionLevel = directory.CompressionLevel,
                 MaxConcurrentTasks = target.MaxConcurrentTasks,
-                TotalBytes = stats.TotalBytes,
-                FreeBytes = stats.FreeBytes,
+                TotalBytes = directory.TotalBytes,
+                FreeBytes = directory.FreeBytes,
                 ScaleOutId = scaleOut.Id,
                 ExtentState = ExtentState.Active,
             };
             db.Repositories.Add(extent);
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            kept = true;
+        }
+        finally
+        {
+            await directory.Release(kept).ConfigureAwait(false);
         }
 
         return (scaleOut, extent, existing);
+    }
+
+    /// <summary>
+    /// A new extent's repository as found or created: its ids and properties; <see cref="Release"/> lets go of what was opened
+    /// for the check (on a proxy, a refused one is closed there again; a kept one stays open for the server).
+    /// </summary>
+    private sealed record ExtentDirectory(
+        Guid Id, Guid RepositoryUuid, string Location, int ChunkSize, int CompressionLevel, long TotalBytes, long FreeBytes, bool Existing, Func<bool, ValueTask> Release);
+
+    private async Task<ExtentDirectory> OnServerAsync(string path, int chunkSize, int compression, int packSizeMiB, CancellationToken cancellationToken)
+    {
+        var existing = File.Exists(Path.Combine(path, LocalDirectoryRepository.DescriptorFileName));
+        LocalDirectoryRepository directory;
+        try
+        {
+            directory = existing
+                ? await LocalDirectoryRepository.OpenAsync(path, cancellationToken, time).ConfigureAwait(false)
+                : await LocalDirectoryRepository.CreateAsync(path, cancellationToken, chunkSize, compression, time, packSizeMiB * 1024L * 1024).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            throw new ScaleOutRequestException($"The directory {path} cannot be used: {ex.Message}");
+        }
+
+        var stats = directory.GetStorageStats();
+        return new ExtentDirectory(
+            Guid.CreateVersion7(), directory.Info.RepositoryId, path, directory.Info.ChunkSize, directory.Info.CompressionLevel, stats.TotalBytes, stats.FreeBytes, existing,
+            _ => directory.DisposeAsync());
+    }
+
+    private async Task<ExtentDirectory> OnProxyAsync(Guid proxyId, string path, int chunkSize, int compression, int packSizeMiB, CancellationToken cancellationToken)
+    {
+        var agents = proxies ?? throw new ScaleOutRequestException("This server has no backup proxies.");
+        Storage.Remote.RepositoryCaller caller;
+        try
+        {
+            caller = await agents.EnsureRepositoryConnectionAsync(proxyId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Proxies.ProxyRequestException ex)
+        {
+            throw new ScaleOutRequestException(ex.Message, ex.StatusCode);
+        }
+
+        var id = Guid.CreateVersion7();
+        Storage.Remote.OpenedRepository opened;
+        try
+        {
+            opened = await caller.CallAsync<Storage.Remote.OpenedRepository>(
+                Storage.Remote.RepoOp.Create, new Storage.Remote.CreateArgs(id, path, chunkSize, compression, packSizeMiB * 1024L * 1024), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            throw new ScaleOutRequestException($"The directory {path} on the proxy cannot be used: {ex.Message}");
+        }
+
+        return new ExtentDirectory(
+            id, opened.RepositoryUuid, opened.Location, opened.ChunkSize, opened.CompressionLevel, opened.TotalBytes, opened.FreeBytes, opened.Imported,
+            async kept =>
+            {
+                if (!kept)
+                {
+                    await caller.CallAsync(Storage.Remote.RepoOp.Close, new Storage.Remote.RepoArgs(id), CancellationToken.None).ConfigureAwait(false);
+                }
+            });
     }
 
     /// <summary>

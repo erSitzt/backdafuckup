@@ -298,6 +298,14 @@ after asking.
   with the manifest, `SqlReadFile` 64 with a file's index, the file checked on the caller's side). Tests: SQL contract
   test, file browsing and instant recovery (XCP-ng) from a proxy repository. Serving them from the proxy itself (NFS,
   file browsing there) stays a later optimisation.
+- Scale-out extents on proxies (2026-11-25): `AddExtentDto.HostProxyId`; the agent creates or finds the extent's
+  repository (`RepoOp.Create`, as for a repository on a proxy). `ExtentSpace` gives placement, moves and the balancer an
+  extent's room: on the server through its drive, on a proxy as it reports (cached stats; the balancer refreshes them
+  every minute); offline while the proxy is not connected or its repository disk has a problem. The same-volume check
+  uses the proxy's repository disk (else its drive or root). Maintenance is checked before the proxy branch when a
+  repository is opened. Moves need nothing new: imports into a proxy repository and reads from it already work through
+  the server. Console: *On* in both add-extent dialogs, the proxy's name on the extents. Tests: extent on a proxy
+  (placement, same-volume refusal, moves both ways, offline), a proxy repository converted into a scale-out.
 - Repository disks (2026-11-25): the server polls `disk-list` every minute, a proxy repository on a disk with a problem
   is *Offline* with the reason (`ProxyAgents.RepositoryDiskProblem`), gauge `bdfu_proxy_repository_disk_up`, alert
   `BackdafuckupRepositoryDiskDown`; removal (`disk-remove`, `POST …/repository-disks/{name}/remove`, dry run, name to

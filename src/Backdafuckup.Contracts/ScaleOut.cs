@@ -16,6 +16,9 @@ public sealed record AddExtentDto
 
     /// <summary>Size of the pack files of a new directory, 16–512 MiB.</summary>
     public int PackSizeMiB { get; init; } = 64;
+
+    /// <summary>The backup proxy whose machine holds the extent (<see cref="Path"/> is a path there); null: this server.</summary>
+    public Guid? HostProxyId { get; init; }
 }
 
 /// <summary>Seal or unseal an extent, switch maintenance on or off; null leaves it as it is.</summary>

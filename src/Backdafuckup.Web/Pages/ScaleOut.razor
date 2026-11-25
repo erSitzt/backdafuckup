@@ -11,7 +11,7 @@
     <Actions>
         <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack" Href="/infrastructure/repositories">Repositories</MudButton>
         <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Balance" OnClick="PlanAsync" Disabled="_planning">Rebalance…</MudButton></RoleGate>
-        <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="@(() => _adding = true)" Disabled="_adding">Add extent</MudButton></RoleGate>
+        <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="StartAddingAsync" Disabled="_adding">Add extent</MudButton></RoleGate>
     </Actions>
 </PageHeader>
 
@@ -19,10 +19,15 @@
 {
     <MudPaper Class="pa-4 mb-4" Elevation="2">
         <MudText Typo="Typo.h6" Class="mb-2">Add extent</MudText>
-        <MudText Typo="Typo.body2" Class="mb-3">A directory on another volume. New chains go to the extent with the most room; existing chains stay where they are until they are moved.</MudText>
+        <MudText Typo="Typo.body2" Class="mb-3">A directory on another volume, of this server or of a backup proxy. New chains go to the extent with the most room; existing chains stay where they are until they are moved.</MudText>
         <MudGrid>
             <MudItem xs="12" md="4"><MudTextField @bind-Value="_extentName" Label="Name" Variant="Variant.Outlined" /></MudItem>
-            <MudItem xs="12" md="8"><MudTextField @bind-Value="_extentPath" Label="Path (e.g. E:\backup or /mnt/lun2/repo)" Variant="Variant.Outlined" /></MudItem>
+            <MudItem xs="12" md="4"><RepositoryHostSelect @bind-Value="_extentHost" Hosts="_hosts" /></MudItem>
+            <MudItem xs="12" md="4"><MudTextField @bind-Value="_extentPath" Label="@(_extentHost is null ? "Path (e.g. E:\\backup or /mnt/lun2/repo)" : "Path on the proxy (e.g. /srv/backup/extent2 or R:\\extent2)")" Variant="Variant.Outlined" /></MudItem>
+            @if (_extentHost is { } extentHost)
+            {
+                <MudItem xs="12"><RepositoryDiskChips Proxy="@_hosts.FirstOrDefault(p => p.Id == extentHost)" Picked="@(path => _extentPath = path)" /></MudItem>
+            }
         </MudGrid>
         <div class="d-flex gap-2 mt-4">
             <MudButton OnClick="@(() => _adding = false)">Cancel</MudButton>
@@ -84,7 +89,13 @@ else
                         <MudTh>Extent</MudTh><MudTh>State</MudTh><MudTh Class="c-560">Capacity</MudTh><MudTh Class="c-760">Chains</MudTh><MudTh Class="c-760">Restore points</MudTh><MudTh></MudTh>
                     </HeaderContent>
                     <RowTemplate>
-                        <MudTd>@context.Name<span class="cell-sub mono">@context.Path</span></MudTd>
+                        <MudTd>
+                            @context.Name<span class="cell-sub mono">@context.Path</span>
+                            @if (context.HostProxyId is { } holder)
+                            {
+                                <span class="mini-chip info" title="Held by this backup proxy; the server reaches it through the proxy">on proxy @(_hosts.FirstOrDefault(p => p.Id == holder)?.Name ?? "?")</span>
+                            }
+                        </MudTd>
                         <MudTd><ExtentStateChips Extent="context" /></MudTd>
                         <MudTd Class="c-560"><CapacityBar Repository="context" /></MudTd>
                         <MudTd Class="c-760">@context.Chains</MudTd>
@@ -186,6 +197,8 @@ else
     private bool _planning;
     private string _extentName = string.Empty;
     private string _extentPath = string.Empty;
+    private Guid? _extentHost;
+    private List<ProxyDto> _hosts = [];
     private Timer? _timer;
     private int _refreshing;
 
@@ -243,12 +256,36 @@ else
         var all = await Api.GetAsync<List<RepositoryDto>>("api/repositories");
         _scaleOut = all.FirstOrDefault(r => r.Id == Id);
         _extents = [.. all.Where(r => r.ScaleOutId == Id)];
+        if (_adding || _extents.Any(e => e.HostProxyId is not null))
+        {
+            await LoadHostsAsync();
+        }
+
         await LoadChainsAsync();
         if (!keepSettings && _scaleOut?.Settings is { } s)
         {
             _settings = s;
             (_newChainMin, _fullWhenUnavailable, _auto, _windowStart, _windowEnd, _timeZone, _days) = (s.NewChainMinFreePercent, s.FullWhenExtentUnavailable, s.AutoRebalance, s.WindowStart, s.WindowEnd, s.TimeZoneId, s.WindowDays.ToList());
             (_lowFree, _imbalance, _maxGiB, _cooldown, _maxMBps, _switchWait) = (s.LowFreePercent, s.ImbalancePercent, (s.MaxBytesPerRun ?? 0) >> 30, s.CooldownDays, s.MaxMoveMBps ?? 0, s.MoveSwitchWaitMinutes);
+        }
+    }
+
+    private async Task StartAddingAsync()
+    {
+        _adding = true;
+        await LoadHostsAsync();
+    }
+
+    /// <summary>The proxies that can hold an extent (for the add form and the proxy names of the extents).</summary>
+    private async Task LoadHostsAsync()
+    {
+        try
+        {
+            _hosts = [.. (await Api.GetAsync<List<ProxyDto>>("api/proxies")).Where(p => p.Capabilities.Contains("repository-v1"))];
+        }
+        catch (ApiException)
+        {
+            // Roles on object groups do not list the proxies: extents show without the proxy's name, and only this server is offered.
         }
     }
 
@@ -260,9 +297,9 @@ else
         _busy = true;
         try
         {
-            await Api.PostAsync($"api/repositories/{Id}/extents", new AddExtentDto { Name = _extentName.Trim(), Path = _extentPath.Trim() });
+            await Api.PostAsync($"api/repositories/{Id}/extents", new AddExtentDto { Name = _extentName.Trim(), Path = _extentPath.Trim(), HostProxyId = _extentHost });
             Snackbar.Add($"Extent {_extentName} added.", Severity.Success);
-            (_adding, _extentName, _extentPath) = (false, string.Empty, string.Empty);
+            (_adding, _extentName, _extentPath, _extentHost) = (false, string.Empty, string.Empty, null);
             await LoadAsync();
         }
         catch (ApiException ex)

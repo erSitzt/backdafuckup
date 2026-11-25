@@ -700,6 +700,7 @@ public static class EngineServiceCollectionExtensions
         services.AddSingleton<RepositoryManager>();
         services.AddSingleton<RestorePointAccess>();
         services.TryAddSingleton<ScaleOut.IVolumeSpace, ScaleOut.DriveVolumeSpace>();
+        services.AddSingleton<ScaleOut.ExtentSpace>();
         services.AddSingleton<ScaleOut.RepositoryPlacement>();
         services.AddSingleton<ScaleOut.ChainLocks>();
         services.AddSingleton<ScaleOut.ScaleOutAdmin>();

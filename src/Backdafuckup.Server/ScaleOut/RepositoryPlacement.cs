@@ -36,7 +36,7 @@ public sealed class ChainSkippedException(string message) : Exception(message);
 /// starts anew on the extent with the most room when its extent is sealed, in maintenance or offline. Choices are
 /// serialized per scale-out, and running backups reserve their estimated size, so parallel new chains spread.
 /// </summary>
-public sealed class RepositoryPlacement(IDbContextFactory<AppDbContext> dbFactory, IVolumeSpace volumes, TimeProvider time)
+public sealed class RepositoryPlacement(IDbContextFactory<AppDbContext> dbFactory, ExtentSpace volumes, TimeProvider time)
 {
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _gates = new();
     private readonly ConcurrentDictionary<Guid, long> _reserved = new();
@@ -218,7 +218,7 @@ public sealed class RepositoryPlacement(IDbContextFactory<AppDbContext> dbFactor
     internal string? UnusableForExisting(BackupRepositoryEntity extent) =>
         extent.Maintenance ? "in maintenance"
         : extent.ExtentState == ExtentState.Sealed ? "sealed"
-        : volumes.Probe(extent.Path) is null ? $"offline ({extent.Path} cannot be reached)"
+        : volumes.Probe(extent) is null ? $"offline ({extent.Path} cannot be reached)"
         : null;
 
     /// <summary>The active extent with the most room after reservations and the reserve; null with the reasons when none qualifies.</summary>
@@ -240,7 +240,7 @@ public sealed class RepositoryPlacement(IDbContextFactory<AppDbContext> dbFactor
                 continue;
             }
 
-            if (volumes.Probe(extent.Path) is not { } space)
+            if (volumes.Probe(extent) is not { } space)
             {
                 refusals.Add($"{extent.Name} is offline ({extent.Path} cannot be reached)");
                 continue;

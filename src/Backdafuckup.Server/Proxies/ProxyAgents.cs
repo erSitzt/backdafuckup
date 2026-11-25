@@ -448,6 +448,10 @@ public sealed class ProxyAgents(
             ? $"repository disk {disk.Name} on proxy {connection.Name}: {disk.Problem}"
             : null;
 
+    /// <summary>The mount path of the proxy's repository disk <paramref name="path"/> lies on, or null.</summary>
+    public string? RepositoryDiskOf(Guid proxyId, string path) =>
+        _connections.TryGetValue(proxyId, out var connection) ? connection.RepositoryDisks?.FirstOrDefault(d => OnDisk(path, d.MountPath))?.MountPath : null;
+
     /// <summary>How often the server asks a proxy with repository disks for their state.</summary>
     internal static TimeSpan DiskPollInterval { get; set; } = TimeSpan.FromSeconds(60);
 

@@ -14,7 +14,7 @@ public sealed record RebalancePlan(IReadOnlyList<PlannerExtent> Extents, IReadOn
 /// </summary>
 public sealed class ScaleOutBalancer(
     IDbContextFactory<AppDbContext> dbFactory,
-    IVolumeSpace volumes,
+    ExtentSpace volumes,
     ChainLocks locks,
     ChainMover mover,
     SessionQueue queue,
@@ -129,7 +129,7 @@ public sealed class ScaleOutBalancer(
             .GroupBy(m => m.SourceExtentId).Select(g => new { g.Key, Bytes = g.Sum(m => m.BytesWritten) }).ToListAsync(cancellationToken).ConfigureAwait(false);
         var extents = extentRows.Select(e =>
         {
-            var space = volumes.Probe(e.Path);
+            var space = volumes.Probe(e);
             var free = (space?.Free ?? 0) + (pending.FirstOrDefault(p => p.Key == e.Id)?.Bytes ?? 0);
             return new PlannerExtent(e.Id, e.Name, space?.Total ?? 0, Math.Min(free, space?.Total ?? 0), space is not null && e.ExtentState == ExtentState.Active && !e.Maintenance);
         }).ToList();
@@ -188,10 +188,10 @@ public sealed class ScaleOutBalancer(
         var extents = await db.Repositories.Where(r => r.ScaleOutId != null).ToListAsync(cancellationToken).ConfigureAwait(false);
         foreach (var extent in extents)
         {
-            var space = volumes.Probe(extent.Path);
+            var space = await volumes.ProbeNowAsync(extent, cancellationToken).ConfigureAwait(false);
             var state = space is null ? RepositoryState.Offline : RepositoryState.Online;
             var error = space is null ? $"{extent.Path} cannot be reached" : null;
-            if (extent.State != state || extent.LastError != error)
+            if (extent.State != state || extent.LastError != error || (extent.HostProxyId is not null && space is { } now && (now.Total, now.Free) != (extent.TotalBytes, extent.FreeBytes)))
             {
                 if (state != extent.State)
                 {

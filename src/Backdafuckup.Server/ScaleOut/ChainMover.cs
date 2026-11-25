@@ -39,7 +39,7 @@ public sealed class ChainMover(
     ChainLocks locks,
     SessionQueue queue,
     Sql.SqlBackupService sqlBackups,
-    IVolumeSpace volumes,
+    ExtentSpace volumes,
     TimeProvider time)
 {
     private static readonly TimeSpan DeleteWait = TimeSpan.FromSeconds(5);
@@ -68,7 +68,7 @@ public sealed class ChainMover(
 
         // What the target lacks, measured: a chain shares chunks with others (dedupe), so its own new data says little.
         var size = await MeasureAsync(chain.JobId, chain.ObjectNativeId, chain.FromExtentId, chain.ToExtentId, cancellationToken).ConfigureAwait(false);
-        if (volumes.Probe(targetRow.Path) is { } space)
+        if (volumes.Probe(targetRow) is { } space)
         {
             var reserve = space.Total / 100 * settings.NewChainMinFreePercent;
             if (size.ToCopy > space.Free - reserve)

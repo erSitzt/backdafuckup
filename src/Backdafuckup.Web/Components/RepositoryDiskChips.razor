@@ -1,0 +1,19 @@
+@* The repository disks of a proxy as chips; a click takes the disk's mount path. Nothing shows without disks. *@
+@if (Proxy?.RepositoryDisks is { Count: > 0 } disks)
+{
+    <div class="d-flex flex-wrap align-center gap-1">
+        <span class="caption">Repository disks of the proxy:</span>
+        @foreach (var disk in disks)
+        {
+            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Disabled="@(!disk.Mounted)" OnClick="@(() => Picked.InvokeAsync(disk.MountPath))"
+                     title="@(disk.Problem ?? $"Use {disk.MountPath}")">@disk.Name · @(disk.Mounted ? $"{Fmt.Bytes(disk.FreeBytes)} free" : "not mounted")</MudChip>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public ProxyDto? Proxy { get; set; }
+
+    /// <summary>Called with the mount path of the disk clicked.</summary>
+    [Parameter] public EventCallback<string> Picked { get; set; }
+}
