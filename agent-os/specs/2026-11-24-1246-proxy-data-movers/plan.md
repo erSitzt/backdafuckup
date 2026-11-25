@@ -287,5 +287,8 @@ after asking.
   verify; unreachable port: fallback and memory).
 - Lab (2026-11-25): PR13 (HotAdd on the Linux test proxy into the Windows lab proxy's repository; active full 383 MB/s,
   verify clean) and PR14 (blocked data port: fallback and memory) passed.
-- Not yet: NBD sources read by a proxy other than the holder (the holder reads them itself, or the server);
-  the HotAdd reader still opens its tunnel to the server (unused when the proxy sends the disk on).
+- Follow-ups (2026-11-25): `ReuseBatcher` in the remote writer (the parallel puts' "have?" questions share round trips:
+  one in flight plus one, the rest wait and go together, up to 256; no timer, a 1 ms wait takes 15 ms on Windows); NBD
+  read by another proxy for a holder that cannot (`NbdOnProxiesAsync`: the holder, then each connected proxy with both
+  capabilities and allowed by the job, each failure remembered for an hour per pool or pair); the HotAdd reader opens its
+  tunnel only when the server reads (`IProxyDiskSource.OpenHereAsync`).

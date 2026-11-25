@@ -50,6 +50,9 @@ public interface IProxyDiskSource : IDiskSource
 
     /// <summary>How the proxy reads it; null: the device under <see cref="Location"/>'s handle as it is.</summary>
     Repository.DirectDiskSource? Direct => null;
+
+    /// <summary>The source for reading here after all (a tunnel that waited is opened now); a source not readable here stays as it is.</summary>
+    ValueTask<IDiskSource> OpenHereAsync(CancellationToken cancellationToken) => ValueTask.FromResult<IDiskSource>(this);
 }
 
 /// <summary>Random-access, thread-safe reader for a (snapshot) disk.</summary>

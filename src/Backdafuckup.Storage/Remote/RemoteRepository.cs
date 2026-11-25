@@ -458,8 +458,22 @@ public sealed class RemoteRepository(
     /// A restore point being written on the host. A put asks first whether the host has the chunk (then it is protected
     /// for this commit and not sent); otherwise the chunk is compressed here and sent as its stored record.
     /// </summary>
-    private sealed class RemoteWriter(RemoteRepository repository, RepositoryCaller caller, long handle, Guid id) : IRepositoryWriter, IProxyHostedWriter
+    private sealed class RemoteWriter : IRepositoryWriter, IProxyHostedWriter
     {
+        private readonly RemoteRepository repository;
+        private readonly RepositoryCaller caller;
+        private readonly long handle;
+        private readonly Guid id;
+
+        /// <summary>The parallel puts' questions whether the host has a chunk, a few round trips for many chunks.</summary>
+        private readonly ReuseBatcher _reuse;
+
+        public RemoteWriter(RemoteRepository repository, RepositoryCaller caller, long handle, Guid id)
+        {
+            (this.repository, this.caller, this.handle, this.id) = (repository, caller, handle, id);
+            _reuse = new ReuseBatcher(TryReuseChunksAsync);
+        }
+
         public Guid RestorePointId => id;
 
         public Guid HostProxyId => repository.HostProxyId ?? Guid.Empty;
@@ -480,9 +494,7 @@ public sealed class RemoteRepository(
 
         public async ValueTask<ChunkPutResult> PutChunkAsync(ChunkId chunk, ReadOnlyMemory<byte> plaintext, CancellationToken cancellationToken)
         {
-            var reused = new bool[1];
-            await TryReuseChunksAsync(new[] { chunk }, reused, cancellationToken).ConfigureAwait(false);
-            if (reused[0])
+            if (await _reuse.HasAsync(chunk, cancellationToken).ConfigureAwait(false))
             {
                 return new ChunkPutResult(ChunkPutOutcome.Deduplicated, 0);
             }
@@ -507,12 +519,7 @@ public sealed class RemoteRepository(
             return RepositoryCaller.Read<ChunkPutResult>(reply);
         }
 
-        public bool TryReuseChunk(ChunkId chunk)
-        {
-            var reused = new bool[1];
-            Task.Run(() => TryReuseChunksAsync(new[] { chunk }, reused, CancellationToken.None).AsTask()).GetAwaiter().GetResult();
-            return reused[0];
-        }
+        public bool TryReuseChunk(ChunkId chunk) => Task.Run(() => _reuse.HasAsync(chunk, CancellationToken.None)).GetAwaiter().GetResult();
 
         public async ValueTask TryReuseChunksAsync(ReadOnlyMemory<ChunkId> ids, Memory<bool> reused, CancellationToken cancellationToken)
         {

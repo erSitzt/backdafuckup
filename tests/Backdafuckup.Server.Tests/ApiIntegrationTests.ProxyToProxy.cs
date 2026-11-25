@@ -42,6 +42,7 @@ public sealed partial class ApiIntegrationTests
             Assert.Contains(holder.Log, l => l.Contains("Proxy to proxy: a connection writes into restore point", StringComparison.Ordinal));
             var fullPoint = Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job}", Ct))!);
             await AssertRestorePointMatchesAsync(fullPoint, disks);
+            Assert.Equal(0, Volatile.Read(ref _peerTunnels)); // no tunnel to the server is opened for disks that go from proxy to proxy
 
             // Incremental: only the changes, read on proxy01 against the previous index it reads from repo-proxy.
             lab.Write(disks[0], 20L << 20, RandomNumberGenerator.GetBytes(128 << 10));
@@ -80,6 +81,7 @@ public sealed partial class ApiIntegrationTests
                                           l.Contains("127.0.0.2:", StringComparison.Ordinal) &&
                                           l.Contains("It is sent through this server instead; until ", StringComparison.Ordinal));
             await AssertRestorePointMatchesAsync(Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job}", Ct))!), disks);
+            Assert.True(Volatile.Read(ref _peerTunnels) > 0); // the server read through the tunnel, opened only then
 
             // The next run does not try again.
             var next = await RunVsphereJobAsync(client, job);
@@ -113,6 +115,8 @@ public sealed partial class ApiIntegrationTests
     /// A proxy whose agent runs in this process with its repository role and data port (on 127.0.0.1); with
     /// <paramref name="hotAdd"/> it is the lab's HotAdd proxy VM.
     /// </summary>
+    private int _peerTunnels;
+
     private async Task<SourceProxy> StartPeerProxyAsync(HttpClient client, string name, IReadOnlyList<string> addresses, bool hotAdd = false)
     {
         await _factory!.Services.GetRequiredService<AgentSettingsStore>().SetServerUrlAsync("https://localhost/", Ct);
@@ -129,7 +133,17 @@ public sealed partial class ApiIntegrationTests
         agent = new ProxyAgentClient(
             new ProxyAgentSettings(_factory.Server.BaseAddress, id, key),
             new ProxyHostInfo($"{name}.corp.example", hotAdd ? Vsphere.ProxySmbiosUuid : null, null, addresses, "test", null),
-            hotAdd ? Vsphere.ProxyDevices : new FileBlockDevices(), ConnectAgentSocketAsync, log.Enqueue, repositories: role);
+            hotAdd ? Vsphere.ProxyDevices : new FileBlockDevices(),
+            async (uri, bearer, ct) =>
+            {
+                if (uri.AbsolutePath.Contains("/tunnel/", StringComparison.Ordinal))
+                {
+                    Interlocked.Increment(ref _peerTunnels);
+                }
+
+                return await ConnectAgentSocketAsync(uri, bearer, ct);
+            },
+            log.Enqueue, repositories: role);
         var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var running = agent.RunAsync(stop.Token);
         var online = await WaitAsync(async () => (await client.GetFromJsonAsync<List<ProxyDto>>("/api/proxies", Ct))!.SingleOrDefault(p => p.Id == id && p.Online));

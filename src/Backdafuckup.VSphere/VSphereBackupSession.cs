@@ -376,13 +376,17 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
                 $"{proxy.Vm.Value}:{slot.ControllerKey}:{slot.Unit}:{deviceKey.Value.ToString(CultureInfo.InvariantCulture)}", cancellationToken).ConfigureAwait(false);
             proxyDisk = await pool.AttachAsync(proxy.Proxy.Id, info.Uuid, info.CapacityBytes, writable: false, cancellationToken).ConfigureAwait(false);
 
-            // On the proxy that holds the repository the disk is backed up there: no tunnels to the server.
+            // On the proxy that holds the repository the disk is backed up there: no tunnels to the server. With the repository on
+            // another proxy, the disk may go there from this proxy directly (stage 5): the tunnel is opened only if the server reads.
             var direct = options.DirectProxyId == proxy.Proxy.Id && proxyDisk.Location is not null;
-            var reader = direct ? null : await proxyDisk.OpenReaderAsync(Math.Clamp(options.Connections, 1, 16), Math.Max(1, options.MaxInFlightPerConnection), cancellationToken).ConfigureAwait(false);
+            var deferred = !direct && options.DirectProxyId is not null && proxyDisk.Location is not null;
+            var (connections, inFlight) = (Math.Clamp(options.Connections, 1, 16), Math.Max(1, options.MaxInFlightPerConnection));
+            var reader = direct || deferred ? null : await proxyDisk.OpenReaderAsync(connections, inFlight, cancellationToken).ConfigureAwait(false);
+            Func<CancellationToken, Task<IDiskReader>>? tunnel = deferred ? ct => proxyDisk.OpenReaderAsync(connections, inFlight, ct) : null;
             _telemetry?.HotAdd(_datastores.FirstOrDefault(d => d.Id == info.DatastoreId).Name ?? info.DatastoreId ?? string.Empty, proxy.Proxy.Name, watch.Elapsed);
             _log.Info($"{disk.Name} of {VmInfo.Name}: hot-added to proxy {proxy.Proxy.Name} (VM {proxy.VmName} on {proxy.HostName}, SCSI {slot.Bus}:{slot.Unit}) in " +
                 $"{watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s; {(direct ? $"{proxyDisk.Description} is backed up there, into the repository it holds" : $"reading {proxyDisk.Description}")}.");
-            var opened = new HotAddReader(this, reader, proxyDisk, proxy, slot, deviceKey.Value, info, artifact.Value);
+            var opened = new HotAddReader(this, reader, tunnel, proxyDisk, proxy, slot, deviceKey.Value, info, artifact.Value);
             lock (_readers)
             {
                 _readers.Add(opened);
@@ -665,27 +669,61 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
         return [.. (await vim.RetrievePropertiesAsync(refs, ["summary.name"], cancellationToken).ConfigureAwait(false)).Select(d => (d.Obj.Value, d.Str("summary.name") ?? d.Obj.Value))];
     }
 
-    /// <summary>A hot-added disk's reader: closing it releases the disk on the proxy, detaches it and frees the slot.</summary>
-    /// <summary>A hot-added disk: read through the proxy's tunnels, or (<paramref name="inner"/> null) backed up on the proxy itself.</summary>
+    /// <summary>
+    /// A hot-added disk's reader: read through the proxy's tunnels (opened now, or with <paramref name="tunnel"/> only when the
+    /// server reads), or (both null) backed up on the proxy itself. Closing it releases the disk on the proxy, detaches it and
+    /// frees the slot.
+    /// </summary>
     private sealed class HotAddReader(
-        VSphereBackupSession session, IDiskSource? inner, IProxyDisk proxyDisk, ProxyVm proxy, ScsiSlot slot, int deviceKey, VSphereSnapshotDisk disk, Guid artifact)
+        VSphereBackupSession session, IDiskSource? inner, Func<CancellationToken, Task<IDiskReader>>? tunnel, IProxyDisk proxyDisk, ProxyVm proxy, ScsiSlot slot, int deviceKey,
+        VSphereSnapshotDisk disk, Guid artifact)
         : IDiskReader, IProxyDiskSource
     {
+        private readonly SemaphoreSlim _opening = new(1, 1);
+        private IDiskSource? _inner = inner;
         private int _closed;
 
-        public long Capacity => inner?.Capacity ?? disk.CapacityBytes;
+        public long Capacity => disk.CapacityBytes;
 
-        public string TransportName => inner?.TransportName ?? "hotadd-direct";
+        public string TransportName => _inner?.TransportName ?? (tunnel is null ? "hotadd-direct" : "hotadd");
 
         public ProxyDiskLocation Location => proxyDisk.Location ?? throw new InvalidOperationException($"{proxyDisk.Description} cannot say where it is open.");
 
-        public int MaxRequestBytes => ((IDiskReader)Inner).MaxRequestBytes;
+        public int MaxRequestBytes => Opened().MaxRequestBytes;
 
-        public int MaxConcurrentRequests => ((IDiskReader)Inner).MaxConcurrentRequests;
+        public int MaxConcurrentRequests => Opened().MaxConcurrentRequests;
 
-        private IDiskSource Inner => inner ?? throw new InvalidOperationException($"{disk.Label} was opened for a backup on proxy {proxy.Proxy.Name} itself, not for reading through the server.");
+        /// <summary>Opens the tunnel now, if it waited for the server to read.</summary>
+        public async ValueTask<IDiskSource> OpenHereAsync(CancellationToken cancellationToken)
+        {
+            await OpenAsync(cancellationToken).ConfigureAwait(false);
+            return this;
+        }
 
-        public ValueTask ReadAsync(long offset, Memory<byte> destination, CancellationToken cancellationToken) => ((IDiskReader)Inner).ReadAsync(offset, destination, cancellationToken);
+        public async ValueTask ReadAsync(long offset, Memory<byte> destination, CancellationToken cancellationToken) =>
+            await (await OpenAsync(cancellationToken).ConfigureAwait(false)).ReadAsync(offset, destination, cancellationToken).ConfigureAwait(false);
+
+        private IDiskReader Opened() => (IDiskReader?)_inner ?? OpenAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult();
+
+        private async ValueTask<IDiskReader> OpenAsync(CancellationToken cancellationToken)
+        {
+            if (_inner is IDiskReader opened)
+            {
+                return opened;
+            }
+
+            var open = tunnel ?? throw new InvalidOperationException($"{disk.Label} was opened for a backup on proxy {proxy.Proxy.Name} itself, not for reading through the server.");
+            await _opening.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                _inner ??= await open(cancellationToken).ConfigureAwait(false);
+                return (IDiskReader)_inner;
+            }
+            finally
+            {
+                _opening.Release();
+            }
+        }
 
         public async ValueTask DisposeAsync()
         {
@@ -696,9 +734,9 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
 
             try
             {
-                if (inner is not null)
+                if (_inner is not null)
                 {
-                    await inner.DisposeAsync().ConfigureAwait(false);
+                    await _inner.DisposeAsync().ConfigureAwait(false);
                 }
             }
             finally

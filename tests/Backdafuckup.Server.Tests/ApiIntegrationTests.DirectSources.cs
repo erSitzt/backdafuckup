@@ -74,8 +74,8 @@ public sealed partial class ApiIntegrationTests
             var run = await RunVsphereJobAsync(client, job);
             Assert.Contains(run.Log, l => l.StartsWith("Warning: ", StringComparison.Ordinal) &&
                                           l.Contains("proxy far-proxy cannot read it itself: None of the NBD endpoints the platform offers answers from this proxy", StringComparison.Ordinal) &&
-                                          l.Contains("It is read by this server instead, and its data passes this server.", StringComparison.Ordinal));
-            Assert.Contains(run.Log, l => l.Contains("Until ", StringComparison.Ordinal) && l.Contains(" UTC, disks of this pool are read here without asking it.", StringComparison.Ordinal));
+                                          l.Contains("UTC it is not asked again for disks of this pool.", StringComparison.Ordinal));
+            Assert.Contains(run.Log, l => l.Contains("no proxy reads it over NBD for proxy far-proxy: it is read by this server, and its data passes this server.", StringComparison.Ordinal));
             Assert.Contains(run.Log, l => l.Contains("NBD: connected to 127.0.0.1:", StringComparison.Ordinal));
             Assert.DoesNotContain(run.Log, l => l.Contains("via nbd-direct", StringComparison.Ordinal));
             await AssertXenPointMatchesAsync(client, job, disks[0]);
@@ -83,13 +83,56 @@ public sealed partial class ApiIntegrationTests
             // The next run does not ask the proxy again (each try costs the connect timeouts of every endpoint).
             var asked = Volatile.Read(ref tries);
             var next = await RunVsphereJobAsync(client, job);
-            Assert.Contains(next.Log, l => l.Contains("read by this server: proxy far-proxy could not reach the NBD exports at its last try", StringComparison.Ordinal));
+            Assert.Contains(next.Log, l => l.Contains("proxy far-proxy could not reach the NBD exports at its last try", StringComparison.Ordinal));
             Assert.Equal(asked, Volatile.Read(ref tries));
             await AssertXenPointMatchesAsync(client, job, disks[0]);
         }
         finally
         {
             await proxy.StopAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Another_proxy_reads_the_nbd_export_and_sends_the_disk_to_the_holder_that_cannot()
+    {
+        var client = await SignedInClientAsync();
+        var holderTries = 0;
+        var holder = await StartSourceProxyAsync(client, "repo-no-nbd", connectNbd: (options, _) =>
+        {
+            Interlocked.Increment(ref holderTries);
+            return Task.FromException<NbdClient>(new NbdException($"cannot connect to {options.Host}:{options.Port}", new SocketException((int)SocketError.TimedOut)));
+        }, addresses: ["127.0.0.1"]);
+        var reader = await StartSourceProxyAsync(client, "nbd-reader");
+        try
+        {
+            var (vm, disks) = _pool.AddVm("app-third", 8L << 20);
+            _pool.WriteDisk(disks[0], 1L << 20, RandomNumberGenerator.GetBytes(2 << 20));
+            var job = await XenJobIntoProxyAsync(client, holder.Id, vm, "app-third");
+
+            // The holder cannot reach the pool's NBD; the other proxy reads it and writes into the holder's repository through its data port.
+            var run = await RunVsphereJobAsync(client, job);
+            Assert.Contains(run.Log, l => l.StartsWith("Warning: ", StringComparison.Ordinal) && l.Contains("proxy repo-no-nbd cannot read it itself", StringComparison.Ordinal));
+            Assert.Contains(run.Log, l => l.Contains(
+                "backed up on proxy nbd-reader, which reads it over NBD and sends it to proxy repo-no-nbd directly, into the repository held there: its data does not pass this server", StringComparison.Ordinal));
+            Assert.Contains(run.Log, l => l.Contains("via nbd-direct", StringComparison.Ordinal));
+            Assert.Contains(reader.Log, l => l.Contains("over NBD from 127.0.0.1:", StringComparison.Ordinal));
+            Assert.Contains(holder.Log, l => l.Contains("Proxy to proxy: a connection writes into restore point", StringComparison.Ordinal));
+            await AssertXenPointMatchesAsync(client, job, disks[0]);
+
+            // The next run goes to the reading proxy at once; the holder is not asked again.
+            var tried = Volatile.Read(ref holderTries);
+            _pool.WriteDisk(disks[0], 5L << 20, RandomNumberGenerator.GetBytes(64 << 10));
+            var next = await RunVsphereJobAsync(client, job);
+            Assert.Contains(next.Log, l => l.Contains("proxy repo-no-nbd could not reach the NBD exports at its last try", StringComparison.Ordinal));
+            Assert.Contains(next.Log, l => l.Contains("backed up on proxy nbd-reader, which reads it over NBD and sends it to proxy repo-no-nbd directly", StringComparison.Ordinal));
+            Assert.Equal(tried, Volatile.Read(ref holderTries));
+            await AssertXenPointMatchesAsync(client, job, disks[0]);
+        }
+        finally
+        {
+            await reader.StopAsync();
+            await holder.StopAsync();
         }
     }
 
@@ -247,7 +290,8 @@ public sealed partial class ApiIntegrationTests
     private sealed record SourceProxy(Guid Id, Func<Task> StopAsync, ConcurrentQueue<string> Log);
 
     private async Task<SourceProxy> StartSourceProxyAsync(
-        HttpClient client, string name, Func<string, IOpenDevice?>? devices = null, Func<NbdConnectOptions, CancellationToken, Task<NbdClient>>? connectNbd = null)
+        HttpClient client, string name, Func<string, IOpenDevice?>? devices = null, Func<NbdConnectOptions, CancellationToken, Task<NbdClient>>? connectNbd = null,
+        IReadOnlyList<string>? addresses = null)
     {
         await _factory!.Services.GetRequiredService<AgentSettingsStore>().SetServerUrlAsync("https://localhost/", Ct);
         var created = await Read<ProxyInstallDto>(client.PostAsJsonAsync("/api/proxies", new CreateProxyDto(name), Ct));
@@ -256,11 +300,14 @@ public sealed partial class ApiIntegrationTests
         var log = new ConcurrentQueue<string>();
         ProxyAgentClient? agent = null;
         var role = new ProxyRepositoryRole(
-            new RepositoryHost(log: log.Enqueue, direct: new ProxyDirectDiskBackup(handle => devices?.Invoke(handle) ?? agent?.Device(handle), log.Enqueue, connectNbd: connectNbd)),
+            new RepositoryHost(
+                log: log.Enqueue, direct: new ProxyDirectDiskBackup(handle => devices?.Invoke(handle) ?? agent?.Device(handle), log.Enqueue, connectNbd: connectNbd),
+                connectData: ProxyDataPort.ConnectAsync),
             (session, lane, lanes, ct) => ConnectAgentSocketAsync(new Uri(_factory.Server.BaseAddress, ProxyAgentProtocol.RepositoryPath(id, session, lane, lanes)), key, ct),
-            log.Enqueue) { MaxPause = TimeSpan.FromMilliseconds(300) };
+            log.Enqueue,
+            host => Task.FromResult(ProxyDataPort.Open(host, log.Enqueue, 0, System.Net.IPAddress.Loopback))) { MaxPause = TimeSpan.FromMilliseconds(300) };
         agent = new ProxyAgentClient(
-            new ProxyAgentSettings(_factory.Server.BaseAddress, id, key), new ProxyHostInfo($"{name}.corp.example", null, null, ["10.26.16.95"], "test", null),
+            new ProxyAgentSettings(_factory.Server.BaseAddress, id, key), new ProxyHostInfo($"{name}.corp.example", null, null, addresses ?? ["10.26.16.95"], "test", null),
             new FileBlockDevices(), ConnectAgentSocketAsync, log.Enqueue, repositories: role);
         var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var running = agent.RunAsync(stop.Token);
