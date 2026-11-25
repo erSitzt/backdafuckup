@@ -187,11 +187,6 @@ public static class SqlEndpoints
             return Results.Problem("The restore point is not available (deleted, or still being written).", statusCode: StatusCodes.Status404NotFound);
         }
 
-        if (await Engine.ProxyRepositoryLimits.RefusalAsync(db, point.RepositoryId, "Publishing or exporting a SQL Server database", ct) is { } notYet)
-        {
-            return Results.Problem(notYet, statusCode: StatusCodes.Status409Conflict);
-        }
-
         var name = request.DatabaseName?.Trim() ?? string.Empty;
         if (name.Length is 0 or > 128 || name.Any(char.IsControl))
         {
@@ -252,11 +247,6 @@ public static class SqlEndpoints
         if (point is null || point.State != RestorePointState.Available)
         {
             return Results.Problem("The restore point is not available (deleted, or still being written).", statusCode: StatusCodes.Status404NotFound);
-        }
-
-        if (await Engine.ProxyRepositoryLimits.RefusalAsync(db, point.RepositoryId, "Publishing or exporting a SQL Server database", ct) is { } notYet)
-        {
-            return Results.Problem(notYet, statusCode: StatusCodes.Status409Conflict);
         }
 
         if (string.IsNullOrWhiteSpace(request.TargetInstance))
@@ -350,11 +340,6 @@ public static class SqlEndpoints
         if (string.IsNullOrWhiteSpace(request.TargetInstance))
         {
             return Results.Problem("Choose the instance to restore to.", statusCode: StatusCodes.Status400BadRequest);
-        }
-
-        if (await Engine.ProxyRepositoryLimits.RefusalAsync(db, point.RepositoryId, "Restoring a SQL Server database", ct) is { } notYet)
-        {
-            return Results.Problem(notYet, statusCode: StatusCodes.Status409Conflict);
         }
 
         // Roles on object groups: a database of the groups' VMs, into one of them.

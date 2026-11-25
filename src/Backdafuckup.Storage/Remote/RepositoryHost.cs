@@ -745,6 +745,23 @@ public sealed class RepositoryHost(
                     break;
                 }
 
+                // SQL Server backups read by the caller: the manifest, then a file's index; the caller reads the chunks and checks the file.
+                case RepoOp.OpenSqlBackup:
+                {
+                    var args = Args<IdArgs>(request);
+                    var reader = await host.Repository(args.RepositoryId).OpenSqlBackupAsync(args.Id, ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, Hold(reader), SqlManifestJson(reader.Manifest)).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.SqlReadFile:
+                {
+                    var args = Args<KeyArgs>(request);
+                    var (_, index) = await Held<LocalDirectoryRepository.SqlBackupReader>(args.Handle).ReadIndexAsync(args.Key, ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, null, ChunkIndexFormat.Serialize(index)).ConfigureAwait(false);
+                    break;
+                }
+
                 // Copies into a repository here (moves between extents, restores from tape, copies): stored chunks, files, then the manifest.
                 case RepoOp.BeginImport:
                 {

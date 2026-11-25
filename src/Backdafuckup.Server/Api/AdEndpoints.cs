@@ -54,11 +54,6 @@ public static class AdEndpoints
                 return ObjectScopeExtensions.Forbidden(refusal);
             }
 
-            if (await Engine.ProxyRepositoryLimits.RefusalForPointAsync(db, request.RestorePointId, "Opening a directory backup", ct) is { } notYet)
-            {
-                return Results.Problem(notYet, statusCode: StatusCodes.Status409Conflict);
-            }
-
             return await Handle(async () => Results.Ok(explores.ToDto(await explores.OpenAsync(request, User(http), ct))));
         });
 

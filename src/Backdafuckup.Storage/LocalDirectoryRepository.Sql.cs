@@ -378,7 +378,7 @@ public sealed partial class LocalDirectoryRepository
         }
     }
 
-    private sealed class SqlBackupReader(LocalDirectoryRepository repository, string directory, SqlBackupManifest manifest) : ISqlBackupReader
+    internal sealed class SqlBackupReader(LocalDirectoryRepository repository, string directory, SqlBackupManifest manifest) : ISqlBackupReader
     {
         public SqlBackupManifest Manifest { get; } = manifest;
 
@@ -386,17 +386,23 @@ public sealed partial class LocalDirectoryRepository
 
         public async Task<Stream> OpenFileAsync(string key, CancellationToken cancellationToken)
         {
+            var (file, index) = await ReadIndexAsync(key, cancellationToken).ConfigureAwait(false);
+            return new SqlBackupFileStream(repository.Chunks, index, file, Manifest.SqlBackupId);
+        }
+
+        /// <summary>The file and its index (a repository host sends the index; the caller reads the chunks itself).</summary>
+        public async Task<(SqlBackupFile File, ChunkIndex Index)> ReadIndexAsync(string key, CancellationToken cancellationToken)
+        {
             var file = Manifest.Files.FirstOrDefault(f => f.Key == key)
                 ?? throw new KeyNotFoundException($"SQL backup {Manifest.SqlBackupId} has no file '{key}'.");
-            var index = await ReadSqlBackupIndexAsync(Directory, Manifest, file, cancellationToken).ConfigureAwait(false);
-            return new SqlBackupFileStream(repository.Chunks, index, file, Manifest.SqlBackupId);
+            return (file, await ReadSqlBackupIndexAsync(Directory, Manifest, file, cancellationToken).ConfigureAwait(false));
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     /// <summary>Forward-only stream over a backup file's chunks; checks the file's SHA-256 when it reaches the end.</summary>
-    private sealed class SqlBackupFileStream(IChunkReader chunks, ChunkIndex index, SqlBackupFile file, Guid sqlBackupId) : Stream
+    internal sealed class SqlBackupFileStream(IChunkReader chunks, ChunkIndex index, SqlBackupFile file, Guid sqlBackupId) : Stream
     {
         private readonly byte[] _buffer = ArrayPool<byte>.Shared.Rent(index.ChunkSize);
         private readonly IncrementalHash _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);

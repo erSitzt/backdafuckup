@@ -292,6 +292,12 @@ after asking.
   reuse and stored records through `TryReuse`/`PutEncoded` on the import's handle, `ImportWriteFile` (82), `ImportCommit`
   (83) with the manifest adjusted on the caller's side (an adjustment cannot travel), the host setting the new ids again;
   contract test for local and remote (uncommitted leaves nothing, reuse kept through GC).
+- Restores from repositories on proxies (2026-11-25): the stage-1 limits are gone (`ProxyRepositoryLimits` removed):
+  browsing and restoring files, SQL Server restores/publish/export, AD explores and instant recovery read through the
+  server (`RemoteChunkReader`, sync reads for the file system parsers); SQL backups are read remotely (`OpenSqlBackup` 63
+  with the manifest, `SqlReadFile` 64 with a file's index, the file checked on the caller's side). Tests: SQL contract
+  test, file browsing and instant recovery (XCP-ng) from a proxy repository. Serving them from the proxy itself (NFS,
+  file browsing there) stays a later optimisation.
 - Repository disks (2026-11-25): the server polls `disk-list` every minute, a proxy repository on a disk with a problem
   is *Offline* with the reason (`ProxyAgents.RepositoryDiskProblem`), gauge `bdfu_proxy_repository_disk_up`, alert
   `BackdafuckupRepositoryDiskDown`; removal (`disk-remove`, `POST …/repository-disks/{name}/remove`, dry run, name to

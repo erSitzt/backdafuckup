@@ -66,17 +66,12 @@ public sealed partial class ApiIntegrationTests
         Assert.Equal(2, points.Count);
         Assert.True(Directory.EnumerateFiles(Path.Combine(directory, "restore-points"), "manifest.json", SearchOption.AllDirectories).Count() == 2);
 
-        // Verified on the proxy; restored as a new VM; browsing files is not offered yet.
+        // Verified on the proxy; restored as a new VM.
         Assert.True((await Read<VerifyResultDto>(client.PostAsync($"/api/restore-points/{points[1].Id}/verify?full=true", null, Ct))).Ok);
         var restore = await WaitForSessionAsync(client, (await Read<StartedDto>(client.PostAsJsonAsync("/api/restores",
             new RestoreRequestDto { RestorePointId = points[1].Id, Mode = RestoreModeDto.AlternateLocation, VmName = "app-from-proxy" }, Ct))).SessionId);
         Assert.True(restore.Session.State == "Succeeded", restore.Session.Summary);
         Assert.Contains(_pool.Records("VM"), v => Backdafuckup.Xen.Xapi.XapiRecord.Str(v, "name_label") == "app-from-proxy");
-        using (var browse = await client.PostAsJsonAsync("/api/file-restore/mounts", new OpenFileMountRequestDto(points[1].Id), Ct))
-        {
-            Assert.Equal(HttpStatusCode.Conflict, browse.StatusCode);
-            Assert.Contains("a repository on proxy repo-proxy", await browse.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
-        }
 
         // Deleting the first restore point and collecting garbage run on the proxy.
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/restore-points/{points[0].Id}", Ct)).StatusCode);
@@ -152,4 +147,76 @@ public sealed partial class ApiIntegrationTests
         await stop.CancelAsync();
         await running;
     }
+
+    [Fact]
+    public async Task Files_are_browsed_and_downloaded_from_a_restore_point_in_a_repository_on_a_proxy()
+    {
+        var client = await SignedInClientAsync();
+        var proxy = await StartSourceProxyAsync(client, "flr-proxy");
+        try
+        {
+            var repository = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories",
+                new CreateRepositoryDto { Name = "Files on a proxy", Path = Path.Combine(_root, "flr-on-proxy"), HostProxyId = proxy.Id }, Ct));
+            var point = await BackUpImageAsync(client, "files-proxy", await File.ReadAllBytesAsync(Backdafuckup.Testing.FsFixtures.Image("ntfs-gpt"), Ct),
+                configureJob: job => job with { RepositoryId = repository.Id });
+            Assert.Equal(repository.Id, point.RepositoryId);
+
+            // The chunks come from the proxy through its repository connection, as the file system parser asks for them.
+            var mount = await Read<FileMountDto>(client.PostAsJsonAsync("/api/file-restore/mounts", new OpenFileMountRequestDto(point.Id), Ct));
+            var volume = Assert.Single(mount.Volumes, v => v.Readable);
+            Assert.Equal("NTFS", volume.FileSystem);
+            var root = await client.GetFromJsonAsync<GuestEntryPageDto>($"/api/file-restore/mounts/{mount.Id}/entries?volume={Uri.EscapeDataString(volume.Id)}", Ct);
+            Assert.Contains(root!.Entries, e => e.Name == "hidden.txt");
+            var expected = Backdafuckup.Testing.FsFixtures.Manifest("ntfs-gpt.p1").Single(l => l[7] == "pattern-3m.bin")[1];
+            var pattern = await client.GetByteArrayAsync($"/api/file-restore/mounts/{mount.Id}/file?volume={Uri.EscapeDataString(volume.Id)}&path=pattern-3m.bin", Ct);
+            Assert.Equal(expected, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(pattern)));
+            Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/file-restore/mounts/{mount.Id}", Ct)).StatusCode);
+        }
+        finally
+        {
+            await proxy.StopAsync();
+        }
+    }
+
+
+    [Fact]
+    public async Task An_xcpng_vm_runs_instantly_from_a_restore_point_in_a_repository_on_a_proxy()
+    {
+        var client = await SignedInClientAsync();
+        var proxy = await StartSourceProxyAsync(client, "ir-proxy");
+        try
+        {
+            var repository = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories",
+                new CreateRepositoryDto { Name = "IR on a proxy", Path = Path.Combine(_root, "ir-on-proxy"), HostProxyId = proxy.Id }, Ct));
+            var image = System.Security.Cryptography.RandomNumberGenerator.GetBytes(6 << 20);
+            image.AsSpan(2 << 20, 1 << 20).Clear();
+            var point = await BackUpImageAsync(client, "app-irp", image, configureJob: job => job with { RepositoryId = repository.Id });
+            var pool = (await client.GetFromJsonAsync<List<ConnectionDto>>("/api/connections", Ct))!.Single(c => c.Kind == "XenServer");
+            var hostUuid = Backdafuckup.Xen.Xapi.XapiRecord.Str(_pool.Records("host").Single(), "uuid");
+            var nfs = _factory!.Services.GetRequiredService<Backdafuckup.Server.InstantRecovery.NfsServerHost>();
+            _pool.ScanNfsSr = (srUuid, config) => ScanExport(nfs, config["serverpath"], srUuid);
+
+            // Served by this server's NFS export, its chunks read from the proxy's repository as the host reads the disk.
+            var sessionId = (await Read<StartedDto>(client.PostAsJsonAsync("/api/instant-recoveries", new StartInstantRecoveryDto
+            {
+                ConnectionId = pool.Id, HostId = hostUuid, Vms = [new InstantRecoveryVmRequestDto(point.Id)],
+            }, Ct))).SessionId;
+            var recovery = await WaitForRecoveryAsync(sessionId, Backdafuckup.Server.Data.InstantRecoveryState.Running);
+            var export = nfs.Exports.All.Single(e => e.Path == recovery.ExportPath);
+            var vdi = _pool.Records("VDI").Single(d => Backdafuckup.Xen.Xapi.XapiRecord.Str(d, "name_label") == "app-irp disk 0 (instant recovery)");
+            var file = await ReadFileAsync(export, recovery.DatastoreId!, $"{Backdafuckup.Xen.Xapi.XapiRecord.Str(vdi, "uuid")}.vhd");
+            var vhd = await Backdafuckup.Lvhd.VhdChainReader.OpenAsync([new FileBytes(file)], Ct);
+            var content = new byte[image.Length];
+            await vhd.ReadAsync(0, content, Ct);
+            Assert.Equal(image, content);
+
+            (await client.PostAsync($"/api/instant-recoveries/{sessionId}/stop", null, Ct)).EnsureSuccessStatusCode();
+            await WaitForRecoveryAsync(sessionId, Backdafuckup.Server.Data.InstantRecoveryState.Stopped);
+        }
+        finally
+        {
+            await proxy.StopAsync();
+        }
+    }
+
 }

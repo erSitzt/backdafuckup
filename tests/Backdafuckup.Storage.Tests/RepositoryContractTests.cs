@@ -145,6 +145,38 @@ public abstract class RepositoryContractTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_sql_backup_is_written_and_read_back_file_by_file()
+    {
+        var repo = await CreateAsync();
+        var id = Guid.CreateVersion7();
+        var log = RandomNumberGenerator.GetBytes((ChunkSize * 2) + 777);
+        await using (var writer = await repo.BeginSqlBackupAsync(id, "vm-1", Ct))
+        {
+            var stored = await writer.WriteFileAsync("0", new MemoryStream(log), Ct);
+            await writer.CommitAsync(new SqlBackupManifest
+            {
+                SqlBackupId = id,
+                RepositoryId = repo.Info.RepositoryId,
+                CreatedUtc = DateTimeOffset.UtcNow,
+                Kind = SqlBackupKind.Log,
+                Source = new ManifestSource(HypervisorKind.XenServer, "pool-1", "vm-1", "sql01", null),
+                Instance = "SQLEXPRESS",
+                ProductVersion = "17.0.1000.7",
+                Chunking = new ManifestChunking(ChunkSize, "sha256", "zstd"),
+                Files = [SqlBackupObjectTests.Described(stored, "shop")],
+            }, Ct);
+        }
+
+        await using var reader = await repo.OpenSqlBackupAsync(id, Ct);
+        Assert.Equal("shop", Assert.Single(reader.Manifest.Files).Database);
+        await using var file = await reader.OpenFileAsync("0", Ct);
+        using var copy = new MemoryStream();
+        await file.CopyToAsync(copy, Ct);
+        Assert.Equal(log, copy.ToArray());
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => reader.OpenFileAsync("9", Ct));
+    }
+
+    [Fact]
     public async Task A_pinned_restore_point_cannot_be_deleted_and_an_unknown_one_cannot_be_pinned()
     {
         var repo = await CreateAsync();

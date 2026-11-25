@@ -175,8 +175,12 @@ public sealed class RemoteRepository(
         }
     }
 
-    public Task<ISqlBackupReader> OpenSqlBackupAsync(Guid sqlBackupId, CancellationToken cancellationToken) =>
-        throw new NotSupportedException($"SQL Server backups in a repository on {name} are restored with a later version (restores from repositories on proxies are full VM restores for now).");
+    public async Task<ISqlBackupReader> OpenSqlBackupAsync(Guid sqlBackupId, CancellationToken cancellationToken)
+    {
+        var caller = await EnsureOpenAsync(cancellationToken).ConfigureAwait(false);
+        using var reply = await caller.CallAsync(RepoOp.OpenSqlBackup, new IdArgs(repositoryId, sqlBackupId), default, cancellationToken).ConfigureAwait(false);
+        return new RemoteSqlReader(this, caller, RepositoryCaller.Read<HandleAnswer>(reply).Handle, SqlManifest(reply.Data.Span));
+    }
 
     public IRestorePointPin PinSqlBackup(Guid sqlBackupId) => PinSqlBackupAsync(sqlBackupId, CancellationToken.None).AsTask().GetAwaiter().GetResult();
 
@@ -655,6 +659,21 @@ public sealed class RemoteRepository(
             using var reply = await caller.CallAsync(
                 RepoOp.ImportCommit, new HandleArgs(handle), JsonSerializer.SerializeToUtf8Bytes(manifest, SqlBackupJsonContext.Default.SqlBackupManifest), cancellationToken).ConfigureAwait(false);
             return new SqlBackupInfo(id, $"{repository.HostName}:{RepositoryCaller.Read<CommitAnswer>(reply).Path}", SqlManifest(reply.Data.Span));
+        }
+
+        public async ValueTask DisposeAsync() => await ReleaseAsync(caller, handle).ConfigureAwait(false);
+    }
+
+    /// <summary>A SQL Server backup read from the host: each file's index from there, its chunks read (and the file checked) here.</summary>
+    private sealed class RemoteSqlReader(RemoteRepository repository, RepositoryCaller caller, long handle, SqlBackupManifest manifest) : ISqlBackupReader
+    {
+        public SqlBackupManifest Manifest => manifest;
+
+        public async Task<Stream> OpenFileAsync(string key, CancellationToken cancellationToken)
+        {
+            var file = manifest.Files.FirstOrDefault(f => f.Key == key) ?? throw new KeyNotFoundException($"SQL backup {manifest.SqlBackupId} has no file '{key}'.");
+            using var reply = await caller.CallAsync(RepoOp.SqlReadFile, new KeyArgs(handle, key), default, cancellationToken).ConfigureAwait(false);
+            return new LocalDirectoryRepository.SqlBackupFileStream(repository.Chunks, ChunkIndexFormat.Deserialize(reply.Data.Span), file, manifest.SqlBackupId);
         }
 
         public async ValueTask DisposeAsync() => await ReleaseAsync(caller, handle).ConfigureAwait(false);

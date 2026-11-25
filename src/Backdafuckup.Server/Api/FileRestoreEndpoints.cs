@@ -28,11 +28,6 @@ public static class FileRestoreEndpoints
                 return ObjectScopeExtensions.Forbidden(refusal);
             }
 
-            if (await ProxyRepositoryLimits.RefusalForPointAsync(db, request.RestorePointId, "Browsing files", ct) is { } notYet)
-            {
-                return Results.Problem(notYet, statusCode: StatusCodes.Status409Conflict);
-            }
-
             return await Handle(async () => Results.Ok(mounts.ToDto(await mounts.OpenAsync(request.RestorePointId, User(http), ct))));
         });
 
@@ -90,11 +85,6 @@ public static class FileRestoreEndpoints
                 if (point.State != RestorePointState.Available)
                 {
                     throw new InvalidOperationException($"The restore point of {point.VmName} is not available ({point.State}).");
-                }
-
-                if (await ProxyRepositoryLimits.RefusalAsync(db, point.RepositoryId, "Restoring files", ct) is { } notYet)
-                {
-                    return Results.Problem(notYet, statusCode: StatusCodes.Status409Conflict);
                 }
 
                 // Roles on object groups: files of the groups' VMs and computers, back into one of them through its agent.
