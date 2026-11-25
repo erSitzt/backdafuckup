@@ -95,10 +95,25 @@ public sealed class RepositoryDisksTests : IDisposable
             ("systemctl", ["cat", "open-iscsi.service"]) => (0, "[Unit]\n"),
             ("systemctl", ["cat", _]) => (1, "No files found"),
             ("systemctl", ["enable", "--now", _]) => Mount(),
+            ("systemctl", ["disable", "--now", _]) => Unmount(),
             ("mkdir", ["-p", var directory]) => Created(directory),
+            ("rmdir", [var directory]) => Removed(directory),
             _ => (0, string.Empty),
         };
         return Task.FromResult(result);
+    }
+
+    private (int, string) Removed(string directory)
+    {
+        Directory.Delete(directory);
+        return (0, string.Empty);
+    }
+
+    /// <summary>systemd unmounts it: mountinfo no longer shows it.</summary>
+    private (int, string) Unmount()
+    {
+        File.WriteAllLines(MountInfo, File.ReadAllLines(MountInfo).Where(l => !l.Contains(MountPath("nas1"), StringComparison.Ordinal)));
+        return (0, string.Empty);
     }
 
     private (int, string) Created(string directory)
@@ -206,6 +221,45 @@ public sealed class RepositoryDisksTests : IDisposable
         File.WriteAllText(MountInfo, "22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n");
         Assert.StartsWith($"repository disk nas1 ({MountPath("nas1")}): it is not mounted", disks.PathRefusal(Path.Combine(MountPath("nas1"), "repo1")), StringComparison.Ordinal);
         Assert.False(Assert.Single(disks.List()).Mounted);
+    }
+
+    [Fact]
+    public async Task Removing_a_disk_unmounts_it_forgets_it_and_logs_out_of_its_target_and_leaves_its_data()
+    {
+        var disks = Disks();
+        Assert.True((await disks.PrepareAsync(Request(), dryRun: false, Ct)).Succeeded);
+        var unit = LinuxRepositoryDisks.MountUnit(MountPath("nas1"));
+        var unitFile = Path.Combine(Etc, "systemd/system", unit);
+        var dropIn = Path.Combine(Etc, "systemd/system/backdafuckup-proxy.service.d/repository-disk-nas1.conf");
+
+        // The dry run lists every step and changes nothing.
+        _commands.Clear();
+        var dry = await disks.RemoveAsync("nas1", dryRun: true, Ct);
+        Assert.True(dry.Succeeded, string.Join('\n', dry.Output));
+        Assert.Contains($"would run: systemctl disable --now {unit}", dry.Output);
+        Assert.Contains($"would remove {unitFile}", dry.Output);
+        Assert.Contains($"would run: iscsiadm -m node -T {Target} -p 192.0.2.8 --logout", dry.Output);
+        Assert.Empty(_commands);
+        Assert.Single(disks.List());
+
+        var removed = await disks.RemoveAsync("nas1", dryRun: false, Ct);
+        Assert.True(removed.Succeeded, string.Join('\n', removed.Output));
+        Assert.Equal(
+        [
+            $"systemctl disable --now {unit}",
+            "systemctl daemon-reload",
+            $"chattr -i {MountPath("nas1")}",
+            $"rmdir {MountPath("nas1")}",
+            $"iscsiadm -m node -T {Target} -p 192.0.2.8 -o update -n node.startup -v manual",
+            $"iscsiadm -m node -T {Target} -p 192.0.2.8 --logout",
+        ], _commands);
+        Assert.False(File.Exists(unitFile));
+        Assert.False(File.Exists(dropIn));
+        Assert.False(Directory.Exists(MountPath("nas1")));
+        Assert.Empty(disks.List());
+        Assert.Equal("Repository disk nas1 is removed; LUN 6001405aa1b2c3d4e5f6a7b8c9d0e1f2 keeps its data.", removed.Output[^1]);
+        Assert.DoesNotContain(_commands, c => c.StartsWith("parted", StringComparison.Ordinal) || c.StartsWith("wipefs", StringComparison.Ordinal) || c.StartsWith("mkfs", StringComparison.Ordinal));
+        Assert.Equal("Refused: there is no repository disk named nas1", (await disks.RemoveAsync("nas1", dryRun: true, Ct)).Output[^1]);
     }
 
     [Fact]

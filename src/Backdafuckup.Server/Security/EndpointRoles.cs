@@ -125,6 +125,7 @@ public static class EndpointRoles
         ["GET /api/proxies/{id:guid}/repository-disks"] = Security.Policies.Administer,
         ["POST /api/proxies/{id:guid}/repository-disks/scan"] = Security.Policies.Administer, // logs the proxy in to a target
         ["POST /api/proxies/{id:guid}/repository-disks"] = Security.Policies.Administer, // partitions, formats and mounts a LUN
+        ["POST /api/proxies/{id:guid}/repository-disks/{name}/remove"] = Security.Policies.Administer, // unmounts and forgets a repository disk
         // repositories
         ["GET /api/repositories"] = Security.Policies.ScopedRead,
         ["POST /api/repositories"] = Security.Policies.Administer,

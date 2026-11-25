@@ -119,6 +119,28 @@ public sealed class WindowsRepositoryDisksTests : IDisposable
     }
 
     [Fact]
+    public async Task Removing_a_disk_takes_the_LUN_offline_ends_the_session_and_forgets_it()
+    {
+        var disks = Disks();
+        Assert.True((await disks.PrepareAsync(Request(), dryRun: false, Ct)).Succeeded);
+        _scripts.Clear();
+
+        var dry = await disks.RemoveAsync("nas1", dryRun: true, Ct);
+        Assert.True(dry.Succeeded, string.Join('\n', dry.Output));
+        Assert.Empty(_scripts);
+        Assert.Contains(dry.Output, l => l.StartsWith("would run: $d = @(Get-Disk | Where-Object", StringComparison.Ordinal) && l.EndsWith("Set-Disk -Number $d[0].Number -IsOffline $true", StringComparison.Ordinal));
+
+        var removed = await disks.RemoveAsync("nas1", dryRun: false, Ct);
+        Assert.True(removed.Succeeded, string.Join('\n', removed.Output));
+        Assert.Equal(2, _scripts.Count);
+        Assert.Contains("-eq '6001405aa1b2c3d4e5f6a7b8c9d0e1f2'", _scripts[0], StringComparison.Ordinal);
+        Assert.Contains($"Unregister-IscsiSession", _scripts[1], StringComparison.Ordinal);
+        Assert.Contains($"Disconnect-IscsiTarget -NodeAddress '{Target}' -Confirm:$false", _scripts[1], StringComparison.Ordinal);
+        Assert.DoesNotContain(_scripts, s => s.Contains("Format-Volume", StringComparison.Ordinal) || s.Contains("Clear-Disk", StringComparison.Ordinal));
+        Assert.Empty(disks.List());
+    }
+
+    [Fact]
     public async Task Client_editions_get_NTFS_and_a_LUN_that_is_not_blank_is_refused_before_anything_is_written()
     {
         _product = 1;

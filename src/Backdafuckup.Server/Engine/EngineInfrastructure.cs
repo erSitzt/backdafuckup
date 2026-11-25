@@ -180,8 +180,12 @@ public sealed class RepositoryManager(
     TimeProvider time,
     Microsoft.Extensions.Options.IOptions<EngineOptions> options,
     Microsoft.Extensions.Logging.ILogger<RepositoryManager> logger,
-    Proxies.ProxyRepositoryChannels? proxyRepositories = null) : IAsyncDisposable
+    Proxies.ProxyRepositoryChannels? proxyRepositories = null,
+    Proxies.ProxyAgents? proxyAgents = null) : IAsyncDisposable
 {
+    /// <summary>Why a repository at <paramref name="path"/> on the proxy cannot be used now, as its repository disks say; null: nothing known against it.</summary>
+    public string? ProxyDiskProblem(Guid proxyId, string path) => proxyAgents?.RepositoryDiskProblem(proxyId, path);
+
     private readonly ConcurrentDictionary<Guid, Lazy<Task<IBackupRepository>>> _open = new();
 
     // Extents entering or in maintenance: new opens are refused with the reason, what is open is closed once idle.

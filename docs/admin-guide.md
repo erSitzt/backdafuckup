@@ -417,9 +417,11 @@ The proxy's agent can make a LUN of your storage a disk for repositories, so nob
 
 **Path loss.** While the LUN is unreachable, I/O to it waits for up to 10 minutes (the agent keeps this timeout on the disks' targets and their sessions, also for disks prepared before): a NAS reboot or update only pauses a backup. After longer, the I/O fails, the backup fails with an I/O error, and XFS shuts the file system down. The disk then shows "its file system was shut down after I/O errors"; once the LUN answers again, the agent mounts it again by itself (a transient unit stops the agent, remounts the disk, which replays the XFS log, and starts the agent; at most every 10 minutes per disk). Check it afterwards with `xfs_repair -n` if you like (on the unmounted partition).
 
-A repository on a repository disk opens (and is created) only while that disk is mounted with its own file system; otherwise the repository is offline with the reason ("not mounted", "another file system", "the file system does not answer"). The disk's state is on *Backup Proxies* (a chip per proxy, details in the disk panel). After a reboot the agent starts after the mount, or after it failed: then it reports the disk as not mounted (`systemctl status srv-backdafuckup-<name>.mount`).
+A repository on a repository disk opens (and is created) only while that disk is mounted with its own file system; otherwise the repository is offline with the reason ("not mounted", "another file system", "the file system does not answer"). The server asks each proxy with repository disks for their state every minute: a repository on a disk with a problem shows *Offline* under *Repositories*, with the reason ("repository disk nas1 on proxy …: its file system was shut down after I/O errors"), the metric `bdfu_proxy_repository_disk_up` is 0 and the alert *BackdafuckupRepositoryDiskDown* fires after 10 minutes. The disk's state is on *Backup Proxies* (a chip per proxy, details in the disk panel). After a reboot the agent starts after the mount, or after it failed: then it reports the disk as not mounted (`systemctl status srv-backdafuckup-<name>.mount`).
 
-If a step fails halfway (e.g. `mkfs.xfs` after `parted`), the LUN is no longer blank and is refused from then on: wipe it on the storage (or `wipefs -a` on the proxy) before trying again. Removing a repository disk is done by hand for now: unmount and disable its mount unit, remove the drop-in, `chattr -i` and remove the mount point, and its entry in `repository-disks.json`.
+If a step fails halfway (e.g. `mkfs.xfs` after `parted`), the LUN is no longer blank and is refused from then on: wipe it on the storage (or `wipefs -a` on the proxy) before trying again.
+
+**Removing a repository disk** (*Backup Proxies → disk panel → Remove…*, `POST /api/proxies/{id}/repository-disks/{name}/remove`): refused while a repository of the catalog lies on it (remove that under *Repositories* first). *Show what it will do* lists the steps; typing the disk's name runs them, as a transient unit again: `systemctl disable --now` its mount unit (unmounted, no longer mounted at boot), the unit and the drop-in removed, `chattr -i` and `rmdir` of the mount point, and, unless another repository disk uses the target, `node.startup=manual` and a logout from it; out of `repository-disks.json`; the agent restarts. Nothing is written to the LUN: its data stays, and the LUN is refused as not blank if you prepare it again (wipe it first).
 
 #### Repository disks (Windows proxies)
 
@@ -431,7 +433,7 @@ The same steps in the console. On Windows the agent (LocalSystem) does it itself
 - lets the agent's service start after the iSCSI initiator (`sc.exe config backdafuckup-proxy depend= …/MSiSCSI`, keeping its other dependencies);
 - records the disk (drive letter and volume name) in `%ProgramData%\backdafuckup-proxy\repository-disks.json`.
 
-A repository on the disk opens only while that very volume (by its volume name) has the drive letter. Restore points are committed with write-through renames and a flush of the volume, on Windows as on the backup server.
+A repository on the disk opens only while that very volume (by its volume name) has the drive letter. Restore points are committed with write-through renames and a flush of the volume, on Windows as on the backup server. Removing it (as on Linux) sets the LUN offline (its drive letter goes), unregisters and disconnects the target's session unless another repository disk uses it, and takes it out of `repository-disks.json`; the data stays on the LUN.
 
 ### Scale-out repositories
 
@@ -1801,6 +1803,7 @@ What is measured (prefix `bdfu_`; `pool` is the connection name of a pool or vCe
 | `bdfu_nbd_reconnects_total` {pool, host} | counter | NBD connections that broke while a disk was read and were opened again |
 | `bdfu_hotadd_attach_seconds` {pool, storage, proxy} | histogram | vSphere: attaching a snapshot's disk to a backup proxy VM (the reconfiguration of the proxy VM) |
 | `bdfu_proxy_connected`, `bdfu_proxy_open_disks` {proxy} | gauge | Backup proxies: 1 while connected, 0 once gone (proxies that connected since the server started); disks the server has open through each |
+| `bdfu_proxy_repository_disk_up` {proxy, disk} | gauge | Repository disks of connected proxies: 1 while mounted and answering, 0 when not (alert *BackdafuckupRepositoryDiskDown* after 10 minutes) |
 | `bdfu_array_snapshot_seconds` {storage_system} | histogram | Backup from storage snapshots: taking the array snapshot of a batch |
 | `bdfu_array_batch_vms` {storage_system} | histogram | VMs served by one array snapshot |
 | `bdfu_vm_snapshot_lifetime_seconds` {storage_system, path} | histogram | How long a VM snapshot existed when it was released before its disks were read (path `array`) |

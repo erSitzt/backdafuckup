@@ -670,6 +670,12 @@ public static class InfrastructureEndpoints
             if (repository.HostProxyId is { } proxyId)
             {
                 repository.State = manager.ProxyConnected(proxyId) ? RepositoryState.Online : RepositoryState.Offline;
+
+                // Its repository disk not mounted, or shut down after I/O errors: offline, and why.
+                if (repository.State == RepositoryState.Online && manager.ProxyDiskProblem(proxyId, repository.Path) is { } problem)
+                {
+                    (repository.State, repository.LastError) = (RepositoryState.Offline, problem);
+                }
                 if (manager.TryGetOpen(repository.Id) is { } open && open.GetStorageStats() is { TotalBytes: > 0 } space)
                 {
                     (repository.TotalBytes, repository.FreeBytes) = (space.TotalBytes, space.FreeBytes);

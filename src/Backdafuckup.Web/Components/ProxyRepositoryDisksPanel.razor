@@ -36,7 +36,7 @@
     @if (_disks is { Count: > 0 })
     {
         <div style="overflow-x:auto"><MudSimpleTable Dense="true" Class="mb-3">
-            <thead><tr><th>Disk</th><th>Mounted at</th><th class="num">Size</th><th class="num">Free</th><th>State</th></tr></thead>
+            <thead><tr><th>Disk</th><th>Mounted at</th><th class="num">Size</th><th class="num">Free</th><th>State</th><th></th></tr></thead>
             <tbody>
                 @foreach (var disk in _disks)
                 {
@@ -55,10 +55,45 @@
                                 <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="Color.Success">mounted, @disk.FileSystem</MudChip>
                             }
                         </td>
+                        <td>
+                            @if (Proxy.RepositoryDisksEnabled)
+                            {
+                                <RoleGate Min="@UserRoles.Administrator">
+                                    <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="@(() => StartRemoving(disk))" aria-label="@($"Remove repository disk {disk.Name}")">Remove…</MudButton>
+                                </RoleGate>
+                            }
+                        </td>
                     </tr>
                 }
             </tbody>
         </MudSimpleTable></div>
+
+        @if (_removing is { } removing)
+        {
+            <MudText Typo="Typo.subtitle2" Class="mb-1">Remove repository disk @removing.Name</MudText>
+            <MudText Typo="Typo.body2" Class="mb-2">
+                @(Windows
+                    ? $"The agent takes LUN {removing.Serial} offline (drive {removing.MountPath} goes) and ends the target's session unless another repository disk uses it."
+                    : $"The agent unmounts it from {removing.MountPath}, no longer mounts it at boot, removes the mount point and logs out of the target unless another repository disk uses it, then restarts.")
+                Its data stays on the LUN. A repository on it must be removed under Repositories first.
+            </MudText>
+            <div class="d-flex flex-wrap align-center gap-2 mb-2">
+                <MudButton Variant="Variant.Outlined" Disabled="_busy" OnClick="@(() => RemoveAsync(dryRun: true))">Show what it will do</MudButton>
+                <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="@(() => _removing = null)">Cancel</MudButton>
+            </div>
+            @if (_removeOutput is { Count: > 0 })
+            {
+                <pre class="mono pa-2 mb-2" style="white-space:pre-wrap; overflow-x:auto; font-size:12px; background:var(--mud-palette-background-gray)">@string.Join('\n', _removeOutput)</pre>
+            }
+
+            @if (_removeDryRunDone)
+            {
+                <div class="d-flex flex-wrap align-center gap-2 mb-3">
+                    <MudTextField @bind-Value="_removeConfirm" Label="@($"Type the disk's name ({removing.Name})")" Variant="Variant.Outlined" Style="max-width:min(360px,100%)" />
+                    <MudButton Variant="Variant.Filled" Color="Color.Error" Disabled="@(_busy || _removeConfirm.Trim() != removing.Name)" OnClick="@(() => RemoveAsync(dryRun: false))">Remove the disk</MudButton>
+                </div>
+            }
+        }
     }
     else if (_listError is { } listError)
     {
@@ -169,6 +204,10 @@
     private ProxyRepositoryDiskDto? _prepared;
     private bool _busy;
     private Guid _loadedFor;
+    private ProxyRepositoryDiskDto? _removing;
+    private List<string>? _removeOutput;
+    private bool _removeDryRunDone;
+    private string _removeConfirm = string.Empty;
 
     protected override async Task OnParametersSetAsync()
     {
@@ -251,6 +290,33 @@
         else
         {
             Snackbar.Add(result.Output.LastOrDefault() ?? "Preparing the disk did not work.", Severity.Error);
+        }
+    });
+
+    private void StartRemoving(ProxyRepositoryDiskDto disk) => (_removing, _removeOutput, _removeDryRunDone, _removeConfirm) = (disk, null, false, string.Empty);
+
+    private Task RemoveAsync(bool dryRun) => RunAsync(async () =>
+    {
+        var disk = _removing!;
+        var result = await Api.PostAsync<PrepareProxyDiskResultDto>($"api/proxies/{Proxy.Id}/repository-disks/{Uri.EscapeDataString(disk.Name)}/remove",
+            new RemoveProxyDiskDto(dryRun, dryRun ? null : _removeConfirm.Trim()));
+        _removeOutput = [.. result.Output];
+        if (dryRun)
+        {
+            _removeDryRunDone = result.Succeeded;
+            return;
+        }
+
+        if (result.Succeeded)
+        {
+            Snackbar.Add($"Repository disk {disk.Name} is removed; its data stays on the LUN.", Severity.Success);
+            _removing = null;
+            await ListAsync();
+            await Changed.InvokeAsync();
+        }
+        else
+        {
+            Snackbar.Add(result.Output.LastOrDefault() ?? "Removing the disk did not work.", Severity.Error);
         }
     });
 

@@ -117,6 +117,13 @@ public static class ProxyMessageTypes
     /// </summary>
     public const string DiskPrepare = "disk-prepare";
 
+    /// <summary>
+    /// Server → agent: take the repository disk <see cref="ProxyAgentMessage.DiskName"/> out of use (with
+    /// <see cref="ProxyAgentMessage.DryRun"/>: only say how). Reply: <see cref="ProxyAgentMessage.Output"/>,
+    /// <see cref="ProxyAgentMessage.Succeeded"/>, the disks left. Refused while disks are open or a repository is in use.
+    /// </summary>
+    public const string DiskRemove = "disk-remove";
+
     /// <summary>Server → agent: log in to an array's iSCSI target at these portals (once), then rescan its sessions.</summary>
     public const string IscsiLogin = "iscsi-login";
 

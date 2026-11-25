@@ -250,6 +250,7 @@ public sealed class ProxyAgentClient(
                     DiskCandidates = await disks.ScanAsync(command.Portals ?? [], command.TargetIqn ?? string.Empty, cancellationToken).ConfigureAwait(false),
                 },
                 ProxyMessageTypes.DiskPrepare when disks is not null => await DiskPrepareAsync(disks, command, cancellationToken).ConfigureAwait(false),
+                ProxyMessageTypes.DiskRemove when disks is not null => await DiskRemoveAsync(disks, command, cancellationToken).ConfigureAwait(false),
                 _ => Error(command, $"unknown command '{command.Type}'"),
             };
         }
@@ -466,6 +467,31 @@ public sealed class ProxyAgentClient(
         }
 
         return Reply(command) with { Succeeded = result.Succeeded, Output = result.Output, RepositoryDisks = result.Disk is { } disk ? [disk] : [] };
+    }
+
+    /// <summary>Takes a repository disk out of use (or says how); not while a disk is open or a repository in use.</summary>
+    private async Task<ProxyAgentMessage> DiskRemoveAsync(IRepositoryDisks repositoryDisks, ProxyAgentMessage command, CancellationToken cancellationToken)
+    {
+        var dryRun = command.DryRun is true;
+        if (!dryRun && !_handles.IsEmpty)
+        {
+            return Error(command, $"{host.HostName}: {_handles.Count} disk(s) open for a session; remove the repository disk when it has finished");
+        }
+
+        if (!dryRun && repositories is { Busy: true })
+        {
+            return Error(command, $"{host.HostName}: a repository on this proxy is in use; remove the repository disk when it is idle");
+        }
+
+        var name = command.DiskName ?? string.Empty;
+        log($"Repository disk {name}: {(dryRun ? "dry run of removing it" : "removing it")}.");
+        var result = await repositoryDisks.RemoveAsync(name, dryRun, cancellationToken).ConfigureAwait(false);
+        foreach (var line in dryRun ? [] : result.Output)
+        {
+            log($"Repository disk {name}: {line}");
+        }
+
+        return Reply(command) with { Succeeded = result.Succeeded, Output = result.Output, RepositoryDisks = repositoryDisks.List() };
     }
 
     private static ProxyAgentMessage Reply(ProxyAgentMessage command) => new() { Type = ProxyMessageTypes.Reply, Id = command.Id };

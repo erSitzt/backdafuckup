@@ -49,6 +49,11 @@ public static class ProxyEndpoints
             .WithDescription("Makes a blank LUN a repository disk on the proxy (iSCSI login at boot, GPT, XFS, mount), or with dryRun only lists the commands. " +
                              "Needs the last 6 characters of the LUN's serial; the agent checks the LUN again before writing and restarts afterwards.");
 
+        proxies.MapPost("/{id:guid}/repository-disks/{name}/remove", (Guid id, string name, RemoveProxyDiskDto request, ProxyAgents agents, CancellationToken ct) =>
+                Run(async () => Results.Ok(await agents.RemoveDiskAsync(id, name, request, ct))))
+            .WithDescription("Takes a repository disk out of use on the proxy (unmounted, not mounted at boot, out of its registry; the target's session ends when no " +
+                             "other disk uses it), or with dryRun only lists how. Refused while a repository lies on it; needs the disk's name to confirm. The data stays on the LUN.");
+
         // The agent's side: like the other agents' interfaces these ignore the user sign-in; the agent proves itself.
         var accept = new WebSocketAcceptContext { KeepAliveInterval = TimeSpan.FromSeconds(20), KeepAliveTimeout = TimeSpan.FromSeconds(60) };
         app.MapPost("/" + Proxy.ProxyAgentProtocol.EnrollPath, (EnrollProxyRequestDto request, ProxyAgents agents, HttpContext http, CancellationToken ct) =>

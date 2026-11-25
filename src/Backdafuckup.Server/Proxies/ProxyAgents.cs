@@ -211,6 +211,7 @@ public sealed class ProxyAgents(
         var tape = SendTapeAsync(connection, proxy.TapeEnabled, stop.Token);
         var holds = await HostsRepositoriesAsync(proxy.Id, stop.Token).ConfigureAwait(false);
         var repositories = SendRepositoriesAsync(connection, holds, stop.Token, listen: holds);
+        var disks = WatchDisksAsync(connection, stop.Token);
         try
         {
             await connection.RunAsync(stop.Token).ConfigureAwait(false);
@@ -222,6 +223,7 @@ public sealed class ProxyAgents(
             await offer.ConfigureAwait(false);
             await tape.ConfigureAwait(false);
             await repositories.ConfigureAwait(false);
+            await disks.ConfigureAwait(false);
             await RecordAsync(proxy.Id, null, null).ConfigureAwait(false);
             logger.LogInformation("Proxy {Proxy} ({Remote}) disconnected.", proxy.Name, remote);
         }
@@ -381,6 +383,121 @@ public sealed class ProxyAgents(
         }
 
         return new PrepareProxyDiskResultDto(reply.Succeeded is true, reply.Output ?? [], disk is null ? null : ToDto(disk));
+    }
+
+    /// <summary>
+    /// Takes a repository disk out of use on the proxy (or lists how); refused while a repository of the catalog lies on it,
+    /// and confirmed by its name. The data stays on the LUN.
+    /// </summary>
+    public async Task<PrepareProxyDiskResultDto> RemoveDiskAsync(Guid proxyId, string name, RemoveProxyDiskDto request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var (proxy, connection) = await DisksConnectionAsync(proxyId, requireEnabled: true, cancellationToken).ConfigureAwait(false);
+        var disk = connection.RepositoryDisks?.FirstOrDefault(d => d.Name == name)
+                   ?? throw new ProxyRequestException($"Proxy {proxy.Name} has no repository disk named {name}.", StatusCodes.Status404NotFound);
+        await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var on = (await db.Repositories.Where(r => r.HostProxyId == proxyId).Select(r => new { r.Name, r.Path }).ToListAsync(cancellationToken).ConfigureAwait(false))
+                .Where(r => OnDisk(r.Path, disk.MountPath)).ToList();
+            if (on.Count > 0)
+            {
+                throw new ProxyRequestException(
+                    $"Repository {string.Join(", ", on.Select(r => $"{r.Name} ({r.Path})"))} lies on repository disk {name}: remove it under Repositories first.", StatusCodes.Status409Conflict);
+            }
+        }
+
+        if (!request.DryRun && !string.Equals(request.ConfirmName?.Trim(), name, StringComparison.Ordinal))
+        {
+            throw new ProxyRequestException($"To remove repository disk {name}, type its name to confirm.", StatusCodes.Status400BadRequest);
+        }
+
+        if (!request.DryRun)
+        {
+            logger.LogWarning("Proxy {Proxy}: removing repository disk {Name} ({Path}, LUN {Serial}); its data stays on the LUN.", proxy.Name, name, disk.MountPath, disk.Serial);
+        }
+
+        var reply = await DiskCommandAsync(connection, new ProxyAgentMessage { Type = ProxyMessageTypes.DiskRemove, DiskName = name, DryRun = request.DryRun }, TimeSpan.FromMinutes(5), cancellationToken)
+            .ConfigureAwait(false);
+        if (!request.DryRun && reply.Succeeded is true)
+        {
+            connection.RepositoryDisks = reply.RepositoryDisks ?? [];
+            logger.LogInformation("Proxy {Proxy}: repository disk {Name} removed.", proxy.Name, name);
+        }
+
+        return new PrepareProxyDiskResultDto(reply.Succeeded is true, reply.Output ?? [], null);
+    }
+
+    /// <summary>Whether <paramref name="path"/> lies on the disk mounted at <paramref name="mountPath"/> ("/srv/backdafuckup/nas1", "Z:\").</summary>
+    public static bool OnDisk(string path, string mountPath)
+    {
+        if (mountPath.Length >= 2 && mountPath[1] == ':')
+        {
+            return path.StartsWith(mountPath.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase) || string.Equals(path.TrimEnd('\\'), mountPath.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+        }
+
+        var root = mountPath.TrimEnd('/');
+        return path == root || path.StartsWith(root + "/", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Why a repository at <paramref name="path"/> on the proxy cannot be used now, as the proxy last reported its repository
+    /// disks (not mounted, shut down after I/O errors, another file system); null when nothing is known against it.
+    /// </summary>
+    public string? RepositoryDiskProblem(Guid proxyId, string path) =>
+        _connections.TryGetValue(proxyId, out var connection) && connection.RepositoryDisks?.FirstOrDefault(d => OnDisk(path, d.MountPath) && d.Problem is not null) is { } disk
+            ? $"repository disk {disk.Name} on proxy {connection.Name}: {disk.Problem}"
+            : null;
+
+    /// <summary>How often the server asks a proxy with repository disks for their state.</summary>
+    internal static TimeSpan DiskPollInterval { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>Keeps the proxy's repository disks' state current while it is connected (a shut-down or unmounted disk shows at once).</summary>
+    private async Task WatchDisksAsync(ProxyConnection connection, CancellationToken cancellationToken)
+    {
+        if (connection.Hello.Capabilities?.Contains(ProxyAgentProtocol.CapabilityRepositoryDisks) != true)
+        {
+            return;
+        }
+
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(DiskPollInterval, time, cancellationToken).ConfigureAwait(false);
+                if (connection.RepositoryDisks is not { Count: > 0 } before)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var reply = await connection.CommandAsync(new ProxyAgentMessage { Type = ProxyMessageTypes.DiskList }, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+                    var now = reply.RepositoryDisks ?? [];
+                    foreach (var disk in now)
+                    {
+                        var was = before.FirstOrDefault(d => d.Name == disk.Name)?.Problem;
+                        if (disk.Problem is { } problem && was != problem)
+                        {
+                            logger.LogWarning("Proxy {Proxy}: repository disk {Name} ({Path}): {Problem}", connection.Name, disk.Name, disk.MountPath, problem);
+                        }
+                        else if (disk.Problem is null && was is not null)
+                        {
+                            logger.LogInformation("Proxy {Proxy}: repository disk {Name} ({Path}) is usable again.", connection.Name, disk.Name, disk.MountPath);
+                        }
+                    }
+
+                    connection.RepositoryDisks = now;
+                }
+                catch (Exception ex) when (ex is IOException or TimeoutException)
+                {
+                    logger.LogDebug("Proxy {Proxy}: its repository disks' state could not be read: {Error}", connection.Name, ex.Message);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Disconnected.
+        }
     }
 
     private static (string Target, IReadOnlyList<string> Portals) TargetOf(string? targetIqn, IReadOnlyList<string>? portals)
@@ -651,6 +768,11 @@ public sealed class ProxyAgents(
             "bdfu_proxy_connected",
             () => _seen.Select(p => new System.Diagnostics.Metrics.Measurement<int>(_connections.ContainsKey(p.Key) ? 1 : 0, new KeyValuePair<string, object?>("proxy", p.Value))),
             description: "1 while a backup proxy is connected to this server, 0 once it is gone (proxies that connected since the server started).");
+        _meter.CreateObservableGauge(
+            "bdfu_proxy_repository_disk_up",
+            () => _connections.Values.SelectMany(c => (c.RepositoryDisks ?? []).Select(d => new System.Diagnostics.Metrics.Measurement<int>(
+                d.Mounted && d.Problem is null ? 1 : 0, new KeyValuePair<string, object?>("proxy", c.Name), new KeyValuePair<string, object?>("disk", d.Name)))),
+            description: "1 while a repository disk of a connected proxy is mounted and answers, 0 when not (not mounted, shut down after I/O errors, another file system).");
         _meter.CreateObservableGauge(
             "bdfu_proxy_open_disks",
             () => _seen.Select(p => new System.Diagnostics.Metrics.Measurement<int>(

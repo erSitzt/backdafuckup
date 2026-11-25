@@ -86,6 +86,18 @@ internal static class Program
                         : await new SanPreparation(Console.WriteLine).RunAsync(args.Contains("--dry-run"), stop.Token).ConfigureAwait(false);
                 case "prepare-repository-disk" when !OperatingSystem.IsWindows():
                     return await PrepareRepositoryDiskAsync(args, stop.Token).ConfigureAwait(false);
+                case "remove-repository-disk" when !OperatingSystem.IsWindows():
+                {
+                    var removed = await new LinuxRepositoryDisks(new LinuxBlockDevices())
+                        .RemoveAsync(Option(args, "--name") ?? throw new ArgumentException("--name is missing."), args.Contains("--dry-run"), stop.Token).ConfigureAwait(false);
+                    foreach (var line in removed.Output)
+                    {
+                        Console.WriteLine(line);
+                    }
+
+                    return removed.Succeeded ? 0 : 1;
+                }
+
                 case "remount-repository-disk" when !OperatingSystem.IsWindows():
                     foreach (var line in await new LinuxRepositoryDisks(new LinuxBlockDevices())
                                  .RemountAsync(Option(args, "--name") ?? throw new ArgumentException("--name is missing."), "backdafuckup-proxy.service", stop.Token).ConfigureAwait(false))
@@ -562,6 +574,41 @@ internal static class Program
             }
 
             return new RepositoryDiskResult(succeeded, lines, disk);
+        }
+
+        public async Task<RepositoryDiskResult> RemoveAsync(string name, bool dryRun, CancellationToken cancellationToken)
+        {
+            if (dryRun)
+            {
+                return await local.RemoveAsync(name, dryRun: true, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (LinuxRepositoryDisks.NameRefusal(name) is { } refusal)
+            {
+                return new RepositoryDiskResult(false, [$"Refused: {refusal}"], null);
+            }
+
+            var (code, output) = await Commands.RunAsync("systemd-run",
+                ["--wait", "--pipe", "--collect", "--quiet", "--unit", $"backdafuckup-proxy-repository-disk-{name}", program, "remove-repository-disk", "--name", name],
+                cancellationToken).ConfigureAwait(false);
+            var lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+            var succeeded = code == 0 && local.List().All(d => d.Name != name);
+            if (succeeded)
+            {
+                lines.Add("The agent restarts in a few seconds, without the disk.");
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(3), CancellationToken.None).ConfigureAwait(false);
+                    AgentLog.Write($"Restarting after removing repository disk {name}.");
+                    restart(0);
+                }, CancellationToken.None);
+            }
+            else if (code != 0 && !lines.Any(l => l.StartsWith("Refused:", StringComparison.Ordinal) || l.StartsWith("Failed:", StringComparison.Ordinal)))
+            {
+                lines.Add($"Failed: remove-repository-disk ended with exit code {code}.");
+            }
+
+            return new RepositoryDiskResult(succeeded, lines, null);
         }
     }
 

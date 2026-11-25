@@ -205,6 +205,70 @@ public sealed class WindowsRepositoryDisks(
         return described;
     }
 
+    public async Task<RepositoryDiskResult> RemoveAsync(string name, bool dryRun, CancellationToken cancellationToken)
+    {
+        var output = new List<string>();
+        try
+        {
+            var records = RepositoryDiskRegistry.Read(registryPath);
+            var record = records.FirstOrDefault(r => r.Name == name) ?? throw new RefusedException($"there is no repository disk named {name}");
+            output.Add($"Repository disk {name}: LUN {record.Serial} of {record.TargetIqn}, at {record.MountPath}. Its data stays on the LUN.");
+
+            async Task StepAsync(string script)
+            {
+                if (dryRun)
+                {
+                    output.Add($"would run: {script}");
+                    return;
+                }
+
+                output.Add($"run: {script}");
+                var (code, text) = await powershell(script, cancellationToken).ConfigureAwait(false);
+                if (code != 0)
+                {
+                    throw new InvalidOperationException($"{script} failed ({code}): {text}");
+                }
+            }
+
+            // The LUN offline (its drive letter goes with it); the target's session ends unless another repository disk uses it.
+            await StepAsync($"$d = @(Get-Disk | Where-Object {{ ([string]$_.UniqueId -replace '[^0-9A-Fa-f]', '').ToLowerInvariant() -eq {PowerShell.Quote(record.Serial)} }}); " +
+                            $"if ($d.Count -ne 1) {{ throw \"LUN {record.Serial} is not one disk here ($($d.Count))\" }}; Set-Disk -Number $d[0].Number -IsOffline $true").ConfigureAwait(false);
+            if (records.Any(r => r.Name != name && r.TargetIqn == record.TargetIqn))
+            {
+                output.Add($"The target {record.TargetIqn} stays connected: another repository disk uses it.");
+            }
+            else
+            {
+                var target = PowerShell.Quote(record.TargetIqn);
+                await StepAsync($"Get-IscsiSession | Where-Object {{ $_.TargetNodeAddress -eq {target} -and $_.IsPersistent }} | " +
+                                "ForEach-Object { Unregister-IscsiSession -SessionIdentifier $_.SessionIdentifier }; " +
+                                $"Disconnect-IscsiTarget -NodeAddress {target} -Confirm:$false -ErrorAction SilentlyContinue").ConfigureAwait(false);
+            }
+
+            if (dryRun)
+            {
+                output.Add($"would remove the disk from {registryPath}.");
+            }
+            else
+            {
+                RepositoryDiskRegistry.Write(registryPath, [.. records.Where(r => r.Name != name)]);
+                output.Add($"Repository disk {name} is removed; LUN {record.Serial} keeps its data.");
+            }
+
+            return new RepositoryDiskResult(true, output, null);
+        }
+        catch (RefusedException ex)
+        {
+            output.Add($"Refused: {ex.Message}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            output.Add($"Failed: {ex.Message}");
+        }
+
+        return new RepositoryDiskResult(false, output, null);
+    }
+
     /// <summary>A free drive letter (Z downwards, not below F) and the file system for this Windows.</summary>
     private async Task<(char Letter, string FileSystem)> FactsAsync(CancellationToken cancellationToken)
     {

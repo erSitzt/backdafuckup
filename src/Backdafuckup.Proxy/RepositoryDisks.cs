@@ -38,6 +38,13 @@ public interface IRepositoryDisks
     /// mounted (its empty mount point is on the system disk), or carries another file system. Null otherwise.
     /// </summary>
     string? PathRefusal(string path);
+
+    /// <summary>
+    /// Takes the repository disk out of use (or with <paramref name="dryRun"/> only says how): unmounted, no longer mounted at
+    /// boot, out of the registry; the target's session ends when no other disk uses it. The data stays on the LUN.
+    /// </summary>
+    Task<RepositoryDiskResult> RemoveAsync(string name, bool dryRun, CancellationToken cancellationToken) =>
+        Task.FromResult(new RepositoryDiskResult(false, ["Failed: this agent cannot remove repository disks; update it."], null));
 }
 
 /// <summary>A prepared repository disk as the registry keeps it (written as root by the preparation, read by the agent).</summary>
@@ -387,6 +394,100 @@ public sealed partial class LinuxRepositoryDisks(
         WriteRegistry([.. records, record]);
         output.Add($"Repository disk {request.Name} is ready at {mountPath} ({described.TotalBytes / (1024.0 * 1024 * 1024):0.#} GiB); recorded in {registryPath}.");
         return described;
+    }
+
+    public async Task<RepositoryDiskResult> RemoveAsync(string name, bool dryRun, CancellationToken cancellationToken)
+    {
+        var output = new List<string>();
+        try
+        {
+            await RemoveCoreAsync(name, dryRun, output, cancellationToken).ConfigureAwait(false);
+            return new RepositoryDiskResult(true, output, null);
+        }
+        catch (RepositoryDiskException ex)
+        {
+            output.Add($"Refused: {ex.Message}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            output.Add($"Failed: {ex.Message}");
+        }
+
+        return new RepositoryDiskResult(false, output, null);
+    }
+
+    private async Task RemoveCoreAsync(string name, bool dryRun, List<string> output, CancellationToken cancellationToken)
+    {
+        var records = ReadRegistry();
+        var record = records.FirstOrDefault(r => r.Name == name) ?? throw new RepositoryDiskException($"there is no repository disk named {name}");
+        var unit = MountUnit(record.MountPath);
+        var unitFile = Path.Combine(etcRoot, "systemd", "system", unit);
+        var dropIn = Path.Combine(etcRoot, "systemd", "system", "backdafuckup-proxy.service.d", $"repository-disk-{name}.conf");
+        output.Add($"Repository disk {name}: LUN {record.Serial} of {record.TargetIqn}, at {record.MountPath}. Its data stays on the LUN.");
+
+        async Task StepAsync(bool tolerate, string program, params string[] arguments)
+        {
+            var shown = $"{program} {string.Join(' ', arguments)}";
+            if (dryRun)
+            {
+                output.Add($"would run: {shown}");
+                return;
+            }
+
+            output.Add($"run: {shown}");
+            var (code, text) = await _run(program, arguments, cancellationToken).ConfigureAwait(false);
+            if (code != 0 && !tolerate)
+            {
+                throw new InvalidOperationException($"{shown} failed ({code}): {text.Trim()}");
+            }
+        }
+
+        void Remove(string file)
+        {
+            output.Add($"{(dryRun ? "would remove" : "remove")} {file}");
+            if (!dryRun)
+            {
+                File.Delete(file);
+            }
+        }
+
+        // 1. Unmounted and no longer mounted at boot; the agent's service no longer waits for it.
+        await StepAsync(false, "systemctl", "disable", "--now", unit).ConfigureAwait(false);
+        if (!dryRun && Mounts().Any(m => m.MountPoint == record.MountPath))
+        {
+            throw new InvalidOperationException($"{record.MountPath} is still mounted after systemctl disable --now {unit} (is something using it?)");
+        }
+
+        Remove(unitFile);
+        Remove(dropIn);
+        await StepAsync(false, "systemctl", "daemon-reload").ConfigureAwait(false);
+
+        // 2. The mount point goes (it was immutable, so that nothing lands on the system disk).
+        await StepAsync(false, "chattr", "-i", record.MountPath).ConfigureAwait(false);
+        await StepAsync(false, "rmdir", record.MountPath).ConfigureAwait(false);
+
+        // 3. The target: no longer logged in at boot, and logged out now, unless another repository disk uses it.
+        if (records.Any(r => r.Name != name && r.TargetIqn == record.TargetIqn))
+        {
+            output.Add($"The target {record.TargetIqn} stays logged in: another repository disk uses it.");
+        }
+        else
+        {
+            foreach (var portal in record.Portals)
+            {
+                await StepAsync(false, "iscsiadm", "-m", "node", "-T", record.TargetIqn, "-p", portal, "-o", "update", "-n", "node.startup", "-v", "manual").ConfigureAwait(false);
+                await StepAsync(true, "iscsiadm", "-m", "node", "-T", record.TargetIqn, "-p", portal, "--logout").ConfigureAwait(false);
+            }
+        }
+
+        if (dryRun)
+        {
+            output.Add($"would remove the disk from {registryPath}; the agent then restarts.");
+            return;
+        }
+
+        WriteRegistry([.. records.Where(r => r.Name != name)]);
+        output.Add($"Repository disk {name} is removed; LUN {record.Serial} keeps its data.");
     }
 
     /// <summary>Discovers the target at each portal (new records only) and logs in; the node's start at boot is left as it is.</summary>

@@ -59,6 +59,9 @@ public sealed record PrepareProxyDiskDto(string Name, string TargetIqn, IReadOnl
 /// <summary>What preparing (or the dry run) did, line by line; the last line has the reason when it did not work.</summary>
 public sealed record PrepareProxyDiskResultDto(bool Succeeded, IReadOnlyList<string> Output, ProxyRepositoryDiskDto? Disk);
 
+/// <summary>Take a repository disk out of use (or with <paramref name="DryRun"/> only list how); confirmed by typing the disk's name.</summary>
+public sealed record RemoveProxyDiskDto(bool DryRun, string? ConfirmName = null);
+
 /// <summary>The proxy agent the server offers for download (built by scripts/build-proxy.sh); empty if it has none.</summary>
 public sealed record ProxyPackageDto(string? Version, IReadOnlyList<ProxyPackageFileDto> Files);
 
