@@ -50,6 +50,18 @@ public enum RepoOp : ushort
     /// <summary>Back up a disk open on the host's machine into the writer (stage 3, direct); progress frames carry the pipeline's progress.</summary>
     BackupDisk = 57,
 
+    /// <summary>
+    /// Proxy to proxy (stage 5), on the repository's host: a one-time token that lets another proxy's connection to this
+    /// host's data port write into the writer (and read the base restore point's indexes).
+    /// </summary>
+    GrantWriter = 58,
+
+    /// <summary>
+    /// Proxy to proxy (stage 5), on the reading proxy: connect to the repository host's data port with a token and hold
+    /// its writer here, for <see cref="BackupDisk"/> into it.
+    /// </summary>
+    AttachWriter = 59,
+
     // SQL backups
     BeginSqlBackup = 60,
     SqlWriteFile = 61,

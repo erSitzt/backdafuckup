@@ -209,7 +209,8 @@ public sealed class ProxyAgents(
         // Tape on or off after every hello: an agent that missed a change while away follows it now. The same for the
         // repository connection, on while the proxy holds repositories.
         var tape = SendTapeAsync(connection, proxy.TapeEnabled, stop.Token);
-        var repositories = SendRepositoriesAsync(connection, await HostsRepositoriesAsync(proxy.Id, stop.Token).ConfigureAwait(false), stop.Token);
+        var holds = await HostsRepositoriesAsync(proxy.Id, stop.Token).ConfigureAwait(false);
+        var repositories = SendRepositoriesAsync(connection, holds, stop.Token, listen: holds);
         try
         {
             await connection.RunAsync(stop.Token).ConfigureAwait(false);
@@ -497,7 +498,7 @@ public sealed class ProxyAgents(
                 $"The agent of proxy {connection.Name} ({connection.Hello.AgentVersion}) cannot hold repositories yet; it gets that with its next update.", StatusCodes.Status409Conflict);
         }
 
-        await SendRepositoriesAsync(connection, true, cancellationToken).ConfigureAwait(false);
+        await SendRepositoriesAsync(connection, true, cancellationToken, listen: true).ConfigureAwait(false);
         try
         {
             return await repositoryChannels.WaitAsync(proxyId, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
@@ -530,8 +531,63 @@ public sealed class ProxyAgents(
         return await db.Proxies.Where(p => p.Id == proxyId).Select(p => p.Name).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false) ?? proxyId.ToString();
     }
 
+    /// <summary>
+    /// Proxy to proxy (stage 5): the repository connection of a proxy that reads a disk for another proxy's repository; it
+    /// is turned on for that (and stays on until the agent reconnects), the data port only where repositories are held.
+    /// </summary>
+    public async Task<Backdafuckup.Storage.Remote.RepositoryCaller> MoverConnectionAsync(Guid proxyId, CancellationToken cancellationToken)
+    {
+        if (repositoryChannels.Caller(proxyId) is { } caller)
+        {
+            return caller;
+        }
+
+        if (!_connections.TryGetValue(proxyId, out var connection))
+        {
+            throw new IOException($"Proxy {await NameAsync(proxyId, cancellationToken).ConfigureAwait(false)} is not connected.");
+        }
+
+        await SendRepositoriesAsync(connection, true, cancellationToken, listen: await HostsRepositoriesAsync(proxyId, cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
+        try
+        {
+            return await repositoryChannels.WaitAsync(proxyId, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            throw new IOException($"{connection.Describe()} did not open its repository connection within 30 s.");
+        }
+    }
+
+    /// <summary>Where other proxies reach the proxy's data port (its addresses, the port, its TLS key), or why not.</summary>
+    public (IReadOnlyList<string> Endpoints, string Pin)? DataPort(Guid proxyId, out string? why)
+    {
+        why = null;
+        if (!_connections.TryGetValue(proxyId, out var connection))
+        {
+            why = "it is not connected";
+            return null;
+        }
+
+        if (connection.Data is not { } data)
+        {
+            why = connection.Hello.Capabilities?.Contains(ProxyAgentProtocol.CapabilityProxyToProxy) == true
+                ? "its data port is not open (see the proxy's log)"
+                : $"its agent ({connection.Hello.AgentVersion}) has no data port yet";
+            return null;
+        }
+
+        var addresses = connection.Hello.Addresses ?? [];
+        if (addresses.Count == 0)
+        {
+            why = "it reported no addresses";
+            return null;
+        }
+
+        return ([.. addresses.Select(a => a.Contains(':', StringComparison.Ordinal) ? $"[{a}]:{data.Port}" : $"{a}:{data.Port}")], data.Pin);
+    }
+
     /// <summary>Tells the agent whether to keep its repository connection; agents without the role are left alone.</summary>
-    private async Task SendRepositoriesAsync(ProxyConnection connection, bool enabled, CancellationToken cancellationToken)
+    private async Task SendRepositoriesAsync(ProxyConnection connection, bool enabled, CancellationToken cancellationToken, bool listen = false)
     {
         await Task.Yield();
         if (connection.Hello.Capabilities?.Contains(ProxyAgentProtocol.CapabilityRepository) != true)
@@ -541,7 +597,9 @@ public sealed class ProxyAgents(
 
         try
         {
-            await connection.CommandAsync(new ProxyAgentMessage { Type = ProxyMessageTypes.Repositories, TapeEnabled = enabled }, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+            var reply = await connection.CommandAsync(
+                new ProxyAgentMessage { Type = ProxyMessageTypes.Repositories, TapeEnabled = enabled, Listen = enabled && listen }, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+            connection.Data = reply is { DataPort: { } port, DataKey: { Length: > 0 } key } ? (port, key) : null;
         }
         catch (OperationCanceledException)
         {
@@ -933,6 +991,9 @@ internal sealed class ProxyConnection(Guid proxyId, string name, WebSocket socke
 
     /// <summary>The proxy's repository disks as last reported (the hello, then every disk list or preparation).</summary>
     public IReadOnlyList<ProxyRepositoryDisk>? RepositoryDisks { get; set; } = hello.RepositoryDisks;
+
+    /// <summary>The data port the agent opened for other proxies (stage 5), and its TLS key; null: none.</summary>
+    public (int Port, string Pin)? Data { get; set; }
 
     public CancellationTokenSource Stop { get; } = stop;
 

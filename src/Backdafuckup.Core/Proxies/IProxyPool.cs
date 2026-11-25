@@ -36,6 +36,12 @@ public static class ProxyCapabilities
     /// and the hypervisor's NBD exports (spec 2026-11-24-1246, stage 4).
     /// </summary>
     public const string DirectSources = "direct-sources-v1";
+
+    /// <summary>
+    /// Proxy to proxy (stage 5): backs up a disk it reads into a repository another proxy holds, through that proxy's data
+    /// port (TCP 9556), and opens such a port while it holds repositories.
+    /// </summary>
+    public const string ProxyToProxy = "proxy-to-proxy-v1";
 }
 
 /// <summary>Where a proxy agent runs: the .NET runtime identifier of its build.</summary>

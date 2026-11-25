@@ -33,7 +33,8 @@ public sealed class BackupSessionRunner(
     Arrays.ArraySnapshotService arraySnapshots,
     Arrays.ArrayGroupPlanner groupPlanner,
     Core.Proxies.IProxyPool proxies,
-    DirectSourceMemory directSources)
+    DirectSourceMemory directSources,
+    Proxies.ProxyMovers movers)
 {
     public async Task<(SessionState State, string Summary)> RunAsync(SessionEntity session, CancellationToken cancellationToken)
     {
@@ -159,7 +160,7 @@ public sealed class BackupSessionRunner(
                     : new WholeVmPhases(gate);
                 var task = new VmBackupTask(dbFactory, events, tracker, guestProcessing, metrics, engineOptions.Value.CheckpointWithVss, time, logger, job, session, item.Vm, item.Task.Id, attempt + 1,
                     new ChainTargets(scope, placement, chainLocks, repositories), hypervisor, job.FromStorageSnapshots ? arraySnapshots : null,
-                    Math.Max(1, Math.Min(job.MaxParallelVms, pending.Count)), pending.Count, phases, proxies, directSources);
+                    Math.Max(1, Math.Min(job.MaxParallelVms, pending.Count)), pending.Count, phases, proxies, directSources, movers);
                 return (item, State: await task.RunAsync(cancellationToken).ConfigureAwait(false));
             })).ConfigureAwait(false);
 
@@ -363,8 +364,12 @@ internal sealed class VmBackupTask(
     int runVms = 0,
     VmPhases? phases = null,
     Core.Proxies.IProxyPool? proxies = null,
-    DirectSourceMemory? directSources = null)
+    DirectSourceMemory? directSources = null,
+    Proxies.ProxyMovers? movers = null)
 {
+    /// <summary>Proxy to proxy (stage 5): the reading proxies connected to the repository's proxy for this VM's restore point.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, Lazy<Task<Proxies.ProxyMoverLease>>> _movers = new();
+
     /// <summary>When this VM may go on (its group's turn, a slot of the job); none: right away.</summary>
     private readonly VmPhases _phases = phases ?? new NoPhases();
 
@@ -574,6 +579,7 @@ internal sealed class VmBackupTask(
             if (backup.Memory is { } memory)
             {
                 (memoryImage, _) = await BackupDiskAsync(backup, writer, memory, null, null, cancellationToken).ConfigureAwait(false);
+                await ReleaseMoversAsync().ConfigureAwait(false);
                 if (backup.MemoryMetadata is { } checkpointMetadata)
                 {
                     memoryMetadata = await writer.WriteBlobAsync("vm-metadata-memory", checkpointMetadata.Format, new MemoryStream(checkpointMetadata.Content), cancellationToken).ConfigureAwait(false);
@@ -956,6 +962,7 @@ internal sealed class VmBackupTask(
         }
         finally
         {
+            await ReleaseMoversAsync().ConfigureAwait(false);
             lock (_metricsLock)
             {
                 _transferEnded = time.GetUtcNow();
@@ -1264,6 +1271,49 @@ internal sealed class VmBackupTask(
                 }
             }
         }
+        else if (reader is IProxyDiskSource { Location: { } readOn } fromProxy && writer is IProxyHostedWriter toHolder && movers is not null && directSources is not null)
+        {
+            // Read on one proxy, the repository on another: sent from proxy to proxy (stage 5), unless that cannot work.
+            var refusal = directSources.Failed(readOn.ProxyId, toHolder.HostProxyId) is { } failed
+                ? $"it could not reach it at its last try ({failed.Reason.TrimEnd('.')}); it is asked again after {failed.Until.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC"
+                : movers.Refusal(readOn.ProxyId, toHolder.HostProxyId);
+            if (refusal is not null)
+            {
+                _log.Info($"{DiskNoun} {disk.Name}: read on proxy {readOn.ProxyName} and sent through this server to {toHolder.HostName}: {refusal}.");
+                result = await RunHereAsync(reader).ConfigureAwait(false);
+            }
+            else
+            {
+                _log.Info($"{DiskNoun} {disk.Name}: backed up on proxy {readOn.ProxyName}, which sends it to {toHolder.HostName} directly, into the repository held there: " +
+                          "its data does not pass this server.");
+                try
+                {
+                    var mover = await MoverAsync(readOn.ProxyId, toHolder, baseline?.Id, cancellationToken).ConfigureAwait(false);
+                    var request = new DirectDiskRequest(
+                        disk.Key, fromProxy.Direct is null ? readOn.Handle : string.Empty, disk.CapacityBytes, repository.Info.ChunkSize,
+                        baseIndex is null ? null : baseline!.Id, baseIndex is null ? null : baseDisk!.DiskKey, 8)
+                    {
+                        Source = fromProxy.Direct,
+                        UnchangedCheckRegions = unchangedRegions,
+                    };
+                    var bytes = await mover.BackupDiskAsync(request, JsonSerializer.SerializeToUtf8Bytes(changes, HostedDiskBackup.Json), new ProxyProgress(new Progress(this, disk, key)), cancellationToken)
+                        .ConfigureAwait(false);
+                    var answer = JsonSerializer.Deserialize<DirectDiskAnswer>(bytes.Span, HostedDiskBackup.Json)
+                                 ?? throw new InvalidDataException($"Proxy {readOn.ProxyName} sent no result for {disk.Name}.");
+                    directIndex = answer.Index;
+                    directVerification = answer.Verification;
+                    result = (null, answer.Stats, answer.Counters);
+                }
+                catch (DirectSourceUnavailableException ex) when (reader is IDiskReader)
+                {
+                    // Nothing was written: through the server instead, and the pair is not tried again for a while.
+                    var until = directSources.Fail(readOn.ProxyId, toHolder.HostProxyId, ex.Message);
+                    _log.Warning($"{DiskNoun} {disk.Name}: proxy {readOn.ProxyName} cannot send it to {toHolder.HostName} directly: {ex.Message.TrimEnd('.')}. " +
+                                 $"It is sent through this server instead; until {until.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC, without trying again.");
+                    result = await RunHereAsync(reader).ConfigureAwait(false);
+                }
+            }
+        }
         else
         {
             result = await RunHereAsync(reader).ConfigureAwait(false);
@@ -1332,6 +1382,41 @@ internal sealed class VmBackupTask(
             ChangeToken = _arrayLease?.GetNewChangeToken(disk) ?? backup.GetNewChangeToken(disk),
             Stats = stats,
         }, warned);
+    }
+
+    /// <summary>The reading proxy's connection to the repository's proxy for this VM's restore point, made once per reading proxy.</summary>
+    private async Task<Proxies.ProxyMoverLease> MoverAsync(Guid reader, IProxyHostedWriter writer, Guid? baseRestorePointId, CancellationToken cancellationToken)
+    {
+        var lazy = _movers.GetOrAdd(reader, _ => new Lazy<Task<Proxies.ProxyMoverLease>>(
+            () => movers!.AttachAsync(reader, writer, _repositoryId, ((IRepositoryWriter)writer).RestorePointId, baseRestorePointId, CancellationToken.None)));
+        try
+        {
+            return await lazy.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch when (lazy.Value.IsFaulted)
+        {
+            _movers.TryRemove(KeyValuePair.Create(reader, lazy));
+            throw;
+        }
+    }
+
+    /// <summary>The reading proxies let go of the repository's proxy (after the disks, before the commit).</summary>
+    private async Task ReleaseMoversAsync()
+    {
+        foreach (var (reader, lazy) in _movers)
+        {
+            if (_movers.TryRemove(KeyValuePair.Create(reader, lazy)) && lazy.IsValueCreated)
+            {
+                try
+                {
+                    await (await lazy.Value.ConfigureAwait(false)).DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or KeyNotFoundException or NotSupportedException)
+                {
+                    // It never connected.
+                }
+            }
+        }
     }
 
     /// <summary>The proxy that holds the repository the writer writes to (its disks can be backed up there), or null.</summary>

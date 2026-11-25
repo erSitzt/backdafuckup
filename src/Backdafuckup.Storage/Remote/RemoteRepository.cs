@@ -99,6 +99,13 @@ public sealed class RemoteRepository(
         return new RemoteWriter(this, caller, handle, restorePointId);
     }
 
+    /// <summary>
+    /// A writer the host holds for this connection already (lent with a token: proxy to proxy, stage 5), not begun here;
+    /// releasing it only lets go of it on this connection.
+    /// </summary>
+    public IRepositoryWriter AttachWriter(long handle, Guid restorePointId) =>
+        new RemoteWriter(this, _openedOn ?? throw new InvalidOperationException($"The repository on {name} is not open on this connection."), handle, restorePointId);
+
     public async IAsyncEnumerable<ManifestInfo> ListRestorePointsAsync([EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var caller = await EnsureOpenAsync(cancellationToken).ConfigureAwait(false);
@@ -463,6 +470,12 @@ public sealed class RemoteRepository(
         {
             using var reply = await caller.CallAsync(RepoOp.BackupDisk, new BackupDiskArgs(handle, repository.RepositoryId, request), changes, cancellationToken, progress).ConfigureAwait(false);
             return reply.Data.ToArray();
+        }
+
+        public async Task<ProxyWriterGrant> GrantAsync(Guid? baseRestorePointId, CancellationToken cancellationToken)
+        {
+            var answer = await caller.CallAsync<GrantAnswer>(RepoOp.GrantWriter, new GrantArgs(handle, baseRestorePointId), cancellationToken).ConfigureAwait(false);
+            return new ProxyWriterGrant(answer.Token, answer.WriterHandle);
         }
 
         public async ValueTask<ChunkPutResult> PutChunkAsync(ChunkId chunk, ReadOnlyMemory<byte> plaintext, CancellationToken cancellationToken)

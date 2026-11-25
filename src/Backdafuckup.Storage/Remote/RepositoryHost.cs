@@ -14,9 +14,18 @@ namespace Backdafuckup.Storage.Remote;
 /// backup server. Writers, pins and readers belong to the connection that made them; when it ends, they are dropped
 /// (an uncommitted restore point is discarded, as when a local writer is disposed).
 /// </summary>
-public sealed class RepositoryHost(TimeProvider? time = null, Action<string>? log = null, Func<string, string?>? checkPath = null, IDirectDiskBackup? direct = null)
+/// <param name="connectData">
+/// Proxy to proxy (stage 5): connects to another repository host's data port with a token (its lanes); null: this host
+/// cannot write into repositories elsewhere.
+/// </param>
+public sealed class RepositoryHost(
+    TimeProvider? time = null, Action<string>? log = null, Func<string, string?>? checkPath = null, IDirectDiskBackup? direct = null,
+    Func<AttachArgs, CancellationToken, Task<IReadOnlyList<RepositoryLane>>>? connectData = null)
     : IAsyncDisposable
 {
+    /// <summary>How long a token may wait for its connection.</summary>
+    public static readonly TimeSpan TokenLifetime = TimeSpan.FromMinutes(5);
+
     /// <summary>Disk backups run here (stage 3); null: this host stores only what the server sends.</summary>
     internal IDirectDiskBackup? Direct => direct;
 
@@ -26,10 +35,91 @@ public sealed class RepositoryHost(TimeProvider? time = null, Action<string>? lo
     private readonly ConcurrentDictionary<Guid, Lazy<Task<LocalDirectoryRepository>>> _repositories = new();
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly Action<string> _log = log ?? (_ => { });
+    private readonly ConcurrentDictionary<string, Grant> _grants = new(StringComparer.Ordinal);
     private int _sessions;
+    private int _diskBackups;
 
-    /// <summary>Whether a connection is being served or a repository is in use (an agent update waits for idle).</summary>
-    public bool Busy => Volatile.Read(ref _sessions) > 0 && _repositories.Values.Any(r => r.IsValueCreated && r.Value.IsCompletedSuccessfully && !r.Value.Result.Activity.Idle);
+    /// <summary>
+    /// Whether a connection is being served and a repository is in use, or a disk is being backed up here (an agent update
+    /// waits for idle).
+    /// </summary>
+    public bool Busy => (Volatile.Read(ref _sessions) > 0 && _repositories.Values.Any(r => r.IsValueCreated && r.Value.IsCompletedSuccessfully && !r.Value.Result.Activity.Idle))
+                        || Volatile.Read(ref _diskBackups) > 0;
+
+    /// <summary>Whether this host can write into a repository held elsewhere (proxy to proxy, stage 5).</summary>
+    public bool WritesElsewhere => connectData is not null;
+
+    private Func<AttachArgs, CancellationToken, Task<IReadOnlyList<RepositoryLane>>>? ConnectData => connectData;
+
+    /// <summary>
+    /// Checks a token presented on the data port by lane of connection <paramref name="connection"/>: the first lane claims
+    /// it for that connection, the others must name the same. Null: accepted; otherwise why not.
+    /// </summary>
+    public string? Claim(string token, Guid connection)
+    {
+        if (!_grants.TryGetValue(token, out var grant))
+        {
+            return "the token is unknown here (wrong host, or the backup it was made for has ended)";
+        }
+
+        lock (grant)
+        {
+            if (grant.Connection is { } claimed)
+            {
+                return claimed == connection ? null : "the token was used already";
+            }
+
+            if (_time.GetUtcNow() > grant.Expires)
+            {
+                _grants.TryRemove(KeyValuePair.Create(token, grant));
+                return "the token expired";
+            }
+
+            grant.Connection = connection;
+            return null;
+        }
+    }
+
+    /// <summary>Serves a connection to the data port whose lanes claimed <paramref name="token"/>: it may only write into the granted restore point.</summary>
+    public async Task ServeGrantedAsync(string token, IReadOnlyList<RepositoryLane> lanes, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(lanes);
+        if (!_grants.TryGetValue(token, out var grant))
+        {
+            throw new UnauthorizedAccessException("The token is unknown here.");
+        }
+
+        Interlocked.Increment(ref _sessions);
+        try
+        {
+            var session = new Session(this, lanes, grant);
+            await using (session.ConfigureAwait(false))
+            {
+                grant.Served.Add(session);
+                _log($"Proxy to proxy: a connection writes into restore point {grant.Writer.RestorePointId}.");
+                await session.RunAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _sessions);
+        }
+    }
+
+    /// <summary>The owner's writer handle is gone: its tokens are void and the connections made with them end.</summary>
+    private async Task RevokeAsync(Session owner, long? handle)
+    {
+        foreach (var (token, grant) in _grants)
+        {
+            if (ReferenceEquals(grant.Owner, owner) && (handle is null || grant.Handle == handle) && _grants.TryRemove(KeyValuePair.Create(token, grant)))
+            {
+                foreach (var served in grant.Served)
+                {
+                    await served.StopAsync().ConfigureAwait(false);
+                }
+            }
+        }
+    }
 
     /// <summary>The repositories this host holds (by the server's repository id).</summary>
     public IReadOnlyCollection<Guid> Repositories => [.. _repositories.Keys];
@@ -151,6 +241,59 @@ public sealed class RepositoryHost(TimeProvider? time = null, Action<string>? lo
         }
     }
 
+    /// <summary>A writer of a session lent to connections on the data port (proxy to proxy).</summary>
+    private sealed class Grant(Session owner, long handle, IRepositoryWriter writer, LocalDirectoryRepository repository, Guid repositoryId, Guid? baseRestorePointId, DateTimeOffset expires)
+    {
+        public Session Owner => owner;
+
+        public long Handle => handle;
+
+        public IRepositoryWriter Writer => writer;
+
+        public LocalDirectoryRepository Repository => repository;
+
+        public Guid RepositoryId => repositoryId;
+
+        public Guid? BaseRestorePointId => baseRestorePointId;
+
+        public DateTimeOffset Expires => expires;
+
+        /// <summary>The connection that claimed the token.</summary>
+        public Guid? Connection { get; set; }
+
+        public ConcurrentBag<Session> Served { get; } = [];
+    }
+
+    /// <summary>The granted writer as a connection on the data port holds it: releasing it there does not end it.</summary>
+    private sealed class LentWriter(IRepositoryWriter writer) : IAsyncDisposable
+    {
+        public IRepositoryWriter Writer => writer;
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    /// <summary>On a reading proxy: a repository host's writer reached through its data port, held for disk backups into it.</summary>
+    private sealed class Attachment(RepositoryCaller caller, RemoteRepository repository, IRepositoryWriter writer) : IAsyncDisposable
+    {
+        public RemoteRepository Repository => repository;
+
+        public IRepositoryWriter Writer => writer;
+
+        public async ValueTask DisposeAsync()
+        {
+            try
+            {
+                await writer.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException or System.Net.WebSockets.WebSocketException)
+            {
+                // The connection is gone already.
+            }
+
+            await caller.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
     private LocalDirectoryRepository Repository(Guid repositoryId) =>
         _repositories.TryGetValue(repositoryId, out var lazy) && lazy.IsValueCreated && lazy.Value.IsCompletedSuccessfully
             ? lazy.Value.Result
@@ -166,12 +309,30 @@ public sealed class RepositoryHost(TimeProvider? time = null, Action<string>? lo
     }
 
     /// <summary>One connection: its lanes, the operations running, and what they hold.</summary>
-    private sealed class Session(RepositoryHost host, IReadOnlyList<RepositoryLane> lanes) : IAsyncDisposable
+    /// <param name="grant">A connection on the data port: it holds the granted writer as handle 1 and may only write into it.</param>
+    private sealed class Session(RepositoryHost host, IReadOnlyList<RepositoryLane> lanes, Grant? grant = null) : IAsyncDisposable
     {
-        private readonly ConcurrentDictionary<long, object> _handles = new();
+        /// <summary>The granted writer's handle on a connection made with a token.</summary>
+        public const long LentHandle = 1;
+
+        private readonly ConcurrentDictionary<long, object> _handles = grant is null ? new() : new(new Dictionary<long, object> { [LentHandle] = new LentWriter(grant.Writer) });
         private readonly ConcurrentDictionary<long, Operation> _operations = new();
+        private readonly ConcurrentDictionary<long, Guid> _writerRepositories = new();
         private readonly CancellationTokenSource _stop = new();
-        private long _nextHandle;
+        private long _nextHandle = grant is null ? 0 : LentHandle;
+
+        /// <summary>Ends the connection (its token was revoked).</summary>
+        public async Task StopAsync()
+        {
+            try
+            {
+                await _stop.CancelAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ended already.
+            }
+        }
 
         public async Task RunAsync(CancellationToken cancellationToken)
         {
@@ -194,6 +355,7 @@ public sealed class RepositoryHost(TimeProvider? time = null, Action<string>? lo
         public async ValueTask DisposeAsync()
         {
             await _stop.CancelAsync().ConfigureAwait(false);
+            await host.RevokeAsync(this, null).ConfigureAwait(false);
             foreach (var (_, operation) in _operations)
             {
                 await operation.Cancel.CancelAsync().ConfigureAwait(false);
@@ -300,7 +462,10 @@ public sealed class RepositoryHost(TimeProvider? time = null, Action<string>? lo
             }
         }
 
-        private async Task HandleAsync(RepositoryLane lane, ReceivedFrame request, RepoOp op, Operation operation)
+        private Task HandleAsync(RepositoryLane lane, ReceivedFrame request, RepoOp op, Operation operation) =>
+            grant is null ? HandleAnyAsync(lane, request, op, operation) : HandleLentAsync(lane, request, op, operation);
+
+        private async Task HandleAnyAsync(RepositoryLane lane, ReceivedFrame request, RepoOp op, Operation operation)
         {
             var ct = operation.Cancel.Token;
             var progress = new Progress(lane, request.Id, op);
@@ -362,12 +527,51 @@ public sealed class RepositoryHost(TimeProvider? time = null, Action<string>? lo
 
                 case RepoOp.Release:
                 {
-                    if (_handles.TryRemove(Args<HandleArgs>(request).Handle, out var held))
+                    var handle = Args<HandleArgs>(request).Handle;
+                    if (_handles.TryRemove(handle, out var held))
                     {
+                        if (held is IRepositoryWriter)
+                        {
+                            await host.RevokeAsync(this, handle).ConfigureAwait(false);
+                        }
+
                         await DropAsync(held).ConfigureAwait(false);
                     }
 
                     await ReplyAsync(lane, request, null).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.GrantWriter:
+                {
+                    var args = Args<GrantArgs>(request);
+                    var writer = Held<IRepositoryWriter>(args.Handle);
+                    var repositoryId = _writerRepositories.TryGetValue(args.Handle, out var id) ? id : throw new KeyNotFoundException($"Handle {args.Handle} is no writer begun on this connection.");
+                    var token = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+                    host._grants[token] = new Grant(this, args.Handle, writer, host.Repository(repositoryId), repositoryId, args.BaseRestorePointId, host._time.GetUtcNow() + TokenLifetime);
+                    await ReplyAsync(lane, request, new GrantAnswer(token, LentHandle)).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.AttachWriter:
+                {
+                    var args = Args<AttachArgs>(request);
+                    var connect = host.ConnectData ?? throw new NotSupportedException("This host does not write into repositories elsewhere; update the agent.");
+                    var connectedLanes = await connect(args, ct).ConfigureAwait(false);
+                    var caller = new RepositoryCaller(connectedLanes, args.HostName);
+                    try
+                    {
+                        var remote = new RemoteRepository(args.RepositoryId, string.Empty, Guid.Empty, () => caller, args.HostName, hostProxyId: args.HostProxyId);
+                        await remote.EnsureOpenAsync(ct).ConfigureAwait(false);
+                        var attached = new Attachment(caller, remote, remote.AttachWriter(args.WriterHandle, args.RestorePointId));
+                        await ReplyAsync(lane, request, Hold(attached)).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        await caller.DisposeAsync().ConfigureAwait(false);
+                        throw;
+                    }
+
                     break;
                 }
 
@@ -498,7 +702,9 @@ public sealed class RepositoryHost(TimeProvider? time = null, Action<string>? lo
                     var args = Args<BeginWriteArgs>(request);
                     var basePin = args.BasePin is { } pin ? Held<IRestorePointPin>(pin) : null;
                     var writer = await ((IBackupRepository)host.Repository(args.RepositoryId)).BeginWriteAsync(args.Id, args.VmId, basePin, ct).ConfigureAwait(false);
-                    await ReplyAsync(lane, request, Hold(writer)).ConfigureAwait(false);
+                    var answer = Hold(writer);
+                    _writerRepositories[answer.Handle] = args.RepositoryId;
+                    await ReplyAsync(lane, request, answer).ConfigureAwait(false);
                     break;
                 }
 
@@ -530,9 +736,22 @@ public sealed class RepositoryHost(TimeProvider? time = null, Action<string>? lo
                 {
                     var args = Args<BackupDiskArgs>(request);
                     var backup = host.Direct ?? throw new NotSupportedException("This repository host does not back up disks itself.");
-                    var answer = await backup.BackupAsync(args.Request, request.Data.ToArray(), host.Repository(args.RepositoryId), Held<IRepositoryWriter>(args.Handle), progress, ct)
-                        .ConfigureAwait(false);
-                    await ReplyAsync(lane, request, null, answer).ConfigureAwait(false);
+
+                    // Into a repository here (direct), or one held elsewhere and reached through its data port (proxy to proxy).
+                    var (repository, writer) = _handles.TryGetValue(args.Handle, out var held) && held is Attachment attached
+                        ? ((IBackupRepository)attached.Repository, attached.Writer)
+                        : (host.Repository(args.RepositoryId), Held<IRepositoryWriter>(args.Handle));
+                    Interlocked.Increment(ref host._diskBackups);
+                    try
+                    {
+                        var answer = await backup.BackupAsync(args.Request, request.Data.ToArray(), repository, writer, progress, ct).ConfigureAwait(false);
+                        await ReplyAsync(lane, request, null, answer).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        Interlocked.Decrement(ref host._diskBackups);
+                    }
+
                     break;
                 }
 
@@ -703,6 +922,35 @@ public sealed class RepositoryHost(TimeProvider? time = null, Action<string>? lo
             }
         }
 
+        /// <summary>
+        /// A connection on the data port: it sees the granted repository's description, writes chunks and disk indexes into
+        /// the granted writer, and reads the base restore point's indexes; nothing else.
+        /// </summary>
+        private async Task HandleLentAsync(RepositoryLane lane, ReceivedFrame request, RepoOp op, Operation operation)
+        {
+            var lent = grant!;
+            var ct = operation.Cancel.Token;
+            switch (op)
+            {
+                case RepoOp.Open when Args<OpenArgs>(request).RepositoryId == lent.RepositoryId:
+                    await ReplyAsync(lane, request, Describe(lent.Repository)).ConfigureAwait(false);
+                    break;
+                case RepoOp.TryReuse or RepoOp.PutEncoded or RepoOp.WriteDiskIndex when Args<HandleArgs>(request).Handle == LentHandle:
+                case RepoOp.ReadDiskIndex or RepoOp.Release when Args<HandleArgs>(request).Handle != LentHandle || op == RepoOp.Release:
+                    await HandleAnyAsync(lane, request, op, operation).ConfigureAwait(false);
+                    break;
+                case RepoOp.OpenRestorePoint when Args<IdArgs>(request) is var args && args.RepositoryId == lent.RepositoryId && args.Id == lent.BaseRestorePointId:
+                {
+                    var reader = await lent.Repository.OpenRestorePointAsync(args.Id, ct).ConfigureAwait(false);
+                    await ReplyAsync(lane, request, Hold(reader), ManifestJson(reader.Manifest)).ConfigureAwait(false);
+                    break;
+                }
+
+                default:
+                    throw new UnauthorizedAccessException($"Operation {op} is not allowed on a connection that writes into restore point {lent.Writer.RestorePointId} of another host.");
+            }
+        }
+
         private HandleAnswer Hold(object held)
         {
             var handle = Interlocked.Increment(ref _nextHandle);
@@ -710,10 +958,23 @@ public sealed class RepositoryHost(TimeProvider? time = null, Action<string>? lo
             return new HandleAnswer(handle);
         }
 
-        private T Held<T>(long handle) =>
-            _handles.TryGetValue(handle, out var held) && held is T typed
-                ? typed
-                : throw new KeyNotFoundException($"Handle {handle} is unknown on this host (its connection ended, or it was released).");
+        private T Held<T>(long handle)
+        {
+            if (_handles.TryGetValue(handle, out var held))
+            {
+                if (held is T typed)
+                {
+                    return typed;
+                }
+
+                if (held is LentWriter { Writer: T lent })
+                {
+                    return lent;
+                }
+            }
+
+            throw new KeyNotFoundException($"Handle {handle} is unknown on this host (its connection ended, or it was released).");
+        }
 
         private static async Task DropAsync(object held)
         {

@@ -260,5 +260,30 @@ after asking.
 - `DirectSourceMemory` (after PR11): a proxy that reached no NBD endpoint is not asked again for an hour per pool.
 - Lab (2026-11-25): PR10 (NBD on the Linux test proxy, 106 MB/s, verify clean) and PR11 (fallback) passed; `vmfs-check`
   loads the embedded native library on the Linux and the Windows lab proxy.
-- Not yet: PR12 (array snapshots on a SAN proxy that holds a repository: a production proxy, asked first); proxy to
-  proxy (P5).
+- Not yet: PR12 (array snapshots on a SAN proxy that holds a repository: a production proxy, asked first).
+
+### P5 – proxy to proxy (2026-11-25)
+- Repository protocol: `GrantWriter` (58) on the repository's host lends the server's writer with a one-time token (good
+  for one connection within 5 minutes, revoked with the writer); a connection made with it holds the writer as handle 1
+  and may only open (description only), reuse/put chunks, write disk indexes into it and open the base restore point
+  (`RepositoryHost.Claim`, `ServeGrantedAsync`, the session's lent mode). `AttachWriter` (59) on the reading proxy connects
+  to the data port and holds the writer (`RemoteRepository.AttachWriter`); `BackupDisk` on that handle writes there.
+- Data port (`Proxy/ProxyDataPort.cs`): TCP 9556 (`BDFU_PROXY_DATA_PORT`), TLS with a self-signed ECDSA key made at each
+  agent start (pinned by the server from the agent's answer to `repositories`), a preamble per lane
+  (`Storage/Remote/ProxyDataPreamble.cs`: connection, lane, token; the host answers accepted or why not), then the lane's
+  WebSocket frames over the TLS stream (no HTTP); 4 lanes per connection. Open only while the proxy holds repositories
+  (`repositories` with `Listen`); Windows adds the firewall rule `backdafuckup-proxy-data` (program-bound) itself.
+- Capability `proxy-to-proxy-v1` (the agent attaches and can open a data port).
+- Server: `ProxyMovers` (refusal, attach: grant from the holder's writer, the reading proxy's repository connection turned
+  on for it via `ProxyAgents.MoverConnectionAsync`), `ProxyAgents.DataPort` (addresses from the hello, port and key from
+  the reply). Runner: a disk open on another proxy than the holder goes proxy to proxy (one attach per reading proxy and
+  VM, released after the disks, before the commit); `DirectSourceUnavailableException` (unreachable port, refused token)
+  falls back to the server with a warning and is remembered for an hour per pair (`DirectSourceMemory`). The array lease
+  hands out the LUN's source description for the SAN proxy when the repository is on another proxy.
+- `RepositoryHost.Busy` also counts running disk backups (an agent update waits for them).
+- Tests: `LentWriterTests` (lending, limits, single use, revocation), `ProxyDataPortTests` (TLS on loopback: lanes with
+  the pinned key and token; another key, a spent token, a closed port refused with the reason),
+  `ApiIntegrationTests.ProxyToProxy.cs` (vSphere HotAdd on one proxy into another's repository: full, incremental,
+  verify; unreachable port: fallback and memory).
+- Not yet: lab PR13/PR14; NBD sources read by a proxy other than the holder (the holder reads them itself, or the server);
+  the HotAdd reader still opens its tunnel to the server (unused when the proxy sends the disk on).

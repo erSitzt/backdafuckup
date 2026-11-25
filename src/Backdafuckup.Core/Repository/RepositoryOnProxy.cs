@@ -87,4 +87,14 @@ public interface IProxyHostedWriter
     /// <paramref name="progress"/> gets the proxy's progress (JSON) as it comes.
     /// </summary>
     Task<ReadOnlyMemory<byte>> BackupDiskOnHostAsync(DirectDiskRequest request, ReadOnlyMemory<byte> changes, IProgress<string>? progress, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Proxy to proxy (stage 5): a one-time token with which another proxy's connection to the host's data port writes into
+    /// this restore point (and reads the base restore point's indexes).
+    /// </summary>
+    Task<ProxyWriterGrant> GrantAsync(Guid? baseRestorePointId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException($"{HostName} lends no writers.");
 }
+
+/// <summary>A token for a repository host's data port, and the writer's handle on a connection made with it.</summary>
+public sealed record ProxyWriterGrant(string Token, long WriterHandle);

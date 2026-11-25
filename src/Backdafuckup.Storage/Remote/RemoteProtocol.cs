@@ -39,6 +39,21 @@ public sealed record ManifestFound(bool Found, string? Path);
 /// <summary>Back up a disk open on the host into the writer <paramref name="Handle"/>; the data part carries the changed extents (JSON).</summary>
 public sealed record BackupDiskArgs(long Handle, Guid RepositoryId, DirectDiskRequest Request);
 
+/// <summary>A token for the writer <paramref name="Handle"/>; the base restore point's indexes may be read with it too.</summary>
+public sealed record GrantArgs(long Handle, Guid? BaseRestorePointId);
+
+/// <param name="Token">Presented once on the data port, within <see cref="RepositoryHost.TokenLifetime"/>.</param>
+/// <param name="WriterHandle">The writer's handle on a connection made with the token.</param>
+public sealed record GrantAnswer(string Token, long WriterHandle);
+
+/// <summary>
+/// Connect to a repository host's data port (<paramref name="Endpoints"/> "address:port", tried in order; its TLS key
+/// pinned by <paramref name="Pin"/>) with <paramref name="Token"/>, and hold its writer <paramref name="WriterHandle"/>.
+/// </summary>
+/// <param name="HostName">"proxy proxy02", for messages.</param>
+public sealed record AttachArgs(
+    Guid RepositoryId, Guid RestorePointId, IReadOnlyList<string> Endpoints, string Pin, string Token, long WriterHandle, string HostName, Guid HostProxyId);
+
 /// <summary>
 /// Runs a disk backup on the machine that holds the repository (the proxy agent provides it: it has the open devices
 /// and the disk pipeline). Returns the answer the server reads (JSON, opaque to the repository host).

@@ -51,6 +51,9 @@ public static class ProxyAgentProtocol
     /// <summary>Backs up disks it reads itself (array snapshot LUNs, NBD exports) into a repository it holds (stage 4).</summary>
     public const string CapabilityDirectSources = Core.Proxies.ProxyCapabilities.DirectSources;
 
+    /// <summary>Writes a disk it reads into another proxy's repository through that proxy's data port, and has one itself (stage 5).</summary>
+    public const string CapabilityProxyToProxy = Core.Proxies.ProxyCapabilities.ProxyToProxy;
+
     public const string EnrollPath = "api/agent/proxies/enroll";
 
     /// <summary>The agent's program file of the server's package, for its self-update (authenticated with the agent key).</summary>
@@ -159,6 +162,15 @@ public sealed record ProxyAgentMessage
 
     /// <summary>tape: whether the console has tape on for this proxy.</summary>
     public bool? TapeEnabled { get; init; }
+
+    /// <summary>repositories: also open the data port (the proxy holds repositories; proxy to proxy, stage 5).</summary>
+    public bool? Listen { get; init; }
+
+    /// <summary>Reply to repositories: the data port, if open.</summary>
+    public int? DataPort { get; init; }
+
+    /// <summary>Reply to repositories: the SHA-256 of the data port's TLS key (pinned by the server for the proxies that connect).</summary>
+    public string? DataKey { get; init; }
 
     public string? SmbiosUuid { get; init; }
 

@@ -218,6 +218,35 @@ internal static class Program
         return 0;
     }
 
+    /// <summary>
+    /// The data port for other proxies (stage 5). On Windows the agent lets it through the firewall itself: one inbound rule
+    /// for this program and port, added once.
+    /// </summary>
+    private static async Task<ProxyDataPort> OpenDataPortAsync(Backdafuckup.Storage.Remote.RepositoryHost host)
+    {
+        var port = int.TryParse(Environment.GetEnvironmentVariable("BDFU_PROXY_DATA_PORT"), out var configured) && configured is > 0 and < 65536 ? configured : ProxyDataPort.DefaultPort;
+        var data = ProxyDataPort.Open(host, line => AgentLog.Write($"repository: {line}"), port);
+        if (OperatingSystem.IsWindows() && Environment.ProcessPath is { } program)
+        {
+            var script =
+                "$name = 'backdafuckup-proxy-data'; " +
+                "if (-not (Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue)) { " +
+                $"New-NetFirewallRule -Name $name -DisplayName 'backdafuckup proxy data port (TCP {port})' -Direction Inbound -Protocol TCP -LocalPort {port} " +
+                $"-Program '{program.Replace("'", "''", StringComparison.Ordinal)}' -Action Allow -Profile Any | Out-Null; 'added' }}";
+            var (code, output) = await PowerShell.Through()(script, CancellationToken.None).ConfigureAwait(false);
+            if (code != 0)
+            {
+                AgentLog.Write($"repository: the firewall rule for the data port could not be added ({output.Trim()}); other proxies may not reach it.");
+            }
+            else if (output.Contains("added", StringComparison.Ordinal))
+            {
+                AgentLog.Write($"repository: firewall rule backdafuckup-proxy-data added (inbound TCP {port} for {program}).");
+            }
+        }
+
+        return data;
+    }
+
     /// <summary>The agent's loop; <paramref name="restart"/> ends the process for the service manager to start the updated program.</summary>
     private static async Task<int> RunAsync(string configPath, string version, Action<int> restart, CancellationToken cancellationToken)
     {
@@ -258,10 +287,14 @@ internal static class Program
         // Stage 4: also disks on array snapshot LUNs open here (LVHD, VMFS) and the hypervisor's NBD exports.
         NativeLibraries.Register(line => AgentLog.Write(line));
         var direct = new ProxyDirectDiskBackup(handle => agentClient?.Device(handle), line => AgentLog.Write($"repository: {line}"), new Backdafuckup.Vmfs.OpenVmfsReader());
+        // Stage 5: disks read here go into another proxy's repository through its data port, and this proxy opens one while it
+        // holds repositories (port BDFU_PROXY_DATA_PORT, 9556 by default).
         await using var repositories = new ProxyRepositoryRole(
-            new Backdafuckup.Storage.Remote.RepositoryHost(log: line => AgentLog.Write($"repository: {line}"), checkPath: disks is null ? null : disks.PathRefusal, direct: direct),
+            new Backdafuckup.Storage.Remote.RepositoryHost(
+                log: line => AgentLog.Write($"repository: {line}"), checkPath: disks is null ? null : disks.PathRefusal, direct: direct, connectData: ProxyDataPort.ConnectAsync),
             (session, lane, lanes, ct) => ConnectAsync(new Uri(server, ProxyAgentProtocol.RepositoryPath(config.ProxyId, session, lane, lanes)), config.AgentKey, config.ServerPins, ct),
-            line => AgentLog.Write(line));
+            line => AgentLog.Write(line),
+            OpenDataPortAsync);
         ProxyAgentClient client;
         if (OperatingSystem.IsWindows())
         {

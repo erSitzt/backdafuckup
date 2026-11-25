@@ -1208,7 +1208,9 @@ public sealed class ArraySnapshotService(
         public override Task<IDiskSource> OpenReaderAsync(SnapshotDisk disk, DiskReaderOptions options, CancellationToken cancellationToken)
         {
             var opened = disks[disk.Key];
-            if (options is { DirectSources: true, DirectProxyId: { } holder } && holder == state.Proxy.Id && opened.Lun.Disk.Location is { } location && location.ProxyId == holder)
+            // On the repository's proxy itself (stage 4, when it reads sources), or on another for a backup from proxy to proxy (stage 5).
+            if (options.DirectProxyId is { } holder && opened.Lun.Disk.Location is { } location && location.ProxyId == state.Proxy.Id &&
+                (holder == state.Proxy.Id ? options.DirectSources : state.Proxy.Capabilities.Contains(ProxyCapabilities.DirectSources, StringComparer.Ordinal)))
             {
                 return Task.FromResult<IDiskSource>(new BorrowedOnProxy(opened.Reader, location, new DirectDiskSource
                 {

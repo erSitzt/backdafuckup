@@ -112,6 +112,7 @@ public sealed class ProxyAgentClient(
                 .. tape is not null ? [ProxyAgentProtocol.CapabilityTape] : Array.Empty<string>(),
                 .. repositories is not null ? [ProxyAgentProtocol.CapabilityRepository] : Array.Empty<string>(),
                 .. repositories?.Host.ReadsSources == true ? [ProxyAgentProtocol.CapabilityDirectSources] : Array.Empty<string>(),
+                .. repositories is { Host.WritesElsewhere: true, CanListen: true } ? [ProxyAgentProtocol.CapabilityProxyToProxy] : Array.Empty<string>(),
                 .. disks is not null ? [ProxyAgentProtocol.CapabilityRepositoryDisks] : Array.Empty<string>(),
             ],
             RepositoryDisks = disks?.List(),
@@ -270,8 +271,8 @@ public sealed class ProxyAgentClient(
     /// <summary>Repository connection on or off, as the server says.</summary>
     private async Task<ProxyAgentMessage> RepositoriesAsync(ProxyAgentMessage command)
     {
-        await repositories!.SetAsync(command.TapeEnabled == true).ConfigureAwait(false);
-        return Reply(command);
+        await repositories!.SetAsync(command.TapeEnabled == true, command.Listen == true).ConfigureAwait(false);
+        return repositories.DataPort is { } data ? Reply(command) with { DataPort = data.Port, DataKey = data.Pin } : Reply(command);
     }
 
     /// <summary>Tape on or off, as the server says: the role opens or closes its tape channel.</summary>
