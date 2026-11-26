@@ -284,37 +284,21 @@ public sealed class RemoteRepository(
             cancellationToken,
             progress).ConfigureAwait(false);
         var answer = RepositoryCaller.Read<CopyObjectAnswer>(reply);
-        progress.Report(CopyProgress.Sent + answer.Bytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        progress.Finish(answer.Bytes);
         var path = answer.Path is { } p ? $"{name}:{p}" : null;
         return kind == CopyObjectKind.RestorePoint
             ? new CopyOutcome(path, answer.Bytes, answer.Chunks, answer.ReusedChunks, answer.AlreadyThere) { RestorePoint = Manifest(reply.Data.Span) }
             : new CopyOutcome(path, answer.Bytes, answer.Chunks, answer.ReusedChunks, answer.AlreadyThere) { SqlBackup = SqlManifest(reply.Data.Span) };
     }
 
+    private static async Task<ProxyWriterGrant> GrantImportAsync(RepositoryCaller caller, long handle, CancellationToken cancellationToken)
+    {
+        var answer = await caller.CallAsync<GrantAnswer>(RepoOp.GrantWriter, new GrantArgs(handle, null), cancellationToken).ConfigureAwait(false);
+        return new ProxyWriterGrant(answer.Token, answer.WriterHandle);
+    }
+
     /// <summary>How long a stopped copy on the host may take to let go of its import (sealing what arrived).</summary>
     private static readonly TimeSpan CopyStopGrace = TimeSpan.FromMinutes(1);
-
-    /// <summary>The progress lines of a copy on the host, as byte counts.</summary>
-    private sealed class CopyProgressReader(Action<long>? copied, Action<long>? planned) : IProgress<string>
-    {
-        private long _sent;
-
-        public void Report(string value)
-        {
-            if (value.StartsWith(CopyProgress.Planned, StringComparison.Ordinal) && Parse(value[CopyProgress.Planned.Length..]) is { } total)
-            {
-                planned?.Invoke(total);
-            }
-            else if (value.StartsWith(CopyProgress.Sent, StringComparison.Ordinal) && Parse(value[CopyProgress.Sent.Length..]) is { } sent && sent > _sent)
-            {
-                copied?.Invoke(sent - _sent);
-                _sent = sent;
-            }
-        }
-
-        private static long? Parse(string text) =>
-            long.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var value) ? value : null;
-    }
 
     /// <summary>The host plans; the summary comes back, and the plan carries the ids, which the host plans again when it is read.</summary>
     public async ValueTask<ChunkReadPlan> PlanReadAsync(IReadOnlyCollection<ChunkId> ids, CancellationToken cancellationToken)
@@ -695,9 +679,19 @@ public sealed class RemoteRepository(
     /// A restore point coming in on the host (a move, a restore from tape, a copy): chunks as stored records, its files, then
     /// the manifest, adjusted here (the adjustment cannot travel) and written there under the new id.
     /// </summary>
-    private sealed class RemoteImport(RemoteRepository repository, RepositoryCaller caller, long handle, Guid id, RestorePointManifest original) : IRestorePointImport
+    private sealed class RemoteImport(RemoteRepository repository, RepositoryCaller caller, long handle, Guid id, RestorePointManifest original) : IRestorePointImport, IProxyHostedWriter
     {
         public Guid RestorePointId => id;
+
+        public Guid HostProxyId => repository.HostProxyId ?? Guid.Empty;
+
+        public string HostName => repository.HostName;
+
+        public Task<ReadOnlyMemory<byte>> BackupDiskOnHostAsync(DirectDiskRequest request, ReadOnlyMemory<byte> changes, IProgress<string>? progress, CancellationToken cancellationToken) =>
+            throw new NotSupportedException("A copy coming in backs up no disks.");
+
+        /// <summary>A token with which another proxy pushes the copy's chunks into this import through the host's data port.</summary>
+        public Task<ProxyWriterGrant> GrantAsync(Guid? baseRestorePointId, CancellationToken cancellationToken) => GrantImportAsync(caller, handle, cancellationToken);
 
         public bool TryReuseChunk(ChunkId chunk) => Task.Run(async () =>
         {
@@ -732,9 +726,18 @@ public sealed class RemoteRepository(
         public async ValueTask DisposeAsync() => await ReleaseAsync(caller, handle).ConfigureAwait(false);
     }
 
-    private sealed class RemoteSqlImport(RemoteRepository repository, RepositoryCaller caller, long handle, Guid id, SqlBackupManifest original) : ISqlBackupImport
+    private sealed class RemoteSqlImport(RemoteRepository repository, RepositoryCaller caller, long handle, Guid id, SqlBackupManifest original) : ISqlBackupImport, IProxyHostedWriter
     {
         public Guid SqlBackupId => id;
+
+        public Guid HostProxyId => repository.HostProxyId ?? Guid.Empty;
+
+        public string HostName => repository.HostName;
+
+        public Task<ReadOnlyMemory<byte>> BackupDiskOnHostAsync(DirectDiskRequest request, ReadOnlyMemory<byte> changes, IProgress<string>? progress, CancellationToken cancellationToken) =>
+            throw new NotSupportedException("A copy coming in backs up no disks.");
+
+        public Task<ProxyWriterGrant> GrantAsync(Guid? baseRestorePointId, CancellationToken cancellationToken) => GrantImportAsync(caller, handle, cancellationToken);
 
         public bool TryReuseChunk(ChunkId chunk) => Task.Run(async () =>
         {

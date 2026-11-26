@@ -93,6 +93,13 @@ public enum RepoOp : ushort
     /// moves between extents): only the chunks the target lacks, verified there; progress frames carry the bytes.
     /// </summary>
     CopyObject = 91,
+
+    /// <summary>
+    /// Proxy to proxy for copies, on the source's proxy: reads chunks from a repository there and puts them into the import
+    /// of another proxy it holds attached (<see cref="AttachWriter"/>, lent with <see cref="GrantWriter"/>); progress
+    /// frames carry the bytes. The server writes the files and commits.
+    /// </summary>
+    PushToAttached = 92,
 }
 
 /// <summary>The operation failed on the host; <see cref="RemoteType"/> names the host's exception.</summary>

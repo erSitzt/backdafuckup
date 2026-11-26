@@ -90,12 +90,47 @@ public sealed record CopyObjectArgs(
 /// <summary>The copy as <see cref="CopyOutcome"/> has it; the data part carries the manifest the target committed.</summary>
 public sealed record CopyObjectAnswer(string? Path, long Bytes, int Chunks, int ReusedChunks, bool AlreadyThere);
 
-/// <summary>The progress lines of <see cref="RepoOp.CopyObject"/>: "planned N" once, then "sent N" (stored bytes so far).</summary>
+/// <summary>
+/// Push the chunks named in the data part (32 bytes each) from repository <paramref name="SourceRepositoryId"/> of this
+/// host into the import held attached under <paramref name="Handle"/> (<see cref="RepoOp.PushToAttached"/>).
+/// </summary>
+public sealed record PushArgs(long Handle, Guid SourceRepositoryId, int? MaxMBps, string What, string SourceName);
+
+/// <summary>The stored bytes pushed.</summary>
+public sealed record PushAnswer(long Bytes, int Chunks);
+
+/// <summary>The progress lines of <see cref="RepoOp.CopyObject"/> and <see cref="RepoOp.PushToAttached"/>: "planned N" once, then "sent N" (stored bytes so far).</summary>
 public static class CopyProgress
 {
     public const string Planned = "planned ";
 
     public const string Sent = "sent ";
+}
+
+/// <summary>Turns the progress lines of a copy or a push (<see cref="CopyProgress"/>) into byte counts: the bytes sent since the line before, and the plan.</summary>
+public sealed class CopyProgressReader(Action<long>? copied, Action<long>? planned) : IProgress<string>
+{
+    private long _sent;
+
+    public void Report(string value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        if (value.StartsWith(CopyProgress.Planned, StringComparison.Ordinal) && Parse(value[CopyProgress.Planned.Length..]) is { } total)
+        {
+            planned?.Invoke(total);
+        }
+        else if (value.StartsWith(CopyProgress.Sent, StringComparison.Ordinal) && Parse(value[CopyProgress.Sent.Length..]) is { } sent && sent > _sent)
+        {
+            copied?.Invoke(sent - _sent);
+            _sent = sent;
+        }
+    }
+
+    /// <summary>The operation ended having sent <paramref name="total"/>: what its last lines did not say yet.</summary>
+    public void Finish(long total) => Report(CopyProgress.Sent + total.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+    private static long? Parse(string text) =>
+        long.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var value) ? value : null;
 }
 
 public sealed record PlanSummary(int Count, long StoredBytes, long RawBytes);

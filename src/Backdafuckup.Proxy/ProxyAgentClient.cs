@@ -113,7 +113,7 @@ public sealed class ProxyAgentClient(
                 .. tape is not null ? [ProxyAgentProtocol.CapabilityTape] : Array.Empty<string>(),
                 .. repositories is not null ? [ProxyAgentProtocol.CapabilityRepository, ProxyAgentProtocol.CapabilityCopyLocal] : Array.Empty<string>(),
                 .. repositories?.Host.ReadsSources == true ? [ProxyAgentProtocol.CapabilityDirectSources] : Array.Empty<string>(),
-                .. repositories is { Host.WritesElsewhere: true, CanListen: true } ? [ProxyAgentProtocol.CapabilityProxyToProxy] : Array.Empty<string>(),
+                .. repositories is { Host.WritesElsewhere: true, CanListen: true } ? [ProxyAgentProtocol.CapabilityProxyToProxy, ProxyAgentProtocol.CapabilityCopyPush] : Array.Empty<string>(),
                 .. disks is not null ? [ProxyAgentProtocol.CapabilityRepositoryDisks] : Array.Empty<string>(),
                 .. tape is not null && tapeIscsi is not null and not UnsupportedTapeIscsi ? [ProxyAgentProtocol.CapabilityTapeIscsi] : Array.Empty<string>(),
             ],

@@ -60,6 +60,9 @@ public static class ProxyAgentProtocol
     /// <summary>Copies objects between two repositories it holds, on its machine (<c>RepoOp.CopyObject</c>).</summary>
     public const string CapabilityCopyLocal = Core.Proxies.ProxyCapabilities.CopyLocal;
 
+    /// <summary>Pushes copies into another proxy's import through its data port, and lends its own (<c>RepoOp.PushToAttached</c>).</summary>
+    public const string CapabilityCopyPush = Core.Proxies.ProxyCapabilities.CopyPush;
+
     public const string EnrollPath = "api/agent/proxies/enroll";
 
     /// <summary>The agent's program file of the server's package, for its self-update (authenticated with the agent key).</summary>

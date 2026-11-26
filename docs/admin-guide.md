@@ -535,10 +535,19 @@ job as a block of their own, and each copy with the pill *copy*.
     agent copies between them on its machine; only commands and the manifest cross its connection to the server. The
     bandwidth limit holds there too. Agents from before this version cannot; their copies go through the server until
     their next update.
+  - **From proxy to proxy:** when the source is on one proxy and the target on another, and the target's proxy has its
+    data port open (TCP 9556, as for backups from proxy to proxy; see *Backup proxies*): the source's proxy reads the
+    chunks the target lacks and sends them straight to the target's proxy, TLS with the key the server pins. The server
+    still writes the indexes and the manifest and has the target verify the copy; the chunks pass neither the server
+    nor its network. If the source's proxy cannot reach that port, or the transfer breaks, the log warns, the rest of
+    that restore point goes through the server, and for an hour copies between these two proxies go through the server
+    at once ("could not reach … at its last try").
   - **Through the backup server:** in every other case. A repository on a proxy at another site is reached over that
     proxy's own connection to the server (HTTPS, opened by the proxy; no port to open at the remote site). The target is
-    asked which chunks it has in batches (one round trip per 4096 chunks), so latency counts little.
-  - Moves between the extents of a scale-out repository choose the same way: two extents on one proxy move on it.
+    asked which chunks it has in batches (one round trip per 4096 chunks), so latency counts little. A proxy at another
+    site whose data port the source's proxy cannot reach (no route, a firewall) is served this way.
+  - Moves between the extents of a scale-out repository choose the same way: two extents on one proxy move on it, two
+    on different proxies from proxy to proxy.
 - **Interrupted copies and garbage collection:** what an interrupted copy sent is referenced by no restore point yet.
   Automatic garbage collection of the target therefore waits up to 3 days (`Engine:CopyResumeHold`) for interrupted
   copies to be finished, and runs when they are. One started by hand runs and says what it removes.
@@ -1913,7 +1922,7 @@ What is measured (prefix `bdfu_`; `pool` is the connection name of a pool or vCe
 | `bdfu_repository_extent_state` {repository, scale_out, state}, `bdfu_repository_chains` {repository, scale_out} | gauge | 1 for each extent's state (active, sealed, evacuating, maintenance, offline); the chains whose new data goes there |
 | `bdfu_scaleout_size_bytes`, `bdfu_scaleout_free_bytes`, `bdfu_scaleout_max_free_ratio`, `bdfu_scaleout_pending_source_deletes` {scale_out} | gauge | All extents' size; free space on the extents that take new chains, and the largest free share among them; copies of moves still to delete |
 | `bdfu_repository_move_bytes_total` {scale_out} | counter | Bytes copied between extents by moves |
-| `bdfu_copy_bytes_total` {copy_job, path} | counter | Stored bytes copy jobs sent (the chunks the target lacked); `path` is `server` or `proxy` (copied on the proxy that holds both repositories) |
+| `bdfu_copy_bytes_total` {copy_job, path} | counter | Stored bytes copy jobs sent (the chunks the target lacked); `path` is `server`, `proxy` (copied on the proxy that holds both repositories) or `proxy-to-proxy` |
 | `bdfu_copy_pending_restore_points`, `bdfu_copy_lag_seconds` {copy_job} | gauge | Restore points of a copy job's backup jobs not copied yet, and how long the oldest of them exists (0: none waits). Alerts: *BackdafuckupCopyLagging* (more than two days behind), *BackdafuckupCopyJobFailed* |
 | `bdfu_agents` {state}, `bdfu_agent_last_contact_timestamp_seconds` {agent} | gauge | Guest agents online and offline |
 | `bdfu_sql_last_log_backup_timestamp_seconds`, `bdfu_sql_log_backup_interval_seconds` {vm, sql_instance, database} | gauge | Newest log backup per database and the job's interval. A database that the newest run of its VM no longer saw (dropped) is left out |

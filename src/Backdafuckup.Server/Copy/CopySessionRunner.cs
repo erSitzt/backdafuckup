@@ -345,7 +345,8 @@ public sealed class CopySessionRunner(
                     what,
                     $"repository {sourceName}",
                     token,
-                    planned: b => total = b).ConfigureAwait(false);
+                    planned: b => total = b,
+                    warn: m => log.Warning(m)).ConfigureAwait(false);
 
                 await using (var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false))
                 {
@@ -465,8 +466,8 @@ public sealed class CopySessionRunner(
             {
                 // The copy belongs to no backup job (also when its repository is imported again).
                 var outcome = await paths.CopySqlBackupAsync(
-                    path, source, backup.Id, target, targetId, new CopyMark(job.Id, job.Name, backup.Id), throttle, b => sent += b, what, $"repository {sourceName}", token)
-                    .ConfigureAwait(false);
+                    path, source, backup.Id, target, targetId, new CopyMark(job.Id, job.Name, backup.Id), throttle, b => sent += b, what, $"repository {sourceName}", token,
+                    m => log.Warning(m)).ConfigureAwait(false);
                 await using (var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false))
                 {
                     await Sql.SqlBackupCatalog.RecordSqlBackupAsync(

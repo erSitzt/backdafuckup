@@ -100,7 +100,7 @@ public sealed class RepositoryHost(
             await using (session.ConfigureAwait(false))
             {
                 grant.Served.Add(session);
-                _log($"Proxy to proxy: a connection writes into restore point {grant.Writer.RestorePointId}.");
+                _log($"Proxy to proxy: a connection writes into {(grant.Lent is IRepositoryWriter ? "restore point" : "the copy")} {grant.ObjectId}.");
                 await session.RunAsync(cancellationToken).ConfigureAwait(false);
             }
         }
@@ -245,14 +245,21 @@ public sealed class RepositoryHost(
         }
     }
 
-    /// <summary>A writer of a session lent to connections on the data port (proxy to proxy).</summary>
-    private sealed class Grant(Session owner, long handle, IRepositoryWriter writer, LocalDirectoryRepository repository, Guid repositoryId, Guid? baseRestorePointId, DateTimeOffset expires)
+    /// <summary>
+    /// A writer or an import of a session lent to connections on the data port (proxy to proxy): a disk backed up on
+    /// another proxy, a copy pushed from another proxy.
+    /// </summary>
+    /// <param name="lent">The <see cref="IRepositoryWriter"/>, <see cref="IRestorePointImport"/> or <see cref="ISqlBackupImport"/>.</param>
+    /// <param name="objectId">The restore point or SQL Server backup it writes.</param>
+    private sealed class Grant(Session owner, long handle, object lent, Guid objectId, LocalDirectoryRepository repository, Guid repositoryId, Guid? baseRestorePointId, DateTimeOffset expires)
     {
         public Session Owner => owner;
 
         public long Handle => handle;
 
-        public IRepositoryWriter Writer => writer;
+        public object Lent => lent;
+
+        public Guid ObjectId => objectId;
 
         public LocalDirectoryRepository Repository => repository;
 
@@ -272,6 +279,14 @@ public sealed class RepositoryHost(
     private sealed class LentWriter(IRepositoryWriter writer) : IAsyncDisposable
     {
         public IRepositoryWriter Writer => writer;
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    /// <summary>The granted import as a connection on the data port holds it: it may put chunks, and releasing it there does not end it.</summary>
+    private sealed class LentImport(object import) : IAsyncDisposable
+    {
+        public object Import => import;
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
@@ -300,6 +315,45 @@ public sealed class RepositoryHost(
 
     /// <summary>Bytes between two progress lines of a copy here.</summary>
     private const long CopyProgressStep = 8L << 20;
+
+    /// <summary>Puts at the same time into another proxy's import: each is a round trip over the network.</summary>
+    private const int PushPutsInFlight = 16;
+
+    /// <summary>
+    /// Pushes chunks of a repository here into the import of another proxy held attached (<see cref="RepoOp.PushToAttached"/>):
+    /// read here, sent straight to that proxy's data port. Returns the stored bytes sent.
+    /// </summary>
+    private async Task<long> PushAsync(LocalDirectoryRepository source, Attachment attached, IReadOnlyList<ChunkId> ids, PushArgs args, IProgress<string> progress, CancellationToken cancellationToken)
+    {
+        var throttle = args.MaxMBps is { } mbps ? new TransferThrottle(mbps, _time) : null;
+        long sent = 0;
+        long reported = 0;
+        void Copied(long bytes)
+        {
+            sent += bytes;
+            if (sent - reported >= CopyProgressStep)
+            {
+                reported = sent;
+                progress.Report(CopyProgress.Sent + sent.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+        }
+
+        void Planned(long bytes) => progress.Report(CopyProgress.Planned + bytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+        var started = _time.GetTimestamp();
+        try
+        {
+            var bytes = await RepositoryCopier.PutStoredAsync(
+                source, ids, attached.Writer.PutEncodedChunkAsync, throttle, Copied, Planned, args.What, args.SourceName, PushPutsInFlight, cancellationToken).ConfigureAwait(false);
+            _log($"Pushed {ids.Count} chunk(s) of {args.What} from {source.Root} to {attached.Repository.HostName}: {bytes} stored bytes in {_time.GetElapsedTime(started).TotalSeconds:0.#} s.");
+            return bytes;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _log($"Push of {args.What} from {source.Root} to {attached.Repository.HostName} stopped after {sent} stored bytes.");
+            throw;
+        }
+    }
 
     /// <summary>
     /// Copies an object between two repositories of this host (<see cref="RepoOp.CopyObject"/>): the chunks never leave
@@ -376,7 +430,12 @@ public sealed class RepositoryHost(
         /// <summary>The granted writer's handle on a connection made with a token.</summary>
         public const long LentHandle = 1;
 
-        private readonly ConcurrentDictionary<long, object> _handles = grant is null ? new() : new(new Dictionary<long, object> { [LentHandle] = new LentWriter(grant.Writer) });
+        private readonly ConcurrentDictionary<long, object> _handles = grant is null
+            ? new()
+            : new(new Dictionary<long, object> { [LentHandle] = grant.Lent is IRepositoryWriter writer ? new LentWriter(writer) : new LentImport(grant.Lent) });
+
+        /// <summary>The imports begun on this connection: their repository and object (for a grant).</summary>
+        private readonly ConcurrentDictionary<long, (Guid RepositoryId, Guid Id)> _imports = new();
         private readonly ConcurrentDictionary<long, Operation> _operations = new();
         private readonly ConcurrentDictionary<long, Guid> _writerRepositories = new();
         private readonly CancellationTokenSource _stop = new();
@@ -591,10 +650,12 @@ public sealed class RepositoryHost(
                     var handle = Args<HandleArgs>(request).Handle;
                     if (_handles.TryRemove(handle, out var held))
                     {
-                        if (held is IRepositoryWriter)
+                        if (held is IRepositoryWriter or IRestorePointImport or ISqlBackupImport)
                         {
                             await host.RevokeAsync(this, handle).ConfigureAwait(false);
                         }
+
+                        _imports.TryRemove(handle, out _);
 
                         await DropAsync(held).ConfigureAwait(false);
                     }
@@ -606,10 +667,22 @@ public sealed class RepositoryHost(
                 case RepoOp.GrantWriter:
                 {
                     var args = Args<GrantArgs>(request);
-                    var writer = Held<IRepositoryWriter>(args.Handle);
-                    var repositoryId = _writerRepositories.TryGetValue(args.Handle, out var id) ? id : throw new KeyNotFoundException($"Handle {args.Handle} is no writer begun on this connection.");
+                    object lent;
+                    Guid repositoryId;
+                    Guid objectId;
+                    if (_imports.TryGetValue(args.Handle, out var import) && _handles.TryGetValue(args.Handle, out var held))
+                    {
+                        (lent, repositoryId, objectId) = (held, import.RepositoryId, import.Id);
+                    }
+                    else
+                    {
+                        var writer = Held<IRepositoryWriter>(args.Handle);
+                        repositoryId = _writerRepositories.TryGetValue(args.Handle, out var id) ? id : throw new KeyNotFoundException($"Handle {args.Handle} is no writer or import begun on this connection.");
+                        (lent, objectId) = (writer, writer.RestorePointId);
+                    }
+
                     var token = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-                    host._grants[token] = new Grant(this, args.Handle, writer, host.Repository(repositoryId), repositoryId, args.BaseRestorePointId, host._time.GetUtcNow() + TokenLifetime);
+                    host._grants[token] = new Grant(this, args.Handle, lent, objectId, host.Repository(repositoryId), repositoryId, args.BaseRestorePointId, host._time.GetUtcNow() + TokenLifetime);
                     await ReplyAsync(lane, request, new GrantAnswer(token, LentHandle)).ConfigureAwait(false);
                     break;
                 }
@@ -674,6 +747,26 @@ public sealed class RepositoryHost(
                     {
                         var (answer, manifest) = await host.CopyHereAsync(args, source, target, progress, ct).ConfigureAwait(false);
                         await ReplyAsync(lane, request, answer, manifest).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        Interlocked.Decrement(ref host._localWork);
+                    }
+
+                    break;
+                }
+
+                case RepoOp.PushToAttached:
+                {
+                    var args = Args<PushArgs>(request);
+                    var attached = Held<Attachment>(args.Handle);
+                    var source = host.Repository(args.SourceRepositoryId);
+                    Interlocked.Increment(ref host._localWork);
+                    try
+                    {
+                        var ids = ChunkIds.Unpack(request.Data.Span);
+                        var bytes = await host.PushAsync(source, attached, ids, args, progress, ct).ConfigureAwait(false);
+                        await ReplyAsync(lane, request, new PushAnswer(bytes, ids.Length)).ConfigureAwait(false);
                     }
                     finally
                     {
@@ -856,7 +949,9 @@ public sealed class RepositoryHost(
                 {
                     var args = Args<IdArgs>(request);
                     var original = JsonSerializer.Deserialize(request.Data.Span, CoreJsonContext.Default.RestorePointManifest) ?? throw new InvalidDataException("No manifest.");
-                    await ReplyAsync(lane, request, Hold(host.Repository(args.RepositoryId).BeginImport(args.Id, original))).ConfigureAwait(false);
+                    var answer = Hold(host.Repository(args.RepositoryId).BeginImport(args.Id, original));
+                    _imports[answer.Handle] = (args.RepositoryId, args.Id);
+                    await ReplyAsync(lane, request, answer).ConfigureAwait(false);
                     break;
                 }
 
@@ -864,7 +959,9 @@ public sealed class RepositoryHost(
                 {
                     var args = Args<IdArgs>(request);
                     var original = JsonSerializer.Deserialize(request.Data.Span, SqlBackupJsonContext.Default.SqlBackupManifest) ?? throw new InvalidDataException("No manifest.");
-                    await ReplyAsync(lane, request, Hold(host.Repository(args.RepositoryId).BeginSqlImport(args.Id, original))).ConfigureAwait(false);
+                    var answer = Hold(host.Repository(args.RepositoryId).BeginSqlImport(args.Id, original));
+                    _imports[answer.Handle] = (args.RepositoryId, args.Id);
+                    await ReplyAsync(lane, request, answer).ConfigureAwait(false);
                     break;
                 }
 
@@ -1121,13 +1218,13 @@ public sealed class RepositoryHost(
                 }
 
                 default:
-                    throw new UnauthorizedAccessException($"Operation {op} is not allowed on a connection that writes into restore point {lent.Writer.RestorePointId} of another host.");
+                    throw new UnauthorizedAccessException($"Operation {op} is not allowed on a connection that writes into {lent.ObjectId} of another host.");
             }
         }
 
         /// <summary>A restore point or SQL Server backup coming in under the handle, as its chunks and files are put; null: none.</summary>
         private ImportSink? Imported(long handle) => _handles.TryGetValue(handle, out var held)
-            ? held switch
+            ? (held is LentImport lentImport ? lentImport.Import : held) switch
             {
                 IRestorePointImport point => new ImportSink(point.TryReuseChunk, point.PutEncodedChunkAsync, point.WriteFileAsync),
                 ISqlBackupImport sql => new ImportSink(sql.TryReuseChunk, sql.PutEncodedChunkAsync, sql.WriteFileAsync),

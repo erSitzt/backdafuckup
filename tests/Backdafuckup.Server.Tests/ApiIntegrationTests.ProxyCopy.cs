@@ -9,9 +9,10 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Backdafuckup.Server.Tests;
 
 /// <summary>
-/// Backup copy jobs on a proxy (spec 2026-11-26-1108, P3): a copy between two repositories that one proxy holds runs on
-/// that proxy; only commands and the manifest cross its connection to the server. Stopped midway, the next run reuses
-/// what arrived.
+/// Backup copy jobs and proxies (spec 2026-11-26-1108, P3 and P4): a copy between two repositories that one proxy holds
+/// runs on that proxy; between two proxies the source's proxy pushes the chunks into the target's through its data port.
+/// Only commands, indexes and the manifest cross their connections to the server. Stopped midway, the next run reuses
+/// what arrived; a target proxy that cannot be reached leaves the copy to the server for an hour.
 /// </summary>
 public sealed partial class ApiIntegrationTests
 {
@@ -75,6 +76,89 @@ public sealed partial class ApiIntegrationTests
         finally
         {
             await proxy.StopAsync();
+        }
+    }
+
+    [Fact]
+    public async Task A_copy_from_one_proxys_repository_into_anothers_goes_from_proxy_to_proxy()
+    {
+        var client = await SignedInClientAsync();
+        long crossed = 0;
+        Func<WebSocket, WebSocket> counted = socket => new CountingWebSocket(socket, n => Interlocked.Add(ref crossed, n));
+        var sender = await StartPeerProxyAsync(client, "copy-src", ["127.0.0.1"], wrapLane: counted);
+        var holder = await StartPeerProxyAsync(client, "copy-dst", ["127.0.0.1"], wrapLane: counted);
+        try
+        {
+            var from = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories",
+                new CreateRepositoryDto { Name = "Source on copy-src", Path = Path.Combine(_root, "p2p-src"), HostProxyId = sender.Id }, Ct));
+            var into = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories",
+                new CreateRepositoryDto { Name = "Copies on copy-dst", Path = Path.Combine(_root, "p2p-dst"), HostProxyId = holder.Id }, Ct));
+            var image = RandomNumberGenerator.GetBytes(10 << 20);
+            Array.Clear(image, 2 << 20, 1 << 20);
+            var point = await BackUpImageAsync(client, "pc02", image, configureJob: j => j with { RepositoryId = from.Id });
+            var job = await Read<CopyJobDto>(client.PostAsJsonAsync("/api/copy-jobs", new CopyJobRequestDto("Proxy to proxy", [point.JobId!.Value], into.Id), Ct));
+
+            Interlocked.Exchange(ref crossed, 0);
+            var run = await WaitForSessionAsync(client, (await Read<StartedDto>(client.PostAsync($"/api/copy-jobs/{job.Id}/run", null, Ct))).SessionId);
+            var lines = (await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{run.Session.Id}/log", Ct))!.Select(l => l.Message).ToList();
+            Assert.True(run.Session.State == "Succeeded", run.Session.Summary + "\n" + string.Join("\n", lines));
+            Assert.Contains(lines, l => l.Contains(
+                "Copies from Source on copy-src into Copies on copy-dst go from proxy copy-src straight to proxy copy-dst, through its data port: the data does not pass this server", StringComparison.Ordinal));
+            Assert.True(Volatile.Read(ref crossed) < 512 << 10, $"{Volatile.Read(ref crossed)} bytes crossed the proxies' repository connections during the copy");
+            Assert.Contains(sender.Log, l => l.StartsWith("Pushed ", StringComparison.Ordinal) && l.Contains("of the restore point of pc02", StringComparison.Ordinal) && l.Contains("to proxy copy-dst", StringComparison.Ordinal));
+            Assert.Contains(holder.Log, l => l.StartsWith("Proxy to proxy: a connection writes into the copy ", StringComparison.Ordinal));
+
+            var copy = Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?copyJobId={job.Id}", Ct))!);
+            Assert.Equal((into.Id, (Guid?)null, point.Id), (copy.RepositoryId, copy.JobId, copy.CopiedFromId));
+            Assert.Equal(image, await ReadDiskAsync(copy.Id));
+            Assert.True((await Read<VerifyResultDto>(client.PostAsync($"/api/restore-points/{copy.Id}/verify?full=true", null, Ct))).Ok);
+        }
+        finally
+        {
+            await sender.StopAsync();
+            await holder.StopAsync();
+        }
+    }
+
+    [Fact]
+    public async Task A_copy_whose_target_proxy_cannot_be_reached_goes_through_the_server_and_the_pair_is_remembered()
+    {
+        var client = await SignedInClientAsync();
+
+        // The target's proxy says it is at 127.0.0.2, where its port does not listen.
+        var sender = await StartPeerProxyAsync(client, "near-src", ["127.0.0.1"]);
+        var holder = await StartPeerProxyAsync(client, "far-dst", ["127.0.0.2"]);
+        try
+        {
+            var from = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories",
+                new CreateRepositoryDto { Name = "Source on near-src", Path = Path.Combine(_root, "far-src"), HostProxyId = sender.Id }, Ct));
+            var into = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories",
+                new CreateRepositoryDto { Name = "Copies on far-dst", Path = Path.Combine(_root, "far-dst"), HostProxyId = holder.Id }, Ct));
+            var image = RandomNumberGenerator.GetBytes(4 << 20);
+            var point = await BackUpImageAsync(client, "pc03", image, configureJob: j => j with { RepositoryId = from.Id });
+            var job = await Read<CopyJobDto>(client.PostAsJsonAsync("/api/copy-jobs", new CopyJobRequestDto("Far away", [point.JobId!.Value], into.Id), Ct));
+
+            var run = await WaitForSessionAsync(client, (await Read<StartedDto>(client.PostAsync($"/api/copy-jobs/{job.Id}/run", null, Ct))).SessionId);
+            var lines = (await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{run.Session.Id}/log", Ct))!.Select(l => $"{l.Severity}: {l.Message}").ToList();
+            Assert.True(run.Session.State == "Warning", run.Session.Summary + "\n" + string.Join("\n", lines));
+            Assert.True(lines.Any(l => l.StartsWith("Warning: ", StringComparison.Ordinal) &&
+                                       l.Contains("proxy near-src cannot send it to proxy far-dst directly: proxy far-dst cannot be reached on its data port from this proxy", StringComparison.Ordinal) &&
+                                       l.Contains("127.0.0.2:", StringComparison.Ordinal) &&
+                                       l.Contains("It is sent through this server instead; until ", StringComparison.Ordinal)), string.Join("\n", lines));
+            var copy = Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?copyJobId={job.Id}", Ct))!);
+            Assert.Equal(image, await ReadDiskAsync(copy.Id));
+
+            // The next run does not try again.
+            Assert.Equal("Succeeded", (await WaitForSessionAsync(client, (await Read<StartedDto>(client.PostAsJsonAsync($"/api/jobs/{point.JobId}/run", new RunJobDto(), Ct))).SessionId)).Session.State);
+            var next = await WaitForSessionAsync(client, (await Read<StartedDto>(client.PostAsync($"/api/copy-jobs/{job.Id}/run", null, Ct))).SessionId);
+            var nextLines = (await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{next.Session.Id}/log", Ct))!.Select(l => l.Message).ToList();
+            Assert.True(next.Session.State == "Succeeded", next.Session.Summary + "\n" + string.Join("\n", nextLines));
+            Assert.Contains(nextLines, l => l.Contains("go through this server: proxy near-src could not reach proxy far-dst directly at its last try", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await sender.StopAsync();
+            await holder.StopAsync();
         }
     }
 

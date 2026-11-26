@@ -264,7 +264,7 @@ public sealed class ChainMover(
                     continue;
                 }
 
-                var (bytes, manifestPath) = await CopyPointAsync(point, source, target, path, throttle, copied, cancellationToken).ConfigureAwait(false);
+                var (bytes, manifestPath) = await CopyPointAsync(point, source, target, path, throttle, copied, log, cancellationToken).ConfigureAwait(false);
                 await JournalAsync(chain, sessionId, MoveItemType.RestorePoint, point.Id, bytes, manifestPath, cancellationToken).ConfigureAwait(false);
                 log.Info($"{chain.ObjectName}: restore point of {point.CreatedUtc.ToLocalTime():g} copied ({VmBackupTask.Format(bytes)} new on the target).", $"move-{chain.JobId}-{chain.ObjectNativeId}");
                 count++;
@@ -276,11 +276,12 @@ public sealed class ChainMover(
 
     /// <summary>Copies one pinned restore point with its id; reuses an identical copy a crashed move left. Returns the bytes copied.</summary>
     private async Task<(long Bytes, string? Path)> CopyPointAsync(
-        RestorePointEntity point, IRepositoryTransfer source, IRepositoryTransfer target, Copy.CopyPath path, TransferThrottle throttle, Action<long> copied, CancellationToken cancellationToken)
+        RestorePointEntity point, IRepositoryTransfer source, IRepositoryTransfer target, Copy.CopyPath path, TransferThrottle throttle, Action<long> copied, IOperationLog log,
+        CancellationToken cancellationToken)
     {
         var outcome = await paths.CopyRestorePointAsync(
-            path, source, point.Id, target, point.Id, null, throttle, copied, $"the restore point of {point.VmName} from {point.CreatedUtc.ToLocalTime():g}", "the source extent", cancellationToken)
-            .ConfigureAwait(false);
+            path, source, point.Id, target, point.Id, null, throttle, copied, $"the restore point of {point.VmName} from {point.CreatedUtc.ToLocalTime():g}", "the source extent", cancellationToken,
+            warn: m => log.Warning(m)).ConfigureAwait(false);
         return (outcome.Bytes, outcome.Path);
     }
 
@@ -320,7 +321,7 @@ public sealed class ChainMover(
                     continue;
                 }
 
-                (path, bytes) = await CopySqlBackupAsync(backup, source, target, route, throttle, copied, cancellationToken).ConfigureAwait(false);
+                (path, bytes) = await CopySqlBackupAsync(backup, source, target, route, throttle, copied, log, cancellationToken).ConfigureAwait(false);
             }
 
             await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
@@ -347,11 +348,12 @@ public sealed class ChainMover(
     }
 
     private async Task<(string? Path, long Bytes)> CopySqlBackupAsync(
-        SqlBackupEntity backup, IRepositoryTransfer source, IRepositoryTransfer target, Copy.CopyPath route, TransferThrottle throttle, Action<long> copied, CancellationToken cancellationToken)
+        SqlBackupEntity backup, IRepositoryTransfer source, IRepositoryTransfer target, Copy.CopyPath route, TransferThrottle throttle, Action<long> copied, IOperationLog log,
+        CancellationToken cancellationToken)
     {
         var outcome = await paths.CopySqlBackupAsync(
             route, source, backup.Id, target, backup.Id, null, throttle, copied, $"the SQL Server backup of {backup.VmName} from {backup.CreatedUtc.ToLocalTime():g}", "the source extent",
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken, m => log.Warning(m)).ConfigureAwait(false);
         return (outcome.Path, outcome.Bytes);
     }
 

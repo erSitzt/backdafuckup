@@ -61,6 +61,38 @@ public sealed class ProxyMoverLease(RepositoryCaller caller, long handle, Guid r
         return reply.Data.ToArray();
     }
 
+    /// <summary>Chunk ids per push request (32 bytes each).</summary>
+    private const int PushBatch = 65_536;
+
+    /// <summary>How long a stopped push may take to end on the proxy.</summary>
+    private static readonly TimeSpan PushStopGrace = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// Has the proxy push chunks of repository <paramref name="sourceRepositoryId"/> it holds into the attached import (a
+    /// copy, spec 2026-11-26-1108): read there, written into the other proxy's repository through its data port. Returns
+    /// the stored bytes sent; cancelled, it waits for the proxy to stop.
+    /// </summary>
+    public async Task<long> PushAsync(
+        Guid sourceRepositoryId, IReadOnlyList<ChunkId> ids, int? maxMBps, string what, string sourceName, Action<long>? copied, Action<long>? planned, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        long bytes = 0;
+        long plannedSoFar = 0;
+        for (var start = 0; start < ids.Count; start += PushBatch)
+        {
+            var batch = ids.Skip(start).Take(PushBatch).ToArray();
+            var progress = new CopyProgressReader(copied, b => planned?.Invoke(plannedSoFar + b));
+            using var reply = await caller.CallToEndAsync(
+                RepoOp.PushToAttached, new PushArgs(handle, sourceRepositoryId, maxMBps, what, sourceName), ChunkIds.Pack(batch), PushStopGrace, cancellationToken, progress).ConfigureAwait(false);
+            var answer = RepositoryCaller.Read<PushAnswer>(reply);
+            progress.Finish(answer.Bytes);
+            bytes += answer.Bytes;
+            plannedSoFar += answer.Bytes;
+        }
+
+        return bytes;
+    }
+
     /// <summary>The reading proxy lets go of the connection to the repository's proxy.</summary>
     public async ValueTask DisposeAsync()
     {

@@ -28,7 +28,14 @@ public sealed record CopyOutcome(string? Path, long Bytes, int Chunks, int Reuse
 public static class RepositoryCopier
 {
     /// <summary>Chunk puts at the same time: the target decodes and hashes each, and one on another machine is a round trip away.</summary>
-    private const int PutsInFlight = 4;
+    public const int PutsInFlight = 4;
+
+    /// <summary>
+    /// Sends the chunks an import lacks another way than through the caller: from the source's machine straight to the
+    /// target's (proxy to proxy). Gets the import, the chunks it lacks, and the usual way as a fallback (which asks the
+    /// target again first, so what the push sent before it failed is not sent twice). Returns the stored bytes sent.
+    /// </summary>
+    public delegate Task<long> ChunkPush(object import, IReadOnlyList<ChunkId> missing, Func<CancellationToken, Task<long>> fallback, CancellationToken cancellationToken);
 
     private static readonly TimeSpan DeleteWait = TimeSpan.FromSeconds(5);
 
@@ -46,7 +53,8 @@ public static class RepositoryCopier
         string what,
         string sourceName,
         CancellationToken cancellationToken,
-        Action<long>? planned = null)
+        Action<long>? planned = null,
+        ChunkPush? push = null)
     {
         var files = await source.ReadRestorePointFilesAsync(sourceId, cancellationToken).ConfigureAwait(false);
         var manifest = JsonSerializer.Deserialize(files[0].Content, CoreJsonContext.Default.RestorePointManifest)
@@ -74,7 +82,8 @@ public static class RepositoryCopier
         var import = target.BeginImport(targetId, manifest);
         await using (import.ConfigureAwait(false))
         {
-            sent = await SendChunksAsync(source, ids, import.TryReuseChunksAsync, import.PutEncodedChunkAsync, throttle, copied, planned, what, sourceName, cancellationToken).ConfigureAwait(false);
+            sent = await SendChunksAsync(source, ids, import, import.TryReuseChunksAsync, import.PutEncodedChunkAsync, throttle, copied, planned, push, what, sourceName, cancellationToken)
+                .ConfigureAwait(false);
             foreach (var file in files.Skip(1))
             {
                 await import.WriteFileAsync(file.Name, file.Content, cancellationToken).ConfigureAwait(false);
@@ -105,7 +114,8 @@ public static class RepositoryCopier
         string what,
         string sourceName,
         CancellationToken cancellationToken,
-        Action<long>? planned = null)
+        Action<long>? planned = null,
+        ChunkPush? push = null)
     {
         var files = await source.ReadSqlBackupFilesAsync(sourceId, cancellationToken).ConfigureAwait(false);
         var manifest = JsonSerializer.Deserialize(files[0].Content, SqlBackupJsonContext.Default.SqlBackupManifest)
@@ -119,7 +129,8 @@ public static class RepositoryCopier
         var import = target.BeginSqlImport(targetId, manifest);
         await using (import.ConfigureAwait(false))
         {
-            var sent = await SendChunksAsync(source, ids, import.TryReuseChunksAsync, import.PutEncodedChunkAsync, throttle, copied, planned, what, sourceName, cancellationToken).ConfigureAwait(false);
+            var sent = await SendChunksAsync(source, ids, import, import.TryReuseChunksAsync, import.PutEncodedChunkAsync, throttle, copied, planned, push, what, sourceName, cancellationToken)
+                .ConfigureAwait(false);
             foreach (var file in files.Skip(1))
             {
                 await import.WriteFileAsync(file.Name, file.Content, cancellationToken).ConfigureAwait(false);
@@ -130,15 +141,17 @@ public static class RepositoryCopier
         }
     }
 
-    /// <summary>Sends the chunks the target lacks, in the source's storage order, a few puts at a time.</summary>
+    /// <summary>Sends the chunks the target lacks (through the caller, or pushed another way), in the source's storage order.</summary>
     private static async Task<(long Bytes, int Reused)> SendChunksAsync(
         IRepositoryTransfer source,
         IReadOnlyList<ChunkId> ids,
+        object import,
         Func<IReadOnlyList<ChunkId>, CancellationToken, ValueTask<bool[]>> tryReuse,
         Func<ChunkId, ReadOnlyMemory<byte>, CancellationToken, ValueTask<ChunkPutResult>> put,
         TransferThrottle? throttle,
         Action<long>? copied,
         Action<long>? planned,
+        ChunkPush? push,
         string what,
         string sourceName,
         CancellationToken cancellationToken)
@@ -152,7 +165,42 @@ public static class RepositoryCopier
         }
 
         var locator = source as IChunkLocator ?? throw new InvalidOperationException($"{sourceName} cannot hand out stored chunks.");
-        var plan = await locator.PlanReadAsync(missing, cancellationToken).ConfigureAwait(false);
+        if (push is null)
+        {
+            return (await PutStoredAsync(locator, missing, put, throttle, copied, planned, what, sourceName, PutsInFlight, cancellationToken).ConfigureAwait(false), ids.Count - missing.Count);
+        }
+
+        async Task<long> ThroughCallerAsync(CancellationToken token)
+        {
+            var again = await tryReuse(missing, token).ConfigureAwait(false);
+            var left = missing.Where((_, i) => !again[i]).ToList();
+            return left.Count == 0 ? 0 : await PutStoredAsync(locator, left, put, throttle, copied, null, what, sourceName, PutsInFlight, token).ConfigureAwait(false);
+        }
+
+        return (await push(import, missing, ThroughCallerAsync, cancellationToken).ConfigureAwait(false), ids.Count - missing.Count);
+    }
+
+    /// <summary>
+    /// Reads <paramref name="ids"/> from <paramref name="source"/> as stored records, in its storage order, and puts each
+    /// with <paramref name="put"/>, <paramref name="inFlight"/> at a time; returns the stored bytes sent. Also where a
+    /// proxy pushes chunks into another proxy's import.
+    /// </summary>
+    public static async Task<long> PutStoredAsync(
+        IChunkLocator source,
+        IReadOnlyList<ChunkId> ids,
+        Func<ChunkId, ReadOnlyMemory<byte>, CancellationToken, ValueTask<ChunkPutResult>> put,
+        TransferThrottle? throttle,
+        Action<long>? copied,
+        Action<long>? planned,
+        string what,
+        string sourceName,
+        int inFlight,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(ids);
+        ArgumentNullException.ThrowIfNull(put);
+        var plan = await source.PlanReadAsync(ids, cancellationToken).ConfigureAwait(false);
         if (plan.Missing.Count > 0)
         {
             throw new InvalidDataException($"{plan.Missing.Count} chunk(s) of {what} are missing in {sourceName}; verify it.");
@@ -161,15 +209,15 @@ public static class RepositoryCopier
         planned?.Invoke(plan.StoredBytes);
 
         long bytes = 0;
-        var inFlight = new List<Task>(PutsInFlight);
+        var running = new List<Task>(inFlight);
         try
         {
-            await foreach (var chunk in locator.ReadStoredAsync(plan, cancellationToken).ConfigureAwait(false))
+            await foreach (var chunk in source.ReadStoredAsync(plan, cancellationToken).ConfigureAwait(false))
             {
-                if (inFlight.Count >= PutsInFlight)
+                if (running.Count >= inFlight)
                 {
-                    var done = await Task.WhenAny(inFlight).ConfigureAwait(false);
-                    inFlight.Remove(done);
+                    var done = await Task.WhenAny(running).ConfigureAwait(false);
+                    running.Remove(done);
                     await done.ConfigureAwait(false);
                 }
 
@@ -177,7 +225,7 @@ public static class RepositoryCopier
                 var length = chunk.Record.Length;
                 var buffer = ArrayPool<byte>.Shared.Rent(length);
                 chunk.Record.Span.CopyTo(buffer);
-                inFlight.Add(PutAsync(put, chunk.Id, buffer, length, cancellationToken));
+                running.Add(PutAsync(put, chunk.Id, buffer, length, cancellationToken));
                 bytes += length;
                 copied?.Invoke(length);
                 if (throttle is not null)
@@ -186,14 +234,14 @@ public static class RepositoryCopier
                 }
             }
 
-            await Task.WhenAll(inFlight).ConfigureAwait(false);
+            await Task.WhenAll(running).ConfigureAwait(false);
         }
         catch
         {
             // Puts still running end before the import is discarded.
             try
             {
-                await Task.WhenAll(inFlight).ConfigureAwait(false);
+                await Task.WhenAll(running).ConfigureAwait(false);
             }
             catch (Exception)
             {
@@ -203,7 +251,7 @@ public static class RepositoryCopier
             throw;
         }
 
-        return (bytes, ids.Count - missing.Count);
+        return bytes;
     }
 
     private static async Task PutAsync(

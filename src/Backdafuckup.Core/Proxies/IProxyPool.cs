@@ -53,6 +53,12 @@ public static class ProxyCapabilities
 
     /// <summary>Copies restore points and SQL Server backups between two repositories it holds, on its machine (backup copy jobs, spec 2026-11-26-1108).</summary>
     public const string CopyLocal = "copy-local-v1";
+
+    /// <summary>
+    /// Copies between its repositories and another proxy's straight through that proxy's data port: it pushes chunks into
+    /// an import another proxy lends, and lends its own imports (backup copy jobs, spec 2026-11-26-1108).
+    /// </summary>
+    public const string CopyPush = "copy-push-v1";
 }
 
 /// <summary>Where a proxy agent runs: the .NET runtime identifier of its build.</summary>
