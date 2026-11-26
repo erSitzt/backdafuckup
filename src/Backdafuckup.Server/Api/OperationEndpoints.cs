@@ -642,7 +642,7 @@ public static class OperationEndpoints
             return Results.Ok(new KubernetesObjectDetailDto(kind, name, Backdafuckup.Kubernetes.KubernetesCompare.Show(content!, kind, name), current));
         }).WithDescription("An object of a namespace's restore point as stored and (live=true) as the cluster has it now; Secrets show their keys, never their values.");
 
-        points.MapGet("/", async (AppDbContext db, Guid? jobId, string? vmId, string? platformId, HttpContext http, CancellationToken ct) =>
+        points.MapGet("/", async (AppDbContext db, Guid? jobId, Guid? copyJobId, string? vmId, string? platformId, HttpContext http, CancellationToken ct) =>
         {
             var query = db.RestorePoints.Include(r => r.Disks).Where(r => r.State == RestorePointState.Available);
             var scope = await http.ScopeAsync();
@@ -656,6 +656,11 @@ public static class OperationEndpoints
             if (jobId is { } job)
             {
                 query = query.Where(r => r.JobId == job);
+            }
+
+            if (copyJobId is { } copyJob)
+            {
+                query = query.Where(r => r.CopyJobId == copyJob);
             }
 
             if (!string.IsNullOrEmpty(vmId))

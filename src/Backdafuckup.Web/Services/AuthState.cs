@@ -269,6 +269,7 @@ public static class Fmt
         "TapeMaintenance" => "Tape library",
         "TapeBackup" => "Backup to tape",
         "TapeRestore" => "Restore from tape",
+        "Copy" => "Backup copy",
         null => string.Empty,
         _ => kind,
     };

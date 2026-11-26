@@ -69,12 +69,13 @@ public static class BackupVms
         var logical = await ScaleOut.RepositoryGroups.LogicalAsync(db, ct);
         var groups = await db.RestorePoints.AsNoTracking()
             .Where(r => r.State == RestorePointState.Available)
-            .GroupBy(r => new { r.VmNativeId, Scope = r.ObjectKind != RestorePointObjectKinds.Vm ? r.PlatformId : null, r.JobId, r.RepositoryId })
+            .GroupBy(r => new { r.VmNativeId, Scope = r.ObjectKind != RestorePointObjectKinds.Vm ? r.PlatformId : null, r.JobId, r.CopyJobId, r.RepositoryId })
             .Select(g => new
             {
                 g.Key.VmNativeId,
                 g.Key.Scope,
                 g.Key.JobId,
+                g.Key.CopyJobId,
                 g.Key.RepositoryId,
                 Count = g.Count(),
                 Stored = g.Sum(r => r.NewStoredBytes),
@@ -102,19 +103,25 @@ public static class BackupVms
             })
             .ToListAsync(ct);
         var jobs = (await db.Jobs.AsNoTracking().Include(j => j.Objects).ToListAsync(ct)).ToDictionary(j => j.Id);
+        var copyJobs = await db.CopyJobs.AsNoTracking().ToDictionaryAsync(j => j.Id, j => j.Name, ct);
         var clusters = await db.Connections.AsNoTracking().Where(c => c.Kind == Core.Hypervisor.HypervisorKind.Kubernetes)
             .ToDictionaryAsync(c => c.Id, c => c.PlatformId, ct);
 
         var entries = new List<Entry>();
-        foreach (var vmJob in groups.GroupBy(g => (g.VmNativeId, g.Scope, g.JobId)))
+        // Copies of a backup copy job are a block of their own (they belong to no backup job).
+        foreach (var vmJob in groups.GroupBy(g => (g.VmNativeId, g.Scope, g.JobId, g.CopyJobId)))
         {
             var newest = vmJob.MaxBy(g => g.Latest.CreatedUtc)!;
             var l = newest.Latest;
             var latest = new BackupVmPointDto(l.Id, vmJob.Key.JobId, l.CreatedUtc, l.Kind.ToString(), l.Consistency, l.ConsistencyReason, l.LogicalBytes,
                 l.SqlDatabaseCount ?? 0, l.DomainController == true, l.AdDomain, l.MemoryImageBytes, l.SqlConsistentCount, l.ConsistencyWarning, l.SqlUserDatabaseCount, l.ObjectKind, l.HasDisks);
             var job = vmJob.Key.JobId is { } id ? jobs.GetValueOrDefault(id) : null;
-            entries.Add(new Entry(vmJob.Key.VmNativeId, vmJob.Key.Scope, l.VmName, l.ConnectionId ?? job?.ConnectionId, Describe(job, vmJob.Key.JobId, job?.Name ?? l.JobName,
-                vmJob.Sum(g => g.Count), vmJob.Sum(g => g.Stored), [.. vmJob.Select(g => logical.GetValueOrDefault(g.RepositoryId, g.RepositoryId)).Distinct()], latest, now)));
+            var repositoryIds = vmJob.Select(g => logical.GetValueOrDefault(g.RepositoryId, g.RepositoryId)).Distinct().ToList();
+            var described = vmJob.Key.CopyJobId is { } copyJobId
+                ? new BackupVmJobDto(null, copyJobs.GetValueOrDefault(copyJobId) ?? l.JobName, false, copyJobs.ContainsKey(copyJobId), null, vmJob.Sum(g => g.Count), vmJob.Sum(g => g.Stored),
+                    repositoryIds, latest, BackupVmStates.Ok, null, copyJobId)
+                : Describe(job, vmJob.Key.JobId, job?.Name ?? l.JobName, vmJob.Sum(g => g.Count), vmJob.Sum(g => g.Stored), repositoryIds, latest, now);
+            entries.Add(new Entry(vmJob.Key.VmNativeId, vmJob.Key.Scope, l.VmName, l.ConnectionId ?? job?.ConnectionId, described));
         }
 
         // Job members without a restore point of that job.
@@ -192,7 +199,7 @@ public static class BackupVms
             return false;
         }
 
-        if (filter.JobIds is { Count: > 0 } ids && !ids.Contains(job.JobExists ? job.JobId!.Value : Guid.Empty))
+        if (filter.JobIds is { Count: > 0 } ids && !ids.Contains(job.JobExists ? job.JobId!.Value : job.CopyJobId ?? Guid.Empty))
         {
             return false;
         }

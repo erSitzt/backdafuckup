@@ -99,6 +99,13 @@ public sealed class StateMetrics
             (_catalog.ScaleOuts ?? []).Select(o => new Measurement<int>(o.PendingDeletes, Tag("scale_out", o.Name))),
             description: "Copies a move left that are still to be deleted (in use, or their extent unavailable).");
 
+        meter.CreateObservableGauge("bdfu_copy_pending_restore_points", () =>
+            (_catalog.CopyJobs ?? []).Select(c => new Measurement<int>(c.Pending, Tag("copy_job", c.Name))),
+            description: "Restore points of a copy job's backup jobs it has not copied yet.");
+        meter.CreateObservableGauge("bdfu_copy_lag_seconds", () =>
+            (_catalog.CopyJobs ?? []).Select(c => new Measurement<double>(c.LagSeconds, Tag("copy_job", c.Name))),
+            "s", "How long the oldest restore point a copy job has not copied yet exists (0: nothing waits).");
+
         meter.CreateObservableGauge("bdfu_tape_media", () =>
             (_catalog.TapeMedia ?? []).Select(m => new Measurement<int>(m.Count, Tag("pool", m.Pool), Tag("state", m.State))),
             description: "Tapes in media pools by state (Appendable, Full, Expired, Damaged, ...).");
@@ -245,12 +252,16 @@ public sealed class StateMetrics
         IReadOnlyList<ExtentRow>? Extents = null,
         IReadOnlyList<ScaleOutRow>? ScaleOuts = null,
         IReadOnlyList<ArrayLeftoverRow>? ArrayLeftovers = null,
-        IReadOnlyList<ArrayReaderRow>? ArrayReaders = null)
+        IReadOnlyList<ArrayReaderRow>? ArrayReaders = null,
+        IReadOnlyList<CopyJobRow>? CopyJobs = null)
     {
         public static CatalogSnapshot Empty { get; } = new([], [], new Dictionary<string, int>(), 0, [], [], 0, 0, []);
     }
 
     internal sealed record ExtentRow(string Name, string ScaleOut, string State, int Chains);
+
+    /// <summary>A backup copy job: restore points of its backup jobs not copied yet, and since when the oldest of them waits.</summary>
+    internal sealed record CopyJobRow(string Name, int Pending, double LagSeconds);
 
     /// <summary>A storage system and how many of our objects on it no running session uses (snapshots, presentations).</summary>
     internal sealed record ArrayLeftoverRow(string System, int Objects);
@@ -455,6 +466,15 @@ public sealed class MetricsStateService(
             .SelectMany(s => Arrays.ArrayReaderStates.All.Select(r => new StateMetrics.ArrayReaderRow(s.Name, r, s.Readers?.FirstOrDefault(x => x.Reader == r)?.Tripped == true)))
             .ToList();
 
+        // Backup copy jobs: what they have left, and how far behind they are.
+        var copyRows = new List<StateMetrics.CopyJobRow>();
+        foreach (var copyJob in await db.CopyJobs.AsNoTracking().Where(j => j.Enabled).ToListAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var members = await ScaleOut.RepositoryGroups.MembersAsync(db, copyJob.TargetRepositoryId, cancellationToken).ConfigureAwait(false);
+            var (count, oldest) = await Copy.CopySelection.PendingAsync(db, copyJob, members, cancellationToken).ConfigureAwait(false);
+            copyRows.Add(new StateMetrics.CopyJobRow(copyJob.Name, count, oldest is { } waiting ? Math.Max(0, (now - waiting).TotalSeconds) : 0));
+        }
+
         return new StateMetrics.CatalogSnapshot(
             vms,
             results,
@@ -472,7 +492,8 @@ public sealed class MetricsStateService(
             extentRows,
             scaleOutRows,
             arrayRows,
-            readerRows);
+            readerRows,
+            copyRows);
     }
 
     internal async Task ReadPoolsAsync(CancellationToken cancellationToken)

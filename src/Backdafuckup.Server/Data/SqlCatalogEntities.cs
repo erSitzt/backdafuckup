@@ -100,6 +100,12 @@ public sealed class SqlBackupEntity
 
     public Guid? JobId { get; set; }
 
+    /// <summary>The backup copy job that made this copy (<see cref="JobId"/> is then null); null for everything else.</summary>
+    public Guid? CopyJobId { get; set; }
+
+    /// <summary>The SQL Server backup this is a copy of (it may be deleted since).</summary>
+    public Guid? CopiedFromId { get; set; }
+
     public Guid? SessionId { get; set; }
 
     public required string PlatformId { get; set; }

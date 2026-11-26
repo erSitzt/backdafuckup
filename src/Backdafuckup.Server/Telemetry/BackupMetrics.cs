@@ -32,6 +32,7 @@ public sealed class BackupMetrics
     private readonly Counter<long> _snapshots;
     private readonly Counter<long> _tapeWritten;
     private readonly Counter<long> _moveBytes;
+    private readonly Counter<long> _copyBytes;
     private readonly Counter<long> _tapeRead;
     private readonly Counter<long> _diskBytes;
     private readonly Counter<double> _diskReadSeconds;
@@ -78,6 +79,7 @@ public sealed class BackupMetrics
         _packedLoose = meter.CreateCounter<long>("bdfu_repository_packed_loose_chunks_total", description: "Loose chunks of format 1 moved into packs after a conversion.");
         _tapeWritten = meter.CreateCounter<long>("bdfu_tape_written_bytes_total", "By", "Bytes written to tape (blocks with their headers), by media pool.");
         _moveBytes = meter.CreateCounter<long>("bdfu_repository_move_bytes_total", "By", "Bytes copied between the extents of a scale-out repository by moves, by scale-out repository.");
+        _copyBytes = meter.CreateCounter<long>("bdfu_copy_bytes_total", "By", "Stored bytes backup copy jobs sent (the chunks the target lacked), by copy job and data path.");
         _arraySnapshot = Seconds(meter, "bdfu_array_snapshot_seconds", "Backup from storage snapshots: taking the array snapshot of a batch, by storage system.", SnapshotBuckets);
         _arrayBatch = meter.CreateHistogram<double>("bdfu_array_batch_vms", description: "Backup from storage snapshots: VMs served by one array snapshot, by storage system.",
             advice: new InstrumentAdvice<double> { HistogramBucketBoundaries = [1, 2, 3, 4, 6, 8, 12, 16, 32] });
@@ -200,6 +202,14 @@ public sealed class BackupMetrics
         }
     }
 
+    public void RecordCopy(string copyJob, string path, long bytes)
+    {
+        if (bytes > 0)
+        {
+            _copyBytes.Add(bytes, Tag("copy_job", copyJob), Tag("path", path));
+        }
+    }
+
     public void RecordTape(string pool, long writtenBytes, long readBytes)
     {
         if (writtenBytes > 0)
@@ -249,6 +259,7 @@ public sealed class BackupMetrics
         SessionKind.TapeBackup => "tape_backup",
         SessionKind.TapeRestore => "tape_restore",
         SessionKind.RepositoryMove => "repository_move",
+        SessionKind.Copy => "copy",
         _ => kind.ToString().ToLowerInvariant(),
     };
 

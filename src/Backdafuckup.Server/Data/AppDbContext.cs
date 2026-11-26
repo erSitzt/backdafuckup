@@ -95,6 +95,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
 
     public DbSet<TapeJobEntity> TapeJobs => Set<TapeJobEntity>();
 
+    public DbSet<CopyJobEntity> CopyJobs => Set<CopyJobEntity>();
+
+    public DbSet<CopyJobItemEntity> CopyJobItems => Set<CopyJobItemEntity>();
+
     public DbSet<TapeCopyEntity> TapeCopies => Set<TapeCopyEntity>();
 
     public DbSet<TapeFileEntity> TapeFiles => Set<TapeFileEntity>();
@@ -197,6 +201,31 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.HasIndex(x => x.Name).IsUnique();
             e.OwnsOne(x => x.Schedule, s => s.Property(p => p.Kind).HasConversion<string>().HasMaxLength(16));
             e.HasOne<MediaPoolEntity>().WithMany().HasForeignKey(x => x.PoolId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<CopyJobEntity>(e =>
+        {
+            e.ToTable("copy_jobs");
+            e.Property(x => x.Name).HasMaxLength(100);
+            e.Property(x => x.Mode).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.LastResult).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.Version).IsRowVersion();
+            e.HasIndex(x => x.Name).IsUnique();
+            e.OwnsOne(x => x.Schedule, s => s.Property(p => p.Kind).HasConversion<string>().HasMaxLength(16));
+            e.Property(x => x.Window).HasColumnType("jsonb").HasConversion(
+                v => v == null ? null : JsonSerializer.Serialize(v, JsonSerializerOptions.Default),
+                v => v == null ? null : JsonSerializer.Deserialize<ScaleOutWindow>(v, JsonSerializerOptions.Default));
+            e.HasOne<BackupRepositoryEntity>().WithMany().HasForeignKey(x => x.TargetRepositoryId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<CopyJobItemEntity>(e =>
+        {
+            e.ToTable("copy_job_items");
+            e.Property(x => x.Kind).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.State).HasConversion<string>().HasMaxLength(16);
+            e.HasIndex(x => new { x.CopyJobId, x.Kind, x.SourceId }).IsUnique();
+            e.HasIndex(x => new { x.TargetRepositoryId, x.State });
+            e.HasOne<CopyJobEntity>().WithMany().HasForeignKey(x => x.CopyJobId).OnDelete(DeleteBehavior.Cascade);
         });
 
         builder.Entity<TapeCopyEntity>(e =>
@@ -466,6 +495,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
                 v => JsonSerializer.Deserialize<VmDescriptor>(v, JsonSerializerOptions.Default));
             e.HasMany(x => x.Disks).WithOne().HasForeignKey(x => x.RestorePointId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.RepositoryId, x.JobId, x.VmNativeId, x.CreatedUtc });
+            e.HasIndex(x => new { x.CopyJobId, x.VmNativeId, x.CreatedUtc });
+            e.HasIndex(x => x.CopiedFromId);
         });
 
         builder.Entity<RestorePointDisk>(e =>
@@ -488,6 +519,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.Property(x => x.Kind).HasConversion<string>().HasMaxLength(16);
             e.Property(x => x.State).HasConversion<string>().HasMaxLength(16);
             e.HasIndex(x => new { x.RepositoryId, x.VmNativeId, x.CreatedUtc });
+            e.HasIndex(x => new { x.CopyJobId, x.VmNativeId, x.CreatedUtc });
+            e.HasIndex(x => x.CopiedFromId);
         });
 
         builder.Entity<SqlBackupScheduleEntity>(e =>
@@ -581,6 +614,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.HasMany(x => x.Tasks).WithOne().HasForeignKey(x => x.SessionId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => x.CreatedUtc);
             e.HasIndex(x => new { x.JobId, x.State });
+            e.HasIndex(x => new { x.CopyJobId, x.State });
             ConfigureMetrics(e.Property(x => x.Metrics));
         });
 

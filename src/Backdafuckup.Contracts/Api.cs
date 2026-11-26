@@ -439,7 +439,9 @@ public sealed record RestorePointDto(
     int? SqlUserDatabaseCount = null,
     string ObjectKind = RestorePointObjectKinds.Vm,
     Guid? SessionId = null,
-    IReadOnlyList<string>? OnTape = null);
+    IReadOnlyList<string>? OnTape = null,
+    Guid? CopyJobId = null,
+    Guid? CopiedFromId = null);
 
 /// <summary>What a restore point holds: a VM, or a Kubernetes namespace (its objects and volumes).</summary>
 public static class RestorePointObjectKinds
@@ -515,7 +517,8 @@ public sealed record BackupVmJobDto(
     IReadOnlyList<Guid> RepositoryIds,
     BackupVmPointDto? Latest,
     string State,
-    DateTimeOffset? MissedRunUtc);
+    DateTimeOffset? MissedRunUtc,
+    Guid? CopyJobId = null);
 
 /// <summary>One VM with its jobs; <see cref="State"/> is <c>stale</c> if one of its jobs is, else <c>nopoint</c> without any restore point, else <c>ok</c>.</summary>
 /// <param name="PlatformId">A namespace's cluster (its platform id; namespaces are unique only within it); null for a VM.</param>

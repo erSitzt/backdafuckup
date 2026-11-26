@@ -150,11 +150,38 @@ public sealed class SessionQueue(IDbContextFactory<AppDbContext> dbFactory, Runn
         var session = new SessionEntity
         {
             Kind = SessionKind.TapeBackup,
+            JobId = jobId, // the tape job: its lane and duration estimate on the home screen
             Name = job.Name,
             TriggeredBy = triggeredBy,
             State = SessionState.Queued,
             CreatedUtc = time.GetUtcNow(),
             Parameters = parameters,
+        };
+        return await AddAsync(db, session, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Queues a run of a backup copy job; refused while one of it is queued or running.</summary>
+    public async Task<Guid> EnqueueCopyAsync(Guid copyJobId, string triggeredBy, CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var job = await db.CopyJobs.FindAsync([copyJobId], cancellationToken).ConfigureAwait(false) ?? throw new KeyNotFoundException($"Copy job {copyJobId} does not exist.");
+        if (await db.Sessions.AnyAsync(
+                s => s.Kind == SessionKind.Copy && s.CopyJobId == copyJobId && (s.State == SessionState.Queued || s.State == SessionState.Running || s.State == SessionState.Stopping),
+                cancellationToken).ConfigureAwait(false))
+        {
+            throw new InvalidOperationException($"Copy job '{job.Name}' is already queued or running.");
+        }
+
+        var session = new SessionEntity
+        {
+            Kind = SessionKind.Copy,
+            CopyJobId = copyJobId,
+            RepositoryId = job.TargetRepositoryId,
+            Name = job.Name,
+            TriggeredBy = triggeredBy,
+            State = SessionState.Queued,
+            CreatedUtc = time.GetUtcNow(),
+            Parameters = JsonSerializer.Serialize(new Copy.CopyRunRequest(copyJobId)),
         };
         return await AddAsync(db, session, cancellationToken).ConfigureAwait(false);
     }

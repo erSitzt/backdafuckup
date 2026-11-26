@@ -897,6 +897,180 @@ namespace Backdafuckup.Server.Data.Migrations
                     b.ToTable("connection_hosts", (string)null);
                 });
 
+            modelBuilder.Entity("Backdafuckup.Server.Data.CopyJobEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_utc");
+
+                    b.Property<string>("Description")
+                        .HasColumnType("text")
+                        .HasColumnName("description");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("enabled");
+
+                    b.Property<bool>("IncludeSqlBackups")
+                        .HasColumnType("boolean")
+                        .HasColumnName("include_sql_backups");
+
+                    b.Property<string>("LastResult")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("last_result");
+
+                    b.Property<DateTimeOffset?>("LastRunUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_run_utc");
+
+                    b.Property<int?>("MaxMBps")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_m_bps");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("mode");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("name");
+
+                    b.Property<DateTimeOffset?>("NextRunUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_run_utc");
+
+                    b.Property<bool>("ResumePending")
+                        .HasColumnType("boolean")
+                        .HasColumnName("resume_pending");
+
+                    b.Property<int>("RetentionMonthly")
+                        .HasColumnType("integer")
+                        .HasColumnName("retention_monthly");
+
+                    b.Property<int>("RetentionPoints")
+                        .HasColumnType("integer")
+                        .HasColumnName("retention_points");
+
+                    b.Property<int>("RetentionWeekly")
+                        .HasColumnType("integer")
+                        .HasColumnName("retention_weekly");
+
+                    b.Property<int>("RetentionYearly")
+                        .HasColumnType("integer")
+                        .HasColumnName("retention_yearly");
+
+                    b.PrimitiveCollection<List<Guid>>("SourceJobIds")
+                        .IsRequired()
+                        .HasColumnType("uuid[]")
+                        .HasColumnName("source_job_ids");
+
+                    b.Property<Guid>("TargetRepositoryId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("target_repository_id");
+
+                    b.Property<DateTimeOffset?>("TriggeredUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("triggered_utc");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<string>("Window")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("window");
+
+                    b.HasKey("Id")
+                        .HasName("pk_copy_jobs");
+
+                    b.HasIndex("Name")
+                        .IsUnique()
+                        .HasDatabaseName("ix_copy_jobs_name");
+
+                    b.HasIndex("TargetRepositoryId")
+                        .HasDatabaseName("ix_copy_jobs_target_repository_id");
+
+                    b.ToTable("copy_jobs", (string)null);
+                });
+
+            modelBuilder.Entity("Backdafuckup.Server.Data.CopyJobItemEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts");
+
+                    b.Property<long>("Bytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("bytes");
+
+                    b.Property<Guid>("CopyJobId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("copy_job_id");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("text")
+                        .HasColumnName("error");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("kind");
+
+                    b.Property<Guid?>("SessionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("session_id");
+
+                    b.Property<Guid>("SourceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("source_id");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("state");
+
+                    b.Property<Guid?>("TargetId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("target_id");
+
+                    b.Property<Guid?>("TargetRepositoryId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("target_repository_id");
+
+                    b.Property<DateTimeOffset>("UpdatedUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_utc");
+
+                    b.HasKey("Id")
+                        .HasName("pk_copy_job_items");
+
+                    b.HasIndex("TargetRepositoryId", "State")
+                        .HasDatabaseName("ix_copy_job_items_target_repository_id_state");
+
+                    b.HasIndex("CopyJobId", "Kind", "SourceId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_copy_job_items_copy_job_id_kind_source_id");
+
+                    b.ToTable("copy_job_items", (string)null);
+                });
+
             modelBuilder.Entity("Backdafuckup.Server.Data.Credential", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1911,6 +2085,14 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("consistency_warning");
 
+                    b.Property<Guid?>("CopiedFromId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("copied_from_id");
+
+                    b.Property<Guid?>("CopyJobId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("copy_job_id");
+
                     b.Property<DateTimeOffset>("CreatedUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_utc");
@@ -2012,6 +2194,12 @@ namespace Backdafuckup.Server.Data.Migrations
                     b.HasKey("Id")
                         .HasName("pk_restore_points");
 
+                    b.HasIndex("CopiedFromId")
+                        .HasDatabaseName("ix_restore_points_copied_from_id");
+
+                    b.HasIndex("CopyJobId", "VmNativeId", "CreatedUtc")
+                        .HasDatabaseName("ix_restore_points_copy_job_id_vm_native_id_created_utc");
+
                     b.HasIndex("RepositoryId", "JobId", "VmNativeId", "CreatedUtc")
                         .HasDatabaseName("ix_restore_points_repository_id_job_id_vm_native_id_created_utc");
 
@@ -2068,6 +2256,10 @@ namespace Backdafuckup.Server.Data.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid")
                         .HasColumnName("id");
+
+                    b.Property<Guid?>("CopyJobId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("copy_job_id");
 
                     b.Property<DateTimeOffset>("CreatedUtc")
                         .HasColumnType("timestamp with time zone")
@@ -2159,6 +2351,9 @@ namespace Backdafuckup.Server.Data.Migrations
 
                     b.HasIndex("CreatedUtc")
                         .HasDatabaseName("ix_sessions_created_utc");
+
+                    b.HasIndex("CopyJobId", "State")
+                        .HasDatabaseName("ix_sessions_copy_job_id_state");
 
                     b.HasIndex("JobId", "State")
                         .HasDatabaseName("ix_sessions_job_id_state");
@@ -2323,6 +2518,14 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("bytes");
 
+                    b.Property<Guid?>("CopiedFromId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("copied_from_id");
+
+                    b.Property<Guid?>("CopyJobId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("copy_job_id");
+
                     b.Property<DateTimeOffset>("CreatedUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_utc");
@@ -2385,6 +2588,12 @@ namespace Backdafuckup.Server.Data.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_sql_backups");
+
+                    b.HasIndex("CopiedFromId")
+                        .HasDatabaseName("ix_sql_backups_copied_from_id");
+
+                    b.HasIndex("CopyJobId", "VmNativeId", "CreatedUtc")
+                        .HasDatabaseName("ix_sql_backups_copy_job_id_vm_native_id_created_utc");
 
                     b.HasIndex("RepositoryId", "VmNativeId", "CreatedUtc")
                         .HasDatabaseName("ix_sql_backups_repository_id_vm_native_id_created_utc");
@@ -4152,6 +4361,63 @@ namespace Backdafuckup.Server.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_connection_hosts_connections_connection_id");
+                });
+
+            modelBuilder.Entity("Backdafuckup.Server.Data.CopyJobEntity", b =>
+                {
+                    b.HasOne("Backdafuckup.Server.Data.BackupRepositoryEntity", null)
+                        .WithMany()
+                        .HasForeignKey("TargetRepositoryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_copy_jobs_repositories_target_repository_id");
+
+                    b.OwnsOne("Backdafuckup.Server.Data.JobSchedule", "Schedule", b1 =>
+                        {
+                            b1.Property<Guid>("CopyJobEntityId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("id");
+
+                            b1.Property<int>("DaysOfWeek")
+                                .HasColumnType("integer")
+                                .HasColumnName("schedule_days_of_week");
+
+                            b1.Property<string>("Kind")
+                                .IsRequired()
+                                .HasMaxLength(16)
+                                .HasColumnType("character varying(16)")
+                                .HasColumnName("schedule_kind");
+
+                            b1.Property<TimeOnly>("TimeOfDay")
+                                .HasColumnType("time without time zone")
+                                .HasColumnName("schedule_time_of_day");
+
+                            b1.Property<string>("TimeZoneId")
+                                .IsRequired()
+                                .HasColumnType("text")
+                                .HasColumnName("schedule_time_zone_id");
+
+                            b1.HasKey("CopyJobEntityId");
+
+                            b1.ToTable("copy_jobs");
+
+                            b1.WithOwner()
+                                .HasForeignKey("CopyJobEntityId")
+                                .HasConstraintName("fk_copy_jobs_copy_jobs_id");
+                        });
+
+                    b.Navigation("Schedule")
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Backdafuckup.Server.Data.CopyJobItemEntity", b =>
+                {
+                    b.HasOne("Backdafuckup.Server.Data.CopyJobEntity", null)
+                        .WithMany()
+                        .HasForeignKey("CopyJobId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_copy_job_items_copy_jobs_copy_job_id");
                 });
 
             modelBuilder.Entity("Backdafuckup.Server.Data.HypervisorConnection", b =>

@@ -1,0 +1,222 @@
+@page "/copy-jobs/new"
+@page "/copy-jobs/{Id:guid}"
+@inject ApiClient Api
+@inject ISnackbar Snackbar
+@inject IDialogService Dialogs
+@inject NavigationManager Navigation
+@inject AuthState Auth
+
+<PageTitle>@(Id is null ? "New copy job" : _name) – backdafuckup</PageTitle>
+<PageHeader Title="@(Id is null ? "New copy job" : $"Copy job {_name}")" Back="/jobs"
+            Description="Copies the restore points of backup jobs into another repository (another storage, a proxy at another site), with a retention of their own." />
+
+@if (_backupJobs is null || _repositories is null)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else
+{
+    <MudPaper Class="pa-4" Elevation="1">
+        <div class="form-wide">
+            <div class="field-grid cols-2">
+                <MudTextField @bind-Value="_name" Label="Name" Variant="Variant.Outlined" MaxLength="100" />
+                <MudTextField @bind-Value="_description" Label="Description (optional)" Variant="Variant.Outlined" />
+            </div>
+
+            <div class="form-subhead">What and where to</div>
+            <div class="field-grid cols-2">
+                <MudSelect T="Guid" Label="Copy the restore points of" MultiSelection="true" SelectedValues="_sources" SelectedValuesChanged="@(v => _sources = [.. v])"
+                           ToStringFunc="@(id => _backupJobs.FirstOrDefault(j => j.Id == id)?.Name ?? string.Empty)" Variant="Variant.Outlined"
+                           HelperText="Backup jobs; VMs, computers and namespaces alike.">
+                    @foreach (var job in _backupJobs)
+                    {
+                        <MudSelectItem T="Guid" Value="@job.Id">@job.Name</MudSelectItem>
+                    }
+                </MudSelect>
+                <MudSelect T="Guid" @bind-Value="_target" Label="Into repository" Variant="Variant.Outlined"
+                           ToStringFunc="@(id => _repositories.FirstOrDefault(r => r.Id == id)?.Name ?? string.Empty)"
+                           HelperText="Another repository than the backup jobs' own, with the same chunk size.">
+                    @foreach (var repository in _repositories.Where(r => r.ScaleOutId is null))
+                    {
+                        <MudSelectItem T="Guid" Value="@repository.Id">@repository.Name@(repository.Kind == "ScaleOut" ? " (scale-out)" : string.Empty)</MudSelectItem>
+                    }
+                </MudSelect>
+            </div>
+            <MudCheckBox T="bool" @bind-Value="_sql" Label="With their SQL Server backups (log and full backups), for point-in-time restores from the copies" Color="Color.Primary" />
+
+            <div class="form-subhead">When</div>
+            <MudRadioGroup T="string" @bind-Value="_mode">
+                <MudRadio T="string" Value="@("Immediate")">Right after each run of a backup job (and its SQL Server backups)</MudRadio>
+                <MudRadio T="string" Value="@("Scheduled")">On a schedule</MudRadio>
+            </MudRadioGroup>
+            @if (_mode == "Scheduled")
+            {
+                <div class="field-grid cols-fixed mt-2">
+                    <MudSelect T="string" @bind-Value="_scheduleKind" Label="Schedule" Variant="Variant.Outlined">
+                        <MudSelectItem T="string" Value="@("Daily")">daily</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("Weekly")">weekly</MudSelectItem>
+                    </MudSelect>
+                    <MudTextField @bind-Value="_time" Label="At (HH:mm)" Variant="Variant.Outlined" />
+                </div>
+                @if (_scheduleKind == "Weekly")
+                {
+                    <WeekdayPicker Days="_scheduleDays" />
+                }
+            }
+
+            <MudSwitch T="bool" @bind-Value="_windowOn" Label="Only in a time window (e.g. at night over a slow link)" Color="Color.Primary" Class="mt-2" />
+            @if (_windowOn)
+            {
+                <div class="field-grid cols-fixed mt-2">
+                    <MudTextField @bind-Value="_windowStart" Label="From (HH:mm)" Variant="Variant.Outlined" />
+                    <MudTextField @bind-Value="_windowEnd" Label="To (HH:mm)" Variant="Variant.Outlined" HelperText="Before the start: the next day." />
+                </div>
+                <WeekdayPicker Days="_windowDays" />
+                <MudText Typo="Typo.caption" Class="help-text">
+                    A copy still running at the window's end pauses and continues at its next start; what it sent so far is not sent again.
+                </MudText>
+            }
+            <div class="field-grid cols-fixed mt-2">
+                <MudTextField @bind-Value="_timeZone" Label="Time zone (IANA, e.g. Europe/Berlin)" Variant="Variant.Outlined"
+                              HelperText="For the schedule, the window and the weekly, monthly and yearly points." />
+                <MudNumericField T="int?" @bind-Value="_maxMBps" Label="At most MB/s (empty: no limit)" Min="1" Max="100000" Variant="Variant.Outlined" Clearable="true" />
+            </div>
+
+            <div class="form-subhead">Keep</div>
+            <div class="field-grid cols-fixed">
+                <MudNumericField @bind-Value="_retention" Label="Restore points" Min="1" Max="10000" Variant="Variant.Outlined" HelperText="Newest copies per VM" />
+                <MudNumericField @bind-Value="_weekly" Label="Weekly" Min="0" Max="520" Variant="Variant.Outlined" HelperText="Weeks, from Monday" />
+                <MudNumericField @bind-Value="_monthly" Label="Monthly" Min="0" Max="240" Variant="Variant.Outlined" HelperText="Months" />
+                <MudNumericField @bind-Value="_yearly" Label="Yearly" Min="0" Max="100" Variant="Variant.Outlined" HelperText="Years" />
+            </div>
+            <MudText Typo="Typo.caption" Class="help-text">
+                The copies have their own retention, independent of the backup job's: a restore point the backup job has deleted stays as a copy. Only restore points
+                this retention keeps are copied; older ones of a first run are left out.
+            </MudText>
+
+            <MudSwitch T="bool" @bind-Value="_enabled" Label="Enabled" Color="Color.Primary" />
+        </div>
+        <div class="d-flex gap-2 mt-4">
+            @if (Id is not null)
+            {
+                <RoleGate Min="@UserRoles.Administrator"><MudButton Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" OnClick="DeleteAsync" Disabled="_busy">Remove</MudButton></RoleGate>
+            }
+            <MudSpacer />
+            <MudButton Href="/jobs">Cancel</MudButton>
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton></RoleGate>
+        </div>
+    </MudPaper>
+}
+
+@code {
+    [Parameter] public Guid? Id { get; set; }
+
+    private List<JobDto>? _backupJobs;
+    private List<RepositoryDto>? _repositories;
+    private bool _busy;
+    private string _name = string.Empty;
+    private string? _description;
+    private List<Guid> _sources = [];
+    private Guid _target;
+    private bool _sql = true;
+    private string _mode = "Immediate";
+    private string _scheduleKind = "Daily";
+    private string _time = "20:00";
+    private HashSet<DayOfWeek> _scheduleDays = [DayOfWeek.Saturday];
+    private bool _windowOn;
+    private string _windowStart = "20:00";
+    private string _windowEnd = "06:00";
+    private HashSet<DayOfWeek> _windowDays = [.. Enum.GetValues<DayOfWeek>()];
+    private string _timeZone = TimeZoneInfo.Local.Id == "UTC" ? "Europe/Berlin" : TimeZoneInfo.Local.Id;
+    private int? _maxMBps;
+    private int _retention = 14;
+    private int _weekly;
+    private int _monthly;
+    private int _yearly;
+    private bool _enabled = true;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            _backupJobs = (await Api.GetAsync<List<JobDto>>("api/jobs")).OrderBy(j => j.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            _repositories = (await Api.GetAsync<List<RepositoryDto>>("api/repositories")).OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            if (Id is { } id && (await Api.GetAsync<List<CopyJobDto>>("api/copy-jobs")).FirstOrDefault(j => j.Id == id) is { } job)
+            {
+                (_name, _description, _sources, _target, _sql, _mode, _enabled) = (job.Name, job.Description, [.. job.SourceJobIds], job.TargetRepositoryId, job.IncludeSqlBackups, job.Mode, job.Enabled);
+                (_retention, _weekly, _monthly, _yearly, _maxMBps) = (job.RetentionPoints, job.RetentionWeekly, job.RetentionMonthly, job.RetentionYearly, job.MaxMBps);
+                if (job.Schedule.Kind is "Daily" or "Weekly")
+                {
+                    (_scheduleKind, _time, _scheduleDays) = (job.Schedule.Kind, job.Schedule.TimeOfDay, [.. job.Schedule.Days]);
+                }
+
+                _timeZone = job.Schedule.TimeZoneId;
+                if (job.Window is { } window)
+                {
+                    (_windowOn, _windowStart, _windowEnd, _windowDays, _timeZone) = (true, window.Start, window.End, [.. window.Days], window.TimeZoneId);
+                }
+            }
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        var zone = _timeZone.Trim();
+        var schedule = _mode == "Scheduled"
+            ? new ScheduleDto(_scheduleKind, _time.Trim(), _scheduleKind == "Weekly" ? [.. _scheduleDays] : [], zone)
+            : new ScheduleDto("None", _time.Trim(), [], zone);
+        var request = new CopyJobRequestDto(
+            _name.Trim(), _sources, _target, _mode, _sql, schedule, _windowOn ? new CopyWindowDto([.. _windowDays], _windowStart.Trim(), _windowEnd.Trim(), zone) : null,
+            _maxMBps, _retention, _weekly, _monthly, _yearly, _enabled, _description);
+        _busy = true;
+        try
+        {
+            if (Id is { } id)
+            {
+                await Api.PutAsync<CopyJobDto>($"api/copy-jobs/{id}", request);
+            }
+            else
+            {
+                await Api.PostAsync<CopyJobDto>("api/copy-jobs", request);
+            }
+
+            Snackbar.Add($"Copy job {request.Name} saved.", Severity.Success);
+            Navigation.NavigateTo("/jobs");
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (await Dialogs.ShowMessageBoxAsync("Remove copy job", $"Remove copy job {_name}? Its copies stay as restore points of no job until they are deleted.", yesText: "Remove", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            await Api.DeleteAsync($"api/copy-jobs/{Id}");
+            Navigation.NavigateTo("/jobs");
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

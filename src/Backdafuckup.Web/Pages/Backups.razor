@@ -483,7 +483,16 @@ else
             yield return new Group(key, first.JobName, detail, Sort(job.Select(r => new BackupRow(key + "|" + RowId(r.Vm), r.Vm, r.Job, KindOf(r.Vm)))), source, cluster);
         }
 
-        var orphans = rows.Where(r => !r.Job.JobExists).Select(r => new BackupRow("none|" + RowId(r.Vm), r.Vm, r.Job, KindOf(r.Vm))).ToList();
+        // Copies of backup copy jobs: a block per copy job, after the backup jobs.
+        foreach (var copyJob in rows.Where(r => r.Job.CopyJobId is not null).GroupBy(r => r.Job.CopyJobId!.Value).OrderBy(g => g.First().Job.JobName, StringComparer.OrdinalIgnoreCase))
+        {
+            var key = "copy:" + copyJob.Key;
+            var first = copyJob.First().Job;
+            yield return new Group(key, first.JobName, first.Enabled ? "copies of a copy job, kept by its retention" : "copies of a removed copy job, kept until they are deleted",
+                Sort(copyJob.Select(r => new BackupRow(key + "|" + RowId(r.Vm), r.Vm, r.Job, KindOf(r.Vm)))));
+        }
+
+        var orphans = rows.Where(r => !r.Job.JobExists && r.Job.CopyJobId is null).Select(r => new BackupRow("none|" + RowId(r.Vm), r.Vm, r.Job, KindOf(r.Vm))).ToList();
         if (orphans.Count > 0)
         {
             yield return new Group("none", "Without job", "restore points of deleted jobs, kept until they are deleted", Sort(orphans));
@@ -551,11 +560,13 @@ else
         _points[key] = null;
         var url = $"api/restore-points?vmId={Uri.EscapeDataString(row.Vm.VmNativeId)}"
             + (row.Vm.PlatformId is { } platform ? $"&platformId={Uri.EscapeDataString(platform)}" : string.Empty)
-            + (row.Job is { JobExists: true, JobId: { } jobId } ? $"&jobId={jobId}" : string.Empty);
+            + (row.Job is { JobExists: true, JobId: { } jobId } ? $"&jobId={jobId}" : string.Empty)
+            + (row.Job is { CopyJobId: { } copyJobId } ? $"&copyJobId={copyJobId}" : string.Empty);
         try
         {
             var points = await Api.GetAsync<List<RestorePointDto>>(url);
-            _points[key] = row.Job is { JobExists: false } ? points.Where(p => p.JobId is null).ToList() : points;
+            _points[key] = row.Job is { CopyJobId: { } copies } ? points.Where(p => p.CopyJobId == copies).ToList()
+                : row.Job is { JobExists: false } ? points.Where(p => p.JobId is null && p.CopyJobId is null).ToList() : points;
         }
         catch (ApiException ex)
         {

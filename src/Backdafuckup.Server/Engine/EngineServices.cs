@@ -28,6 +28,7 @@ public sealed class SessionRunnerService(
     Tape.TapeCatalogRebuild tapeRebuild,
     ScaleOut.RepositoryMoveRunner moves,
     InstantRecovery.InstantRecoverySessionRunner instantRecoveries,
+    Copy.CopySessionRunner copies,
     StartupRecovery recovery,
     Telemetry.BackupMetrics metrics,
     IOptions<EngineOptions> options,
@@ -123,6 +124,9 @@ public sealed class SessionRunnerService(
         // Moves between extents run next to backups (each chain's switch waits for its backup), one at a time.
         SessionKind.RepositoryMove => running.Count(SessionKind.RepositoryMove) == 0,
 
+        // Copy jobs read pinned restore points and write imports: beside backups and maintenance (GC keeps what they protect).
+        SessionKind.Copy => running.Count(SessionKind.Copy) < Math.Max(1, options.Value.MaxConcurrentCopySessions),
+
         // A resumed instant recovery (started before a restart) always runs again; a new one waits for a free place.
         SessionKind.InstantRecovery => session.StartedUtc is not null
             || running.Count(SessionKind.InstantRecovery) < Math.Max(1, instantRecoveryOptions.Value.MaxConcurrentSessions),
@@ -154,6 +158,7 @@ public sealed class SessionRunnerService(
                 SessionKind.TapeRestore => await tapeRestores.RunAsync(session, cancellationToken).ConfigureAwait(false),
                 SessionKind.RepositoryMove => await moves.RunAsync(session, cancellationToken).ConfigureAwait(false),
                 SessionKind.InstantRecovery => await instantRecoveries.RunAsync(session, cancellationToken).ConfigureAwait(false),
+                SessionKind.Copy => await copies.RunAsync(session, cancellationToken).ConfigureAwait(false),
                 _ => (SessionState.Failed, "Unknown session kind."),
             };
 
@@ -218,6 +223,9 @@ public sealed class SessionRunnerService(
                 s => s.SetProperty(j => j.LastRunUtc, session.StartedUtc).SetProperty(j => j.LastResult, ToResult(state)),
                 CancellationToken.None).ConfigureAwait(false);
 
+            // Immediate copy jobs of this backup job run next (whatever the result: a failed run may have committed points).
+            await Copy.CopyTriggers.BackupJobFinishedAsync(db, jobId, time.GetUtcNow(), CancellationToken.None).ConfigureAwait(false);
+
             // Tape jobs that run after this backup job.
             if (state is SessionState.Succeeded or SessionState.Warning)
             {
@@ -233,6 +241,14 @@ public sealed class SessionRunnerService(
                     }
                 }
             }
+        }
+
+        if (session.Kind == SessionKind.Copy && session.CopyJobId is { } copyJobId)
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false);
+            await db.CopyJobs.Where(j => j.Id == copyJobId).ExecuteUpdateAsync(
+                s => s.SetProperty(j => j.LastRunUtc, session.StartedUtc).SetProperty(j => j.LastResult, ToResult(state)),
+                CancellationToken.None).ConfigureAwait(false);
         }
 
         if (session.Kind == SessionKind.TapeBackup && session.Parameters is { } parameters
@@ -347,6 +363,9 @@ public sealed class JobScheduler(
         }
 
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+        // Backup copy jobs: immediate ones after their backup jobs, scheduled ones on their schedule, both in their window.
+        await Copy.CopyTriggers.TickAsync(db, queue, options.Value, now, logger, cancellationToken).ConfigureAwait(false);
 
         // Computers that were off at their job's scheduled run, once they are online again.
         if (catchUp is not null)
@@ -745,6 +764,8 @@ public static class EngineServiceCollectionExtensions
         services.AddSingleton<Tape.TapeLibraries>();
         services.AddSingleton<Tape.TapeSessionRunner>();
         services.AddSingleton<Tape.TapeBackupRunner>();
+        services.AddSingleton<Copy.CopySessionRunner>();
+        services.AddSingleton<Copy.CopyJobService>();
         services.AddSingleton<Tape.TapeRestoreRunner>();
         services.AddSingleton<Tape.TapeCatalogService>();
         services.AddSingleton<Tape.TapeOperatorRequests>();

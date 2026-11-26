@@ -737,7 +737,11 @@ public static class InfrastructureEndpoints
                 Id = info.RestorePointId,
                 RepositoryId = repositoryId,
                 JobId = job?.Id,
-                JobName = info.Manifest.Job?.Name ?? "Imported",
+                JobName = info.Manifest.Job?.Name ?? info.Manifest.Copy?.CopyJobName ?? "Imported",
+
+                // A copy made by a copy job stays one (of that job, also when the job is gone).
+                CopyJobId = info.Manifest.Copy?.CopyJobId,
+                CopiedFromId = info.Manifest.Copy?.SourceRestorePointId,
                 ConnectionId = await db.Connections.Where(c => c.PlatformId == info.Manifest.Source.PlatformId).Select(c => (Guid?)c.Id).FirstOrDefaultAsync(ct),
                 PlatformId = info.Manifest.Source.PlatformId,
                 VmNativeId = info.Manifest.Source.VmId,

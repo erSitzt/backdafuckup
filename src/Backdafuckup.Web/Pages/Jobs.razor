@@ -125,6 +125,62 @@ else
         </div>
     }
 
+    @if (_copyJobs is not null && (_copyJobs.Count > 0 || Auth.Can(UserRoles.Administrator)))
+    {
+        <div class="d-flex align-center mt-6 mb-2">
+            <MudText Typo="Typo.h6">Copy jobs</MudText>
+            <MudSpacer />
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Add" Href="/copy-jobs/new">New copy job</MudButton></RoleGate>
+        </div>
+        @if (_copyJobs.Count == 0)
+        {
+            <MudText Typo="Typo.body2" Class="help-text">
+                A copy job copies the restore points of backup jobs into another repository (other storage, a proxy at another site), with a retention of its own.
+            </MudText>
+        }
+        else
+        {
+            <div class="cq">
+            <MudTable Items="_copyJobs" Hover="true" Dense="true" Elevation="1" Breakpoint="Breakpoint.None">
+                <HeaderContent>
+                    <MudTh>Name</MudTh><MudTh Class="c-760">Copies</MudTh><MudTh Class="c-560">Runs</MudTh><MudTh>Last result</MudTh><MudTh Class="c-760">Last run</MudTh><MudTh Class="c-560">Waiting</MudTh><MudTh></MudTh>
+                </HeaderContent>
+                <RowTemplate>
+                    <MudTd>
+                        <MudIcon Icon="@Icons.Material.Filled.FileCopy" Size="Size.Small" Style="vertical-align: middle" />
+                        <MudLink Href="@($"/copy-jobs/{context.Id}")">@context.Name</MudLink>
+                        @if (!context.Enabled) { <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Icon="@Icons.Material.Filled.PauseCircle">disabled</MudChip> }
+                        <span class="cell-sub n-560">@CopyRuns(context)</span>
+                    </MudTd>
+                    <MudTd Class="c-760">@string.Join(", ", context.SourceJobs)<span class="cell-sub">into @context.TargetRepository · @context.Copies copies</span></MudTd>
+                    <MudTd Class="c-560">@CopyRuns(context)</MudTd>
+                    <MudTd>
+                        @if (context.IsRunning)
+                        {
+                            <StateChip State="Running" />
+                        }
+                        else if (context.LastResult is not null)
+                        {
+                            <StateChip State="@context.LastResult" />
+                        }
+                    </MudTd>
+                    <MudTd Class="c-760 nowrap">@Fmt.Time(context.LastRunUtc)</MudTd>
+                    <MudTd Class="c-560 nowrap">
+                        @(context.Pending == 0 ? "–" : $"{context.Pending} restore point(s)")
+                        @if (context.PendingSinceUtc is { } since)
+                        {
+                            <span class="cell-sub">since @Fmt.Time(since)</span>
+                        }
+                    </MudTd>
+                    <MudTd Style="white-space:nowrap; text-align:right">
+                        <MudTooltip Text="@(Auth.Can(UserRoles.Operator) ? "Run now" : "Running a job needs the Operator role")"><MudIconButton Icon="@Icons.Material.Filled.PlayArrow" Color="Color.Primary" Disabled="@(!Auth.Can(UserRoles.Operator) || context.IsRunning)" OnClick="@(() => RunCopyAsync(context))" aria-label="@($"Run {context.Name} now")" /></MudTooltip>
+                    </MudTd>
+                </RowTemplate>
+            </MudTable>
+            </div>
+        }
+    }
+
     @if (_tapeJobs is { Count: > 0 })
     {
         <div class="d-flex align-center mt-6 mb-2">
@@ -209,6 +265,8 @@ else
 
     private List<TapeJobDto>? _tapeJobs;
 
+    private List<CopyJobDto>? _copyJobs;
+
     private List<SqlScheduleDto>? _sqlSchedules;
 
     private HashSet<Guid> _vcenters = [];
@@ -218,6 +276,7 @@ else
         // Tape jobs and the SQL schedules are for global roles: roles on object groups get their jobs only.
         var global = Auth.Can(UserRoles.ReadOnly);
         _tapeJobs = global ? await Api.GetAsync<List<TapeJobDto>>("api/tape/jobs") : [];
+        _copyJobs = global ? await Api.GetAsync<List<CopyJobDto>>("api/copy-jobs") : [];
         _jobs = await Api.GetAsync<List<JobDto>>("api/jobs");
         _sqlSchedules = global ? await Api.GetAsync<List<SqlScheduleDto>>("api/sql/schedules") : [];
         var connections = await Api.GetAsync<List<ConnectionDto>>("api/connections?kind=Kubernetes,VSphere");
@@ -238,6 +297,28 @@ else
         return string.Join(", ", new[] { scheduled, after }.Where(s => s is not null)) is { Length: > 0 } text ? text : "On demand";
     }
 
+    /// <summary>When a copy job runs: after its backup jobs or on its schedule, in its window, at its limit.</summary>
+    private static string CopyRuns(CopyJobDto job) =>
+        string.Join(" · ", new[]
+        {
+            job.Mode == "Immediate" ? "after each backup" : Describe(job.Schedule),
+            job.Window is { } w ? $"{w.Start}–{w.End}" : null,
+            job.MaxMBps is { } mbps ? $"≤ {mbps} MB/s" : null,
+        }.OfType<string>());
+
+    private async Task RunCopyAsync(CopyJobDto job)
+    {
+        try
+        {
+            var started = await Api.PostAsync<StartedDto>($"api/copy-jobs/{job.Id}/run");
+            Navigation.NavigateTo($"/sessions/{started.SessionId}");
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+    }
+
     private async Task RunTapeAsync(TapeJobDto job)
     {
         try
@@ -253,7 +334,7 @@ else
 
     private void OnSessionUpdated(SessionSummaryDto session)
     {
-        if (session.Kind == "TapeBackup" && session.State is not "Running")
+        if (session.Kind is "TapeBackup" or "Copy" && session.State is not "Running")
         {
             _ = InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); });
             return;

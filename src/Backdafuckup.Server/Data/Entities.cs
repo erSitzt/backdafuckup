@@ -598,6 +598,15 @@ public sealed class RestorePointEntity
     /// <summary>The tape copy it was brought back from (an import from tape); null for backups.</summary>
     public Guid? ImportedFromTapeCopyId { get; set; }
 
+    /// <summary>
+    /// The backup copy job that made this copy (no foreign key: the copy stays when the job is deleted); <see cref="JobId"/>
+    /// is then null, since a copy belongs to no backup job. Null for everything else.
+    /// </summary>
+    public Guid? CopyJobId { get; set; }
+
+    /// <summary>The restore point this is a copy of (it may be deleted since).</summary>
+    public Guid? CopiedFromId { get; set; }
+
     public Guid? JobId { get; set; }
 
     public required string JobName { get; set; }
@@ -768,6 +777,9 @@ public enum SessionKind
     /// after a restart of the server it resumes instead of failing.
     /// </summary>
     InstantRecovery,
+
+    /// <summary>A run of a backup copy job: restore points and SQL Server backups copied into another repository.</summary>
+    Copy,
 }
 
 public enum GuestProcessingMode
@@ -816,6 +828,9 @@ public sealed class SessionEntity
     public SessionKind Kind { get; set; }
 
     public Guid? JobId { get; set; }
+
+    /// <summary>The backup copy job a <see cref="SessionKind.Copy"/> session runs (<see cref="JobId"/> stays for backup jobs).</summary>
+    public Guid? CopyJobId { get; set; }
 
     public Guid? RepositoryId { get; set; }
 

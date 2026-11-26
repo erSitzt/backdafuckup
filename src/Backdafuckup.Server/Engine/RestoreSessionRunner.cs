@@ -607,12 +607,21 @@ public sealed class MaintenanceSessionRunner(
     SessionQueue queue,
     IDbContextFactory<AppDbContext> dbFactory,
     Microsoft.Extensions.Options.IOptions<EngineOptions> options,
-    Telemetry.BackupMetrics metrics)
+    Telemetry.BackupMetrics metrics,
+    TimeProvider time)
 {
+    /// <summary>How the summary of a maintenance run starts that waited for interrupted copies.</summary>
+    public const string HeldForCopies = "Garbage collection waits:";
+
     public async Task<(SessionState State, string Summary)> RunAsync(SessionEntity session, CancellationToken cancellationToken)
     {
         var log = new WarningTrackingLog(events.CreateLog(session.Id, null));
         var repositoryId = session.RepositoryId ?? throw new InvalidOperationException("No repository.");
+        if (await HeldForCopiesAsync(repositoryId, session.TriggeredBy == "User", log, cancellationToken).ConfigureAwait(false) is { } postponed)
+        {
+            return (SessionState.Succeeded, postponed);
+        }
+
         var repository = await repositories.GetAsync(repositoryId, cancellationToken).ConfigureAwait(false);
         var request = session.Parameters is { Length: > 0 } json ? JsonSerializer.Deserialize<MaintenanceRequest>(json) : null;
         var local = repository as IRepositoryMaintenance;
@@ -684,6 +693,38 @@ public sealed class MaintenanceSessionRunner(
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         return await db.Repositories.Where(r => r.Id == repositoryId).Select(r => r.Name).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false) ?? repositoryId.ToString();
+    }
+
+    /// <summary>
+    /// Copies into this repository that were interrupted (a window ended, a restart) continue with their next run and
+    /// reuse what arrived; garbage collection would remove that, since no restore point refers to it yet. Automatic
+    /// collection waits for them (up to <see cref="EngineOptions.CopyResumeHold"/>); one started by hand runs and says so.
+    /// Returns the summary when it waits.
+    /// </summary>
+    private async Task<string?> HeldForCopiesAsync(Guid repositoryId, bool byHand, IOperationLog log, CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var since = time.GetUtcNow() - options.Value.CopyResumeHold;
+        var held = await db.CopyJobItems.AsNoTracking()
+            .Where(i => i.TargetRepositoryId == repositoryId && i.State == CopyItemState.Interrupted && i.UpdatedUtc > since)
+            .Join(db.CopyJobs, i => i.CopyJobId, j => j.Id, (i, j) => new { j.Name, i.Bytes, i.UpdatedUtc })
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        if (held.Count == 0)
+        {
+            return null;
+        }
+
+        var jobs = string.Join(", ", held.Select(h => h.Name).Distinct());
+        if (byHand)
+        {
+            log.Warning($"{held.Count} interrupted copy(ies) of {jobs} continue into this repository; what arrived of them is removed now and sent again.");
+            return null;
+        }
+
+        var until = held.Max(h => h.UpdatedUtc) + options.Value.CopyResumeHold;
+        var summary = $"{HeldForCopies} {held.Count} interrupted copy(ies) of {jobs} continue into this repository, and what arrived of them would be removed. It runs when they are done, or with the next maintenance after {until.ToLocalTime():g}.";
+        log.Info(summary);
+        return summary;
     }
 }
 

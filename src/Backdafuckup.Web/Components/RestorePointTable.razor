@@ -73,6 +73,10 @@
                         {
                             <span class="@pill.Css" title="@pill.Title">@if (pill.Icon is not null) { @AppIcons.Svg(pill.Icon, "mini-chip-icon") }@pill.Text</span>
                         }
+                        @if (p.CopyJobId is not null)
+                        {
+                            <span class="mini-chip info" title="@($"A copy made by copy job {p.JobName}: it belongs to no backup job and is kept by the copy job's retention. Restore from it as from any restore point.")">copy</span>
+                        }
                         @if (p.OnTape is { Count: > 0 } pools)
                         {
                             <span class="mini-chip info" title="@($"A copy is on tape, in media pool {string.Join(", ", pools)}. It can be restored from there (Tape → On tape) when the disk copy is gone.")">@AppIcons.Svg(AppIcons.Tape, "mini-chip-icon")on tape</span>

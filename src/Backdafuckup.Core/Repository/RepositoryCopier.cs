@@ -9,7 +9,14 @@ namespace Backdafuckup.Core.Repository;
 /// <param name="Chunks">Chunks the object needs.</param>
 /// <param name="ReusedChunks">Of them, chunks the target had already.</param>
 /// <param name="AlreadyThere">An identical copy under the target id was there already (a move or copy that a crash interrupted after its commit).</param>
-public sealed record CopyOutcome(string? Path, long Bytes, int Chunks, int ReusedChunks, bool AlreadyThere);
+public sealed record CopyOutcome(string? Path, long Bytes, int Chunks, int ReusedChunks, bool AlreadyThere)
+{
+    /// <summary>The restore point's manifest as the target has it (copies of restore points).</summary>
+    public RestorePointManifest? RestorePoint { get; init; }
+
+    /// <summary>The SQL Server backup's manifest as the target has it (copies of SQL Server backups).</summary>
+    public SqlBackupManifest? SqlBackup { get; init; }
+}
 
 /// <summary>
 /// Copies a restore point or SQL Server backup object from one repository into another: its files byte for byte, and of
@@ -38,7 +45,8 @@ public static class RepositoryCopier
         Action<long>? copied,
         string what,
         string sourceName,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<long>? planned = null)
     {
         var files = await source.ReadRestorePointFilesAsync(sourceId, cancellationToken).ConfigureAwait(false);
         var manifest = JsonSerializer.Deserialize(files[0].Content, CoreJsonContext.Default.RestorePointManifest)
@@ -53,7 +61,7 @@ public static class RepositoryCopier
                 if (JsonSerializer.Serialize(existing.Manifest, CoreJsonContext.Default.RestorePointManifest)
                     == JsonSerializer.Serialize(expected, CoreJsonContext.Default.RestorePointManifest))
                 {
-                    return new CopyOutcome(null, 0, 0, 0, AlreadyThere: true);
+                    return new CopyOutcome(null, 0, 0, 0, AlreadyThere: true) { RestorePoint = existing.Manifest };
                 }
             }
 
@@ -62,17 +70,17 @@ public static class RepositoryCopier
 
         var ids = await source.ListRestorePointChunksAsync(sourceId, cancellationToken).ConfigureAwait(false);
         (long Bytes, int Reused) sent;
-        string path;
+        ManifestInfo committed;
         var import = target.BeginImport(targetId, manifest);
         await using (import.ConfigureAwait(false))
         {
-            sent = await SendChunksAsync(source, ids, import.TryReuseChunksAsync, import.PutEncodedChunkAsync, throttle, copied, what, sourceName, cancellationToken).ConfigureAwait(false);
+            sent = await SendChunksAsync(source, ids, import.TryReuseChunksAsync, import.PutEncodedChunkAsync, throttle, copied, planned, what, sourceName, cancellationToken).ConfigureAwait(false);
             foreach (var file in files.Skip(1))
             {
                 await import.WriteFileAsync(file.Name, file.Content, cancellationToken).ConfigureAwait(false);
             }
 
-            path = (await import.CommitAsync(adjust, cancellationToken).ConfigureAwait(false)).Path;
+            committed = await import.CommitAsync(adjust, cancellationToken).ConfigureAwait(false);
         }
 
         var verify = await ((IBackupRepository)target).VerifyAsync(targetId, VerifyDepth.Quick, null, cancellationToken).ConfigureAwait(false);
@@ -82,7 +90,7 @@ public static class RepositoryCopier
             throw new InvalidDataException($"The copy of {what} did not verify: {string.Join("; ", verify.Problems.Take(3))}");
         }
 
-        return new CopyOutcome(path, sent.Bytes, ids.Count, sent.Reused, AlreadyThere: false);
+        return new CopyOutcome(committed.Path, sent.Bytes, ids.Count, sent.Reused, AlreadyThere: false) { RestorePoint = committed.Manifest };
     }
 
     /// <summary>Like <see cref="CopyRestorePointAsync"/>, for a SQL Server backup object (an earlier copy under the target id is replaced).</summary>
@@ -96,7 +104,8 @@ public static class RepositoryCopier
         Action<long>? copied,
         string what,
         string sourceName,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<long>? planned = null)
     {
         var files = await source.ReadSqlBackupFilesAsync(sourceId, cancellationToken).ConfigureAwait(false);
         var manifest = JsonSerializer.Deserialize(files[0].Content, SqlBackupJsonContext.Default.SqlBackupManifest)
@@ -110,14 +119,14 @@ public static class RepositoryCopier
         var import = target.BeginSqlImport(targetId, manifest);
         await using (import.ConfigureAwait(false))
         {
-            var sent = await SendChunksAsync(source, ids, import.TryReuseChunksAsync, import.PutEncodedChunkAsync, throttle, copied, what, sourceName, cancellationToken).ConfigureAwait(false);
+            var sent = await SendChunksAsync(source, ids, import.TryReuseChunksAsync, import.PutEncodedChunkAsync, throttle, copied, planned, what, sourceName, cancellationToken).ConfigureAwait(false);
             foreach (var file in files.Skip(1))
             {
                 await import.WriteFileAsync(file.Name, file.Content, cancellationToken).ConfigureAwait(false);
             }
 
             var info = await import.CommitAsync(adjust, cancellationToken).ConfigureAwait(false);
-            return new CopyOutcome(info.Path, sent.Bytes, ids.Count, sent.Reused, AlreadyThere: false);
+            return new CopyOutcome(info.Path, sent.Bytes, ids.Count, sent.Reused, AlreadyThere: false) { SqlBackup = info.Manifest };
         }
     }
 
@@ -129,6 +138,7 @@ public static class RepositoryCopier
         Func<ChunkId, ReadOnlyMemory<byte>, CancellationToken, ValueTask<ChunkPutResult>> put,
         TransferThrottle? throttle,
         Action<long>? copied,
+        Action<long>? planned,
         string what,
         string sourceName,
         CancellationToken cancellationToken)
@@ -137,6 +147,7 @@ public static class RepositoryCopier
         var missing = ids.Where((_, i) => !reused[i]).ToList();
         if (missing.Count == 0)
         {
+            planned?.Invoke(0);
             return (0, ids.Count);
         }
 
@@ -146,6 +157,8 @@ public static class RepositoryCopier
         {
             throw new InvalidDataException($"{plan.Missing.Count} chunk(s) of {what} are missing in {sourceName}; verify it.");
         }
+
+        planned?.Invoke(plan.StoredBytes);
 
         long bytes = 0;
         var inFlight = new List<Task>(PutsInFlight);

@@ -206,6 +206,24 @@ spec:
             summary: "Backup proxy {{ $labels.proxy }} holds disks while no session runs"
             description: "A disk opened through the proxy was not released. The server's cleanup detaches the hot-added disks it recorded (see bdfu_artifacts_pending); check the server log and journalctl -u backdafuckup-proxy."
 
+        - alert: BackdafuckupCopyLagging
+          expr: bdfu_copy_lag_seconds > 2 * 86400
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "Copy job {{ $labels.copy_job }} is more than two days behind"
+            description: "A restore point of its backup jobs has waited more than two days to be copied (bdfu_copy_pending_restore_points). Its target may be offline, its window too short for the data, or its runs failing: see its sessions (History, type Backup copy). The backup job's retention may delete restore points before they are copied."
+
+        - alert: BackdafuckupCopyJobFailed
+          expr: increase(bdfu_sessions_total{kind="copy",result="failed"}[6h]) > 0
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: "A copy job failed"
+            description: "Its session log (History, type Backup copy) names the restore point, the repositories and the error. Copies it completed stay; the next run continues with the rest."
+
         - alert: BackdafuckupTapeNoUsableMedia
           expr: bdfu_tape_pool_usable_media == 0
           for: 30m

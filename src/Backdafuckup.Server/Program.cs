@@ -258,6 +258,7 @@ try
     app.MapStorageSystemEndpoints();
     app.MapInstantRecoveryEndpoints();
     app.MapTapeCatalogEndpoints();
+    app.MapCopyJobEndpoints();
     app.MapHomeEndpoints();
     Backdafuckup.Server.Computers.ComputerEndpoints.MapComputerEndpoints(app);
     Backdafuckup.Server.Computers.MachineBackupEndpoints.MapMachineBackupEndpoints(app);

@@ -29,6 +29,21 @@ public sealed class EngineOptions
 
     public TimeSpan SchedulerInterval { get; set; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>Backup copy job runs at the same time (they run beside backups and maintenance).</summary>
+    public int MaxConcurrentCopySessions { get; set; } = 2;
+
+    /// <summary>An immediate copy job starts at most this often: a burst of backups (SQL Server logs) becomes one run.</summary>
+    public TimeSpan CopyMinInterval { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>Copy jobs with work left (a target was offline, a run failed) are started again after this long.</summary>
+    public TimeSpan CopyCatchUpInterval { get; set; } = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// Automatic garbage collection of a repository waits this long for interrupted copies into it to continue: what
+    /// arrived of them is referenced by no restore point yet, and collecting it would mean sending it again.
+    /// </summary>
+    public TimeSpan CopyResumeHold { get; set; } = TimeSpan.FromDays(3);
+
     public TimeSpan MisfireGrace { get; set; } = TimeSpan.FromHours(1);
 
     public int SessionHistoryDays { get; set; } = 180;

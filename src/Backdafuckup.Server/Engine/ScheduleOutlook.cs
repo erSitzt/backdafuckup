@@ -50,7 +50,7 @@ public static class ScheduleOutlook
         ArgumentNullException.ThrowIfNull(db);
         var runs = await db.Sessions.AsNoTracking()
             .Where(s => s.Kind == kind && s.JobId != null && jobIds.Contains(s.JobId.Value) && s.StartedUtc != null && s.EndedUtc != null
-                        && (s.State == SessionState.Succeeded || s.State == SessionState.Warning) && s.Parameters == null)
+                        && (s.State == SessionState.Succeeded || s.State == SessionState.Warning) && (kind != SessionKind.Backup || s.Parameters == null))
             .OrderByDescending(s => s.StartedUtc)
             .Select(s => new { JobId = s.JobId!.Value, s.StartedUtc, s.EndedUtc })
             .Take(jobIds.Count * 20 + 50)
@@ -130,6 +130,32 @@ public static class ScheduleOutlook
                 else if (tape.Schedule.Kind != ScheduleKind.None)
                 {
                     planned.AddRange(Occurrences(tape.Schedule, fromUtc, toUtc).Select(at => new HomePlannedDto(at, tape.Name, "tape", tape.Id, detail, estimate)));
+                }
+            }
+        }
+
+        // Backup copy jobs: on their schedule, or after their backup jobs.
+        var copyJobs = await db.CopyJobs.AsNoTracking().Where(c => c.Enabled).ToListAsync(cancellationToken).ConfigureAwait(false);
+        if (copyJobs.Count > 0)
+        {
+            var copyIds = copyJobs.Select(c => c.Id).ToList();
+            var runs = await db.Sessions.AsNoTracking()
+                .Where(s => s.Kind == SessionKind.Copy && s.CopyJobId != null && copyIds.Contains(s.CopyJobId.Value) && s.StartedUtc != null && s.EndedUtc != null
+                            && (s.State == SessionState.Succeeded || s.State == SessionState.Warning))
+                .OrderByDescending(s => s.StartedUtc).Select(s => new { JobId = s.CopyJobId!.Value, s.StartedUtc, s.EndedUtc })
+                .Take(copyIds.Count * 20 + 50).ToListAsync(cancellationToken).ConfigureAwait(false);
+            var repositories = await db.Repositories.AsNoTracking().ToDictionaryAsync(r => r.Id, r => r.Name, cancellationToken).ConfigureAwait(false);
+            foreach (var copy in copyJobs)
+            {
+                var detail = $"into {repositories.GetValueOrDefault(copy.TargetRepositoryId) ?? "?"}" + (copy.Window is { } w ? $" · {w.Start}–{w.End}" : string.Empty);
+                var estimate = Median([.. runs.Where(r => r.JobId == copy.Id).Take(RunsForEstimate).Select(r => r.EndedUtc!.Value - r.StartedUtc!.Value)]);
+                if (copy.Mode == CopyJobMode.Immediate)
+                {
+                    planned.Add(new HomePlannedDto(null, copy.Name, "copy", copy.Id, detail, estimate, After: "its backup jobs"));
+                }
+                else if (copy.Schedule.Kind != ScheduleKind.None)
+                {
+                    planned.AddRange(Occurrences(copy.Schedule, fromUtc, toUtc).Select(at => new HomePlannedDto(at, copy.Name, "copy", copy.Id, detail, estimate)));
                 }
             }
         }

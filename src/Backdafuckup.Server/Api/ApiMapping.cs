@@ -129,5 +129,7 @@ internal static class ApiMapping
         ConsistencyWarning: r.ConsistencyWarning,
         SqlUserDatabaseCount: r.SqlUserDatabaseCount,
         ObjectKind: r.ObjectKind,
-        SessionId: r.SessionId);
+        SessionId: r.SessionId,
+        CopyJobId: r.CopyJobId,
+        CopiedFromId: r.CopiedFromId);
 }

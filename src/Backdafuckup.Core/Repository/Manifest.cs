@@ -105,6 +105,12 @@ public sealed record RestorePointManifest
 
     public ManifestJob? Job { get; init; }
 
+    /// <summary>
+    /// For a copy made by a backup copy job: the copy job and the restore point it copied (<see cref="Job"/> is then
+    /// null; the copy belongs to no backup job). Null for everything else.
+    /// </summary>
+    public ManifestCopy? Copy { get; init; }
+
     public required ManifestSource Source { get; init; }
 
     public required VmDescriptor Vm { get; init; }
@@ -241,6 +247,9 @@ public sealed record ManifestExcludedDisk(
     string? StorageName);
 
 public sealed record ManifestJob(Guid Id, string Name);
+
+/// <summary>A copy's origin: the copy job that made it and the restore point (of which backup job) it copied.</summary>
+public sealed record ManifestCopy(Guid CopyJobId, string CopyJobName, Guid SourceRestorePointId, ManifestJob? SourceJob);
 
 public sealed record ManifestSource(
     HypervisorKind Provider,

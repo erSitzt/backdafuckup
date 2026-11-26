@@ -202,6 +202,13 @@ public static class EndpointRoles
         ["GET /api/storage-systems/{id:guid}/volumes"] = Security.Policies.ReadOnly,
         ["POST /api/storage-systems/{id:guid}/volumes/refresh"] = Security.Policies.Operate,
         ["PUT /api/storage-systems/{id:guid}/volumes/{volumeId:guid}"] = Security.Policies.Administer,
+        // backup copy jobs (global roles, like tape jobs)
+        ["GET /api/copy-jobs"] = Security.Policies.ReadOnly,
+        ["POST /api/copy-jobs"] = Security.Policies.Administer,
+        ["PUT /api/copy-jobs/{id:guid}"] = Security.Policies.Administer,
+        ["DELETE /api/copy-jobs/{id:guid}"] = Security.Policies.Administer,
+        ["POST /api/copy-jobs/{id:guid}/run"] = Security.Policies.Operate,
+
         // tape
         ["GET /api/tape/agents"] = Security.Policies.ReadOnly,
         ["POST /api/tape/agents"] = Security.Policies.Administer,

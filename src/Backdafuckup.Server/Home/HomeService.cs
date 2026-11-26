@@ -488,13 +488,14 @@ public sealed class HomeService(
     {
         var from = now.AddHours(-24);
         var to = now.AddHours(24);
-        var kinds = new[] { SessionKind.Backup, SessionKind.TapeBackup, SessionKind.RepositoryMaintenance, SessionKind.RepositoryMove };
+        var kinds = new[] { SessionKind.Backup, SessionKind.TapeBackup, SessionKind.Copy, SessionKind.RepositoryMaintenance, SessionKind.RepositoryMove };
         var sessions = await db.Sessions.AsNoTracking()
             .Where(s => kinds.Contains(s.Kind) && s.StartedUtc != null && s.StartedUtc < to && (s.EndedUtc == null || s.EndedUtc > from))
             .OrderBy(s => s.StartedUtc).ToListAsync(cancellationToken).ConfigureAwait(false);
         var planned = await ScheduleOutlook.PlannedAsync(db, now, to, cancellationToken).ConfigureAwait(false);
         var jobNames = await db.Jobs.AsNoTracking().ToDictionaryAsync(j => j.Id, j => j.Name, cancellationToken).ConfigureAwait(false);
         var tapeNames = await db.TapeJobs.AsNoTracking().ToDictionaryAsync(j => j.Id, j => j.Name, cancellationToken).ConfigureAwait(false);
+        var copyNames = await db.CopyJobs.AsNoTracking().ToDictionaryAsync(j => j.Id, j => j.Name, cancellationToken).ConfigureAwait(false);
 
         var lanes = new Dictionary<string, (string Name, string Kind, Guid? JobId, List<HomeSpanDto> Spans, int? Repeat)>(StringComparer.Ordinal);
         List<HomeSpanDto> Lane(string key, string name, string kind, Guid? jobId, int? repeat = null)
@@ -526,6 +527,14 @@ public sealed class HomeService(
             {
                 Lane($"tape:{tape}", tapeNames.GetValueOrDefault(tape) ?? session.Name, "tape", tape).Add(span);
             }
+            else if (session.Kind == SessionKind.Copy && session.CopyJobId is { } copy)
+            {
+                Lane($"copy:{copy}", copyNames.GetValueOrDefault(copy) ?? session.Name, "copy", copy).Add(span);
+            }
+            else if (session.Kind is SessionKind.TapeBackup or SessionKind.Copy)
+            {
+                // Tape runs from before their job was recorded on the session: no lane.
+            }
             else if (session.JobId is { } job)
             {
                 Lane($"backup:{job}", jobNames.GetValueOrDefault(job) ?? session.Name, "backup", job).Add(span);
@@ -542,6 +551,9 @@ public sealed class HomeService(
                     break;
                 case "tape":
                     Lane($"tape:{plan.JobId}", plan.Name, "tape", plan.JobId).Add(span);
+                    break;
+                case "copy":
+                    Lane($"copy:{plan.JobId}", plan.Name, "copy", plan.JobId).Add(span);
                     break;
                 case "sql-log":
                     Lane($"sql-log:{plan.JobId}", plan.Name, "sql", plan.JobId, plan.RepeatMinutes);

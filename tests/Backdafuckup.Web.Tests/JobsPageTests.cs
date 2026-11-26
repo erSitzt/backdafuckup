@@ -51,6 +51,7 @@ public sealed class JobsPageTests : BunitContext
 
         // Tape jobs and SQL schedules are for global roles: not asked for (they would be refused).
         Assert.DoesNotContain("GET api/tape/jobs", _api.Requests);
+        Assert.DoesNotContain("GET api/copy-jobs", _api.Requests);
         Assert.DoesNotContain("GET api/sql/schedules", _api.Requests);
 
         Assert.False(RunButton(cut, "dev nightly").HasAttribute("disabled"));
@@ -79,11 +80,33 @@ public sealed class JobsPageTests : BunitContext
     {
         TestAuth.SignedIn(Services, UserRoles.Operator);
         _api.Answers["api/tape/jobs"] = new List<TapeJobDto>();
+        _api.Answers["api/copy-jobs"] = new List<CopyJobDto>();
         _api.Answers["api/sql/schedules"] = new List<SqlScheduleDto>();
         var cut = Render<Jobs>();
         cut.WaitForAssertion(() => Assert.Contains("qa nightly", cut.Markup, StringComparison.Ordinal));
         Assert.All(new[] { "dev nightly", "shared nightly", "qa nightly" }, name =>Assert.False(RunButton(cut, name).HasAttribute("disabled")));
         Assert.Contains("GET api/tape/jobs", _api.Requests);
+    }
+
+    [Fact]
+    public void Copy_jobs_show_what_they_copy_where_to_when_and_what_waits()
+    {
+        TestAuth.SignedIn(Services, UserRoles.Operator);
+        _api.Answers["api/tape/jobs"] = new List<TapeJobDto>();
+        _api.Answers["api/sql/schedules"] = new List<SqlScheduleDto>();
+        _api.Answers["api/copy-jobs"] = new List<CopyJobDto>
+        {
+            new(Guid.NewGuid(), "Offsite", null, true, [Guid.NewGuid()], ["dev nightly"], Guid.NewGuid(), "Second site", "Immediate", true,
+                new ScheduleDto("None", "20:00", [], "UTC"), new CopyWindowDto([DayOfWeek.Monday], "20:00", "06:00", "UTC"), 50, 14, 4, 12, 0,
+                DateTimeOffset.UtcNow.AddHours(-1), "Success", null, false, 3, DateTimeOffset.UtcNow.AddHours(-30), 28),
+        };
+        var cut = Render<Jobs>();
+
+        cut.WaitForAssertion(() => Assert.Contains("Offsite", cut.Markup, StringComparison.Ordinal));
+        Assert.Contains("into Second site · 28 copies", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("after each backup · 20:00–06:00 · ≤ 50 MB/s", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("3 restore point(s)", cut.Markup, StringComparison.Ordinal);
+        Assert.False(RunButton(cut, "Offsite").HasAttribute("disabled"));
     }
 
     private static JobDto Job(Guid id, string name, int hidden, params (string Id, string Name)[] vms) =>
