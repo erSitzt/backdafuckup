@@ -86,7 +86,8 @@ public sealed class BaseImageTests
 
         await ReadAsync(image, 0, ChunkSize);
         await ReadAsync(image, ChunkSize, ChunkSize);
-        for (var i = 0; i < 100 && chunks.Reads(index.Entries[4]) == 0; i++)
+        // The chunks ahead load in parallel: wait for all of them, not only the last one.
+        for (var i = 0; i < 100 && new[] { 2, 3, 4 }.Any(c => chunks.Reads(index.Entries[c]) == 0); i++)
         {
             await Task.Delay(20, Ct);
         }
