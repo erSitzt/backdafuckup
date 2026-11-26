@@ -186,3 +186,37 @@ Each task: tests green, admin guide and runbook rows, commit and deploy on the t
 - **Lab, on the test installation, test objects only:**
   - A copy job from a lab backup job, server repository → the NAS repository on the Linux test proxy: immediate mode, then a window with a 10 MB/s limit (pause and resume visible in the log), then restore from the copy and a full verify.
   - P3 and P4 as above. Throughput noted per path.
+
+## As built
+
+### P1 – GFS for backup jobs (2026-11-26, `88e8e22`)
+- `RetentionPlanner` (pure: newest N, then the newest point of each of the W/M/Y most recent ISO weeks, months and years
+  that have one, in the schedule's time zone) and `RestorePointRetention` (deletion shared by backup and copy jobs).
+- `BackupJob.RetentionWeekly/Monthly/Yearly` (default 0), job editor *Keep longer*. The SQL window starts at the oldest of
+  the newest N points (`RetentionPlanner.CountWindowStart`).
+
+### Copy core (2026-11-26, `dba7b5f`)
+- `Core/Repository/RepositoryCopier` (restore points and SQL backups; target id, adjustment, throttle, up to 4 puts in
+  flight, quick verify, identical copy found again); `TransferThrottle`; `ChainMover` uses both.
+- `TryReuseChunksAsync` on the import interfaces, batched by `RemoteImport`/`RemoteSqlImport` (4096 ids per round trip).
+- Found and fixed: a cancelled call over a proxy's repository connection aborted the WebSocket (and every other
+  request on it); a lane now always sends a started frame whole.
+
+### P2 – copy jobs through the server (2026-11-26, `fbed0a9`, `9d3cc99`)
+- `copy_jobs`, `copy_job_items`; `CopyJobId`/`CopiedFromId` on restore points and SQL backups; `SessionEntity.CopyJobId`;
+  `SessionKind.Copy`. Manifest `Copy` record, `CopyManifests.ForCopy` (no job, no bases, no change tokens).
+- `CopySelection` (retention filter before copying; SQL by `SqlRetentionWindow`), `CopySessionRunner` (window token,
+  pause and resume, attempts, snapshot fulls of copies into the SQL catalog), `CopyTriggers` (backup and SQL runs stamp
+  `TriggeredUtc`; the scheduler starts, coalesces, catches up, resumes in the window), `CopyJobService`, endpoints.
+- GC hold: automatic maintenance of a repository with interrupted copies into it waits (`Engine:CopyResumeHold`); the
+  copy run queues it when they are done.
+- SQL backup sets unique per original and per copy job; restores and downloads prefer the original.
+- Console: *Copy jobs* on the Jobs page, `CopyJobEditor`, copy blocks and pills on *Backups & Restore*, session kind
+  *Backup copy*. Home timeline lane and planned runs; metrics `bdfu_copy_bytes_total`, `bdfu_copy_pending_restore_points`,
+  `bdfu_copy_lag_seconds`; alerts *BackdafuckupCopyLagging*, *BackdafuckupCopyJobFailed*.
+- Side fix: tape sessions record their tape job (`SessionEntity.JobId`), so tape runs and estimates show on the home
+  timeline; duration estimates of tape runs no longer skipped for their parameters.
+- Lab (runbook CJ1–CJ3): passed; 32 MB/s through the server into the NAS repository on the Linux test proxy.
+
+### Open
+- P3 (copy on one proxy) and P4 (proxy to proxy) as planned.

@@ -410,6 +410,16 @@ for it under *Credentials*.
 | PR17 | A repository disk goes away: take the Windows proxy's repository LUN offline for a minute, then online again. | Within a minute the repository shows *Offline* with the reason; back online within a minute after; the next backup into it succeeds. |
 | PR12 | Direct from array snapshots (stage 4): a job *from storage snapshots* into a repository on the SAN proxy (asked first on a production proxy). | The SAN proxy that holds the repository reads the array snapshot ("…, which reads it from the array snapshot LUN itself"), transport *array-lvhd-direct* / *array-vmfs-direct*; the unchanged-region check passes on the proxy; restore and verify succeed. |
 
+### C. Backup copy jobs
+
+| Check | Steps | Expected |
+|---|---|---|
+| CJ1 | A copy job (immediate) of a lab job whose restore points are on the server and on a proxy extent, into the NAS repository on the Linux test proxy; run it. | Each restore point is copied under a new id (pill *copy*, block of the copy job on *Backups & Restore*); only chunks the target lacks are sent; the source job's restore points and retention are unchanged. |
+| CJ2 | A copy job of a job with data the target lacks, at most 5 MB/s, with a window that ends a few minutes after the start. | The rate holds; at the window's end the copy pauses ("Paused at the end of its window … continues at …"); nothing half-copied is listed. |
+| CJ3 | Open the window again. | The scheduler starts the job by itself ("Continues in its window"); the interrupted restore point reuses what arrived; all are copied; a full verify of the resumed copy passes. |
+| CJ4 | A backup run of the source job of CJ1. | The immediate copy job runs within the scheduler's next ticks ("After a backup") and copies only the new point. |
+| CJ5 | A copy job with SQL Server backups of the lab SQL VM; then delete the originals' restore point and log backups (their job's retention, or by hand); restore to a point in time. | The copies of the logs and the snapshot full are in the SQL catalog for the copy job; the point-in-time restore takes them from the copies. |
+
 ## Results
 
 | Check | Date | Server / agent version | Result | Notes |
@@ -557,3 +567,6 @@ for it under *Credentials*.
 | PR15 | 2026-11-25 | 0.3.0 (`2a34f9e` before, `d5ea1ff` after) | done | Single runs, so ±30 % is noise (the server path did not change: 0:20, then 0:27). vSphere VM, 7.5 GB read, 1.76 GiB stored: through the server into a repository on the server 0:20 / 0:27 (source bound); on the Linux test proxy (2 vCPU) into its NAS disk 0:53 / 0:46 (bottleneck the NAS's writes); proxy to proxy into the Windows proxy's LUN 0:41 / 0:40, onto its system disk 0:45; the same through the server onto its system disk 1:14 and 1:54 before, 0:54 after (batched reuse checks: −27 % and more). Lab Ubuntu VM over NBD, 30 GB read (21 GB empty), 1.85 GiB stored: server into its own repository 0:47 / 0:49 (source bound); server through to the NAS disk on the proxy 1:03 / 0:57; read by the proxy itself 1:14 / 1:14 (source and processing on the 2-vCPU proxy VM). |
 | PR16 | 2026-11-25 | 0.3.0 (`251e256`) | passed | Second 1 GiB LUN on the lab target prepared as a disk (ReFS, next free letter); removal refused while a repository lay on it ("… lies on repository disk …: remove it under Repositories first"), dry run listed the two steps, a wrong name refused (400); removed: the LUN offline, the target stayed connected ("another repository disk uses it"), the disk gone from the list. |
 | PR17 | 2026-11-25 | 0.3.0 (`251e256`) | passed | The repository LUN of the Windows proxy offline: 50 s later the repository showed *Offline*, "repository disk … on proxy …: the volume is not there (…)"; online again: *Online* 50 s later; the next backup into it (proxy to proxy) succeeded. |
+| CJ1 | 2026-11-26 | 0.3.0 (`9d3cc99`) | passed | The lab Ubuntu VM's two restore points (scale-out on the server and on the Windows proxy) into the NAS repository on the Linux test proxy: 10 MB sent, 10,715 of 10,784 chunks there already (the NAS repository held this VM's backups of another job: deduplication across jobs). |
+| CJ2 | 2026-11-26 | 0.3.0 (`9d3cc99`) | passed | The lab SQL VM's computer backups (3 points), 5 MB/s, window of 3 minutes: 659 MB in 2:19 (4.7 MB/s), paused at the window's end, first point interrupted, nothing listed. |
+| CJ3 | 2026-11-26 | 0.3.0 (`9d3cc99`) | passed | Window opened again (limit 50 MB/s): started by the scheduler within its next tick ("Continues in its window"); first point 19.0 GB sent, 757 chunks reused from CJ2; all 3 copied, 19.9 GB in 10:24 (32 MB/s through the server to the proxy); full verify of the resumed copy: 29,861 chunks, no problem. |
