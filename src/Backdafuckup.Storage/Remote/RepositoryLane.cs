@@ -123,10 +123,13 @@ public sealed class RepositoryLane(WebSocket socket) : IAsyncDisposable
             await _send.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                await socket.SendAsync(head.AsMemory(0, HeaderSize + json.Length), WebSocketMessageType.Binary, data.IsEmpty, cancellationToken).ConfigureAwait(false);
+                // Cancellation ends only the wait for the lane: a frame once started is sent whole. A cancelled WebSocket
+                // send aborts the socket, and with it every other request on this connection (other sessions using the
+                // same proxy); a cancelled request is withdrawn with a cancel frame instead.
+                await socket.SendAsync(head.AsMemory(0, HeaderSize + json.Length), WebSocketMessageType.Binary, data.IsEmpty, CancellationToken.None).ConfigureAwait(false);
                 if (!data.IsEmpty)
                 {
-                    await socket.SendAsync(data, WebSocketMessageType.Binary, true, cancellationToken).ConfigureAwait(false);
+                    await socket.SendAsync(data, WebSocketMessageType.Binary, true, CancellationToken.None).ConfigureAwait(false);
                 }
             }
             finally

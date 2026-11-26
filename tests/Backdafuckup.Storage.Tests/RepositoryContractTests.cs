@@ -145,6 +145,62 @@ public abstract class RepositoryContractTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_copy_comes_in_under_a_new_id_with_only_the_missing_chunks_and_an_interrupted_one_is_resumed()
+    {
+        var repo = await CreateAsync();
+        var target = (IRepositoryTransfer)repo;
+        var sourceRoot = Path.Combine(Path.GetTempPath(), "bdfu-copy-source-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var source = await LocalDirectoryRepository.CreateAsync(sourceRoot, Ct, ChunkSize, 3, Time);
+            var disk = RandomNumberGenerator.GetBytes(ChunkSize * 12);
+            var first = await BackupAsync(source, "vm-1", disk);
+
+            // Interrupted after a few chunks: nothing is committed.
+            var copyId = Guid.CreateVersion7();
+            using (var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct))
+            {
+                var sent = 0;
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RepositoryCopier.CopyRestorePointAsync(
+                    source, first, target, copyId, null, null, _ => { if (++sent == 6) { stop.Cancel(); } }, "the first point", "the source", stop.Token));
+            }
+
+            Assert.False(await target.ContainsRestorePointAsync(copyId, Ct));
+
+            // Again: what came in before is found and not sent again; the copy is adjusted, verified and reads back.
+            var copied = await RepositoryCopier.CopyRestorePointAsync(
+                source, first, target, copyId, m => m with { Job = null, Vm = m.Vm with { Name = "vm-1 (copy)" } }, null, null, "the first point", "the source", Ct);
+            Assert.False(copied.AlreadyThere);
+            Assert.Equal(12, copied.Chunks);
+            Assert.True(copied.ReusedChunks > 0, $"reused {copied.ReusedChunks} of {copied.Chunks}");
+            await using (var reader = await repo.OpenRestorePointAsync(copyId, Ct))
+            {
+                Assert.Equal((copyId, "vm-1 (copy)"), (reader.Manifest.RestorePointId, reader.Manifest.Vm.Name));
+                Assert.Equal(disk, await RestoreAsync(reader.Chunks, await reader.ReadDiskIndexAsync("0", Ct)));
+            }
+
+            // A later point with two changed chunks: only those are sent.
+            RandomNumberGenerator.Fill(disk.AsSpan(ChunkSize * 3, ChunkSize * 2));
+            var second = await BackupAsync(source, "vm-1", disk);
+            var again = await RepositoryCopier.CopyRestorePointAsync(source, second, target, Guid.CreateVersion7(), null, null, null, "the second point", "the source", Ct);
+            Assert.Equal((12, 10), (again.Chunks, again.ReusedChunks));
+
+            // The same copy once more (a crash after the commit): it is there already.
+            var repeat = await RepositoryCopier.CopyRestorePointAsync(
+                source, first, target, copyId, m => m with { Job = null, Vm = m.Vm with { Name = "vm-1 (copy)" } }, null, null, "the first point", "the source", Ct);
+            Assert.True(repeat.AlreadyThere);
+            Assert.True((await repo.VerifyAsync(copyId, VerifyDepth.Full, null, Ct)).Ok);
+        }
+        finally
+        {
+            if (Directory.Exists(sourceRoot))
+            {
+                Directory.Delete(sourceRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public async Task A_sql_backup_is_written_and_read_back_file_by_file()
     {
         var repo = await CreateAsync();

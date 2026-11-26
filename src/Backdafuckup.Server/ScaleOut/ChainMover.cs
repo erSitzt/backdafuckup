@@ -64,7 +64,7 @@ public sealed class ChainMover(
         var (source, sourceName) = await OpenAsync(chain.FromExtentId, cancellationToken).ConfigureAwait(false);
         var (target, targetName) = await OpenAsync(chain.ToExtentId, cancellationToken).ConfigureAwait(false);
         var targetRow = await CheckTargetAsync(chain, cancellationToken).ConfigureAwait(false);
-        var throttle = new Throttle(settings.MaxMoveMBps, time);
+        var throttle = new TransferThrottle(settings.MaxMoveMBps, time);
 
         // What the target lacks, measured: a chain shares chunks with others (dedupe), so its own new data says little.
         var size = await MeasureAsync(chain.JobId, chain.ObjectNativeId, chain.FromExtentId, chain.ToExtentId, cancellationToken).ConfigureAwait(false);
@@ -225,7 +225,7 @@ public sealed class ChainMover(
 
     /// <summary>One pass over the chain's points on the source: copies those the target lacks; returns how many it copied.</summary>
     private async Task<int> CopyPassAsync(
-        ChainToMove chain, Guid sessionId, IRepositoryTransfer source, IRepositoryTransfer target, Throttle throttle, Action<long> copied, IOperationLog log, CancellationToken cancellationToken)
+        ChainToMove chain, Guid sessionId, IRepositoryTransfer source, IRepositoryTransfer target, TransferThrottle throttle, Action<long> copied, IOperationLog log, CancellationToken cancellationToken)
     {
         List<RestorePointEntity> points;
         await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
@@ -271,68 +271,16 @@ public sealed class ChainMover(
     }
 
     /// <summary>Copies one pinned restore point with its id; reuses an identical copy a crashed move left. Returns the bytes copied.</summary>
-    private async Task<(long Bytes, string? Path)> CopyPointAsync(RestorePointEntity point, IRepositoryTransfer source, IRepositoryTransfer target, Throttle throttle, Action<long> copied, CancellationToken cancellationToken)
+    private static async Task<(long Bytes, string? Path)> CopyPointAsync(RestorePointEntity point, IRepositoryTransfer source, IRepositoryTransfer target, TransferThrottle throttle, Action<long> copied, CancellationToken cancellationToken)
     {
-        var files = await source.ReadRestorePointFilesAsync(point.Id, cancellationToken).ConfigureAwait(false);
-        var manifest = JsonSerializer.Deserialize(files[0].Content, CoreJsonContext.Default.RestorePointManifest)
-            ?? throw new InvalidDataException($"The manifest of restore point {point.Id} cannot be read.");
-        if (await target.ContainsRestorePointAsync(point.Id, cancellationToken).ConfigureAwait(false))
-        {
-            var existing = await ((IBackupRepository)target).OpenRestorePointAsync(point.Id, cancellationToken).ConfigureAwait(false);
-            await using (existing.ConfigureAwait(false))
-            {
-                if (JsonSerializer.Serialize(existing.Manifest with { RepositoryId = manifest.RepositoryId }, CoreJsonContext.Default.RestorePointManifest)
-                    == JsonSerializer.Serialize(manifest, CoreJsonContext.Default.RestorePointManifest))
-                {
-                    return (0, null);
-                }
-            }
-
-            await target.TryDeleteRestorePointAsync(point.Id, DeleteWait, cancellationToken).ConfigureAwait(false);
-        }
-
-        var ids = await source.ListRestorePointChunksAsync(point.Id, cancellationToken).ConfigureAwait(false);
-        long bytes = 0;
-        string path;
-        await using (var import = target.BeginImport(point.Id, manifest))
-        {
-            var missing = ids.Where(id => !import.TryReuseChunk(id)).ToList();
-            var locator = (IChunkLocator)source;
-            var plan = await locator.PlanReadAsync(missing, cancellationToken).ConfigureAwait(false);
-            if (plan.Missing.Count > 0)
-            {
-                throw new InvalidDataException($"{plan.Missing.Count} chunk(s) of the restore point of {point.VmName} from {point.CreatedUtc.ToLocalTime():g} are missing on the source extent; verify it.");
-            }
-
-            await foreach (var chunk in locator.ReadStoredAsync(plan, cancellationToken).ConfigureAwait(false))
-            {
-                await import.PutEncodedChunkAsync(chunk.Id, chunk.Record, cancellationToken).ConfigureAwait(false);
-                bytes += chunk.Record.Length;
-                copied(chunk.Record.Length);
-                await throttle.WaitAsync(chunk.Record.Length, cancellationToken).ConfigureAwait(false);
-            }
-
-            foreach (var file in files.Skip(1))
-            {
-                await import.WriteFileAsync(file.Name, file.Content, cancellationToken).ConfigureAwait(false);
-            }
-
-            path = (await import.CommitAsync(null, cancellationToken).ConfigureAwait(false)).Path;
-        }
-
-        var verify = await ((IBackupRepository)target).VerifyAsync(point.Id, VerifyDepth.Quick, null, cancellationToken).ConfigureAwait(false);
-        if (!verify.Ok)
-        {
-            await target.TryDeleteRestorePointAsync(point.Id, DeleteWait, cancellationToken).ConfigureAwait(false);
-            throw new InvalidDataException($"The copy of the restore point of {point.VmName} from {point.CreatedUtc.ToLocalTime():g} did not verify: {string.Join("; ", verify.Problems.Take(3))}");
-        }
-
-        return (bytes, path);
+        var outcome = await RepositoryCopier.CopyRestorePointAsync(
+            source, point.Id, target, point.Id, null, throttle, copied, $"the restore point of {point.VmName} from {point.CreatedUtc.ToLocalTime():g}", "the source extent", cancellationToken).ConfigureAwait(false);
+        return (outcome.Bytes, outcome.Path);
     }
 
     /// <summary>Copies the chain's SQL Server backups on the source and switches each at once; returns how many it switched.</summary>
     private async Task<int> MoveSqlBackupsAsync(
-        ChainToMove chain, Guid sessionId, IRepositoryTransfer source, IRepositoryTransfer target, Throttle throttle, Action<long> copied, IOperationLog log, CancellationToken cancellationToken)
+        ChainToMove chain, Guid sessionId, IRepositoryTransfer source, IRepositoryTransfer target, TransferThrottle throttle, Action<long> copied, IOperationLog log, CancellationToken cancellationToken)
     {
         List<SqlBackupEntity> backups;
         await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
@@ -391,42 +339,11 @@ public sealed class ChainMover(
         return switched;
     }
 
-    private static async Task<(string? Path, long Bytes)> CopySqlBackupAsync(SqlBackupEntity backup, IRepositoryTransfer source, IRepositoryTransfer target, Throttle throttle, Action<long> copied, CancellationToken cancellationToken)
+    private static async Task<(string? Path, long Bytes)> CopySqlBackupAsync(SqlBackupEntity backup, IRepositoryTransfer source, IRepositoryTransfer target, TransferThrottle throttle, Action<long> copied, CancellationToken cancellationToken)
     {
-        var files = await source.ReadSqlBackupFilesAsync(backup.Id, cancellationToken).ConfigureAwait(false);
-        var manifest = JsonSerializer.Deserialize(files[0].Content, Core.Repository.SqlBackupJsonContext.Default.SqlBackupManifest)
-            ?? throw new InvalidDataException($"The manifest of SQL Server backup {backup.Id} cannot be read.");
-        if (await target.ContainsSqlBackupAsync(backup.Id, cancellationToken).ConfigureAwait(false))
-        {
-            await target.TryDeleteSqlBackupAsync(backup.Id, DeleteWait, cancellationToken).ConfigureAwait(false);
-        }
-
-        var ids = await source.ListSqlBackupChunksAsync(backup.Id, cancellationToken).ConfigureAwait(false);
-        long bytes = 0;
-        await using var import = target.BeginSqlImport(backup.Id, manifest);
-        var missing = ids.Where(id => !import.TryReuseChunk(id)).ToList();
-        var locator = (IChunkLocator)source;
-        var plan = await locator.PlanReadAsync(missing, cancellationToken).ConfigureAwait(false);
-        if (plan.Missing.Count > 0)
-        {
-            throw new InvalidDataException($"{plan.Missing.Count} chunk(s) of the SQL Server backup of {backup.VmName} from {backup.CreatedUtc.ToLocalTime():g} are missing on the source extent.");
-        }
-
-        await foreach (var chunk in locator.ReadStoredAsync(plan, cancellationToken).ConfigureAwait(false))
-        {
-            await import.PutEncodedChunkAsync(chunk.Id, chunk.Record, cancellationToken).ConfigureAwait(false);
-            bytes += chunk.Record.Length;
-            copied(chunk.Record.Length);
-            await throttle.WaitAsync(chunk.Record.Length, cancellationToken).ConfigureAwait(false);
-        }
-
-        foreach (var file in files.Skip(1))
-        {
-            await import.WriteFileAsync(file.Name, file.Content, cancellationToken).ConfigureAwait(false);
-        }
-
-        var info = await import.CommitAsync(null, cancellationToken).ConfigureAwait(false);
-        return (info.Path, bytes);
+        var outcome = await RepositoryCopier.CopySqlBackupAsync(
+            source, backup.Id, target, backup.Id, null, throttle, copied, $"the SQL Server backup of {backup.VmName} from {backup.CreatedUtc.ToLocalTime():g}", "the source extent", cancellationToken).ConfigureAwait(false);
+        return (outcome.Path, outcome.Bytes);
     }
 
     /// <summary>
@@ -668,27 +585,4 @@ public sealed class ChainMover(
     }
 
     private static string Describe(ChainToMove chain) => chain.JobId is null ? $"{chain.ObjectName} (restore points of no job)" : chain.ObjectName;
-
-    /// <summary>Keeps a move at or below a rate (MB/s), so backups on the same disks keep their speed.</summary>
-    private sealed class Throttle(int? megabytesPerSecond, TimeProvider time)
-    {
-        private readonly long _started = time.GetTimestamp();
-        private long _bytes;
-
-        public async Task WaitAsync(long bytes, CancellationToken cancellationToken)
-        {
-            if (megabytesPerSecond is not { } rate)
-            {
-                return;
-            }
-
-            _bytes += bytes;
-            var due = TimeSpan.FromSeconds(_bytes / (rate * 1_000_000.0));
-            var elapsed = time.GetElapsedTime(_started);
-            if (due > elapsed)
-            {
-                await Task.Delay(due - elapsed, time, cancellationToken).ConfigureAwait(false);
-            }
-        }
-    }
 }

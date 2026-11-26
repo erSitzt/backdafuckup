@@ -85,6 +85,10 @@ public interface ISqlBackupImport : IAsyncDisposable
     /// <summary>Like <see cref="IRestorePointImport.TryReuseChunk"/>.</summary>
     bool TryReuseChunk(ChunkId id);
 
+    /// <summary>Like <see cref="IRestorePointImport.TryReuseChunksAsync"/>.</summary>
+    ValueTask<bool[]> TryReuseChunksAsync(IReadOnlyList<ChunkId> ids, CancellationToken cancellationToken) =>
+        ValueTask.FromResult(ids.Select(TryReuseChunk).ToArray());
+
     ValueTask<ChunkPutResult> PutEncodedChunkAsync(ChunkId id, ReadOnlyMemory<byte> stored, CancellationToken cancellationToken);
 
     Task WriteFileAsync(string name, ReadOnlyMemory<byte> content, CancellationToken cancellationToken);
@@ -105,6 +109,13 @@ public interface IRestorePointImport : IAsyncDisposable
     /// the same time does not remove it) and need not be read from the source and put.
     /// </summary>
     bool TryReuseChunk(ChunkId id);
+
+    /// <summary>
+    /// <see cref="TryReuseChunk"/> for many chunks at once: one round trip per batch where the repository is on another
+    /// machine. The answer has one entry per id, in order.
+    /// </summary>
+    ValueTask<bool[]> TryReuseChunksAsync(IReadOnlyList<ChunkId> ids, CancellationToken cancellationToken) =>
+        ValueTask.FromResult(ids.Select(TryReuseChunk).ToArray());
 
     /// <summary>Stores a chunk's record unchanged after decoding it and checking its hash (<see cref="ChunkCorruptException"/> if damaged).</summary>
     ValueTask<ChunkPutResult> PutEncodedChunkAsync(ChunkId id, ReadOnlyMemory<byte> stored, CancellationToken cancellationToken);

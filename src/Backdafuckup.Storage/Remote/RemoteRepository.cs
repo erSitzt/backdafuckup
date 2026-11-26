@@ -608,6 +608,31 @@ public sealed class RemoteRepository(
         public async ValueTask DisposeAsync() => await ReleaseAsync(caller, handle).ConfigureAwait(false);
     }
 
+    /// <summary>Chunk ids per reuse check of an import (32 bytes each): few round trips, small frames.</summary>
+    private const int ReuseBatch = 4096;
+
+    /// <summary>Asks the host which chunks it holds (and keeps them for the import), <see cref="ReuseBatch"/> ids per round trip.</summary>
+    private static async ValueTask<bool[]> ReuseInBatchesAsync(RepositoryCaller caller, string host, long handle, IReadOnlyList<ChunkId> ids, CancellationToken cancellationToken)
+    {
+        var answer = new bool[ids.Count];
+        for (var start = 0; start < ids.Count; start += ReuseBatch)
+        {
+            var batch = ids.Skip(start).Take(ReuseBatch).ToArray();
+            using var reply = await caller.CallAsync(RepoOp.TryReuse, new HandleArgs(handle), ChunkIds.Pack(batch), cancellationToken).ConfigureAwait(false);
+            if (reply.Data.Length != batch.Length)
+            {
+                throw new InvalidDataException($"The repository on {host} answered {reply.Data.Length} of {batch.Length} chunk reuse checks.");
+            }
+
+            for (var i = 0; i < batch.Length; i++)
+            {
+                answer[start + i] = reply.Data.Span[i] != 0;
+            }
+        }
+
+        return answer;
+    }
+
     /// <summary>
     /// A restore point coming in on the host (a move, a restore from tape, a copy): chunks as stored records, its files, then
     /// the manifest, adjusted here (the adjustment cannot travel) and written there under the new id.
@@ -621,6 +646,9 @@ public sealed class RemoteRepository(
             using var reply = await caller.CallAsync(RepoOp.TryReuse, new HandleArgs(handle), ChunkIds.Pack([chunk]), CancellationToken.None).ConfigureAwait(false);
             return reply.Data.Length == 1 && reply.Data.Span[0] != 0;
         }).GetAwaiter().GetResult();
+
+        public ValueTask<bool[]> TryReuseChunksAsync(IReadOnlyList<ChunkId> ids, CancellationToken cancellationToken) =>
+            ReuseInBatchesAsync(caller, repository.HostName, handle, ids, cancellationToken);
 
         public async ValueTask<ChunkPutResult> PutEncodedChunkAsync(ChunkId chunk, ReadOnlyMemory<byte> stored, CancellationToken cancellationToken)
         {
@@ -655,6 +683,9 @@ public sealed class RemoteRepository(
             using var reply = await caller.CallAsync(RepoOp.TryReuse, new HandleArgs(handle), ChunkIds.Pack([chunk]), CancellationToken.None).ConfigureAwait(false);
             return reply.Data.Length == 1 && reply.Data.Span[0] != 0;
         }).GetAwaiter().GetResult();
+
+        public ValueTask<bool[]> TryReuseChunksAsync(IReadOnlyList<ChunkId> ids, CancellationToken cancellationToken) =>
+            ReuseInBatchesAsync(caller, repository.HostName, handle, ids, cancellationToken);
 
         public async ValueTask<ChunkPutResult> PutEncodedChunkAsync(ChunkId chunk, ReadOnlyMemory<byte> stored, CancellationToken cancellationToken)
         {
