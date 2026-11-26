@@ -261,7 +261,10 @@ public sealed record JobDto(
     bool FailoverToStandardBackup = true,
     ComputerBackupSettingsDto? Computer = null,
     int HiddenObjects = 0,
-    IReadOnlyList<Guid>? ProxyIds = null);
+    IReadOnlyList<Guid>? ProxyIds = null,
+    int RetentionWeekly = 0,
+    int RetentionMonthly = 0,
+    int RetentionYearly = 0);
 
 /// <summary>
 /// SQL Server backups the agent runs in the job's VMs (the log chain): transaction log backups every
@@ -297,6 +300,15 @@ public sealed record SaveJobDto
     public required Guid RepositoryId { get; init; }
 
     public int RetentionPoints { get; init; } = 14;
+
+    /// <summary>Besides the newest points: the newest restore point of each of this many recent weeks (GFS; 0: none).</summary>
+    public int RetentionWeekly { get; init; }
+
+    /// <summary>The newest restore point of each of this many recent months (0: none).</summary>
+    public int RetentionMonthly { get; init; }
+
+    /// <summary>The newest restore point of each of this many recent years (0: none).</summary>
+    public int RetentionYearly { get; init; }
 
     public required ScheduleDto Schedule { get; init; }
 

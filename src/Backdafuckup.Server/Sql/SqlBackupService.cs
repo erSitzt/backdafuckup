@@ -807,9 +807,9 @@ public sealed class SqlBackupService(
     }
 
     /// <summary>
-    /// Removes SQL backups the VM's point-in-time window no longer needs. The window is that of its restore points: native
-    /// and system fulls back to the oldest kept restore point (plus the newest one before it), log backups back to the
-    /// oldest kept base.
+    /// Removes SQL backups the VM's point-in-time window no longer needs. The window is that of its newest restore points
+    /// (the job's count, not its weekly, monthly or yearly points): native and system fulls back to the oldest of them
+    /// (plus the newest one before it), log backups back to the oldest kept base.
     /// </summary>
     public async Task<int> ApplyRetentionAsync(Guid jobId, string vmNativeId, CancellationToken cancellationToken)
     {
@@ -827,8 +827,10 @@ public sealed class SqlBackupService(
             return 0;
         }
 
-        var oldestPoint = await db.RestorePoints.Where(r => r.JobId == jobId && r.VmNativeId == vmNativeId && r.State == RestorePointState.Available)
-            .MinAsync(r => (DateTimeOffset?)r.CreatedUtc, cancellationToken).ConfigureAwait(false);
+        // The newest N restore points set the window; weekly, monthly and yearly points keep only the snapshot fulls in them.
+        var pointTimes = await db.RestorePoints.Where(r => r.JobId == jobId && r.VmNativeId == vmNativeId && r.State == RestorePointState.Available)
+            .Select(r => r.CreatedUtc).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var oldestPoint = RetentionPlanner.CountWindowStart(pointTimes, job.RetentionPoints);
         var fulls = backups.Where(b => b.Kind == SqlBackupKind.Full).ToList();
 
         // Without restore points the newest native full is the start of the window.

@@ -502,9 +502,21 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("repository_id");
 
+                    b.Property<int>("RetentionMonthly")
+                        .HasColumnType("integer")
+                        .HasColumnName("retention_monthly");
+
                     b.Property<int>("RetentionPoints")
                         .HasColumnType("integer")
                         .HasColumnName("retention_points");
+
+                    b.Property<int>("RetentionWeekly")
+                        .HasColumnType("integer")
+                        .HasColumnName("retention_weekly");
+
+                    b.Property<int>("RetentionYearly")
+                        .HasColumnType("integer")
+                        .HasColumnName("retention_yearly");
 
                     b.Property<int>("RetryCount")
                         .HasColumnType("integer")

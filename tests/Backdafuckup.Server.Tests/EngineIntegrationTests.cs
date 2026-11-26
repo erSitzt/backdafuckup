@@ -143,6 +143,44 @@ public sealed partial class EngineIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Weekly_points_stay_beyond_the_newest_restore_points_until_their_week_is_too_old()
+    {
+        var (vmUuid, disks) = _pool.AddVm("archive", DiskSize);
+        var (jobId, _) = await SeedAsync(vmUuid, retention: 1);
+        await using (var db = await DbAsync())
+        {
+            await db.Jobs.Where(j => j.Id == jobId).ExecuteUpdateAsync(x => x.SetProperty(j => j.RetentionWeekly, 2), Ct);
+        }
+
+        var queue = Services.GetRequiredService<SessionQueue>();
+        async Task<(Guid Point, Guid Session)> BackUpAsync(int daysAgo)
+        {
+            _pool.WriteDisk(disks[0], 0, [(byte)daysAgo, 1, 2]);
+            var session = await RunAsync(queue.EnqueueBackupAsync(jobId, SessionRunMode.Incremental, "test", Ct));
+            Assert.Equal(SessionState.Succeeded, session.State);
+            var point = await LatestRestorePointAsync();
+            await using var db = await DbAsync();
+            await db.RestorePoints.Where(r => r.Id == point.Id).ExecuteUpdateAsync(x => x.SetProperty(r => r.CreatedUtc, r => r.CreatedUtc.AddDays(-daysAgo)), Ct);
+            return (point.Id, session.Id);
+        }
+
+        // Three weeks ago, last week, today: one newest point and two weekly ones (this week's and last week's) stay.
+        var threeWeeksAgo = await BackUpAsync(21);
+        var lastWeek = await BackUpAsync(7);
+        var today = await BackUpAsync(0);
+
+        await using (var db = await DbAsync())
+        {
+            var kept = await db.RestorePoints.Where(r => r.JobId == jobId && r.State == RestorePointState.Available).Select(r => r.Id).ToListAsync(Ct);
+            Assert.Equal(new[] { lastWeek.Point, today.Point }.Order(), kept.Order());
+            var log = await db.SessionLog.Where(l => l.SessionId == today.Session).Select(l => l.Message).ToListAsync(Ct);
+            Assert.Contains(log, m => m.StartsWith("Retention: removed restore point of", StringComparison.Ordinal));
+            Assert.Contains(log, m => m.Contains("1 restore point(s), 2 weekly): 1 older restore point(s) kept as weekly", StringComparison.Ordinal));
+            Assert.False(await db.RestorePoints.AnyAsync(r => r.Id == threeWeeksAgo.Point, Ct));
+        }
+    }
+
+    [Fact]
     public async Task A_disk_marked_nobak_is_not_backed_up_and_comes_back_empty_on_restore()
     {
         var (vmUuid, disks) = _pool.AddVm("appserver", DiskSize, DiskSize / 2);

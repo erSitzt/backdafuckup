@@ -513,6 +513,14 @@ The page lists every VM and Kubernetes namespace with restore points once, with 
 - Long lists show 100 VMs per block, then *Show all*.
 - **API:** `GET /api/restore-points/vms` returns one row per VM with the same filters (`q`, `jobId`, `repositoryId`, `content`, `consistency`, `state`, `olderThanDays`; see the API reference). The restore points of a VM: `GET /api/restore-points?vmId=…&jobId=…`.
 
+**Retention** (job → *Storage*): *Restore points to keep* keeps the newest N restore points of each VM, namespace or computer; older ones are deleted after each run. Under *Keep longer* the job also keeps, for each of that many recent weeks, months and years, the newest restore point of that period (GFS):
+- weeks start on Monday (ISO 8601); weeks, months and years are counted in the time zone of the job's schedule, and the current one counts;
+- a period without a restore point (the job did not run, or every run failed) does not use up a slot: 4 weekly points are the newest points of the 4 most recent weeks that have one;
+- a restore point can count for several of them (the newest point is usually also this week's, month's and year's); the session log says how many older points stay as weekly, monthly or yearly points;
+- every restore point holds all its data (deduplicated), so a kept point never needs its neighbours; space grows only by the blocks that changed between the kept points;
+- SQL Server log backups reach back only to the oldest of the newest N points (see *Log backups and point-in-time restore*);
+- 0 (the default) keeps no such points; `PUT /api/jobs/{id}` takes `retentionWeekly`, `retentionMonthly` and `retentionYearly`.
+
 JSON responses of the API are compressed (Brotli or gzip) when the client accepts it, except those of `/api/setup`, `/api/auth` and `/api/tokens`, which can carry secrets.
 
 **Entire VM to the original location:**
@@ -693,7 +701,7 @@ A job backs up the transaction logs of the SQL Server databases in its VMs when 
 
 **Interruptions:** while the backup server is down, no log backups run; the log grows in the VM, and the chain stays intact (the next run catches up and warns about the RPO). Files whose upload fails stay in the VM (`sql-backups\queue.json` in the agent folder) and are sent first with the next run. A backup interrupted by an agent restart is resolved through `msdb`: a finished one is sent, a partial file is deleted; nothing is reported as backed up that was not.
 
-**Retention:** the point-in-time window of a VM is the window of its restore points. Kept are native and system fulls back to the oldest restore point the job keeps (plus the newest one before it), and log backups back to the oldest kept base. Retention runs once a day per VM; backups in use by a running restore stay until the next run.
+**Retention:** the point-in-time window of a VM is the window of its newest restore points (the job's *Restore points to keep*; weekly, monthly and yearly points do not stretch it). Kept are native and system fulls back to the oldest of those restore points (plus the newest one before it), and log backups back to the oldest kept base. A weekly, monthly or yearly point keeps the databases as they were in its snapshot. Retention runs once a day per VM; backups in use by a running restore stay until the next run.
 
 **Restore to a point in time** (*SQL Server* → database)
 - The timeline shows what the backups cover (green), gaps (with their reason) and the restore points, full and log backups. Choose *latest*, drag the slider, use the jump buttons, or type a time to the second (local time of the browser). The plan below says which base and how many log backups the restore uses, and the time it reaches.

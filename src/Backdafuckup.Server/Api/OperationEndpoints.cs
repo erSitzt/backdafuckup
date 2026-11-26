@@ -887,6 +887,11 @@ public static class OperationEndpoints
             errors["retentionPoints"] = ["Keep between 1 and 10000 restore points."];
         }
 
+        if (request.RetentionWeekly is < 0 or > 520 || request.RetentionMonthly is < 0 or > 240 || request.RetentionYearly is < 0 or > 100)
+        {
+            errors["retentionWeekly"] = ["Keep between 0 and 520 weekly, 0 and 240 monthly and 0 and 100 yearly restore points."];
+        }
+
         if (connectionKind is null)
         {
             errors["connectionId"] = ["Unknown pool or cluster."];
@@ -968,6 +973,9 @@ public static class OperationEndpoints
         job.ConnectionId = request.ConnectionId;
         job.RepositoryId = request.RepositoryId;
         job.RetentionPoints = request.RetentionPoints;
+        job.RetentionWeekly = request.RetentionWeekly;
+        job.RetentionMonthly = request.RetentionMonthly;
+        job.RetentionYearly = request.RetentionYearly;
         job.Schedule = request.Schedule.FromDto();
         job.MaxParallelVms = Math.Clamp(request.MaxParallelVms, 1, 16);
         job.NbdConnectionsPerDisk = Math.Clamp(request.NbdConnectionsPerDisk, 1, 12);

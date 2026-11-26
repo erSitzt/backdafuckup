@@ -442,6 +442,15 @@ public sealed class BackupJob
 
     public int RetentionPoints { get; set; } = 14;
 
+    /// <summary>Besides the newest <see cref="RetentionPoints"/>: the newest restore point of each of this many recent weeks (GFS).</summary>
+    public int RetentionWeekly { get; set; }
+
+    /// <summary>The newest restore point of each of this many recent months.</summary>
+    public int RetentionMonthly { get; set; }
+
+    /// <summary>The newest restore point of each of this many recent years.</summary>
+    public int RetentionYearly { get; set; }
+
     public JobSchedule Schedule { get; set; } = new();
 
     public int MaxParallelVms { get; set; } = 2;
@@ -527,6 +536,9 @@ public sealed class BackupJob
     public List<BackupJobObject> Objects { get; set; } = [];
 
     public uint Version { get; set; }
+
+    /// <summary>The job's retention: the newest points plus weekly, monthly and yearly ones.</summary>
+    public Engine.RetentionPolicy Retention() => new(RetentionPoints, RetentionWeekly, RetentionMonthly, RetentionYearly);
 }
 
 public sealed class BackupJobObject

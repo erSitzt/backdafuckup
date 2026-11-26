@@ -69,7 +69,8 @@ internal static class ApiMapping
         j.GuestProcessing, j.GuestFailurePolicy.ToString(), j.GuestCredentialId, j.GuestProcessingMode.ToString(), j.SqlCredentialId, j.SqlSnapshotCopyOnly,
         j.SqlBackup.ToDto(), j.KubernetesPodVolumes, j.SqlBackup.Enabled ? sqlNext : null, j.FromStorageSnapshots, j.MaxVmsPerArraySnapshot, j.FailoverToStandardBackup,
         new ComputerBackupSettingsDto(j.Computer.ExcludeUsbDisks, j.Computer.CopyOnly, j.Computer.LowPriority, j.Computer.MaxMbps, j.Computer.WaitOnlineMinutes, j.Computer.CatchUp,
-            Lines(j.Computer.Folders), Lines(j.Computer.ExcludeMasks)), ProxyIds: j.ProxyIds);
+            Lines(j.Computer.Folders), Lines(j.Computer.ExcludeMasks)), ProxyIds: j.ProxyIds,
+        RetentionWeekly: j.RetentionWeekly, RetentionMonthly: j.RetentionMonthly, RetentionYearly: j.RetentionYearly);
 
     /// <summary>The lines of a multi-line setting, trimmed, without empty ones.</summary>
     public static IReadOnlyList<string> Lines(string? text) =>

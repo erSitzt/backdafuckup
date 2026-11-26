@@ -1865,8 +1865,26 @@ public sealed partial class ApiIntegrationTests : IAsyncLifetime
             Assert.Equal(0, await service.ApplyRetentionAsync(lab.Point.JobId!.Value, lab.Point.VmNativeId, Ct));
 
             // One older than the oldest restore point: removed with its backup sets, from the catalog and the repository.
+            // An older weekly point (beyond the job's count of 1) does not stretch the window.
             await AgeAsync(backups[0].Id);
+            var weekly = Guid.CreateVersion7();
+            await using (var db = await dbFactory.CreateDbContextAsync(Ct))
+            {
+                db.RestorePoints.Add(new Backdafuckup.Server.Data.RestorePointEntity
+                {
+                    Id = weekly, RepositoryId = lab.Point.RepositoryId, JobId = lab.Point.JobId, JobName = "weekly", PlatformId = "xcp-ng", VmNativeId = lab.Point.VmNativeId,
+                    VmName = "weekly", CreatedUtc = lab.Point.CreatedUtc.AddDays(-7), State = Backdafuckup.Server.Data.RestorePointState.Available,
+                });
+                await db.SaveChangesAsync(Ct);
+                await db.Jobs.Where(j => j.Id == lab.Point.JobId).ExecuteUpdateAsync(x => x.SetProperty(j => j.RetentionPoints, 1).SetProperty(j => j.RetentionWeekly, 2), Ct);
+            }
+
             Assert.Equal(1, await service.ApplyRetentionAsync(lab.Point.JobId!.Value, lab.Point.VmNativeId, Ct));
+            await using (var db = await dbFactory.CreateDbContextAsync(Ct))
+            {
+                await db.RestorePoints.Where(r => r.Id == weekly).ExecuteDeleteAsync(Ct);
+            }
+
             Assert.Equal([backups[1].Id], (await BackupsAsync()).Select(b => b.Id));
             Assert.Equal([backups[1].Id], await StoredAsync());
             await using (var db = await dbFactory.CreateDbContextAsync(Ct))

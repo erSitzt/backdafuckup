@@ -270,6 +270,18 @@ else
                         <MudNumericField @bind-Value="_retention" Label="Restore points to keep" Min="1" Max="10000" Variant="Variant.Outlined"
                                          HelperText="Older ones are deleted after each run." />
                     </div>
+                    <div class="form-wide">
+                        <div class="form-subhead">Keep longer</div>
+                        <div class="field-grid cols-fixed">
+                            <MudNumericField @bind-Value="_retentionWeekly" Label="Weekly" Min="0" Max="520" Variant="Variant.Outlined" HelperText="Weeks, from Monday" />
+                            <MudNumericField @bind-Value="_retentionMonthly" Label="Monthly" Min="0" Max="240" Variant="Variant.Outlined" HelperText="Months" />
+                            <MudNumericField @bind-Value="_retentionYearly" Label="Yearly" Min="0" Max="100" Variant="Variant.Outlined" HelperText="Years" />
+                        </div>
+                        <MudText Typo="Typo.caption" Class="help-text">
+                            Besides the newest restore points, the newest point of each of that many recent weeks, months and years stays, in the schedule's time zone; 0 keeps none.
+                            SQL Server log backups reach back only to the oldest of the newest restore points; a weekly, monthly or yearly point keeps its databases as they were in its snapshot.
+                        </MudText>
+                    </div>
 
                     @if (IsComputers)
                     {
@@ -721,7 +733,7 @@ else
                             <div class="summary-card-head"><MudIcon Icon="@AppIcons.Repository" Size="Size.Small" /> Storage</div>
                             <dl class="summary-list">
                                 <dt>Repository</dt><dd>@_repositories.FirstOrDefault(r => r.Id == _repositoryId)?.Name</dd>
-                                <dt>Retention</dt><dd>@_retention restore points</dd>
+                                <dt>Retention</dt><dd>@RetentionText()</dd>
                                 @if (IsCluster)
                                 {
                                     <dt>In parallel</dt><dd>@_parallelVms namespace(s), @_parallelDisks volume(s) per namespace</dd>
@@ -852,13 +864,23 @@ else
         await LoadVmsAsync();
     }
 
+    /// <summary>The retention in words, e.g. "14 restore points, 4 weekly, 12 monthly".</summary>
+    private string RetentionText() =>
+        string.Join(", ", new[]
+        {
+            $"{_retention} restore points",
+            _retentionWeekly > 0 ? $"{_retentionWeekly} weekly" : null,
+            _retentionMonthly > 0 ? $"{_retentionMonthly} monthly" : null,
+            _retentionYearly > 0 ? $"{_retentionYearly} yearly" : null,
+        }.OfType<string>());
+
     /// <summary>What was chosen in each step, under its label in the step bar.</summary>
     private IReadOnlyList<string?> Hints() =>
     [
         string.IsNullOrWhiteSpace(_name) ? null : _name.Trim(),
         _selected.Count == 0 && string.IsNullOrWhiteSpace(_labelSelector) ? null
             : IsCluster ? $"{_selected.Count} namespace(s){(string.IsNullOrWhiteSpace(_labelSelector) ? string.Empty : " + by labels")}" : IsComputers ? $"{_selected.Count} computer(s)" : _withMemory.Count > 0 ? $"{_selected.Count} VM(s), {_withMemory.Count} with memory" : $"{_selected.Count} VM(s)",
-        _repositories?.FirstOrDefault(r => r.Id == _repositoryId) is { } repository ? $"{repository.Name} · {_retention} points" : null,
+        _repositories?.FirstOrDefault(r => r.Id == _repositoryId) is { } repository ? $"{repository.Name} · {_retention} points{(_retentionWeekly + _retentionMonthly + _retentionYearly > 0 ? " + GFS" : string.Empty)}" : null,
         Jobs.Describe(Schedule()),
         null,
     ];
@@ -961,6 +983,9 @@ else
     private Guid _connectionId;
     private Guid _repositoryId;
     private int _retention = 14;
+    private int _retentionWeekly;
+    private int _retentionMonthly;
+    private int _retentionYearly;
     private int _parallelVms = 2;
     private int _nbdConnections = 4;
     private int _parallelDisks = 2;
@@ -1043,6 +1068,9 @@ else
             }
             _repositoryId = job.RepositoryId;
             _retention = job.RetentionPoints;
+            _retentionWeekly = job.RetentionWeekly;
+            _retentionMonthly = job.RetentionMonthly;
+            _retentionYearly = job.RetentionYearly;
             _parallelVms = job.MaxParallelVms;
             _nbdConnections = job.NbdConnectionsPerDisk;
             _parallelDisks = job.MaxParallelDisks;
@@ -1231,6 +1259,9 @@ else
             ConnectionId = _connectionId,
             RepositoryId = _repositoryId,
             RetentionPoints = _retention,
+            RetentionWeekly = _retentionWeekly,
+            RetentionMonthly = _retentionMonthly,
+            RetentionYearly = _retentionYearly,
             Schedule = Schedule(),
             Objects = IsCluster && _wholeCluster
                 ? [new JobObjectDto(KubernetesClusterScope.JobObject(ExcludeList()), KubernetesClusterScope.Describe(ExcludeList()))]

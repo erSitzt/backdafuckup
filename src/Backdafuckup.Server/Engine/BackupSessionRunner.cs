@@ -279,7 +279,10 @@ public sealed class BackupSessionRunner(
         return (members, selections);
     }
 
-    /// <summary>Keeps the newest N restore points per VM of the job; deletes older ones and queues garbage collection.</summary>
+    /// <summary>
+    /// Keeps the restore points of each VM the job's retention keeps (the newest N, plus weekly, monthly and yearly ones);
+    /// deletes older ones and queues garbage collection.
+    /// </summary>
     private async Task ApplyRetentionAsync(BackupJob job, ScaleOut.RepositoryScope scope, IHypervisorSession hypervisor, IOperationLog log, CancellationToken cancellationToken)
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
@@ -288,52 +291,9 @@ public sealed class BackupSessionRunner(
             .Where(r => r.JobId == job.Id && repositoryIds.Contains(r.RepositoryId) && r.State == RestorePointState.Available)
             .ToListAsync(cancellationToken).ConfigureAwait(false);
 
-        var touched = new HashSet<Guid>();
-        var instantRecoveries = await InstantRecovery.InstantRecoveryCatalog.RestorePointsInUseAsync(db, cancellationToken).ConfigureAwait(false);
-        foreach (var group in points.GroupBy(p => p.VmNativeId))
-        {
-            foreach (var old in group.OrderByDescending(p => p.CreatedUtc).Skip(Math.Max(1, job.RetentionPoints)))
-            {
-                if (instantRecoveries.Contains(old.Id))
-                {
-                    log.Info($"Retention: restore point of {old.VmName} from {old.CreatedUtc.ToLocalTime():g} runs an instant recovery and is removed after it ends.");
-                    continue;
-                }
-
-                // Marked first (compare-and-set): a scale-out move cannot switch it meanwhile, and its repository is fixed.
-                if (await CatalogDeletes.MarkRestorePointAsync(db, old.Id, cancellationToken).ConfigureAwait(false) is not { } repositoryId)
-                {
-                    continue; // moved or deleted meanwhile: the next run decides again
-                }
-
-                try
-                {
-                    var holder = await repositories.GetAsync(repositoryId, cancellationToken).ConfigureAwait(false);
-                    await holder.DeleteRestorePointAsync(old.Id, cancellationToken).ConfigureAwait(false);
-                    var tokens = old.Disks.Where(d => d.ChangeTokenValue is not null).Select(d => new ChangeToken(d.ChangeTokenKind!, d.ChangeTokenValue!)).ToList();
-                    if (tokens.Count > 0)
-                    {
-                        await hypervisor.ReleaseChangeTokensAsync(tokens, log, cancellationToken).ConfigureAwait(false);
-                    }
-
-                    db.RestorePoints.Remove(old);
-                    await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-                    touched.Add(repositoryId);
-                    log.Info($"Retention: removed restore point of {old.VmName} from {old.CreatedUtc.ToLocalTime():g}.");
-                }
-                catch (RestorePointPinnedException)
-                {
-                    await CatalogDeletes.UnmarkRestorePointAsync(db, old.Id, cancellationToken).ConfigureAwait(false);
-                    log.Info($"Retention: restore point of {old.VmName} from {old.CreatedUtc.ToLocalTime():g} is in use and will be removed later.");
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    await CatalogDeletes.UnmarkRestorePointAsync(db, old.Id, cancellationToken).ConfigureAwait(false);
-                    log.Info($"Retention: restore point of {old.VmName} from {old.CreatedUtc.ToLocalTime():g} cannot be removed now ({ex.Message}); it is removed later.");
-                }
-            }
-        }
-
+        var touched = await RestorePointRetention.ApplyAsync(
+            db, repositories, points, p => p.VmNativeId, job.Retention(), ScheduleCalculator.FindZone(job.Schedule.TimeZoneId),
+            (tokens, ct) => hypervisor.ReleaseChangeTokensAsync(tokens, log, ct), log, cancellationToken).ConfigureAwait(false);
         foreach (var repositoryId in touched)
         {
             var name = await db.Repositories.Where(r => r.Id == repositoryId).Select(r => r.Name).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false) ?? job.Repository.Name;
