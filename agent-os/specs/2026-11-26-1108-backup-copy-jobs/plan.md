@@ -229,5 +229,23 @@ Each task: tests green, admin guide and runbook rows, commit and deploy on the t
 - Lab (runbook CJ6): passed; 52 MB/s on the Linux test proxy (NAS LUN → its system disk), 41 KB over its connection
   to the server for 3.0 GB copied.
 
+### P4 – proxy to proxy (2026-11-26, `e77609a`)
+- The target's proxy lends a copy's import (`GrantWriter` on import handles; the lent connection may only ask for
+  reuse and put chunks, never commit; the grant ends with the import). Capability `copy-push-v1`.
+- `RepoOp.PushToAttached = 92` on the source's proxy: attached to the lent import through the data port
+  (`AttachWriter`, as for backups), it reads the chunks the target lacks and puts them, 16 at a time, in batches of
+  65,536 ids, with the limit and progress lines. The server lists and checks the chunks, writes indexes and manifest,
+  commits and verifies on the target (`RepositoryCopier.ChunkPush` hook; `PutStoredAsync` shared).
+- `CopyPaths`: proxy to proxy when both agents can and the target's data port is known; a failed attach or a broken
+  push warns, sends what is still missing through the server, and the pair goes through the server for an hour.
+  Moves between extents on two proxies use it too. Metrics label `proxy-to-proxy`.
+- Lab (runbook CJ7): passed; 59 MB/s from the Linux test proxy's NAS repository to the Windows test proxy, 1.7 MB over
+  the Linux proxy's connection to the server for 3.3 GB; blocked port: warning after 15 s, fallback, then remembered.
+
+### Measured paths (lab, single runs)
+- Through the server into the NAS repository on the Linux proxy: 32 MB/s (CJ3).
+- On the Linux proxy, NAS repository to its system disk: 52 MB/s (CJ6).
+- From the Linux proxy to the Windows proxy: 59 MB/s (CJ7).
+
 ### Open
-- P4 (proxy to proxy) as planned.
+- Nothing of this spec. Next: S3 repositories (own spec), then encryption and immutability.
