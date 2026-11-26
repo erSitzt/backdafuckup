@@ -521,7 +521,9 @@ public static class SqlEndpoints
             .OrderBy(s => s.FinishUtc)
             .Select(s => new SqlBackupPointDto(s.FinishUtc, s.Kind.ToString(), s.Size))
             .ToList();
-        var fulls = await DownloadableSets(db).Where(s => s.SqlDatabaseId == id).OrderByDescending(s => s.FinishUtc).Take(100).ToListAsync(ct);
+        // A full held as original and as copies is offered once (the original while it is there).
+        var fulls = (await DownloadableSets(db).Where(s => s.SqlDatabaseId == id).OrderByDescending(s => s.FinishUtc).Take(300).ToListAsync(ct))
+            .GroupBy(s => s.BackupSetUuid).Select(g => g.OrderBy(s => s.CopyJobId is null ? 0 : 1).First()).Take(100).ToList();
         return Results.Ok(new SqlCatalogDatabaseDetailDto(
             ToDto(database, spans),
             [.. spans.Select(s => new SqlCoverageSpanDto(s.FromUtc, s.ToUtc, s.BaseKind.ToString(), s.Logs))],

@@ -196,6 +196,13 @@ public sealed class SqlBackupSetEntity
 
     public Guid? JobId { get; set; }
 
+    /// <summary>
+    /// The copy job whose copy (of the restore point or SQL Server backup) this set belongs to; null for the original. A set
+    /// is unique by its uuid among originals and within each copy job, so a point-in-time restore falls back to a copy
+    /// once the original is gone.
+    /// </summary>
+    public Guid? CopyJobId { get; set; }
+
     public Guid? SessionId { get; set; }
 
     public DateTimeOffset CreatedUtc { get; set; }

@@ -453,7 +453,10 @@ public sealed class SqlRestoreSessionRunner(
     /// <summary>The base and log backups of a point-in-time restore, from the SQL catalog (only what the repositories still hold).</summary>
     internal sealed record ChainChoice(SqlDatabaseEntity Database, SqlRestorePlan Plan, SqlBackupSetEntity Base, List<SqlBackupSetEntity> Logs, string Origin);
 
-    /// <summary>The backup sets of a database the repositories still hold (restore point or SQL backup available).</summary>
+    /// <summary>
+    /// The backup sets of a database the repositories still hold (restore point or SQL backup available). A set held as
+    /// original and as copies (copy jobs) counts once: the original while it is there, else the oldest copy job's copy.
+    /// </summary>
     internal static async Task<List<SqlBackupSetEntity>> UsableSetsAsync(AppDbContext db, IReadOnlyCollection<Guid> databaseIds, CancellationToken cancellationToken)
     {
         var sets = await db.SqlBackupSets.AsNoTracking().Where(s => databaseIds.Contains(s.SqlDatabaseId)).ToListAsync(cancellationToken).ConfigureAwait(false);
@@ -461,7 +464,9 @@ public sealed class SqlRestoreSessionRunner(
         var backups = (await db.SqlBackups.Where(b => b.State == SqlBackupState.Available).Select(b => b.Id).ToListAsync(cancellationToken).ConfigureAwait(false)).ToHashSet();
         return [.. sets
             .Where(s => s.Kind == SqlBackupSetKind.SnapshotFull ? s.RestorePointId is { } p && points.Contains(p) : s.SqlBackupId is { } b && backups.Contains(b))
-            .Where(s => s.Kind != SqlBackupSetKind.SystemFull)];
+            .Where(s => s.Kind != SqlBackupSetKind.SystemFull)
+            .GroupBy(s => s.BackupSetUuid)
+            .Select(g => g.OrderBy(s => s.CopyJobId is null ? 0 : 1).ThenBy(s => s.CreatedUtc).First())];
     }
 
     internal static async Task<ChainChoice> ChooseChainAsync(AppDbContext db, Guid databaseId, DateTimeOffset? at, CancellationToken cancellationToken)

@@ -75,6 +75,7 @@ public sealed class CopySessionRunner(
         var token = linked.Token;
 
         CopySelectionResult selection;
+        CopySqlSelection sql;
         await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
         {
             // Items a crash or restart left "copying" are interrupted: the next attempt reuses what arrived.
@@ -83,10 +84,21 @@ public sealed class CopySessionRunner(
             selection = await CopySelection.SelectAsync(db, job, scope.RepositoryIds, cancellationToken).ConfigureAwait(false);
             foreach (var point in selection.NotKept)
             {
-                await UpsertItemAsync(db, job.Id, point.Id, item =>
+                await UpsertItemAsync(db, job.Id, CopyItemKind.RestorePoint, point.Id, item =>
                 {
                     item.State = CopyItemState.Skipped;
                     item.Error = "Not kept by the copy job's retention.";
+                    item.SessionId = session.Id;
+                }, cancellationToken).ConfigureAwait(false);
+            }
+
+            sql = await CopySelection.SelectSqlAsync(db, job, scope.RepositoryIds, selection.ToCopy, cancellationToken).ConfigureAwait(false);
+            foreach (var backup in sql.NotKept)
+            {
+                await UpsertItemAsync(db, job.Id, CopyItemKind.SqlBackup, backup.Id, item =>
+                {
+                    item.State = CopyItemState.Skipped;
+                    item.Error = "Older than the copies' point-in-time window.";
                     item.SessionId = session.Id;
                 }, cancellationToken).ConfigureAwait(false);
             }
@@ -145,19 +157,67 @@ public sealed class CopySessionRunner(
             }
         }
 
+        // SQL Server backups after the restore points they belong to, oldest first, so that a log chain grows in order.
+        var sqlCopied = 0;
+        var sqlFailed = 0;
+        if (!interrupted && sql.ToCopy.Count > 0)
+        {
+            log.Info($"{sql.ToCopy.Count} SQL Server backup(s) to copy into {scope.Repository.Name}.");
+            var throttle = new TransferThrottle(job.MaxMBps, time);
+            var task = await TaskProgress.BeginAsync(tracker, session.Id, "sql-backups", $"SQL Server backups ({sql.ToCopy.Count})", time, CancellationToken.None).ConfigureAwait(false);
+            var done = 0;
+            foreach (var backup in sql.ToCopy)
+            {
+                if (token.IsCancellationRequested)
+                {
+                    interrupted = true;
+                    break;
+                }
+
+                var (outcome, sent, reused, extent) = await CopySqlAsync(job, scope, backup, session, throttle, log, token).ConfigureAwait(false);
+                bytes += sent;
+                reusedChunks += reused;
+                task.Report(++done, sql.ToCopy.Count);
+                switch (outcome)
+                {
+                    case Outcome.Copied:
+                        sqlCopied++;
+                        written.Add(extent!.Value);
+                        break;
+                    case Outcome.Failed:
+                        sqlFailed++;
+                        break;
+                    case Outcome.Interrupted:
+                        interrupted = true;
+                        break;
+                }
+
+                if (interrupted)
+                {
+                    break;
+                }
+            }
+
+            await task.FinishAsync(
+                interrupted ? SessionState.Stopped : sqlFailed > 0 ? SessionState.Warning : SessionState.Succeeded,
+                interrupted ? "Interrupted; the next run continues." : sqlFailed > 0 ? $"{sqlFailed} not copied; tried again with the next run." : null).ConfigureAwait(false);
+        }
+
         metrics.RecordCopy(job.Name, "server", bytes);
         cancellationToken.ThrowIfCancellationRequested();
 
         // The copy job's retention, also after a pause: copies it no longer keeps go.
         await ApplyRetentionAsync(job, log, cancellationToken).ConfigureAwait(false);
+        await ApplySqlRetentionAsync(job, cancellationToken).ConfigureAwait(false);
         await ReleaseHeldCollectionAsync(written, cancellationToken).ConfigureAwait(false);
 
         var left = selection.ToCopy.Count - copied - failed - skipped;
         var paused = interrupted && windowEnds.IsCancellationRequested;
         await FinishJobAsync(job.Id, started, resumePending: paused).ConfigureAwait(false);
-        var summary = selection.ToCopy.Count == 0
+        failed += sqlFailed;
+        var summary = selection.ToCopy.Count == 0 && sql.ToCopy.Count == 0
             ? "Nothing to copy: every restore point the job asks for is copied."
-            : $"{copied} restore point(s) copied into {scope.Repository.Name}: {VmBackupTask.Format(bytes)} sent, {reusedChunks} chunk(s) the target had already."
+            : $"{copied} restore point(s){(sqlCopied > 0 ? $" and {sqlCopied} SQL Server backup(s)" : string.Empty)} copied into {scope.Repository.Name}: {VmBackupTask.Format(bytes)} sent, {reusedChunks} chunk(s) the target had already."
               + (failed > 0 ? $" {failed} failed (tried again with the next run)." : string.Empty)
               + (skipped > 0 ? $" {skipped} left out." : string.Empty);
         if (paused)
@@ -184,7 +244,7 @@ public sealed class CopySessionRunner(
         {
             // Deleted (source retention, by hand) before it was copied: it never will be.
             await using var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false);
-            await UpsertItemAsync(db, job.Id, point.Id, item => { item.State = CopyItemState.Skipped; item.Error = ex.Message; item.SessionId = session.Id; }, CancellationToken.None).ConfigureAwait(false);
+            await UpsertItemAsync(db, job.Id, CopyItemKind.RestorePoint, point.Id, item => { item.State = CopyItemState.Skipped; item.Error = ex.Message; item.SessionId = session.Id; }, CancellationToken.None).ConfigureAwait(false);
             log.Warning($"{Capitalize(what)} is not copied: {ex.Message} It waited since {point.CreatedUtc.ToLocalTime():g}; the backup job's retention removed it before it could be copied (target offline, or a window too short).");
             await task.FinishAsync(SessionState.Warning, ex.Message).ConfigureAwait(false);
             return (Outcome.Skipped, 0, 0, null);
@@ -212,7 +272,7 @@ public sealed class CopySessionRunner(
                 sourceName = await db.Repositories.Where(r => r.Id == pinned.RepositoryId).Select(r => r.Name).FirstOrDefaultAsync(CancellationToken.None).ConfigureAwait(false) ?? "the source repository";
                 try
                 {
-                    (extentId, extentName) = await TargetAsync(db, job, scope, point, token).ConfigureAwait(false);
+                    (extentId, extentName) = await TargetAsync(db, job, scope, point.PlatformId, point.VmNativeId, point.NewStoredBytes, token).ConfigureAwait(false);
                 }
                 catch (InvalidOperationException ex)
                 {
@@ -248,7 +308,7 @@ public sealed class CopySessionRunner(
                     });
                 }
 
-                await UpsertItemAsync(db, job.Id, point.Id, item =>
+                await UpsertItemAsync(db, job.Id, CopyItemKind.RestorePoint, point.Id, item =>
                 {
                     item.State = CopyItemState.Copying;
                     item.TargetId = targetId;
@@ -283,7 +343,12 @@ public sealed class CopySessionRunner(
                     VmBackupTask.ApplyManifest(row, outcome.RestorePoint!, outcome.Path ?? row.ManifestPath);
                     row.NewStoredBytes = outcome.AlreadyThere ? row.NewStoredBytes : outcome.Bytes;
                     await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
-                    await UpsertItemAsync(db, job.Id, point.Id, item =>
+                    if (row.SqlBackupSetsRecorded != true)
+                    {
+                        await RecordSnapshotFullsAsync(row.Id, target, extentId, log).ConfigureAwait(false);
+                    }
+
+                    await UpsertItemAsync(db, job.Id, CopyItemKind.RestorePoint, point.Id, item =>
                     {
                         item.State = CopyItemState.Copied;
                         item.Bytes += outcome.Bytes;
@@ -299,18 +364,18 @@ public sealed class CopySessionRunner(
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
-                await AbandonAsync(job, point, targetId, CopyItemState.Interrupted, "Interrupted; continues with the next run.", target, deleteCopy: false).ConfigureAwait(false);
+                await AbandonAsync(job, CopyItemKind.RestorePoint, point.Id, targetId, CopyItemState.Interrupted, "Interrupted; continues with the next run.", target, deleteCopy: false).ConfigureAwait(false);
                 log.Info($"{Capitalize(what)}: interrupted after {VmBackupTask.Format(sent)}; the next run continues and reuses what arrived.");
                 await task.FinishAsync(SessionState.Stopped, "Interrupted; the next run continues.").ConfigureAwait(false);
                 return (Outcome.Interrupted, sent, 0, extentId);
             }
             catch (Exception ex)
             {
-                var attempts = await AbandonAsync(job, point, targetId, CopyItemState.Failed, ex.Message, target, deleteCopy: true).ConfigureAwait(false);
+                var attempts = await AbandonAsync(job, CopyItemKind.RestorePoint, point.Id, targetId, CopyItemState.Failed, ex.Message, target, deleteCopy: true).ConfigureAwait(false);
                 if (attempts >= MaxAttempts)
                 {
                     await using var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false);
-                    await UpsertItemAsync(db, job.Id, point.Id, item => item.State = CopyItemState.Skipped, CancellationToken.None).ConfigureAwait(false);
+                    await UpsertItemAsync(db, job.Id, CopyItemKind.RestorePoint, point.Id, item => item.State = CopyItemState.Skipped, CancellationToken.None).ConfigureAwait(false);
                     log.Warning($"{Capitalize(what)} could not be copied into {extentName} ({ex.Message}); after {attempts} attempts it is left out.");
                     await task.FinishAsync(SessionState.Failed, ex.Message).ConfigureAwait(false);
                     return (Outcome.Skipped, sent, 0, extentId);
@@ -323,8 +388,170 @@ public sealed class CopySessionRunner(
         }
     }
 
+    private async Task<(Outcome Outcome, long Bytes, int Reused, Guid? Extent)> CopySqlAsync(
+        CopyJobEntity job, RepositoryScope scope, SqlBackupEntity backup, SessionEntity session, TransferThrottle throttle, WarningTrackingLog log, CancellationToken token)
+    {
+        var what = $"the SQL Server backup ({backup.Kind}) of {backup.VmName} {backup.Instance} from {backup.CreatedUtc.ToLocalTime():g}";
+        PinnedObject pinned;
+        try
+        {
+            pinned = await access.PinSqlBackupAsync(backup.Id, backup.RepositoryId, token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException)
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false);
+            await UpsertItemAsync(db, job.Id, CopyItemKind.SqlBackup, backup.Id, item => { item.State = CopyItemState.Skipped; item.Error = ex.Message; item.SessionId = session.Id; }, CancellationToken.None).ConfigureAwait(false);
+            log.Info($"{Capitalize(what)} is not copied: {ex.Message}");
+            return (Outcome.Skipped, 0, 0, null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log.Warning($"{Capitalize(what)}: its repository cannot be read ({ex.Message}); it is copied with the next run.");
+            return (Outcome.Failed, 0, 0, null);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return (Outcome.Interrupted, 0, 0, null);
+        }
+
+        using (pinned)
+        {
+            Guid targetId;
+            Guid extentId;
+            string extentName;
+            string sourceName;
+            await using (var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false))
+            {
+                sourceName = await db.Repositories.Where(r => r.Id == pinned.RepositoryId).Select(r => r.Name).FirstOrDefaultAsync(CancellationToken.None).ConfigureAwait(false) ?? "the source repository";
+                try
+                {
+                    (extentId, extentName) = await TargetAsync(db, job, scope, backup.PlatformId, backup.VmNativeId, backup.NewStoredBytes, token).ConfigureAwait(false);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    log.Warning($"{Capitalize(what)} is not copied now: {ex.Message}");
+                    return (Outcome.Failed, 0, 0, null);
+                }
+
+                var earlier = await db.CopyJobItems.AsNoTracking()
+                    .FirstOrDefaultAsync(i => i.CopyJobId == job.Id && i.Kind == CopyItemKind.SqlBackup && i.SourceId == backup.Id, CancellationToken.None).ConfigureAwait(false);
+                targetId = earlier is { TargetId: { } id } && earlier.TargetRepositoryId == extentId ? id : Guid.CreateVersion7();
+                await UpsertItemAsync(db, job.Id, CopyItemKind.SqlBackup, backup.Id, item =>
+                {
+                    item.State = CopyItemState.Copying;
+                    item.TargetId = targetId;
+                    item.TargetRepositoryId = extentId;
+                    item.SessionId = session.Id;
+                    item.Attempts++;
+                }, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            var target = (IRepositoryTransfer)await repositories.GetAsync(extentId, CancellationToken.None).ConfigureAwait(false);
+            long sent = 0;
+            try
+            {
+                // The copy belongs to no backup job (also when its repository is imported again).
+                var outcome = await RepositoryCopier.CopySqlBackupAsync(
+                    (IRepositoryTransfer)pinned.Repository, backup.Id, target, targetId, m => m with { Job = null }, throttle, b => sent += b, what, $"repository {sourceName}", token)
+                    .ConfigureAwait(false);
+                await using (var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false))
+                {
+                    await Sql.SqlBackupCatalog.RecordSqlBackupAsync(
+                        db, extentId, new SqlBackupInfo(targetId, outcome.Path!, outcome.SqlBackup!), time.GetUtcNow(), CancellationToken.None, outcome.Bytes,
+                        new Sql.SqlBackupCopy(job.Id, backup.Id, session.Id)).ConfigureAwait(false);
+                    await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+                    await UpsertItemAsync(db, job.Id, CopyItemKind.SqlBackup, backup.Id, item =>
+                    {
+                        item.State = CopyItemState.Copied;
+                        item.Bytes += outcome.Bytes;
+                        item.Error = null;
+                    }, CancellationToken.None).ConfigureAwait(false);
+                }
+
+                return (Outcome.Copied, outcome.Bytes, outcome.ReusedChunks, extentId);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                await AbandonAsync(job, CopyItemKind.SqlBackup, backup.Id, targetId, CopyItemState.Interrupted, "Interrupted; continues with the next run.", target, deleteCopy: false).ConfigureAwait(false);
+                return (Outcome.Interrupted, sent, 0, extentId);
+            }
+            catch (Exception ex)
+            {
+                var attempts = await AbandonAsync(job, CopyItemKind.SqlBackup, backup.Id, targetId, CopyItemState.Failed, ex.Message, target, deleteCopy: true).ConfigureAwait(false);
+                if (attempts >= MaxAttempts)
+                {
+                    await using var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false);
+                    await UpsertItemAsync(db, job.Id, CopyItemKind.SqlBackup, backup.Id, item => item.State = CopyItemState.Skipped, CancellationToken.None).ConfigureAwait(false);
+                    log.Warning($"{Capitalize(what)} could not be copied into {extentName} ({ex.Message}); after {attempts} attempts it is left out.");
+                    return (Outcome.Skipped, sent, 0, extentId);
+                }
+
+                log.Warning($"{Capitalize(what)} could not be copied into {extentName} ({ex.Message}); it is tried again with the next run (attempt {attempts} of {MaxAttempts}).");
+                return (Outcome.Failed, sent, 0, extentId);
+            }
+        }
+    }
+
+    /// <summary>The copies' SQL Server backups their point-in-time window no longer needs go (the rule of SQL retention, over the copy job's restore points).</summary>
+    private async Task ApplySqlRetentionAsync(CopyJobEntity job, CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var copies = await db.SqlBackups.Where(b => b.CopyJobId == job.Id && b.State == SqlBackupState.Available).ToListAsync(cancellationToken).ConfigureAwait(false);
+        if (copies.Count == 0)
+        {
+            return;
+        }
+
+        var points = await db.RestorePoints.AsNoTracking().Where(r => r.CopyJobId == job.Id && r.State == RestorePointState.Available)
+            .Select(r => new { r.PlatformId, r.VmNativeId, r.CreatedUtc }).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var touched = new HashSet<Guid>();
+        foreach (var group in copies.GroupBy(b => CopySelection.ObjectKey(b.PlatformId, b.VmNativeId)))
+        {
+            var times = points.Where(p => CopySelection.ObjectKey(p.PlatformId, p.VmNativeId) == group.Key).Select(p => p.CreatedUtc);
+            if (Sql.SqlRetentionWindow.Start(times, job.RetentionPoints, group) is not { } start)
+            {
+                continue;
+            }
+
+            var keep = Sql.SqlRetentionWindow.Keep(group, start);
+            foreach (var backup in group.Where(b => !keep.Contains(b.Id)))
+            {
+                if (await CatalogDeletes.MarkSqlBackupAsync(db, backup.Id, cancellationToken).ConfigureAwait(false) is not { } repositoryId)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var repository = await repositories.GetAsync(repositoryId, cancellationToken).ConfigureAwait(false);
+                    await repository.DeleteSqlBackupAsync(backup.Id, cancellationToken).ConfigureAwait(false);
+                    db.SqlBackups.Remove(backup);
+                    await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                    touched.Add(repositoryId);
+                }
+                catch (Exception ex) when (ex is SqlBackupPinnedException or IOException or UnauthorizedAccessException)
+                {
+                    await CatalogDeletes.UnmarkSqlBackupAsync(db, backup.Id, cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+
+        foreach (var repositoryId in touched)
+        {
+            var name = await db.Repositories.Where(r => r.Id == repositoryId).Select(r => r.Name).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false) ?? "the target";
+            try
+            {
+                await queue.EnqueueMaintenanceAsync(repositoryId, name, "Copy retention", cancellationToken).ConfigureAwait(false);
+            }
+            catch (InvalidOperationException)
+            {
+                // Queued already.
+            }
+        }
+    }
+
     /// <summary>Where the copy of <paramref name="point"/> goes: the repository, or in a scale-out the extent of the VM's newest copy while it can be written there.</summary>
-    private async Task<(Guid ExtentId, string Name)> TargetAsync(AppDbContext db, CopyJobEntity job, RepositoryScope scope, RestorePointEntity point, CancellationToken cancellationToken)
+    private async Task<(Guid ExtentId, string Name)> TargetAsync(AppDbContext db, CopyJobEntity job, RepositoryScope scope, string platformId, string vmNativeId, long estimate, CancellationToken cancellationToken)
     {
         if (!scope.IsScaleOut)
         {
@@ -332,24 +559,26 @@ public sealed class CopySessionRunner(
         }
 
         var newest = await db.RestorePoints.AsNoTracking()
-            .Where(r => r.CopyJobId == job.Id && r.VmNativeId == point.VmNativeId && r.PlatformId == point.PlatformId && r.State == RestorePointState.Available)
+            .Where(r => r.CopyJobId == job.Id && r.VmNativeId == vmNativeId && r.PlatformId == platformId && r.State == RestorePointState.Available)
             .OrderByDescending(r => r.CreatedUtc).Select(r => (Guid?)r.RepositoryId).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
         if (newest is { } extentId && scope.Extent(extentId) is { } extent && placement.UnusableForExisting(extent) is null)
         {
             return (extent.Id, extent.Name);
         }
 
-        return await placement.ForImportAsync(scope.Repository.Id, Math.Max(point.NewStoredBytes, 1), cancellationToken).ConfigureAwait(false);
+        return await placement.ForImportAsync(scope.Repository.Id, Math.Max(estimate, 1), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>The copy did not complete: its catalog row goes (and a committed copy that failed afterwards); returns the attempts so far.</summary>
-    private async Task<int> AbandonAsync(CopyJobEntity job, RestorePointEntity point, Guid targetId, CopyItemState state, string error, IRepositoryTransfer target, bool deleteCopy)
+    private async Task<int> AbandonAsync(CopyJobEntity job, CopyItemKind kind, Guid sourceId, Guid targetId, CopyItemState state, string error, IRepositoryTransfer target, bool deleteCopy)
     {
         if (deleteCopy)
         {
             try
             {
-                await target.TryDeleteRestorePointAsync(targetId, DeleteWait, CancellationToken.None).ConfigureAwait(false);
+                _ = kind == CopyItemKind.RestorePoint
+                    ? await target.TryDeleteRestorePointAsync(targetId, DeleteWait, CancellationToken.None).ConfigureAwait(false)
+                    : await target.TryDeleteSqlBackupAsync(targetId, DeleteWait, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
             {
@@ -360,13 +589,37 @@ public sealed class CopySessionRunner(
         await using var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false);
         await db.RestorePoints.Where(r => r.Id == targetId && r.State == RestorePointState.Creating).ExecuteDeleteAsync(CancellationToken.None).ConfigureAwait(false);
         var attempts = 0;
-        await UpsertItemAsync(db, job.Id, point.Id, item =>
+        await UpsertItemAsync(db, job.Id, kind, sourceId, item =>
         {
             item.State = state;
             item.Error = error;
             attempts = item.Attempts;
         }, CancellationToken.None).ConfigureAwait(false);
         return attempts;
+    }
+
+    /// <summary>
+    /// The databases a copied restore point's SQL Server snapshot recorded go into the SQL catalog for the copy job, so a
+    /// point-in-time restore can start from the copy. If the snapshot cannot be read now, it is recorded at the next start.
+    /// </summary>
+    private async Task RecordSnapshotFullsAsync(Guid copyId, IRepositoryTransfer target, Guid extentId, IOperationLog log)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false);
+        var row = await db.RestorePoints.FirstAsync(r => r.Id == copyId, CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            var reader = await ((IBackupRepository)target).OpenRestorePointAsync(row.Id, CancellationToken.None).ConfigureAwait(false);
+            await using (reader.ConfigureAwait(false))
+            {
+                var snapshot = await Sql.StoredSqlSnapshot.ReadAsync(reader, CancellationToken.None).ConfigureAwait(false);
+                await Sql.SqlBackupCatalog.RecordSnapshotAsync(db, row, snapshot?.Instances ?? [], time.GetUtcNow(), CancellationToken.None, extentId).ConfigureAwait(false);
+                await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or DbUpdateException)
+        {
+            log.Info($"The SQL Server snapshot of the copy of {row.VmName} from {row.CreatedUtc.ToLocalTime():g} could not be recorded now ({ex.Message}); it is recorded at the next start of the service.");
+        }
     }
 
     /// <summary>The copy job's retention over its copies; queues garbage collection where copies went.</summary>
@@ -433,12 +686,12 @@ public sealed class CopySessionRunner(
             .ExecuteUpdateAsync(u => u.SetProperty(j => j.TriggeredUtc, (DateTimeOffset?)null), CancellationToken.None).ConfigureAwait(false);
     }
 
-    private async Task UpsertItemAsync(AppDbContext db, Guid jobId, Guid sourceId, Action<CopyJobItemEntity> change, CancellationToken cancellationToken)
+    private async Task UpsertItemAsync(AppDbContext db, Guid jobId, CopyItemKind kind, Guid sourceId, Action<CopyJobItemEntity> change, CancellationToken cancellationToken)
     {
-        var item = await db.CopyJobItems.FirstOrDefaultAsync(i => i.CopyJobId == jobId && i.Kind == CopyItemKind.RestorePoint && i.SourceId == sourceId, cancellationToken).ConfigureAwait(false);
+        var item = await db.CopyJobItems.FirstOrDefaultAsync(i => i.CopyJobId == jobId && i.Kind == kind && i.SourceId == sourceId, cancellationToken).ConfigureAwait(false);
         if (item is null)
         {
-            item = new CopyJobItemEntity { CopyJobId = jobId, Kind = CopyItemKind.RestorePoint, SourceId = sourceId };
+            item = new CopyJobItemEntity { CopyJobId = jobId, Kind = kind, SourceId = sourceId };
             db.CopyJobItems.Add(item);
         }
 

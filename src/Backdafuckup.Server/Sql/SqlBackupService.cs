@@ -241,6 +241,13 @@ public sealed class SqlBackupService(
             await SaveRunAsync(job, vm, sessionId, started, run).ConfigureAwait(false);
             await ScheduleNextAsync(job, vm, work, started, run, CancellationToken.None).ConfigureAwait(false);
             await CloseDayAsync(job, sessionId, taskId, previous, started, run, CancellationToken.None).ConfigureAwait(false);
+
+            // New SQL Server backups: immediate copy jobs that copy them run next.
+            if (run.Logs + run.Fulls > 0)
+            {
+                await using var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false);
+                await Copy.CopyTriggers.SqlBackupsCommittedAsync(db, job.Id, DateTimeOffset.UtcNow, CancellationToken.None).ConfigureAwait(false);
+            }
         }
 
         if (_retained.TryGetValue((job.Id, vm.NativeId), out var day) && day == DateOnly.FromDateTime(started.UtcDateTime))
@@ -336,7 +343,7 @@ public sealed class SqlBackupService(
             {
                 withBase = await db.SqlDatabases
                     .Where(d => d.PlatformId == context.Source.PlatformId && d.VmNativeId == context.Vm.NativeId)
-                    .Where(d => db.SqlBackupSets.Any(s => s.SqlDatabaseId == d.Id && (s.Kind == SqlBackupSetKind.SnapshotFull || s.Kind == SqlBackupSetKind.NativeFull)))
+                    .Where(d => db.SqlBackupSets.Any(s => s.SqlDatabaseId == d.Id && s.CopyJobId == null && (s.Kind == SqlBackupSetKind.SnapshotFull || s.Kind == SqlBackupSetKind.NativeFull)))
                     .Select(d => d.Instance + "\\" + d.Name)
                     .Distinct()
                     .ToListAsync(cancellationToken).ConfigureAwait(false);
@@ -575,7 +582,7 @@ public sealed class SqlBackupService(
                     break;
                 case SqlBackupActions.Log:
                 {
-                    var sets = await db.SqlBackupSets.AsNoTracking().Where(s => s.SqlDatabaseId == row.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
+                    var sets = await db.SqlBackupSets.AsNoTracking().Where(s => s.SqlDatabaseId == row.Id && s.CopyJobId == null).ToListAsync(cancellationToken).ConfigureAwait(false);
                     var chain = new SqlChain(sets.Select(SqlChainSet.From));
                     var newest = sets.Where(s => s.Kind == SqlBackupSetKind.Log).OrderByDescending(s => s.FinishUtc).FirstOrDefault();
                     if (newest is not null && chain.Latest is { } latest && latest >= newest.FinishUtc)
@@ -840,23 +847,7 @@ public sealed class SqlBackupService(
             return 0;
         }
 
-        var keep = new HashSet<Guid>();
-        foreach (var kind in new[] { SqlBackupKind.Full, SqlBackupKind.SystemFull })
-        {
-            var ofKind = backups.Where(b => b.Kind == kind).ToList();
-            keep.UnionWith(ofKind.Where(b => b.CreatedUtc >= window).Select(b => b.Id));
-            foreach (var instance in ofKind.Select(b => b.Instance).Distinct(StringComparer.OrdinalIgnoreCase))
-            {
-                if (ofKind.LastOrDefault(b => b.Instance == instance && b.CreatedUtc < window) is { } before)
-                {
-                    keep.Add(before.Id);
-                }
-            }
-        }
-
-        var oldestBase = backups.Where(b => b.Kind == SqlBackupKind.Full && keep.Contains(b.Id)).Select(b => (DateTimeOffset?)b.CreatedUtc).Min();
-        var logsFrom = oldestBase is { } full && full < window ? full : window.Value;
-        keep.UnionWith(backups.Where(b => b.Kind == SqlBackupKind.Log && b.CreatedUtc >= logsFrom).Select(b => b.Id));
+        var keep = SqlRetentionWindow.Keep(backups, window.Value);
 
         var removed = 0;
         var touched = new HashSet<Guid>();

@@ -555,7 +555,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
                 e.Property(lsn).HasPrecision(25, 0);
             }
 
-            e.HasIndex(x => x.BackupSetUuid).IsUnique();
+            e.HasIndex(x => x.BackupSetUuid).IsUnique().HasFilter("copy_job_id IS NULL");
+            e.HasIndex(x => new { x.BackupSetUuid, x.CopyJobId }).IsUnique().HasFilter("copy_job_id IS NOT NULL");
             e.Property(x => x.Files).HasColumnType("jsonb").HasConversion(
                 v => v == null ? null : JsonSerializer.Serialize(v, JsonSerializerOptions.Default),
                 v => v == null ? null : JsonSerializer.Deserialize<List<Backdafuckup.Core.Repository.SqlBackupSetFile>>(v, JsonSerializerOptions.Default),

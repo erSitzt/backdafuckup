@@ -2742,6 +2742,10 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasColumnType("numeric(25,0)")
                         .HasColumnName("checkpoint_lsn");
 
+                    b.Property<Guid?>("CopyJobId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("copy_job_id");
+
                     b.Property<DateTimeOffset>("CreatedUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_utc");
@@ -2857,13 +2861,19 @@ namespace Backdafuckup.Server.Data.Migrations
 
                     b.HasIndex("BackupSetUuid")
                         .IsUnique()
-                        .HasDatabaseName("ix_sql_backup_sets_backup_set_uuid");
+                        .HasDatabaseName("ix_sql_backup_sets_backup_set_uuid")
+                        .HasFilter("copy_job_id IS NULL");
 
                     b.HasIndex("RestorePointId")
                         .HasDatabaseName("ix_sql_backup_sets_restore_point_id");
 
                     b.HasIndex("SqlBackupId")
                         .HasDatabaseName("ix_sql_backup_sets_sql_backup_id");
+
+                    b.HasIndex("BackupSetUuid", "CopyJobId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_sql_backup_sets_backup_set_uuid_copy_job_id")
+                        .HasFilter("copy_job_id IS NOT NULL");
 
                     b.HasIndex("SqlDatabaseId", "LastLsn")
                         .HasDatabaseName("ix_sql_backup_sets_sql_database_id_last_lsn");

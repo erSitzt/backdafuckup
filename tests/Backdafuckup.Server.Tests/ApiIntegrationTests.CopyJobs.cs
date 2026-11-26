@@ -103,6 +103,54 @@ public sealed partial class ApiIntegrationTests
         Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?copyJobId={job.Id}", Ct))!);
     }
 
+    [Fact]
+    public async Task A_copy_job_takes_the_sql_server_backups_along_and_a_point_in_time_restore_uses_the_copies_once_the_originals_are_gone()
+    {
+        var lab = await SqlLogChainAsync("sql20", publish: false);
+        try
+        {
+            var client = lab.Client;
+            var copies = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "SQL copies", Path = Path.Combine(_root, "sql-copies") }, Ct));
+            var job = await Read<CopyJobDto>(client.PostAsJsonAsync("/api/copy-jobs", new CopyJobRequestDto("SQL offsite", [lab.Point.JobId!.Value], copies.Id), Ct));
+            var run = await WaitForSessionAsync(client, (await Read<StartedDto>(client.PostAsync($"/api/copy-jobs/{job.Id}/run", null, Ct))).SessionId);
+            Assert.True(run.Session.State == "Succeeded", run.Session.Summary);
+            Assert.Contains("1 restore point(s) and 2 SQL Server backup(s) copied", run.Session.Summary, StringComparison.Ordinal);
+
+            var dbFactory = _factory!.Services.GetRequiredService<IDbContextFactory<AppDbContext>>();
+            await using (var db = await dbFactory.CreateDbContextAsync(Ct))
+            {
+                var copiedPoint = await db.RestorePoints.SingleAsync(r => r.CopyJobId == job.Id, Ct);
+                Assert.Equal(2, await db.SqlBackups.CountAsync(b => b.CopyJobId == job.Id && b.JobId == null && b.RepositoryId == copies.Id, Ct));
+                var copySets = await db.SqlBackupSets.Where(s => s.SqlDatabaseId == lab.ShopId && s.CopyJobId == job.Id).ToListAsync(Ct);
+                Assert.Equal(2, copySets.Count(s => s.Kind == SqlBackupSetKind.Log));
+                Assert.Equal(copiedPoint.Id, Assert.Single(copySets, s => s.Kind == SqlBackupSetKind.SnapshotFull).RestorePointId);
+
+                // While the originals are there, restores use them; each set counts once.
+                var usable = await Sql.SqlRestoreSessionRunner.UsableSetsAsync(db, [lab.ShopId], Ct);
+                Assert.Equal(3, usable.Count);
+                Assert.All(usable, s => Assert.Null(s.CopyJobId));
+
+                // The originals gone (the backup job's retention): the chain comes from the copies.
+                await db.SqlBackups.Where(b => b.JobId == lab.Point.JobId).ExecuteUpdateAsync(u => u.SetProperty(b => b.State, SqlBackupState.Deleting), Ct);
+                await db.RestorePoints.Where(r => r.Id == lab.Point.Id).ExecuteUpdateAsync(u => u.SetProperty(r => r.State, RestorePointState.Deleting), Ct);
+                var chain = await Sql.SqlRestoreSessionRunner.ChooseChainAsync(db, lab.ShopId, null, Ct);
+                Assert.Equal((job.Id, copiedPoint.Id), (chain.Base.CopyJobId, chain.Base.RestorePointId));
+                Assert.Equal(2, chain.Logs.Count);
+                Assert.All(chain.Logs, l => Assert.Equal(job.Id, l.CopyJobId));
+                await db.SqlBackups.Where(b => b.JobId == lab.Point.JobId).ExecuteUpdateAsync(u => u.SetProperty(b => b.State, SqlBackupState.Available), Ct);
+                await db.RestorePoints.Where(r => r.Id == lab.Point.Id).ExecuteUpdateAsync(u => u.SetProperty(r => r.State, RestorePointState.Available), Ct);
+            }
+
+            // Nothing new: the next run copies nothing again.
+            var again = await WaitForSessionAsync(client, (await Read<StartedDto>(client.PostAsync($"/api/copy-jobs/{job.Id}/run", null, Ct))).SessionId);
+            Assert.StartsWith("Nothing to copy", again.Session.Summary, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await lab.DisposeAsync();
+        }
+    }
+
     /// <summary>The first disk of a restore point, read back chunk by chunk from its repository.</summary>
     private async Task<byte[]> ReadDiskAsync(Guid restorePointId)
     {

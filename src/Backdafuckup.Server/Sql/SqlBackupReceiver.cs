@@ -36,7 +36,7 @@ public sealed class SqlBackupReceiver(
         var set = SqlBackupCatalog.ToBackupSet(upload.BackupSet);
         await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
         {
-            if (await db.SqlBackupSets.AnyAsync(s => s.BackupSetUuid == set.BackupSetUuid, cancellationToken).ConfigureAwait(false))
+            if (await db.SqlBackupSets.AnyAsync(s => s.BackupSetUuid == set.BackupSetUuid && s.CopyJobId == null, cancellationToken).ConfigureAwait(false))
             {
                 return new SqlBackupUploadReply { Known = true };
             }

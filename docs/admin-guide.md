@@ -496,6 +496,56 @@ The session shows one task per chain with its progress. A move that is interrupt
 - Extents are directories for now; SMB, NFS and S3 extents come with those repository types.
 - **A lost database:** add each extent's directory as a repository again, then add them as extents of a new scale-out repository. Their restore points are imported with their ids.
 
+## Backup copy jobs
+
+A copy job copies the restore points of backup jobs into another repository: other storage in the same building, or a
+repository on a backup proxy at another site. The copies have a retention of their own; every kind of restore works
+from them.
+
+**Create** one under *Backup Jobs → Copy jobs → New copy job* (Administrator; running one needs Operator):
+- **What:** one or more backup jobs (VMs, computers, Kubernetes namespaces alike), and optionally their SQL Server
+  backups (log, full and system database backups), so that point-in-time restores work from the copies too.
+- **Where to:** another repository than those the backup jobs write to, with the same chunk size (a copy keeps its
+  chunks). A scale-out repository is fine (choose it, not one of its extents): the copies of a VM stay on one extent
+  while it can take them.
+- **When:** *right after each run* of a backup job (also after a failed one, which may have saved some VMs, and after a
+  SQL Server backup run that saved something), at most every 5 minutes (`Engine:CopyMinInterval`), so a burst of runs
+  becomes one copy; or *on a schedule*. A copy job with work left (its target was offline, a copy failed) starts again
+  every hour (`Engine:CopyCatchUpInterval`).
+- **Window** (optional): the days and hours copying may run, e.g. at night over a slow link. Outside it, a copy job
+  waits; at its end, a running copy pauses: the restore point being copied is interrupted, and the next start of the
+  window continues it without sending again what arrived.
+- **Bandwidth** (optional): at most so many MB/s of the session (stored, i.e. compressed bytes).
+- **Retention:** the newest N copies of each VM, plus weekly, monthly and yearly ones, by the same rules as backup jobs,
+  in the copy job's time zone. Only restore points this retention keeps are copied: a first run of a copy job that keeps
+  7 copies of a backup job with 30 points copies the newest 7 (and the weekly, monthly and yearly ones), not all 30.
+  A restore point the backup job deletes stays as a copy; one deleted before it could be copied is named in the log.
+
+**What a copy is:** a restore point of its own (a new id) in the target, from the time of the original, that belongs
+to no backup job: the backup job's retention, its next incremental base and tape jobs ignore it. It carries no change
+tracking of the original, so deleting it never touches the original's. *Backups & Restore* shows the copies of a copy
+job as a block of their own, and each copy with the pill *copy*.
+
+**How data travels:**
+- Only the chunks the target lacks are sent, as they are stored (compressed), and checked against their hash where they
+  arrive. Each copy is verified quickly where its repository is (on its proxy for a repository on a proxy); a copy that
+  does not verify is deleted. A restore point that fails three times is left out with a warning.
+- In this version every copy goes through the backup server. A repository on a proxy at another site is reached over
+  that proxy's own connection to the server (HTTPS, opened by the proxy; no port to open at the remote site). The
+  target is asked which chunks it has in batches (one round trip per 4096 chunks), so latency counts little.
+- **Interrupted copies and garbage collection:** what an interrupted copy sent is referenced by no restore point yet.
+  Automatic garbage collection of the target therefore waits up to 3 days (`Engine:CopyResumeHold`) for interrupted
+  copies to be finished, and runs when they are. One started by hand runs and says what it removes.
+
+**SQL Server backups:** a copy job copies the backups the copies' point-in-time window needs: from the oldest of the
+newest N copies (plus the full before it), like SQL retention. A point-in-time restore takes each backup from the
+original while it exists, else from a copy, so it still works after the backup job has deleted the originals.
+
+**Removing a copy job** keeps its copies; they are listed as copies of a removed copy job until they are deleted.
+
+**API:** `GET/POST /api/copy-jobs`, `PUT/DELETE /api/copy-jobs/{id}`, `POST /api/copy-jobs/{id}/run`; the copies of a
+job: `GET /api/restore-points?copyJobId=…`. Runs are sessions of the kind *Backup copy*.
+
 ## Backups & Restore
 
 The page lists every VM and Kubernetes namespace with restore points once, with its newest restore point. Expanding one loads all its restore points (Restore, Verify, Delete); its *Restore* button restores from its newest one.
@@ -1857,6 +1907,8 @@ What is measured (prefix `bdfu_`; `pool` is the connection name of a pool or vCe
 | `bdfu_repository_extent_state` {repository, scale_out, state}, `bdfu_repository_chains` {repository, scale_out} | gauge | 1 for each extent's state (active, sealed, evacuating, maintenance, offline); the chains whose new data goes there |
 | `bdfu_scaleout_size_bytes`, `bdfu_scaleout_free_bytes`, `bdfu_scaleout_max_free_ratio`, `bdfu_scaleout_pending_source_deletes` {scale_out} | gauge | All extents' size; free space on the extents that take new chains, and the largest free share among them; copies of moves still to delete |
 | `bdfu_repository_move_bytes_total` {scale_out} | counter | Bytes copied between extents by moves |
+| `bdfu_copy_bytes_total` {copy_job, path} | counter | Stored bytes copy jobs sent (the chunks the target lacked) |
+| `bdfu_copy_pending_restore_points`, `bdfu_copy_lag_seconds` {copy_job} | gauge | Restore points of a copy job's backup jobs not copied yet, and how long the oldest of them exists (0: none waits). Alerts: *BackdafuckupCopyLagging* (more than two days behind), *BackdafuckupCopyJobFailed* |
 | `bdfu_agents` {state}, `bdfu_agent_last_contact_timestamp_seconds` {agent} | gauge | Guest agents online and offline |
 | `bdfu_sql_last_log_backup_timestamp_seconds`, `bdfu_sql_log_backup_interval_seconds` {vm, sql_instance, database} | gauge | Newest log backup per database and the job's interval. A database that the newest run of its VM no longer saw (dropped) is left out |
 | `bdfu_artifacts_pending` | gauge | Snapshots and disks still to be removed or reduced (retried every 10 minutes) |

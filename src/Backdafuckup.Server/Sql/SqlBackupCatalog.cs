@@ -13,6 +13,9 @@ namespace Backdafuckup.Server.Sql;
 /// restore point and the files of a SQL backup object. Recording is idempotent (<c>backup_set_uuid</c> is unique), so
 /// a commit, an import and the backfill may meet the same set.
 /// </summary>
+/// <summary>A SQL Server backup object recorded as a copy: the copy job, the object it copied, the copy session.</summary>
+public sealed record SqlBackupCopy(Guid CopyJobId, Guid SourceId, Guid SessionId);
+
 public static class SqlBackupCatalog
 {
     /// <summary>Records the databases a restore point's SQL Server snapshot recorded in msdb as snapshot fulls.</summary>
@@ -30,12 +33,13 @@ public static class SqlBackupCatalog
                 }
 
                 var family = facts is not null && Guid.TryParse(facts.FamilyGuid, out var parsedFamily) ? parsedFamily : Guid.Empty;
-                var uuid = facts is not null && Guid.TryParse(facts.BackupSetUuid, out var parsedUuid) ? parsedUuid : Derived(point.Id, instance.Name, database.Name);
+                // A copy's snapshot fulls are the original's (same uuid), recorded for its copy job.
+                var uuid = facts is not null && Guid.TryParse(facts.BackupSetUuid, out var parsedUuid) ? parsedUuid : Derived(point.CopiedFromId ?? point.Id, instance.Name, database.Name);
                 var times = facts is not null ? Times(facts) : (Start: point.CreatedUtc, Finish: point.CreatedUtc, Offset: (int?)null);
                 var row = await DatabaseAsync(db, point.PlatformId, point.VmNativeId, point.VmName, instance.Name, database.Name, family, point.JobId, now, cancellationToken).ConfigureAwait(false);
                 row.RecoveryModel = database.RecoveryModel ?? row.RecoveryModel;
                 row.ProductVersion = instance.ProductVersion ?? row.ProductVersion;
-                if (await ExistsAsync(db, uuid, cancellationToken).ConfigureAwait(false))
+                if (await ExistsAsync(db, uuid, point.CopyJobId, cancellationToken).ConfigureAwait(false))
                 {
                     continue;
                 }
@@ -63,6 +67,7 @@ public static class SqlBackupCatalog
                     Size = facts?.BackupSize ?? 0,
                     ProductVersion = instance.ProductVersion,
                     JobId = point.JobId,
+                    CopyJobId = point.CopyJobId,
                     SessionId = point.SessionId,
                     CreatedUtc = now,
                 };
@@ -75,8 +80,9 @@ public static class SqlBackupCatalog
     }
 
     /// <summary>Records the object and every file of a SQL backup object (after its commit or when importing a repository).</summary>
+    /// <param name="copy">For a copy a copy job made: the copy job, the object copied and the copy session; the copy belongs to no backup job.</param>
     public static async Task<SqlBackupEntity> RecordSqlBackupAsync(
-        AppDbContext db, Guid repositoryId, SqlBackupInfo info, DateTimeOffset now, CancellationToken cancellationToken, long newStoredBytes = 0)
+        AppDbContext db, Guid repositoryId, SqlBackupInfo info, DateTimeOffset now, CancellationToken cancellationToken, long newStoredBytes = 0, SqlBackupCopy? copy = null)
     {
         var manifest = info.Manifest;
         var entity = await db.SqlBackups.FindAsync([manifest.SqlBackupId], cancellationToken).ConfigureAwait(false);
@@ -86,8 +92,10 @@ public static class SqlBackupCatalog
             {
                 Id = manifest.SqlBackupId,
                 RepositoryId = repositoryId,
-                JobId = manifest.Job is { } job && await db.Jobs.AnyAsync(j => j.Id == job.Id, cancellationToken).ConfigureAwait(false) ? job.Id : null,
-                SessionId = manifest.SessionId,
+                JobId = copy is null && manifest.Job is { } job && await db.Jobs.AnyAsync(j => j.Id == job.Id, cancellationToken).ConfigureAwait(false) ? job.Id : null,
+                CopyJobId = copy?.CopyJobId,
+                CopiedFromId = copy?.SourceId,
+                SessionId = copy?.SessionId ?? manifest.SessionId,
                 PlatformId = manifest.Source.PlatformId,
                 VmNativeId = manifest.Source.VmId,
                 VmName = manifest.Source.VmName,
@@ -116,7 +124,7 @@ public static class SqlBackupCatalog
                 .ConfigureAwait(false);
             row.RecoveryModel = set.RecoveryModel ?? row.RecoveryModel;
             row.ProductVersion = manifest.ProductVersion ?? row.ProductVersion;
-            if (await ExistsAsync(db, set.BackupSetUuid, cancellationToken).ConfigureAwait(false))
+            if (await ExistsAsync(db, set.BackupSetUuid, copy?.CopyJobId, cancellationToken).ConfigureAwait(false))
             {
                 continue;
             }
@@ -148,7 +156,8 @@ public static class SqlBackupCatalog
                 Sha256 = file.Sha256,
                 ProductVersion = manifest.ProductVersion,
                 JobId = entity.JobId,
-                SessionId = manifest.SessionId,
+                CopyJobId = copy?.CopyJobId,
+                SessionId = copy?.SessionId ?? manifest.SessionId,
                 CreatedUtc = now,
             };
             db.SqlBackupSets.Add(entry);
@@ -210,9 +219,10 @@ public static class SqlBackupCatalog
     private static Guid Derived(Guid restorePointId, string instance, string database) =>
         new(MD5.HashData(Encoding.UTF8.GetBytes($"{restorePointId:N}/{instance}/{database}".ToUpperInvariant())));
 
-    private static async Task<bool> ExistsAsync(AppDbContext db, Guid uuid, CancellationToken cancellationToken) =>
-        db.SqlBackupSets.Local.Any(s => s.BackupSetUuid == uuid)
-        || await db.SqlBackupSets.AnyAsync(s => s.BackupSetUuid == uuid, cancellationToken).ConfigureAwait(false);
+    /// <summary>Whether the set is recorded already: among the originals, or among one copy job's copies.</summary>
+    private static async Task<bool> ExistsAsync(AppDbContext db, Guid uuid, Guid? copyJobId, CancellationToken cancellationToken) =>
+        db.SqlBackupSets.Local.Any(s => s.BackupSetUuid == uuid && s.CopyJobId == copyJobId)
+        || await db.SqlBackupSets.AnyAsync(s => s.BackupSetUuid == uuid && s.CopyJobId == copyJobId, cancellationToken).ConfigureAwait(false);
 
     private static void Seen(SqlDatabaseEntity row, SqlBackupSetEntity set, DateTimeOffset now)
     {
