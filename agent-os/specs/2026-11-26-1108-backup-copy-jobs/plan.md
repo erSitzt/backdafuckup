@@ -218,5 +218,16 @@ Each task: tests green, admin guide and runbook rows, commit and deploy on the t
   timeline; duration estimates of tape runs no longer skipped for their parameters.
 - Lab (runbook CJ1–CJ3): passed; 32 MB/s through the server into the NAS repository on the Linux test proxy.
 
+### P3 – copy on one proxy (2026-11-26, `05d6ae0`)
+- `RepoOp.CopyObject = 91`: the host runs `RepositoryCopier` between two of its repositories (limit, progress frames
+  "planned N"/"sent N", quick verify there); the adjustment travels as data (`CopyMark`). Capability `copy-local-v1`.
+- `Copy/CopyPaths` chooses per pair of repositories (proxy when one connected proxy with the capability holds both,
+  else the server) and logs the reason once per pair; metrics `path` label `server`/`proxy`. `ChainMover` uses it too,
+  so moves between two extents of one proxy run there.
+- Found while testing: a stopped copy left the host's import open for a moment, and the next run found "a writer is
+  already active". `RepositoryCaller.CallToEndAsync` sends the cancel and waits (at most 1 min) for the host's answer.
+- Lab (runbook CJ6): passed; 52 MB/s on the Linux test proxy (NAS LUN → its system disk), 41 KB over its connection
+  to the server for 3.0 GB copied.
+
 ### Open
-- P3 (copy on one proxy) and P4 (proxy to proxy) as planned.
+- P4 (proxy to proxy) as planned.
