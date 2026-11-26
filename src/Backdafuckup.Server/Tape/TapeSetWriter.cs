@@ -517,6 +517,12 @@ internal sealed class TapeSetWriter(
     /// </summary>
     private async Task EnsureStandaloneTapeAsync(CancellationToken cancellationToken)
     {
+        // The run's tape is in the drive already (it is set aside only when it is full or changed).
+        if (_tape is not null && _drive is not null)
+        {
+            return;
+        }
+
         TapeMediumEntity? wanted;
         await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
         {

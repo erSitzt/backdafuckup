@@ -44,6 +44,8 @@ public sealed partial class ApiIntegrationTests
         drive.OperatorInsert(blank);
         var written = await WaitForSessionAsync(client, run);
         Assert.True(written.Session.State == "Succeeded", written.Session.Summary);
+        // Asked once: the archive file and the restore-point file go onto the tape in the drive without asking again.
+        Assert.Single((await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{run}/log", Ct))!, l => l.Message.StartsWith("Waiting for the operator: ", StringComparison.Ordinal));
         Assert.Empty((await client.GetFromJsonAsync<List<TapeOperatorRequestDto>>("/api/tape/requests", Ct))!);
         var tape = (await client.GetFromJsonAsync<List<TapeMediumDto>>("/api/tape/media", Ct))!.Single(m => m.SetId is not null);
         Assert.StartsWith("Deskpool-", tape.Barcode, StringComparison.Ordinal);
