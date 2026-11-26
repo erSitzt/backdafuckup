@@ -87,6 +87,12 @@ public enum RepoOp : ushort
 
     // Tape on the proxy
     WriteTapeArchive = 90,
+
+    /// <summary>
+    /// Copies a restore point or SQL Server backup between two repositories of the host, on the host (backup copy jobs,
+    /// moves between extents): only the chunks the target lacks, verified there; progress frames carry the bytes.
+    /// </summary>
+    CopyObject = 91,
 }
 
 /// <summary>The operation failed on the host; <see cref="RemoteType"/> names the host's exception.</summary>
@@ -147,6 +153,41 @@ public sealed class RepositoryCaller : IAsyncDisposable
             using (cancellationToken.Register(() => _ = CancelAsync(lane, id, op)))
             {
                 return await ReplyAsync(pending.Frames.Reader, op, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _pending.TryRemove(id, out _);
+        }
+    }
+
+    /// <summary>
+    /// Like <see cref="CallAsync(RepoOp, object?, ReadOnlyMemory{byte}, CancellationToken, IProgress{string}?)"/>, for a long
+    /// operation that holds something on the host (a copy's import): cancelled, it waits for the host to stop it (its
+    /// answer), at most <paramref name="grace"/>, so that what it held is let go before the caller goes on.
+    /// </summary>
+    public async Task<ReceivedFrame> CallToEndAsync(RepoOp op, object? args, ReadOnlyMemory<byte> data, TimeSpan grace, CancellationToken cancellationToken, IProgress<string>? progress = null)
+    {
+        var (id, pending, lane) = Register(progress);
+        try
+        {
+            await lane.SendAsync(id, FrameKind.Request, (ushort)op, Json(args), data, cancellationToken).ConfigureAwait(false);
+            using var stopped = new CancellationTokenSource();
+            using (cancellationToken.Register(() =>
+                   {
+                       _ = CancelAsync(lane, id, op);
+                       stopped.CancelAfter(grace);
+                   }))
+            {
+                try
+                {
+                    return await ReplyAsync(pending.Frames.Reader, op, stopped.Token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (cancellationToken.IsCancellationRequested && ex is not OutOfMemoryException)
+                {
+                    // The host stopped it (its error), or did not within the grace: cancelled either way.
+                    throw new OperationCanceledException($"{op} on {Name} was cancelled.", ex, cancellationToken);
+                }
             }
         }
         finally

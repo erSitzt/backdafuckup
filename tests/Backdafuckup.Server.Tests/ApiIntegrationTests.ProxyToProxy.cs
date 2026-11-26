@@ -117,7 +117,9 @@ public sealed partial class ApiIntegrationTests
     /// </summary>
     private int _peerTunnels;
 
-    private async Task<SourceProxy> StartPeerProxyAsync(HttpClient client, string name, IReadOnlyList<string> addresses, bool hotAdd = false)
+    /// <param name="wrapLane">Wraps each lane of its repository connection (to watch what crosses it).</param>
+    private async Task<SourceProxy> StartPeerProxyAsync(
+        HttpClient client, string name, IReadOnlyList<string> addresses, bool hotAdd = false, Func<System.Net.WebSockets.WebSocket, System.Net.WebSockets.WebSocket>? wrapLane = null)
     {
         await _factory!.Services.GetRequiredService<AgentSettingsStore>().SetServerUrlAsync("https://localhost/", Ct);
         var created = await Read<ProxyInstallDto>(client.PostAsJsonAsync("/api/proxies", new CreateProxyDto(name), Ct));
@@ -127,7 +129,11 @@ public sealed partial class ApiIntegrationTests
         ProxyAgentClient? agent = null;
         var role = new ProxyRepositoryRole(
             new RepositoryHost(log: log.Enqueue, direct: new ProxyDirectDiskBackup(handle => agent?.Device(handle), log.Enqueue), connectData: ProxyDataPort.ConnectAsync),
-            (session, lane, lanes, ct) => ConnectAgentSocketAsync(new Uri(_factory.Server.BaseAddress, ProxyAgentProtocol.RepositoryPath(id, session, lane, lanes)), key, ct),
+            async (session, lane, lanes, ct) =>
+            {
+                var socket = await ConnectAgentSocketAsync(new Uri(_factory.Server.BaseAddress, ProxyAgentProtocol.RepositoryPath(id, session, lane, lanes)), key, ct);
+                return wrapLane is null ? socket : wrapLane(socket);
+            },
             log.Enqueue,
             host => Task.FromResult(ProxyDataPort.Open(host, log.Enqueue, 0, IPAddress.Loopback))) { MaxPause = TimeSpan.FromMilliseconds(300) };
         agent = new ProxyAgentClient(

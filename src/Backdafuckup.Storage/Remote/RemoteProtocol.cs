@@ -69,6 +69,35 @@ public interface IDirectDiskBackup
 
 public sealed record CommitAnswer(string Path);
 
+/// <summary>What <see cref="RepoOp.CopyObject"/> copies.</summary>
+public enum CopyObjectKind
+{
+    RestorePoint,
+    SqlBackup,
+}
+
+/// <summary>
+/// Copy object <paramref name="SourceId"/> from one repository of the host into another under <paramref name="TargetId"/>
+/// (the same id for a move between extents, a new one for a copy).
+/// </summary>
+/// <param name="Mark">The copy job's mark the manifest gets (<see cref="CopyMark"/>); null: the manifest stays as it is.</param>
+/// <param name="MaxMBps">At most this many MB/s for the chunks sent (null: no limit).</param>
+/// <param name="What">The object in words, for messages.</param>
+/// <param name="SourceName">The source in words, for messages.</param>
+public sealed record CopyObjectArgs(
+    CopyObjectKind Kind, Guid SourceRepositoryId, Guid SourceId, Guid TargetRepositoryId, Guid TargetId, CopyMark? Mark, int? MaxMBps, string What, string SourceName);
+
+/// <summary>The copy as <see cref="CopyOutcome"/> has it; the data part carries the manifest the target committed.</summary>
+public sealed record CopyObjectAnswer(string? Path, long Bytes, int Chunks, int ReusedChunks, bool AlreadyThere);
+
+/// <summary>The progress lines of <see cref="RepoOp.CopyObject"/>: "planned N" once, then "sent N" (stored bytes so far).</summary>
+public static class CopyProgress
+{
+    public const string Planned = "planned ";
+
+    public const string Sent = "sent ";
+}
+
 public sealed record PlanSummary(int Count, long StoredBytes, long RawBytes);
 
 public sealed record DeleteArgs(Guid RepositoryId, Guid Id, long WaitMilliseconds);

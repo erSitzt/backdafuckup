@@ -26,7 +26,8 @@ public sealed class CopySessionRunner(
     SessionTracker tracker,
     SessionQueue queue,
     TimeProvider time,
-    Telemetry.BackupMetrics metrics)
+    Telemetry.BackupMetrics metrics,
+    CopyPaths paths)
 {
     /// <summary>Attempts at one restore point before it is left out for good.</summary>
     public const int MaxAttempts = 3;
@@ -116,6 +117,7 @@ public sealed class CopySessionRunner(
         long bytes = 0;
         long reusedChunks = 0;
         var written = new HashSet<Guid>();
+        var routes = new Routes(log);
         if (selection.ToCopy.Count > 0)
         {
             var limit = job.MaxMBps is { } mbps ? $", at most {mbps} MB/s" : string.Empty;
@@ -130,8 +132,9 @@ public sealed class CopySessionRunner(
                     break;
                 }
 
-                var (outcome, sent, reused, extent) = await CopyPointAsync(job, scope, point, session, throttle, log, token).ConfigureAwait(false);
+                var (outcome, sent, reused, extent) = await CopyPointAsync(job, scope, point, session, throttle, routes, log, token).ConfigureAwait(false);
                 bytes += sent;
+                routes.Add(sent);
                 reusedChunks += reused;
                 switch (outcome)
                 {
@@ -174,8 +177,9 @@ public sealed class CopySessionRunner(
                     break;
                 }
 
-                var (outcome, sent, reused, extent) = await CopySqlAsync(job, scope, backup, session, throttle, log, token).ConfigureAwait(false);
+                var (outcome, sent, reused, extent) = await CopySqlAsync(job, scope, backup, session, throttle, routes, log, token).ConfigureAwait(false);
                 bytes += sent;
+                routes.Add(sent);
                 reusedChunks += reused;
                 task.Report(++done, sql.ToCopy.Count);
                 switch (outcome)
@@ -203,7 +207,11 @@ public sealed class CopySessionRunner(
                 interrupted ? "Interrupted; the next run continues." : sqlFailed > 0 ? $"{sqlFailed} not copied; tried again with the next run." : null).ConfigureAwait(false);
         }
 
-        metrics.RecordCopy(job.Name, "server", bytes);
+        foreach (var (label, sentOnPath) in routes.Bytes)
+        {
+            metrics.RecordCopy(job.Name, label, sentOnPath);
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
 
         // The copy job's retention, also after a pause: copies it no longer keeps go.
@@ -231,7 +239,7 @@ public sealed class CopySessionRunner(
     }
 
     private async Task<(Outcome Outcome, long Bytes, int Reused, Guid? Extent)> CopyPointAsync(
-        CopyJobEntity job, RepositoryScope scope, RestorePointEntity point, SessionEntity session, TransferThrottle throttle, WarningTrackingLog log, CancellationToken token)
+        CopyJobEntity job, RepositoryScope scope, RestorePointEntity point, SessionEntity session, TransferThrottle throttle, Routes routes, WarningTrackingLog log, CancellationToken token)
     {
         var what = $"the restore point of {point.VmName} from {point.CreatedUtc.ToLocalTime():g}";
         var task = await TaskProgress.BeginAsync(tracker, session.Id, point.VmNativeId, point.VmName, time, CancellationToken.None).ConfigureAwait(false);
@@ -319,16 +327,19 @@ public sealed class CopySessionRunner(
             }
 
             var target = (IRepositoryTransfer)await repositories.GetAsync(extentId, CancellationToken.None).ConfigureAwait(false);
+            var source = (IRepositoryTransfer)pinned.Repository;
+            var path = routes.Use(paths.Choose(source, target), pinned.RepositoryId, sourceName, extentId, extentName);
             long total = 0;
             long sent = 0;
             try
             {
-                var outcome = await RepositoryCopier.CopyRestorePointAsync(
-                    (IRepositoryTransfer)pinned.Repository,
+                var outcome = await paths.CopyRestorePointAsync(
+                    path,
+                    source,
                     point.Id,
                     target,
                     targetId,
-                    m => CopyManifests.ForCopy(m, job.Id, job.Name, point.Id),
+                    new CopyMark(job.Id, job.Name, point.Id),
                     throttle,
                     b => task.Report(sent += b, Math.Max(total, sent)),
                     what,
@@ -389,7 +400,7 @@ public sealed class CopySessionRunner(
     }
 
     private async Task<(Outcome Outcome, long Bytes, int Reused, Guid? Extent)> CopySqlAsync(
-        CopyJobEntity job, RepositoryScope scope, SqlBackupEntity backup, SessionEntity session, TransferThrottle throttle, WarningTrackingLog log, CancellationToken token)
+        CopyJobEntity job, RepositoryScope scope, SqlBackupEntity backup, SessionEntity session, TransferThrottle throttle, Routes routes, WarningTrackingLog log, CancellationToken token)
     {
         var what = $"the SQL Server backup ({backup.Kind}) of {backup.VmName} {backup.Instance} from {backup.CreatedUtc.ToLocalTime():g}";
         PinnedObject pinned;
@@ -447,12 +458,14 @@ public sealed class CopySessionRunner(
             }
 
             var target = (IRepositoryTransfer)await repositories.GetAsync(extentId, CancellationToken.None).ConfigureAwait(false);
+            var source = (IRepositoryTransfer)pinned.Repository;
+            var path = routes.Use(paths.Choose(source, target), pinned.RepositoryId, sourceName, extentId, extentName);
             long sent = 0;
             try
             {
                 // The copy belongs to no backup job (also when its repository is imported again).
-                var outcome = await RepositoryCopier.CopySqlBackupAsync(
-                    (IRepositoryTransfer)pinned.Repository, backup.Id, target, targetId, m => m with { Job = null }, throttle, b => sent += b, what, $"repository {sourceName}", token)
+                var outcome = await paths.CopySqlBackupAsync(
+                    path, source, backup.Id, target, targetId, new CopyMark(job.Id, job.Name, backup.Id), throttle, b => sent += b, what, $"repository {sourceName}", token)
                     .ConfigureAwait(false);
                 await using (var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false))
                 {
@@ -684,6 +697,35 @@ public sealed class CopySessionRunner(
         await db.CopyJobs.Where(j => j.Id == jobId).ExecuteUpdateAsync(u => u.SetProperty(j => j.ResumePending, resumePending), CancellationToken.None).ConfigureAwait(false);
         await db.CopyJobs.Where(j => j.Id == jobId && j.TriggeredUtc != null && j.TriggeredUtc <= started)
             .ExecuteUpdateAsync(u => u.SetProperty(j => j.TriggeredUtc, (DateTimeOffset?)null), CancellationToken.None).ConfigureAwait(false);
+    }
+
+    /// <summary>The data paths of a run: each pair of repositories is logged once with its path, and the bytes are counted per path.</summary>
+    private sealed class Routes(IOperationLog log)
+    {
+        private readonly HashSet<(Guid, Guid)> _logged = [];
+        private CopyPath? _current;
+
+        public Dictionary<string, long> Bytes { get; } = new(StringComparer.Ordinal);
+
+        public CopyPath Use(CopyPath path, Guid sourceId, string sourceName, Guid targetId, string targetName)
+        {
+            if (_logged.Add((sourceId, targetId)))
+            {
+                log.Info($"Copies from {sourceName} into {targetName} go {path.Reason}.");
+            }
+
+            _current = path;
+            return path;
+        }
+
+        /// <summary>Bytes the last object sent (on its path).</summary>
+        public void Add(long bytes)
+        {
+            if (bytes > 0 && _current is { } path)
+            {
+                Bytes[path.Label] = Bytes.GetValueOrDefault(path.Label) + bytes;
+            }
+        }
     }
 
     private async Task UpsertItemAsync(AppDbContext db, Guid jobId, CopyItemKind kind, Guid sourceId, Action<CopyJobItemEntity> change, CancellationToken cancellationToken)

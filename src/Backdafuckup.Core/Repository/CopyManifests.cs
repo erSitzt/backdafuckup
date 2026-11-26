@@ -22,3 +22,19 @@ public static class CopyManifests
         };
     }
 }
+
+/// <summary>
+/// What makes an object a backup copy job's copy (the job, and the source object), as data: it travels to a proxy that
+/// copies between its own repositories, where the manifest is adjusted the same way.
+/// </summary>
+public sealed record CopyMark(Guid CopyJobId, string CopyJobName, Guid SourceId)
+{
+    public RestorePointManifest Apply(RestorePointManifest manifest) => CopyManifests.ForCopy(manifest, CopyJobId, CopyJobName, SourceId);
+
+    /// <summary>A copied SQL Server backup belongs to no backup job (also when its repository is imported again).</summary>
+    public static SqlBackupManifest ApplySql(SqlBackupManifest manifest)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        return manifest with { Job = null };
+    }
+}

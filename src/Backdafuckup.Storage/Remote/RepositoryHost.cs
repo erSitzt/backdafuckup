@@ -41,13 +41,14 @@ public sealed class RepositoryHost(
     private readonly ConcurrentDictionary<string, Grant> _grants = new(StringComparer.Ordinal);
     private int _sessions;
     private int _diskBackups;
+    private int _localWork;
 
     /// <summary>
     /// Whether a connection is being served and a repository is in use, or a disk is being backed up here (an agent update
     /// waits for idle).
     /// </summary>
     public bool Busy => (Volatile.Read(ref _sessions) > 0 && _repositories.Values.Any(r => r.IsValueCreated && r.Value.IsCompletedSuccessfully && !r.Value.Result.Activity.Idle))
-                        || Volatile.Read(ref _diskBackups) > 0;
+                        || Volatile.Read(ref _diskBackups) > 0 || Volatile.Read(ref _localWork) > 0;
 
     /// <summary>Whether this host can write into a repository held elsewhere (proxy to proxy, stage 5).</summary>
     public bool WritesElsewhere => connectData is not null;
@@ -295,6 +296,63 @@ public sealed class RepositoryHost(
 
             await caller.DisposeAsync().ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Bytes between two progress lines of a copy here.</summary>
+    private const long CopyProgressStep = 8L << 20;
+
+    /// <summary>
+    /// Copies an object between two repositories of this host (<see cref="RepoOp.CopyObject"/>): the chunks never leave
+    /// the machine. Returns the answer and the committed manifest's JSON.
+    /// </summary>
+    private async Task<(CopyObjectAnswer Answer, ReadOnlyMemory<byte> Manifest)> CopyHereAsync(
+        CopyObjectArgs args, LocalDirectoryRepository source, LocalDirectoryRepository target, IProgress<string> progress, CancellationToken cancellationToken)
+    {
+        var throttle = args.MaxMBps is { } mbps ? new TransferThrottle(mbps, _time) : null;
+        long sent = 0;
+        long reported = 0;
+        void Copied(long bytes)
+        {
+            sent += bytes;
+            if (sent - reported >= CopyProgressStep)
+            {
+                reported = sent;
+                progress.Report(CopyProgress.Sent + sent.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+        }
+
+        void Planned(long bytes) => progress.Report(CopyProgress.Planned + bytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+        var started = _time.GetTimestamp();
+        CopyOutcome outcome;
+        ReadOnlyMemory<byte> manifest;
+        try
+        {
+            if (args.Kind == CopyObjectKind.RestorePoint)
+            {
+                outcome = await RepositoryCopier.CopyRestorePointAsync(
+                    source, args.SourceId, target, args.TargetId, args.Mark is { } mark ? mark.Apply : null, throttle, Copied, args.What, args.SourceName, cancellationToken, Planned)
+                    .ConfigureAwait(false);
+                manifest = JsonSerializer.SerializeToUtf8Bytes(outcome.RestorePoint!, CoreJsonContext.Default.RestorePointManifest);
+            }
+            else
+            {
+                outcome = await RepositoryCopier.CopySqlBackupAsync(
+                    source, args.SourceId, target, args.TargetId, args.Mark is null ? null : CopyMark.ApplySql, throttle, Copied, args.What, args.SourceName, cancellationToken, Planned)
+                    .ConfigureAwait(false);
+                manifest = JsonSerializer.SerializeToUtf8Bytes(outcome.SqlBackup!, SqlBackupJsonContext.Default.SqlBackupManifest);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _log($"Copy of {args.What} from {source.Root} to {target.Root} stopped after {sent} stored bytes; what arrived stays for the next try.");
+            throw;
+        }
+
+        _log(outcome.AlreadyThere
+            ? $"Copy of {args.What} from {source.Root} to {target.Root}: there already."
+            : $"Copied {args.What} from {source.Root} to {target.Root} here: {outcome.Bytes} stored bytes in {_time.GetElapsedTime(started).TotalSeconds:0.#} s, {outcome.ReusedChunks} of {outcome.Chunks} chunk(s) were there already.");
+        return (new CopyObjectAnswer(outcome.Path, outcome.Bytes, outcome.Chunks, outcome.ReusedChunks, outcome.AlreadyThere), manifest);
     }
 
     private LocalDirectoryRepository Repository(Guid repositoryId) =>
@@ -603,6 +661,25 @@ public sealed class RepositoryHost(
                     var archives = host.TapeArchives ?? throw new NotSupportedException("The agent on this machine cannot write tape archives from its repositories.");
                     var (answer, locations) = await archives.WriteAsync(host.Repository(args.RepositoryId), args, ChunkIds.Unpack(request.Data.Span), progress, ct).ConfigureAwait(false);
                     await ReplyAsync(lane, request, answer, locations).ConfigureAwait(false);
+                    break;
+                }
+
+                case RepoOp.CopyObject:
+                {
+                    var args = Args<CopyObjectArgs>(request);
+                    var source = host.Repository(args.SourceRepositoryId);
+                    var target = host.Repository(args.TargetRepositoryId);
+                    Interlocked.Increment(ref host._localWork);
+                    try
+                    {
+                        var (answer, manifest) = await host.CopyHereAsync(args, source, target, progress, ct).ConfigureAwait(false);
+                        await ReplyAsync(lane, request, answer, manifest).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        Interlocked.Decrement(ref host._localWork);
+                    }
+
                     break;
                 }
 

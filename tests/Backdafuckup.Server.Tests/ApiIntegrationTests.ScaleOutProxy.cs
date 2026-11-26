@@ -26,12 +26,14 @@ public sealed partial class ApiIntegrationTests
         async Task<SessionDetailDto> RunAsync(Guid job) => await WaitForSessionAsync(client, (await Read<StartedDto>(client.PostAsJsonAsync($"/api/jobs/{job}/run", new RunJobDto(), Ct))).SessionId);
         async Task<List<RestorePointDto>> PointsAsync(Guid job) => [.. (await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job}", Ct))!.OrderBy(p => p.CreatedUtc)];
         async Task<List<string>> LogAsync(Guid session) => [.. (await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{session}/log", Ct))!.Select(l => l.Message)];
-        async Task MoveAsync(Guid scaleOutId, Guid from, Guid to)
+        async Task<List<string>> MoveAsync(Guid scaleOutId, Guid from, Guid to)
         {
             var move = await WaitForSessionAsync(client, (await Read<StartedDto>(client.PostAsJsonAsync($"/api/repositories/{scaleOutId}/moves",
                 new StartMovesDto([new ChainMoveDto(jobId, vm1, from, to)]), Ct))).SessionId);
-            Assert.True(move.Session.State == "Succeeded", move.Session.Summary + "\n" + string.Join("\n", await LogAsync(move.Session.Id)));
+            var lines = await LogAsync(move.Session.Id);
+            Assert.True(move.Session.State == "Succeeded", move.Session.Summary + "\n" + string.Join("\n", lines));
             Assert.Contains("1 chain(s) moved", move.Session.Summary, StringComparison.Ordinal);
+            return lines;
         }
 
         async Task VerifyAllAsync(Guid job, Guid repositoryId)
@@ -110,7 +112,17 @@ public sealed partial class ApiIntegrationTests
             var newest = (await PointsAsync(jobId))[^1];
             Assert.Equal(("Incremental", e2.Id), (newest.Kind, newest.RepositoryId));
 
-            await MoveAsync(scale.Id, e2.Id, local.Id);
+            // Between two extents of the proxy, the chain moves on the proxy itself.
+            var addedE3 = await client.PostAsJsonAsync($"/api/repositories/{scale.Id}/extents",
+                new AddExtentDto { Name = "E3", Path = Path.Combine(_root, "proxy-extent3"), HostProxyId = proxy.Id }, Ct);
+            Assert.True(addedE3.IsSuccessStatusCode, await addedE3.Content.ReadAsStringAsync(Ct));
+            var e3 = (await client.GetFromJsonAsync<List<RepositoryDto>>("/api/repositories", Ct))!.Single(r => r.Name == "E3");
+            var onProxy = await MoveAsync(scale.Id, e2.Id, e3.Id);
+            Assert.Contains(onProxy, l => l.Contains("The copies run on proxy extent-proxy, which holds both: the data does not pass this server.", StringComparison.Ordinal));
+            Assert.Contains(proxy.Log, l => l.StartsWith("Copied the restore point of vm1", StringComparison.Ordinal) && l.Contains(" here: ", StringComparison.Ordinal));
+            await VerifyAllAsync(jobId, e3.Id);
+
+            await MoveAsync(scale.Id, e3.Id, local.Id);
             await VerifyAllAsync(jobId, local.Id);
 
             // The proxy goes away: its extent is offline, and vm2's chain starts anew on Local with a full backup.

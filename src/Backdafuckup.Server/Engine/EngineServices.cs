@@ -764,6 +764,7 @@ public static class EngineServiceCollectionExtensions
         services.AddSingleton<Tape.TapeLibraries>();
         services.AddSingleton<Tape.TapeSessionRunner>();
         services.AddSingleton<Tape.TapeBackupRunner>();
+        services.AddSingleton<Copy.CopyPaths>();
         services.AddSingleton<Copy.CopySessionRunner>();
         services.AddSingleton<Copy.CopyJobService>();
         services.AddSingleton<Tape.TapeRestoreRunner>();

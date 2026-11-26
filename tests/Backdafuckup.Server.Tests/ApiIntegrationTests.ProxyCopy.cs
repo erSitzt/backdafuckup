@@ -1,0 +1,128 @@
+using System.Net.Http.Json;
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using Backdafuckup.Contracts;
+using Backdafuckup.Server.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Backdafuckup.Server.Tests;
+
+/// <summary>
+/// Backup copy jobs on a proxy (spec 2026-11-26-1108, P3): a copy between two repositories that one proxy holds runs on
+/// that proxy; only commands and the manifest cross its connection to the server. Stopped midway, the next run reuses
+/// what arrived.
+/// </summary>
+public sealed partial class ApiIntegrationTests
+{
+    [Fact]
+    public async Task A_copy_between_two_repositories_of_one_proxy_runs_on_the_proxy_and_its_data_does_not_pass_the_server()
+    {
+        var client = await SignedInClientAsync();
+        long crossed = 0;
+        var proxy = await StartPeerProxyAsync(client, "copy-proxy", ["127.0.0.1"], wrapLane: socket => new CountingWebSocket(socket, n => Interlocked.Add(ref crossed, n)));
+        try
+        {
+            var first = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories",
+                new CreateRepositoryDto { Name = "First on the proxy", Path = Path.Combine(_root, "proxy-first"), HostProxyId = proxy.Id }, Ct));
+            var second = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories",
+                new CreateRepositoryDto { Name = "Second on the proxy", Path = Path.Combine(_root, "proxy-second"), HostProxyId = proxy.Id }, Ct));
+            var image = RandomNumberGenerator.GetBytes(12 << 20);
+            Array.Clear(image, 4 << 20, 1 << 20);
+            var point = await BackUpImageAsync(client, "pc01", image, configureJob: j => j with { RepositoryId = first.Id });
+
+            // At 2 MB/s the copy takes a while: stopped once it runs, the item is interrupted.
+            var job = await Read<CopyJobDto>(client.PostAsJsonAsync("/api/copy-jobs", new CopyJobRequestDto("On the proxy", [point.JobId!.Value], second.Id, MaxMBps: 2), Ct));
+            var dbFactory = _factory!.Services.GetRequiredService<IDbContextFactory<AppDbContext>>();
+            var stopped = (await Read<StartedDto>(client.PostAsync($"/api/copy-jobs/{job.Id}/run", null, Ct))).SessionId;
+            await WaitAsync(async () =>
+            {
+                await using var db = await dbFactory.CreateDbContextAsync(Ct);
+                return await db.CopyJobItems.AnyAsync(i => i.CopyJobId == job.Id && i.State == CopyItemState.Copying, Ct) ? (object)true : null;
+            });
+            await Task.Delay(1500, Ct);
+            await client.PostAsync($"/api/sessions/{stopped}/stop", null, Ct);
+            Assert.Equal("Stopped", (await WaitForSessionAsync(client, stopped)).Session.State);
+            await using (var db = await dbFactory.CreateDbContextAsync(Ct))
+            {
+                Assert.Equal(CopyItemState.Interrupted, (await db.CopyJobItems.SingleAsync(i => i.CopyJobId == job.Id, Ct)).State);
+            }
+
+            // Without the limit: the copy runs on the proxy, and only commands cross the connection.
+            await Read<CopyJobDto>(client.PutAsJsonAsync($"/api/copy-jobs/{job.Id}", new CopyJobRequestDto("On the proxy", [point.JobId!.Value], second.Id), Ct));
+            Interlocked.Exchange(ref crossed, 0);
+            var run = await WaitForSessionAsync(client, (await Read<StartedDto>(client.PostAsync($"/api/copy-jobs/{job.Id}/run", null, Ct))).SessionId);
+            var lines = (await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{run.Session.Id}/log", Ct))!.Select(l => l.Message).ToList();
+            Assert.True(run.Session.State == "Succeeded", run.Session.Summary + "\n" + string.Join("\n", lines));
+            Assert.Contains(lines, l => l.Contains("Copies from First on the proxy into Second on the proxy go on proxy copy-proxy, which holds both: the data does not pass this server", StringComparison.Ordinal));
+            Assert.True(Volatile.Read(ref crossed) < 512 << 10, $"{Volatile.Read(ref crossed)} bytes crossed the proxy's repository connection during the copy");
+            Assert.Contains(proxy.Log, l => l.StartsWith("Copy of the restore point of pc01", StringComparison.Ordinal) && l.Contains(" stopped after ", StringComparison.Ordinal));
+            var copied = Assert.Single(proxy.Log, l => l.StartsWith("Copied the restore point of pc01", StringComparison.Ordinal) && l.Contains(" here: ", StringComparison.Ordinal));
+            var reused = System.Text.RegularExpressions.Regex.Match(copied, @"(\d+) of (\d+) chunk\(s\) were there already");
+            Assert.True(reused.Success && int.Parse(reused.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) > 0, copied);
+
+            // The copy is the backup, a copy job's restore point of no backup job, and verifies.
+            var copy = Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?copyJobId={job.Id}", Ct))!);
+            Assert.Equal((second.Id, (Guid?)null, point.Id), (copy.RepositoryId, copy.JobId, copy.CopiedFromId));
+            Assert.Equal(image, await ReadDiskAsync(copy.Id));
+            Assert.True((await Read<VerifyResultDto>(client.PostAsync($"/api/restore-points/{copy.Id}/verify?full=true", null, Ct))).Ok);
+            await using (var db = await dbFactory.CreateDbContextAsync(Ct))
+            {
+                var item = await db.CopyJobItems.SingleAsync(i => i.CopyJobId == job.Id, Ct);
+                Assert.Equal((CopyItemState.Copied, 2), (item.State, item.Attempts));
+            }
+        }
+        finally
+        {
+            await proxy.StopAsync();
+        }
+    }
+
+    /// <summary>A lane that counts the bytes it sends and receives.</summary>
+    private sealed class CountingWebSocket(WebSocket inner, Action<long> count) : WebSocket
+    {
+        public override WebSocketCloseStatus? CloseStatus => inner.CloseStatus;
+
+        public override string? CloseStatusDescription => inner.CloseStatusDescription;
+
+        public override WebSocketState State => inner.State;
+
+        public override string? SubProtocol => inner.SubProtocol;
+
+        public override void Abort() => inner.Abort();
+
+        public override Task CloseAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) =>
+            inner.CloseAsync(closeStatus, statusDescription, cancellationToken);
+
+        public override Task CloseOutputAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) =>
+            inner.CloseOutputAsync(closeStatus, statusDescription, cancellationToken);
+
+        public override void Dispose() => inner.Dispose();
+
+        public override async Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken)
+        {
+            var result = await inner.ReceiveAsync(buffer, cancellationToken);
+            count(result.Count);
+            return result;
+        }
+
+        public override async ValueTask<ValueWebSocketReceiveResult> ReceiveAsync(Memory<byte> buffer, CancellationToken cancellationToken)
+        {
+            var result = await inner.ReceiveAsync(buffer, cancellationToken);
+            count(result.Count);
+            return result;
+        }
+
+        public override Task SendAsync(ArraySegment<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken)
+        {
+            count(buffer.Count);
+            return inner.SendAsync(buffer, messageType, endOfMessage, cancellationToken);
+        }
+
+        public override ValueTask SendAsync(ReadOnlyMemory<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken)
+        {
+            count(buffer.Length);
+            return inner.SendAsync(buffer, messageType, endOfMessage, cancellationToken);
+        }
+    }
+}

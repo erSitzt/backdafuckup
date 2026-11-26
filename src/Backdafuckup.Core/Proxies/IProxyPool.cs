@@ -50,6 +50,9 @@ public static class ProxyCapabilities
 
     /// <summary>Connects the targets of an iSCSI tape library itself, also at boot (a VTL or an iSCSI bridge), so they become its tape devices.</summary>
     public const string TapeIscsi = "tape-iscsi-v1";
+
+    /// <summary>Copies restore points and SQL Server backups between two repositories it holds, on its machine (backup copy jobs, spec 2026-11-26-1108).</summary>
+    public const string CopyLocal = "copy-local-v1";
 }
 
 /// <summary>Where a proxy agent runs: the .NET runtime identifier of its build.</summary>

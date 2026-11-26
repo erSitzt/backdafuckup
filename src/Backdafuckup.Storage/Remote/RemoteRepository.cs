@@ -258,6 +258,64 @@ public sealed class RemoteRepository(
         return (RepositoryCaller.Read<TapeArchiveAnswer>(reply), reply.Data.ToArray());
     }
 
+    /// <summary>
+    /// Has the host copy an object from <paramref name="source"/>, another repository it holds, into this one, on the host
+    /// (<see cref="RepoOp.CopyObject"/>): only the chunks this repository lacks, verified here; nothing passes the caller.
+    /// <paramref name="copied"/> hears the stored bytes sent so far (in steps), <paramref name="planned"/> those to send.
+    /// </summary>
+    public async Task<CopyOutcome> CopyHereAsync(
+        RemoteRepository source, CopyObjectKind kind, Guid sourceId, Guid targetId, CopyMark? mark, int? maxMBps, Action<long>? copied, Action<long>? planned,
+        string what, string sourceName, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (source.HostProxyId != HostProxyId || HostProxyId is null)
+        {
+            throw new InvalidOperationException($"The repositories are held by different hosts ({source.HostName}, {name}): the copy cannot run on one of them.");
+        }
+
+        await source.EnsureOpenAsync(cancellationToken).ConfigureAwait(false);
+        var caller = await EnsureOpenAsync(cancellationToken).ConfigureAwait(false);
+        var progress = new CopyProgressReader(copied, planned);
+        using var reply = await caller.CallToEndAsync(
+            RepoOp.CopyObject,
+            new CopyObjectArgs(kind, source.RepositoryId, sourceId, repositoryId, targetId, mark, maxMBps, what, sourceName),
+            default,
+            CopyStopGrace,
+            cancellationToken,
+            progress).ConfigureAwait(false);
+        var answer = RepositoryCaller.Read<CopyObjectAnswer>(reply);
+        progress.Report(CopyProgress.Sent + answer.Bytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var path = answer.Path is { } p ? $"{name}:{p}" : null;
+        return kind == CopyObjectKind.RestorePoint
+            ? new CopyOutcome(path, answer.Bytes, answer.Chunks, answer.ReusedChunks, answer.AlreadyThere) { RestorePoint = Manifest(reply.Data.Span) }
+            : new CopyOutcome(path, answer.Bytes, answer.Chunks, answer.ReusedChunks, answer.AlreadyThere) { SqlBackup = SqlManifest(reply.Data.Span) };
+    }
+
+    /// <summary>How long a stopped copy on the host may take to let go of its import (sealing what arrived).</summary>
+    private static readonly TimeSpan CopyStopGrace = TimeSpan.FromMinutes(1);
+
+    /// <summary>The progress lines of a copy on the host, as byte counts.</summary>
+    private sealed class CopyProgressReader(Action<long>? copied, Action<long>? planned) : IProgress<string>
+    {
+        private long _sent;
+
+        public void Report(string value)
+        {
+            if (value.StartsWith(CopyProgress.Planned, StringComparison.Ordinal) && Parse(value[CopyProgress.Planned.Length..]) is { } total)
+            {
+                planned?.Invoke(total);
+            }
+            else if (value.StartsWith(CopyProgress.Sent, StringComparison.Ordinal) && Parse(value[CopyProgress.Sent.Length..]) is { } sent && sent > _sent)
+            {
+                copied?.Invoke(sent - _sent);
+                _sent = sent;
+            }
+        }
+
+        private static long? Parse(string text) =>
+            long.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var value) ? value : null;
+    }
+
     /// <summary>The host plans; the summary comes back, and the plan carries the ids, which the host plans again when it is read.</summary>
     public async ValueTask<ChunkReadPlan> PlanReadAsync(IReadOnlyCollection<ChunkId> ids, CancellationToken cancellationToken)
     {

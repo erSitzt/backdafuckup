@@ -419,6 +419,7 @@ for it under *Credentials*.
 | CJ3 | Open the window again. | The scheduler starts the job by itself ("Continues in its window"); the interrupted restore point reuses what arrived; all are copied; a full verify of the resumed copy passes. |
 | CJ4 | A backup run of the source job of CJ1. | The immediate copy job runs within the scheduler's next ticks ("After a backup") and copies only the new point. |
 | CJ5 | A copy job with SQL Server backups of the lab SQL VM; then delete the originals' restore point and log backups (their job's retention, or by hand); restore to a point in time. | The copies of the logs and the snapshot full are in the SQL catalog for the copy job; the point-in-time restore takes them from the copies. |
+| CJ6 | A second repository on the Linux test proxy; a copy job of the lab jobs in its NAS repository into it; run it, stop a second run midway, run again. | The log says "go on proxy …, which holds both"; the server's network carries only commands (its counters barely move, the proxy's do); the proxy's log names each copy and its time; after the stop the next run reuses what arrived; a full verify of a copy passes; `bdfu_copy_bytes_total{path="proxy"}` grows. |
 
 ## Results
 
