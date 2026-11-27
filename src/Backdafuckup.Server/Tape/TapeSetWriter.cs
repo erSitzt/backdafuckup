@@ -562,6 +562,7 @@ internal sealed class TapeSetWriter(
             : $"Insert a blank, free or expired {(context.Pool.WormOnly ? "WORM " : string.Empty)}cartridge for pool {context.Pool.Name} into {where}; it becomes tape #{Set.Media + 1} of the set.";
         TapeMediumEntity? chosen = null;
         MediumInfo? info = null;
+        string? refused = null;
         Log.Info($"Waiting for the operator: {message}");
         await requests.WaitAsync(context.SessionId, context.Library.Id, context.Drive.Id, message, async (say, token) =>
         {
@@ -589,8 +590,15 @@ internal sealed class TapeSetWriter(
 
             if (refusal is not null)
             {
-                Log.Info(refusal);
-                say(refusal);
+                // Said once per cartridge: a virtual drive presents an ejected cartridge again at once, a real one when it is
+                // inserted again; either way it is ejected again until another one comes.
+                if (!string.Equals(info.MediumSerial, refused, StringComparison.Ordinal))
+                {
+                    Log.Info(refusal);
+                    say(refusal);
+                    refused = info.MediumSerial;
+                }
+
                 await _drive.Drive.UnloadAsync(token).ConfigureAwait(false);
                 return false;
             }

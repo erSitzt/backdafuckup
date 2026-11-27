@@ -37,8 +37,19 @@ public sealed partial class ApiIntegrationTests
         // Other data on it: ejected, and the request says so; then a blank one is taken.
         var foreign = new FakeCartridge("X1", 64L << 20);
         foreign.Records.Add(new FakeRecord(RandomNumberGenerator.GetBytes(4096), null));
+        drive.LoadsBackAfterUnload = true;
         drive.OperatorInsert(foreign);
         await RequestAsync("holds data that is not backdafuckup's");
+
+        // A virtual drive presents the ejected cartridge again: it is ejected again, but said once.
+        await Task.Delay(TimeSpan.FromMilliseconds(600), Ct);
+        Assert.Single((await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{run}/log", Ct))!, l => l.Message.Contains("not backdafuckup's", StringComparison.Ordinal));
+        drive.LoadsBackAfterUnload = false;
+        for (var waited = 0; drive.Loaded && waited < 100; waited++)
+        {
+            await Task.Delay(50, Ct); // until the writer ejected it once more (not while it reads it)
+        }
+
         drive.OperatorRemove();
         var blank = new FakeCartridge("B1", 64L << 20);
         drive.OperatorInsert(blank);

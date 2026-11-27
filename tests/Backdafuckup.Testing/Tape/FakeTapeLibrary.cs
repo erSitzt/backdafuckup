@@ -518,6 +518,9 @@ public sealed class FakeTapeDrive(FakeTapeLibrary library, int index, ushort ele
 
     public bool PreventRemoval { get; private set; }
 
+    /// <summary>Like a virtual library's standalone drive: an unloaded cartridge is loaded again at once (no one takes it out).</summary>
+    public bool LoadsBackAfterUnload { get; set; }
+
     public bool Compression { get; private set; } = true;
 
     public bool SynchronizeAtEarlyWarning { get; private set; }
@@ -654,7 +657,7 @@ public sealed class FakeTapeDrive(FakeTapeLibrary library, int index, ushort ele
             return FakeTapeLibrary.Check(SenseKey.IllegalRequest, 0x53, 0x02);
         }
 
-        Loaded = load;
+        Loaded = load || LoadsBackAfterUnload;
         Position = 0;
         _becomingReady = 0;
         if (!load)

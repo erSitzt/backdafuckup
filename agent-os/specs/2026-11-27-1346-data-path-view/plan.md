@@ -195,3 +195,16 @@ Found by the tests: a proxy that writes small tape archives sends no progress li
 - Console: `DataPathCard` (collapsed, stages, networks), `DataPathStrip` (chains, busy bars, animated dashes, tooltips),
   `DataPathDiagram`, `DataPathLayout`; the session page loads the path and follows `DataPathUpdated`; the sessions list
   shows the chain, Ø and the bottleneck; Settings → Sessions has the switch.
+
+### After P3 (2026-11-27)
+- `d201ef7`: the card's header said "end to end" for the first hop's Ø. `7b1fadd` (repositories page, own change).
+- `096bdb8`: the interfaces of NBD hops: `INetworkDiskSource` (the XCP-ng NBD reader names the endpoint it connected to:
+  the server's interface by route lookup); a proxy reading NBD gets the offered endpoints, the resolver takes the one
+  in the proxy's subnet. Open: vSphere NBD/NFC and the HTTP export readers do not name their host yet.
+- `6bf7102`: labels of bent edges beside their vertical stretch (they overlapped boxes in the networks view).
+- Tape: a standalone drive that presents a refused cartridge again (a VTL) logged the refusal every 10 s; now once per
+  cartridge.
+- Lab (runbook E1–E5): passed but E4 (tape needs a blank cartridge in the lab VTL). The recording costs 1.3 ms per 30 s
+  update; the same job with it on and off differed by 1.2 %, within the source's variance.
+- Found with the view: the Windows test proxy had an emulated 1 GbE card (now vmxnet3); the backup server's second NIC
+  (now vmxnet3, 10 GbE) carries NBD from the XCP-ng hosts and the traffic to the Linux proxy and the lab S3.
