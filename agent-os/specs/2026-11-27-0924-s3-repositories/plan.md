@@ -254,5 +254,16 @@ and SILO (pgsty, release 2026-11-12) with a pinned test certificate; client test
 admin guide. API test against RustFS (backups, copies in and out, GC, re-import); page test.
 - Lab (runbook S1–S4): passed. Found: full verify asked once per chunk (188 s for 5,511 chunks); now by read plan.
 
+### P4 (2026-11-27, `18c4b21`)
+`ObjectStoreArgs` in the repository connection's open and create arguments (keys in memory on the proxy only; its
+`ToString` hides the secret); `RepositoryHost` opens and creates object-store repositories with the cache in the agent's
+data directory (`object-stores/<id>`), lease owner "proxy <name>"; capability `repository-s3-v1`; create on a proxy
+probes there; settings changes close it on the proxy and reopen it through the manager (reverted on failure); console
+offers only proxies with the capability. API test: a proxy holds an S3 repository on RustFS and copies into it from its
+directory on its own, the server's connection carrying no chunk data.
+- Lab (runbook S5): passed. 2.06 GB copied on the proxy in 40 s (51 MB/s, S1 through the server 27 MB/s); the
+  server's connection to the proxy carried 33 KB.
+
 ### Open
-- P4 (S3 repository held by a proxy), then a real provider in the lab.
+- A real provider in the lab, once a bucket and key are provided.
+- Encryption and immutability: their own spec, next.
