@@ -11,6 +11,10 @@ internal static class AgentPaths
 
     public static string Config => Path.Combine(DataDirectory, "agent.json");
 
+    /// <summary>The local caches of repositories on object storage: below the program on Linux (the unit lets the agent write only there), the data directory on Windows.</summary>
+    public static string ObjectStoreCache =>
+        OperatingSystem.IsWindows() ? Path.Combine(DataDirectory, "object-stores") : "/opt/backdafuckup-proxy/object-stores";
+
     /// <summary>The Windows agent's log (on Linux the journal has the console output).</summary>
     public static string Log => Path.Combine(DataDirectory, "proxy.log");
 

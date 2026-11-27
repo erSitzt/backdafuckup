@@ -118,8 +118,10 @@ public sealed partial class ApiIntegrationTests
     private int _peerTunnels;
 
     /// <param name="wrapLane">Wraps each lane of its repository connection (to watch what crosses it).</param>
+    /// <param name="objectStores">The agent can hold repositories on S3-compatible object storage.</param>
     private async Task<SourceProxy> StartPeerProxyAsync(
-        HttpClient client, string name, IReadOnlyList<string> addresses, bool hotAdd = false, Func<System.Net.WebSockets.WebSocket, System.Net.WebSockets.WebSocket>? wrapLane = null)
+        HttpClient client, string name, IReadOnlyList<string> addresses, bool hotAdd = false, Func<System.Net.WebSockets.WebSocket, System.Net.WebSockets.WebSocket>? wrapLane = null,
+        bool objectStores = false)
     {
         await _factory!.Services.GetRequiredService<AgentSettingsStore>().SetServerUrlAsync("https://localhost/", Ct);
         var created = await Read<ProxyInstallDto>(client.PostAsJsonAsync("/api/proxies", new CreateProxyDto(name), Ct));
@@ -128,7 +130,9 @@ public sealed partial class ApiIntegrationTests
         var log = new ConcurrentQueue<string>();
         ProxyAgentClient? agent = null;
         var role = new ProxyRepositoryRole(
-            new RepositoryHost(log: log.Enqueue, direct: new ProxyDirectDiskBackup(handle => agent?.Device(handle), log.Enqueue), connectData: ProxyDataPort.ConnectAsync),
+            new RepositoryHost(
+                log: log.Enqueue, direct: new ProxyDirectDiskBackup(handle => agent?.Device(handle), log.Enqueue), connectData: ProxyDataPort.ConnectAsync,
+                objectStores: objectStores ? Backdafuckup.Storage.S3.S3ObjectStore.FromArgs : null, objectStoreCache: objectStores ? Path.Combine(_root, $"proxy-{name}-object-stores") : null),
             async (session, lane, lanes, ct) =>
             {
                 var socket = await ConnectAgentSocketAsync(new Uri(_factory.Server.BaseAddress, ProxyAgentProtocol.RepositoryPath(id, session, lane, lanes)), key, ct);

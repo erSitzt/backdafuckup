@@ -63,6 +63,9 @@ public static class ProxyAgentProtocol
     /// <summary>Pushes copies into another proxy's import through its data port, and lends its own (<c>RepoOp.PushToAttached</c>).</summary>
     public const string CapabilityCopyPush = Core.Proxies.ProxyCapabilities.CopyPush;
 
+    /// <summary>Holds repositories on S3-compatible object storage (their keys come with the server's open request).</summary>
+    public const string CapabilityRepositoryObjectStore = Core.Proxies.ProxyCapabilities.RepositoryObjectStore;
+
     public const string EnrollPath = "api/agent/proxies/enroll";
 
     /// <summary>The agent's program file of the server's package, for its self-update (authenticated with the agent key).</summary>

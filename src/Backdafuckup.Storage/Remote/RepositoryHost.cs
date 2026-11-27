@@ -18,11 +18,20 @@ namespace Backdafuckup.Storage.Remote;
 /// Proxy to proxy (stage 5): connects to another repository host's data port with a token (its lanes); null: this host
 /// cannot write into repositories elsewhere.
 /// </param>
+/// <param name="objectStores">
+/// Repositories on object storage (spec 2026-11-27-0924): the client of an S3-compatible store for its arguments; null:
+/// this host holds directories only.
+/// </param>
+/// <param name="objectStoreCache">Where the local caches of repositories on object storage go (one directory per repository).</param>
 public sealed class RepositoryHost(
     TimeProvider? time = null, Action<string>? log = null, Func<string, string?>? checkPath = null, IDirectDiskBackup? direct = null,
-    Func<AttachArgs, CancellationToken, Task<IReadOnlyList<RepositoryLane>>>? connectData = null, IHostedTapeArchives? tapeArchives = null)
+    Func<AttachArgs, CancellationToken, Task<IReadOnlyList<RepositoryLane>>>? connectData = null, IHostedTapeArchives? tapeArchives = null,
+    Func<ObjectStoreArgs, IObjectStore>? objectStores = null, string? objectStoreCache = null)
     : IAsyncDisposable
 {
+    /// <summary>Whether this host can hold repositories on object storage.</summary>
+    public bool HoldsObjectStores => objectStores is not null && objectStoreCache is not null;
+
     /// <summary>Tape archive files written here from a repository to a drive of this machine; null: not on this machine.</summary>
     internal IHostedTapeArchives? TapeArchives => tapeArchives;
 
@@ -162,7 +171,7 @@ public sealed class RepositoryHost(
 
     private async Task<OpenedRepository> OpenAsync(OpenArgs args, CancellationToken cancellationToken)
     {
-        var lazy = _repositories.GetOrAdd(args.RepositoryId, _ => new Lazy<Task<LocalDirectoryRepository>>(() => OpenNewAsync(args)));
+        var lazy = _repositories.GetOrAdd(args.RepositoryId, _ => new Lazy<Task<LocalDirectoryRepository>>(() => args.ObjectStore is null ? OpenNewAsync(args) : OpenObjectStoreAsync(args)));
         LocalDirectoryRepository repository;
         try
         {
@@ -174,14 +183,69 @@ public sealed class RepositoryHost(
             throw;
         }
 
-        if (!string.Equals(Path.GetFullPath(repository.Root), Path.GetFullPath(args.Path), StringComparison.Ordinal))
+        if (args.ObjectStore is null && !string.Equals(Path.GetFullPath(repository.Root), Path.GetFullPath(args.Path), StringComparison.Ordinal))
         {
             throw new InvalidOperationException($"Repository {args.RepositoryId} is open at {repository.Root} on this host, not at {args.Path}.");
         }
 
-        repository.RepackUnusedPercent = args.RepackUnusedPercent;
+        repository.RepackUnusedPercent = args.ObjectStore?.RepackUnusedPercent ?? args.RepackUnusedPercent;
         repository.RepackMaxBytesPerRun = args.RepackMaxBytesPerRun;
         return Describe(repository);
+    }
+
+    /// <summary>A repository on object storage this host reaches itself; its local cache is in <c>objectStoreCache</c>.</summary>
+    private async Task<LocalDirectoryRepository> OpenObjectStoreAsync(OpenArgs args)
+    {
+        var (store, cache) = ObjectStore(args.RepositoryId, args.ObjectStore!);
+        var repository = await ObjectStoreRepository.OpenAsync(store, cache, args.ObjectStore!.Options(), CancellationToken.None, _time).ConfigureAwait(false);
+        if (args.Expected is { } expected && repository.Info.RepositoryId != expected)
+        {
+            await repository.DisposeAsync().ConfigureAwait(false);
+            throw new InvalidOperationException($"{args.ObjectStore} holds another repository ({repository.Info.RepositoryId}, not {expected}).");
+        }
+
+        foreach (var line in repository.OpenReport)
+        {
+            _log($"Repository {args.ObjectStore}: {line}");
+        }
+
+        _log($"Repository {args.ObjectStore} opened (cache {cache}).");
+        return repository;
+    }
+
+    private (IObjectStore Store, string Cache) ObjectStore(Guid repositoryId, ObjectStoreArgs args)
+    {
+        if (objectStores is null || objectStoreCache is null)
+        {
+            throw new NotSupportedException("The agent on this machine cannot hold repositories on object storage; update it.");
+        }
+
+        return (objectStores(args), Path.Combine(objectStoreCache, repositoryId.ToString("N")));
+    }
+
+    /// <summary>Creates a repository on object storage in an empty folder, or opens the one there (<see cref="OpenedRepository.Imported"/>).</summary>
+    private async Task<OpenedRepository> CreateObjectStoreAsync(CreateArgs args, CancellationToken cancellationToken)
+    {
+        if (_repositories.ContainsKey(args.RepositoryId))
+        {
+            throw new InvalidOperationException($"Repository {args.RepositoryId} is open on this host already.");
+        }
+
+        var settings = args.ObjectStore!;
+        bool import;
+        await using (var probe = ObjectStore(args.RepositoryId, settings).Store)
+        {
+            import = await probe.HeadAsync(LocalDirectoryRepository.DescriptorFileName, cancellationToken).ConfigureAwait(false) is not null;
+        }
+
+        var (store, cache) = ObjectStore(args.RepositoryId, settings);
+        var repository = import
+            ? await ObjectStoreRepository.OpenAsync(store, cache, settings.Options(), cancellationToken, _time).ConfigureAwait(false)
+            : await ObjectStoreRepository.CreateAsync(store, cache, settings.Options(), cancellationToken, args.ChunkSize, args.CompressionLevel, _time, args.PackTargetSize).ConfigureAwait(false);
+        repository.RepackUnusedPercent = settings.RepackUnusedPercent;
+        _repositories[args.RepositoryId] = new Lazy<Task<LocalDirectoryRepository>>(Task.FromResult(repository));
+        _log($"Repository {settings} {(import ? "found and opened" : "created")} (cache {cache}).");
+        return Describe(repository) with { Imported = import };
     }
 
     private async Task<LocalDirectoryRepository> OpenNewAsync(OpenArgs args)
@@ -209,6 +273,11 @@ public sealed class RepositoryHost(
 
     private async Task<OpenedRepository> CreateAsync(CreateArgs args, CancellationToken cancellationToken)
     {
+        if (args.ObjectStore is not null)
+        {
+            return await CreateObjectStoreAsync(args, cancellationToken).ConfigureAwait(false);
+        }
+
         if (checkPath?.Invoke(args.Path) is { } refusal)
         {
             throw new InvalidOperationException(refusal);

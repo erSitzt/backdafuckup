@@ -307,7 +307,8 @@ internal static class Program
         await using var repositories = new ProxyRepositoryRole(
             new Backdafuckup.Storage.Remote.RepositoryHost(
                 log: line => AgentLog.Write($"repository: {line}"), checkPath: disks is null ? null : disks.PathRefusal, direct: direct, connectData: ProxyDataPort.ConnectAsync,
-                tapeArchives: new ProxyTapeArchives(tapeDevices, line => AgentLog.Write($"tape: {line}"))),
+                tapeArchives: new ProxyTapeArchives(tapeDevices, line => AgentLog.Write($"tape: {line}")),
+                objectStores: Backdafuckup.Storage.S3.S3ObjectStore.FromArgs, objectStoreCache: AgentPaths.ObjectStoreCache),
             (session, lane, lanes, ct) => ConnectAsync(new Uri(server, ProxyAgentProtocol.RepositoryPath(config.ProxyId, session, lane, lanes)), config.AgentKey, config.ServerPins, ct),
             line => AgentLog.Write(line),
             OpenDataPortAsync);

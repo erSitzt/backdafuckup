@@ -5,10 +5,49 @@ namespace Backdafuckup.Storage.Remote;
 // Arguments and answers of the repository protocol (spec 2026-11-24-1246). Manifests travel as their own JSON
 // (CoreJsonContext / SqlBackupJsonContext) in the data part, chunk id lists as 32 bytes each, indexes in their file format.
 
-/// <summary>Open (or create) a repository at <paramref name="Path"/> on the host; <paramref name="Expected"/> must match its repo.json.</summary>
-public sealed record OpenArgs(Guid RepositoryId, string Path, Guid? Expected, int RepackUnusedPercent, long RepackMaxBytesPerRun);
+/// <summary>
+/// Open (or create) a repository at <paramref name="Path"/> on the host; <paramref name="Expected"/> must match its
+/// repo.json. With <paramref name="ObjectStore"/> it is on object storage, which the host reaches itself (spec
+/// 2026-11-27-0924); <paramref name="Path"/> then only names it.
+/// </summary>
+public sealed record OpenArgs(Guid RepositoryId, string Path, Guid? Expected, int RepackUnusedPercent, long RepackMaxBytesPerRun, ObjectStoreArgs? ObjectStore = null);
 
-public sealed record CreateArgs(Guid RepositoryId, string Path, int ChunkSize, int CompressionLevel, long PackTargetSize);
+public sealed record CreateArgs(Guid RepositoryId, string Path, int ChunkSize, int CompressionLevel, long PackTargetSize, ObjectStoreArgs? ObjectStore = null);
+
+/// <summary>
+/// A repository on S3-compatible object storage held by the host: where it is, its keys (they travel only over the
+/// repository connection, TLS, and stay in the host's memory), and how the host holds it (its lease, quota, repacking).
+/// </summary>
+public sealed record ObjectStoreArgs(
+    string Endpoint,
+    string Region,
+    string Bucket,
+    string Prefix,
+    bool PathStyle,
+    bool ChecksumsWhenRequired,
+    string TrustMode,
+    IReadOnlyList<string> PinnedSpkiSha256,
+    string AccessKey,
+    string SecretKey,
+    Guid OwnerId,
+    string OwnerName,
+    bool TakeOver,
+    int MinRepackAgeDays,
+    long? QuotaBytes,
+    int RepackUnusedPercent)
+{
+    /// <summary>Never the secret.</summary>
+    public override string ToString() => $"s3://{Bucket}{(Prefix.Length > 0 ? "/" + Prefix : string.Empty)} at {Endpoint}";
+
+    public ObjectStoreOptions Options() => new()
+    {
+        OwnerId = OwnerId,
+        OwnerName = OwnerName,
+        TakeOver = TakeOver,
+        MinRepackAge = TimeSpan.FromDays(MinRepackAgeDays),
+        QuotaBytes = QuotaBytes,
+    };
+}
 
 /// <summary>A repository as its host sees it once open.</summary>
 /// <param name="Imported">Create found a repository at the path and opened it instead (its restore points are imported then).</param>

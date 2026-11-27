@@ -14,6 +14,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Backdafuckup.Core\Backdafuckup.Core.csproj" />
     <ProjectReference Include="..\Backdafuckup.Proxy\Backdafuckup.Proxy.csproj" />
+    <ProjectReference Include="..\Backdafuckup.Storage.S3\Backdafuckup.Storage.S3.csproj" />
     <ProjectReference Include="..\Backdafuckup.Contracts\Backdafuckup.Contracts.csproj" />
     <ProjectReference Include="..\Backdafuckup.Vmfs\Backdafuckup.Vmfs.csproj" />
   </ItemGroup>

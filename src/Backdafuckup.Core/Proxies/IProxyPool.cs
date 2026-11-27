@@ -59,6 +59,9 @@ public static class ProxyCapabilities
     /// an import another proxy lends, and lends its own imports (backup copy jobs, spec 2026-11-26-1108).
     /// </summary>
     public const string CopyPush = "copy-push-v1";
+
+    /// <summary>Holds repositories on S3-compatible object storage, which it reaches itself (spec 2026-11-27-0924).</summary>
+    public const string RepositoryObjectStore = "repository-s3-v1";
 }
 
 /// <summary>Where a proxy agent runs: the .NET runtime identifier of its build.</summary>

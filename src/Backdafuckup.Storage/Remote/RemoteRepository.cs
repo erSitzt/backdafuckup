@@ -16,9 +16,10 @@ namespace Backdafuckup.Storage.Remote;
 /// belong to the connection they were made on.
 /// </summary>
 /// <param name="name">For messages: "proxy proxy01".</param>
+/// <param name="objectStore">For a repository on object storage that the host reaches itself: where it is and its keys (sent with each open).</param>
 public sealed class RemoteRepository(
     Guid repositoryId, string path, Guid expectedUuid, Func<RepositoryCaller?> connection, string name, int repackUnusedPercent = 20, long repackMaxBytesPerRun = 256L << 30,
-    Guid? hostProxyId = null)
+    Guid? hostProxyId = null, ObjectStoreArgs? objectStore = null)
     : IBackupRepository, IChunkLocator, IRepositoryTransfer, IRepositoryMaintenance
 {
     /// <summary>The proxy that holds the repository (its writers can back up disks open there); null when not known.</summary>
@@ -73,7 +74,7 @@ public sealed class RemoteRepository(
             if (!ReferenceEquals(caller, _openedOn))
             {
                 _opened = await caller.CallAsync<OpenedRepository>(
-                    RepoOp.Open, new OpenArgs(repositoryId, path, expectedUuid, RepackUnusedPercent, RepackMaxBytesPerRun), cancellationToken).ConfigureAwait(false);
+                    RepoOp.Open, new OpenArgs(repositoryId, path, expectedUuid, RepackUnusedPercent, RepackMaxBytesPerRun, objectStore), cancellationToken).ConfigureAwait(false);
                 _stats = new StorageStats(_opened.TotalBytes, _opened.FreeBytes);
                 _openedOn = caller;
             }

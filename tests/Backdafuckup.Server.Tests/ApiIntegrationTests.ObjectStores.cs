@@ -109,4 +109,54 @@ public sealed partial class ApiIntegrationTests
         Assert.Equal(3, imported.Count);
         Assert.Equal(changed, await ReadDiskAsync(imported.Where(p => p.VmNativeId == first.VmNativeId).OrderBy(p => p.CreatedUtc).Last().Id));
     }
+
+    [Fact]
+    public async Task A_proxy_holds_an_s3_repository_and_copies_into_it_from_its_directory_on_its_own()
+    {
+        var client = await SignedInClientAsync();
+        await using var s3 = await S3TestServer.StartRustFsAsync(Ct);
+        await s3.CreateBucketAsync("bdfu-proxy", Ct);
+        long crossed = 0;
+        var proxy = await StartPeerProxyAsync(client, "dmz-proxy", ["127.0.0.1"], wrapLane: socket => new CountingWebSocket(socket, n => Interlocked.Add(ref crossed, n)), objectStores: true);
+        try
+        {
+            Assert.Contains("repository-s3-v1", (await client.GetFromJsonAsync<List<ProxyDto>>("/api/proxies", Ct))!.Single(p => p.Id == proxy.Id).Capabilities);
+            var directory = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories",
+                new CreateRepositoryDto { Name = "Directory on dmz-proxy", Path = Path.Combine(_root, "dmz-directory"), HostProxyId = proxy.Id }, Ct));
+            var request = new ObjectStoreRequestDto
+            {
+                Endpoint = s3.Endpoint.ToString(), Bucket = "bdfu-proxy", Prefix = "offsite", AccessKey = S3TestServer.AccessKey, SecretKey = S3TestServer.SecretKey,
+                TrustMode = "Pinned", PinnedSpkiSha256 = [s3.SpkiSha256],
+            };
+            var bucket = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories",
+                new CreateRepositoryDto { Name = "S3 held by dmz-proxy", Path = "", HostProxyId = proxy.Id, ObjectStore = request }, Ct));
+            Assert.Equal(("ObjectStore", proxy.Id, "s3://bdfu-proxy/offsite"), (bucket.Kind, bucket.HostProxyId, bucket.Path));
+            Assert.Contains(proxy.Log, l => l.Contains("s3://bdfu-proxy/offsite", StringComparison.Ordinal) && l.Contains("created", StringComparison.Ordinal));
+
+            // A backup into the proxy's directory, then a copy job into its bucket: the proxy copies on its own.
+            var image = RandomNumberGenerator.GetBytes(8 << 20);
+            var point = await BackUpImageAsync(client, "dmzvm", image, configureJob: j => j with { Name = "Into the proxy's directory", RepositoryId = directory.Id });
+            var job = await Read<CopyJobDto>(client.PostAsJsonAsync("/api/copy-jobs", new CopyJobRequestDto("Offsite from the proxy", [point.JobId!.Value], bucket.Id), Ct));
+            Interlocked.Exchange(ref crossed, 0);
+            var run = await WaitForSessionAsync(client, (await Read<StartedDto>(client.PostAsync($"/api/copy-jobs/{job.Id}/run", null, Ct))).SessionId);
+            var lines = (await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{run.Session.Id}/log", Ct))!.Select(l => l.Message).ToList();
+            Assert.True(run.Session.State == "Succeeded", run.Session.Summary + "\n" + string.Join("\n", lines));
+            Assert.Contains(lines, l => l.Contains("go on proxy dmz-proxy, which holds both: the data does not pass this server", StringComparison.Ordinal));
+            Assert.True(Volatile.Read(ref crossed) < 512 << 10, $"{Volatile.Read(ref crossed)} bytes crossed the proxy's repository connection during the copy");
+
+            // The copy is in the bucket, and reads back through the proxy.
+            var copy = Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?copyJobId={job.Id}", Ct))!);
+            Assert.Equal(bucket.Id, copy.RepositoryId);
+            Assert.Equal(image, await ReadDiskAsync(copy.Id));
+            await using var store = new S3ObjectStore(s3.Settings("bdfu-proxy", "offsite"));
+            var keys = await store.ListAsync(string.Empty, Ct).Select(o => o.Key).ToListAsync(Ct);
+            Assert.Contains(keys, k => k.StartsWith("packs/", StringComparison.Ordinal));
+            Assert.Single(keys, k => k.EndsWith("/manifest.json", StringComparison.Ordinal));
+            Assert.Contains("owner.json", keys);
+        }
+        finally
+        {
+            await proxy.StopAsync();
+        }
+    }
 }

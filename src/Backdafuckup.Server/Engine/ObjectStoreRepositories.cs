@@ -47,6 +47,17 @@ public sealed class ObjectStoreRepositories(ServerPaths paths, CredentialProtect
         }.Validated();
     }
 
+    /// <summary>What a proxy that holds the repository needs to open it (keys included; they go over its repository connection only).</summary>
+    public static Storage.Remote.ObjectStoreArgs Args(ObjectStoreSettings settings, string accessKey, string secretKey, Guid proxyId, string proxyName, bool takeOver = false)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return new Storage.Remote.ObjectStoreArgs(
+            settings.Endpoint, settings.Region, settings.Bucket, settings.Prefix, settings.PathStyle, settings.ChecksumsWhenRequired, settings.TrustMode.ToString(),
+            settings.PinnedSpkiSha256, accessKey.Trim(), secretKey, proxyId, $"proxy {proxyName}", takeOver, settings.MinRepackAgeDays, settings.QuotaBytes, settings.RepackUnusedPercent);
+    }
+
+    public string Unprotect(Credential credential) => protector.Unprotect((credential ?? throw new ArgumentNullException(nameof(credential))).ProtectedSecret);
+
     public ObjectStoreOptions Options(ObjectStoreSettings settings, bool takeOver = false) => new()
     {
         OwnerId = InstallationId,

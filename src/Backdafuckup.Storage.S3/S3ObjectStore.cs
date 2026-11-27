@@ -46,6 +46,25 @@ public sealed class S3ObjectStore : IObjectStore
         _client = new AmazonS3Client(new BasicAWSCredentials(_settings.AccessKey, _settings.SecretKey), config);
     }
 
+    /// <summary>The client of a repository on object storage a proxy holds (its arguments from the server).</summary>
+    public static IObjectStore FromArgs(Remote.ObjectStoreArgs args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        return new S3ObjectStore(new S3Settings
+        {
+            Endpoint = Uri.TryCreate(args.Endpoint, UriKind.Absolute, out var endpoint) ? endpoint : throw new ArgumentException($"'{args.Endpoint}' is not a URL.", nameof(args)),
+            Region = args.Region,
+            Bucket = args.Bucket,
+            Prefix = args.Prefix,
+            PathStyle = args.PathStyle,
+            ChecksumsWhenRequired = args.ChecksumsWhenRequired,
+            TrustMode = Enum.Parse<TlsTrustMode>(args.TrustMode, ignoreCase: true),
+            PinnedSpkiSha256 = args.PinnedSpkiSha256,
+            AccessKey = args.AccessKey,
+            SecretKey = args.SecretKey,
+        });
+    }
+
     /// <summary>Files above this go in parts.</summary>
     public long MultipartThreshold { get; init; } = 256L << 20;
 

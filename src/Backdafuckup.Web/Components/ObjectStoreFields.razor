@@ -32,6 +32,10 @@
 </MudGrid>
 <div class="d-flex align-center gap-2 mt-3">
     <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.NetworkCheck" OnClick="TestAsync" Disabled="_testing">Test</MudButton>
+    @if (HeldByProxy)
+    {
+        <MudText Typo="Typo.caption" Class="help-text">The test runs from this server; the proxy checks the bucket again when it opens the repository.</MudText>
+    }
     @if (_testing)
     {
         <MudProgressCircular Size="Size.Small" Indeterminate="true" />
@@ -64,6 +68,9 @@
     [Parameter] public Guid? RepositoryId { get; set; }
 
     [Parameter] public bool Editing { get; set; }
+
+    /// <summary>A proxy talks to the bucket, which this server may not reach.</summary>
+    [Parameter] public bool HeldByProxy { get; set; }
 
     private bool _testing;
     private ObjectStoreProbeDto? _probe;

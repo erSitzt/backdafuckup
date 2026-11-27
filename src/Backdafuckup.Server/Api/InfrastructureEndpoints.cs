@@ -384,9 +384,9 @@ public static class InfrastructureEndpoints
 
             if (request.ObjectStore is { } objectStore)
             {
-                return request.HostProxyId is null
-                    ? await CreateOnObjectStoreAsync(request, objectStore, db, objectStores, protector, manager, time, backfill, ct)
-                    : Results.Problem("A repository on object storage held by a proxy comes with a later version; add it on this server.", statusCode: StatusCodes.Status400BadRequest);
+                return request.HostProxyId is { } holder
+                    ? await CreateOnProxyObjectStoreAsync(request, objectStore, holder, db, proxies, protector, manager, time, backfill, ct)
+                    : await CreateOnObjectStoreAsync(request, objectStore, db, objectStores, protector, manager, time, backfill, ct);
             }
 
             if (request.HostProxyId is { } proxyId)
@@ -485,6 +485,33 @@ public static class InfrastructureEndpoints
             }
 
             var secret = string.IsNullOrEmpty(request.SecretKey) ? protector.Unprotect(credential.ProtectedSecret) : request.SecretKey;
+
+            // Held by a proxy: the proxy (which may reach the bucket where this server cannot) opens it with the new settings,
+            // and they stay only when that works and finds this repository.
+            if (entity.HostProxyId is { } holder)
+            {
+                var (previous, previousPath, previousKey, previousSecret) = (current, entity.Path, credential.Username, credential.ProtectedSecret);
+                await manager.CloseOnProxyAsync(id, holder, ct);
+                entity.ObjectStore = settings;
+                entity.Path = ObjectStorePath(settings);
+                credential.Username = request.AccessKey.Trim();
+                credential.ProtectedSecret = protector.Protect(secret);
+                credential.UpdatedUtc = time.GetUtcNow();
+                await db.SaveChangesAsync(ct);
+                try
+                {
+                    await manager.GetAsync(id, ct);
+                }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or KeyNotFoundException)
+                {
+                    await manager.CloseOnProxyAsync(id, holder, ct);
+                    (entity.ObjectStore, entity.Path, credential.Username, credential.ProtectedSecret) = (previous, previousPath, previousKey, previousSecret);
+                    await db.SaveChangesAsync(ct);
+                    return Results.Problem($"The proxy cannot open {entity.Name} with these settings: {ex.Message}", statusCode: StatusCodes.Status400BadRequest);
+                }
+
+                return Results.Ok(entity.ToDto(0, 0, RepositoryDescriptor.PackFormatVersion, settings.PackTargetSize));
+            }
 
             // Another place must hold this very repository (moved with the data, a new endpoint name, new keys).
             var probe = await objectStores.ProbeAsync(settings, request.AccessKey, secret, ct);
@@ -796,6 +823,110 @@ public static class InfrastructureEndpoints
         }
 
         return Results.Created($"/api/repositories/{entity.Id}", entity.ToDto(0, 0, RepositoryDescriptor.PackFormatVersion, entity.ObjectStore.PackTargetSize));
+    }
+
+    /// <summary>
+    /// A repository on S3-compatible object storage held by a backup proxy (spec 2026-11-27-0924): the proxy reaches the
+    /// bucket itself (e.g. from a DMZ), creates the repository in the empty folder or opens the one there, and holds it; the
+    /// keys go to it over its repository connection and are kept here as a protected credential.
+    /// </summary>
+    private static async Task<IResult> CreateOnProxyObjectStoreAsync(
+        CreateRepositoryDto request, ObjectStoreRequestDto objectStore, Guid proxyId, AppDbContext db, Proxies.ProxyAgents proxies, CredentialProtector protector,
+        RepositoryManager manager, TimeProvider time, Sql.SqlCatalogBackfill backfill, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(objectStore.SecretKey))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]> { [nameof(ObjectStoreRequestDto.SecretKey)] = ["The secret key is needed."] });
+        }
+
+        if (ObjectStoreSettingsOf(objectStore, request.PackSizeMiB * 1024L * 1024, out var problem) is not { } settings)
+        {
+            return Results.ValidationProblem(problem!);
+        }
+
+        var path = ObjectStorePath(settings);
+        if (await db.Repositories.AnyAsync(r => r.Kind == RepositoryKind.ObjectStore && r.Path == path, ct))
+        {
+            return Results.Problem($"A repository at {path} is registered already.", statusCode: StatusCodes.Status409Conflict);
+        }
+
+        if (proxies.Connected().FirstOrDefault(p => p.Id == proxyId) is not { } proxy)
+        {
+            return Results.Problem("That proxy is not connected.", statusCode: StatusCodes.Status409Conflict);
+        }
+
+        if (!proxy.Capabilities.Contains(Core.Proxies.ProxyCapabilities.RepositoryObjectStore, StringComparer.Ordinal))
+        {
+            return Results.Problem($"The agent of proxy {proxy.Name} cannot hold repositories on object storage yet; it can after its next update.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        Storage.Remote.RepositoryCaller caller;
+        try
+        {
+            caller = await proxies.EnsureRepositoryConnectionAsync(proxyId, ct);
+        }
+        catch (Proxies.ProxyRequestException ex)
+        {
+            return Results.Problem(ex.Message, statusCode: ex.StatusCode);
+        }
+
+        var id = Guid.CreateVersion7();
+        Storage.Remote.OpenedRepository opened;
+        try
+        {
+            opened = await caller.CallAsync<Storage.Remote.OpenedRepository>(
+                Storage.Remote.RepoOp.Create,
+                new Storage.Remote.CreateArgs(
+                    id, path, request.ChunkSizeKiB * 1024, request.CompressionLevel, settings.PackTargetSize,
+                    ObjectStoreRepositories.Args(settings, objectStore.AccessKey, objectStore.SecretKey, proxyId, proxy.Name, objectStore.TakeOver)),
+                ct);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            return Results.Problem($"Proxy {proxy.Name} cannot use {path} at {settings.Endpoint}: {ex.Message}", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        if (await db.Repositories.AnyAsync(r => r.RepositoryUuid == opened.RepositoryUuid, ct))
+        {
+            await caller.CallAsync(Storage.Remote.RepoOp.Close, new Storage.Remote.RepoArgs(id), ct);
+            return Results.Problem("This repository is already registered.", statusCode: StatusCodes.Status409Conflict);
+        }
+
+        var now = time.GetUtcNow();
+        var entity = new BackupRepositoryEntity
+        {
+            Id = id,
+            Name = request.Name,
+            Kind = RepositoryKind.ObjectStore,
+            Path = path,
+            HostProxyId = proxyId,
+            RepositoryUuid = opened.RepositoryUuid,
+            ChunkSize = opened.ChunkSize,
+            CompressionLevel = opened.CompressionLevel,
+            MaxConcurrentTasks = request.MaxConcurrentTasks,
+            TotalBytes = opened.TotalBytes,
+            FreeBytes = opened.FreeBytes == long.MaxValue ? null : opened.FreeBytes,
+            State = RepositoryState.Online,
+            ObjectStore = settings with { PackTargetSize = opened.PackTargetSize },
+            Credential = new Credential
+            {
+                Kind = CredentialKind.ObjectStorage,
+                Username = objectStore.AccessKey.Trim(),
+                ProtectedSecret = protector.Protect(objectStore.SecretKey),
+                Description = $"Repository {request.Name} ({path}, proxy {proxy.Name})",
+                CreatedUtc = now,
+                UpdatedUtc = now,
+            },
+        };
+        db.Repositories.Add(entity);
+        await db.SaveChangesAsync(ct);
+        if (opened.Imported)
+        {
+            _ = await ImportRestorePointsAsync(entity.Id, await manager.GetAsync(entity.Id, ct), db, time, ct);
+            await backfill.RecordSnapshotFullsAsync(ct);
+        }
+
+        return Results.Created($"/api/repositories/{entity.Id}", entity.ToDto(0, 0, RepositoryDescriptor.PackFormatVersion, opened.PackTargetSize));
     }
 
     /// <summary>

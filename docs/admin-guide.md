@@ -461,6 +461,15 @@ repositories; encryption of repositories follows in a later version.
   limit".
 - **Repacking** (see below): after how many days a pack may be repacked, and from which share of unused bytes.
 
+**Held by a proxy:** choose a backup proxy under *On* (one whose agent can hold repositories on object storage), e.g. a
+proxy in a DMZ with internet access when the backup server has none. The proxy then talks to the bucket: it gets the keys
+from the server over its repository connection (TLS) and keeps them in memory only, and keeps the repository's local
+cache below its program directory (Linux: `/opt/backdafuckup-proxy/object-stores`; Windows:
+`%ProgramData%\backdafuckup-proxy\object-stores`). Copies between a directory on that proxy and its bucket run on the proxy;
+from another proxy they go proxy to proxy (see *Backup copy jobs*). *Test* runs from the server; the proxy checks the
+bucket again when it creates or opens the repository, and changed settings stay only when the proxy can open it with
+them.
+
 *Test* reads the endpoint's certificate and says whether the folder is empty (a repository is created there), holds a
 repository (it is added and its restore points are imported, as with a directory), or holds other objects. A repository
 that another installation still uses (its lease, renewed every minute, is younger than ten minutes) is refused unless

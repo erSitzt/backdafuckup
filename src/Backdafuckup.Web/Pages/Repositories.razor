@@ -37,7 +37,8 @@
             }
             else
             {
-                <MudItem xs="12"><ObjectStoreFields Form="_objectStore" /></MudItem>
+                <MudItem xs="12" md="4"><RepositoryHostSelect @bind-Value="_s3Host" Hosts="@(_hosts.Where(p => p.Capabilities.Contains("repository-s3-v1")).ToList())" ObjectStore="true" /></MudItem>
+                <MudItem xs="12"><ObjectStoreFields Form="_objectStore" HeldByProxy="@(_s3Host is not null)" /></MudItem>
             }
             <MudItem xs="12" md="4">
                 <MudSelect T="int" @bind-Value="_chunkKiB" Label="Block size" Variant="Variant.Outlined">
@@ -72,7 +73,7 @@
             New keys, a new endpoint name, another trust, quota or repacking. Endpoint, bucket and folder must hold this very repository
             (e.g. after its data was moved); it is opened again with the new settings.
         </MudText>
-        <ObjectStoreFields Form="_editForm" RepositoryId="edited.Id" Editing="true" />
+        <ObjectStoreFields Form="_editForm" RepositoryId="edited.Id" Editing="true" HeldByProxy="@(edited.HostProxyId is not null)" />
         <div class="d-flex gap-2 mt-4">
             <MudButton OnClick="@(() => _editingStore = null)">Cancel</MudButton>
             <MudSpacer />
@@ -232,6 +233,7 @@ else
     private string _extentPath = string.Empty;
     private Guid? _extentHost;
     private bool _onObjectStore;
+    private Guid? _s3Host;
     private ObjectStoreForm _objectStore = new();
     private RepositoryDto? _editingStore;
     private ObjectStoreForm _editForm = new();
@@ -310,7 +312,7 @@ else
             await Api.PostAsync("api/repositories", new CreateRepositoryDto
             {
                 Name = _name.Trim(), Path = _onObjectStore ? string.Empty : _path.Trim(), ChunkSizeKiB = _chunkKiB, CompressionLevel = _compression, MaxConcurrentTasks = _maxTasks,
-                PackSizeMiB = _packMiB, HostProxyId = _onObjectStore ? null : _hostProxyId, ObjectStore = _onObjectStore ? _objectStore.ToRequest() : null,
+                PackSizeMiB = _packMiB, HostProxyId = _onObjectStore ? _s3Host : _hostProxyId, ObjectStore = _onObjectStore ? _objectStore.ToRequest() : null,
             });
             Snackbar.Add($"Repository {_name} added.", Severity.Success);
             _adding = false;
