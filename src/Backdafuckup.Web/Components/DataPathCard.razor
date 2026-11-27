@@ -7,7 +7,7 @@
             <span class="dp-summary">
                 @if (Path.Recording && Summary?.BytesPerSecond is { } rate)
                 {
-                    <span>Ø @Fmt.Rate(rate) end to end</span>
+                    <span>Ø @Fmt.Rate(rate) from the source</span>
                 }
                 @if (Path.BottleneckReason is { } reason)
                 {
