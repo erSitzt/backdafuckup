@@ -226,3 +226,33 @@ Nothing on production machines.
   before each commit.
 - **Lab:** checks S1–S5 on the test server with RustFS (test objects only), full verify of a copy in S3,
   throughput per path, the S3 request count from RustFS metrics where available.
+
+## As built
+
+### Approach (differs from the design above in one point)
+`ObjectStoreRepository` is not a class of its own: it opens a `LocalDirectoryRepository` whose directory is the local
+cache, with an internal `ObjectStoreBackend` behind it. Writers, deduplication, imports, SQL Server backups, GC and
+verify stay one code path for directories and buckets. The backend is used where the file system was:
+- `PackStore`: sealing uploads the pack; sealed packs are read by range requests; trailers by two; packs listed from the
+  bucket; index segments mirrored.
+- Commit of restore points and SQL Server backups: files, then the manifest without overwriting; deletes remove the
+  manifest first; at open the cache is synced with the bucket; GC removes leftovers after the safety window.
+- Lease `owner.json`; quick verify by HEAD per pack and a listing of the object's files; full verify by read plan.
+
+### P1 (2026-11-27, `ab1b8ec`)
+`IObjectStore`, `ObjectStoreBackend`, `ObjectStoreRepository`, `FakeObjectStore`; contract tests on the fake; tests for
+an empty cache, request-free reuse, a missing manifest, a failed upload, the lease, GC age.
+
+### P2 (2026-11-27, `c8eef47`)
+`Backdafuckup.Storage.S3` (`S3ObjectStore`, `S3Settings`) on AWSSDK.S3 4.0.104.12; `S3TestServer` for RustFS 1.0.6
+and SILO (pgsty, release 2026-11-12) with a pinned test certificate; client tests and the contract on both.
+
+### P3 (2026-11-27, `ab9afc6`)
+`RepositoryKind.ObjectStore`, `ObjectStoreSettings` (jsonb) and an `ObjectStorage` credential, migration
+`ObjectStoreRepositories`; `ObjectStoreRepositories` (settings, cache directory, installation id, probe);
+`RepositoryManager` opens them; create/import, probe and settings endpoints; console (add, test, pin, chips, settings);
+admin guide. API test against RustFS (backups, copies in and out, GC, re-import); page test.
+- Lab (runbook S1–S4): passed. Found: full verify asked once per chunk (188 s for 5,511 chunks); now by read plan.
+
+### Open
+- P4 (S3 repository held by a proxy), then a real provider in the lab.

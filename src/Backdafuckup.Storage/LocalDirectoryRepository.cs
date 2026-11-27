@@ -494,6 +494,13 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
                 }
             }
 
+            // On object storage a full verify reads runs of each pack (a request per run, not per chunk); whatever a run
+            // that fails to read held is checked one by one below, so that each problem is named.
+            if (depth == VerifyDepth.Full && _remote is not null && _packs is not null)
+            {
+                checkedChunks += await VerifyInRunsAsync(sources, seen, problems, progress, cancellationToken).ConfigureAwait(false);
+            }
+
             foreach (var (what, ids) in sources)
             {
                 foreach (var id in ids)
@@ -536,6 +543,73 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
         }
 
         return new VerifyResult(problems.Count == 0, checkedChunks, problems);
+    }
+
+    /// <summary>
+    /// Full verify by read plan (object storage): every chunk is decoded and checked against its id. Chunks it checked
+    /// are added to <paramref name="seen"/>; a run that cannot be read leaves its chunks to the caller's one-by-one check.
+    /// Returns how many it checked.
+    /// </summary>
+    private async Task<long> VerifyInRunsAsync(
+        List<(string What, IReadOnlyList<ChunkId> Ids)> sources, HashSet<ChunkId> seen, List<string> problems, IProgress<string>? progress, CancellationToken cancellationToken)
+    {
+        var what = new Dictionary<ChunkId, string>();
+        foreach (var (source, ids) in sources)
+        {
+            foreach (var id in ids)
+            {
+                if (!id.IsZero && !seen.Contains(id))
+                {
+                    what.TryAdd(id, source);
+                }
+            }
+        }
+
+        var plan = PlanRead(what.Keys);
+        foreach (var id in plan.Missing)
+        {
+            seen.Add(id);
+            if (problems.Count < 100)
+            {
+                problems.Add($"{what[id]}: {new ChunkMissingException(id, Info.Location).Message}");
+            }
+        }
+
+        long verified = plan.Missing.Count;
+        var buffer = ArrayPool<byte>.Shared.Rent(_descriptor.ChunkSize);
+        try
+        {
+            await foreach (var chunk in ReadStoredAsync(plan, cancellationToken).ConfigureAwait(false))
+            {
+                try
+                {
+                    ChunkCodec.Decode(chunk.Id, chunk.Record.Span, buffer);
+                }
+                catch (ChunkCorruptException ex)
+                {
+                    if (problems.Count < 100)
+                    {
+                        problems.Add($"{what[chunk.Id]}: {ex.Message}");
+                    }
+                }
+
+                seen.Add(chunk.Id);
+                if (++verified % 1000 == 0)
+                {
+                    progress?.Report($"Verified {verified} chunks");
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException)
+        {
+            // The rest is checked chunk by chunk.
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+
+        return verified;
     }
 
     public StorageStats GetStorageStats()

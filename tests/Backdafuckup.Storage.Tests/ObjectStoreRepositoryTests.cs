@@ -74,6 +74,30 @@ public sealed class ObjectStoreRepositoryTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_full_verify_reads_runs_of_packs_and_names_a_damaged_chunk()
+    {
+        var store = new FakeObjectStore(_time);
+        var repo = await CreateAsync(store, "cache");
+        var id = await BackupAsync(repo, "vm-1", RandomNumberGenerator.GetBytes(ChunkSize * 12));
+        var packs = store.Keys.Where(k => k.StartsWith("packs/", StringComparison.Ordinal)).ToList();
+
+        var ranges = store.Requests.GetValueOrDefault("range");
+        var verify = await repo.VerifyAsync(id, VerifyDepth.Full, null, Ct);
+        Assert.True(verify.Ok, string.Join("; ", verify.Problems));
+        Assert.Equal(12, verify.CheckedChunks);
+        Assert.Equal(packs.Count, store.Requests.GetValueOrDefault("range") - ranges); // a run per pack, not a request per chunk
+
+        // One byte of a chunk's payload changed in the store: that chunk is named, the others verify.
+        var damaged = store.Get(packs[0]).ToArray();
+        damaged[PackFormat.HeaderSize + PackFormat.RecordIdSize + ChunkCodec.HeaderSize + 10] ^= 0xFF;
+        await store.PutAsync(packs[0], damaged, ifAbsent: false, Ct);
+        verify = await repo.VerifyAsync(id, VerifyDepth.Full, null, Ct);
+        Assert.False(verify.Ok);
+        Assert.Single(verify.Problems);
+        Assert.Equal(12, verify.CheckedChunks);
+    }
+
+    [Fact]
     public async Task A_commit_whose_manifest_does_not_arrive_leaves_nothing_and_its_leftovers_go()
     {
         var store = new FakeObjectStore(_time);
