@@ -77,7 +77,7 @@
   - Balancing: by hand with a preview, or automatically in a time window when an extent runs low or the extents are too unequal
 - **Offsite / immutable copy (user decisions 2026-11-26), in three steps:**
   - **Backup copy jobs and GFS retention (spec `2026-11-26-1108-backup-copy-jobs`, done 2026-11-26):** copy the restore points and SQL Server backups of selected backup jobs into another repository (server, proxy, scale-out; in-house or a proxy at another site), immediately or on a schedule, with a bandwidth limit, a time window and cheap resume; own retention with weekly/monthly/yearly points, GFS for backup jobs too; data path automatic (on one proxy, proxy to proxy, through the server)
-  - **S3 repositories (own spec, next):** a second fire compartment at an internet provider; copy jobs work against them unchanged
+  - **S3 repositories (spec `2026-11-27-0924-s3-repositories`, in progress):** a second fire compartment at an internet provider; copy jobs work against them unchanged
   - **Encryption and immutability at rest (own spec):** for all repositories
 - **SQL Server, follow-ups:** differential backups; automatic restore tests (restore to a point in time into a test instance and `DBCC CHECKDB` on a schedule); mail/webhook alerts for chain breaks and RPO; availability groups and failover cluster instances; streaming fulls without staging space in the VM (VDI); resumable uploads; repository pack files for the many small log backup objects
 - **Publish for file-level restore:** mount a restore point's volumes into a VM over the same loopback iSCSI as the SQL publish
