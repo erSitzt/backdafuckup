@@ -913,6 +913,9 @@ public sealed class SessionEntity
     /// <summary>Transfer statistics (rates, data reduction, bottleneck), rolled up from the tasks.</summary>
     public TransferMetricsDto? Metrics { get; set; }
 
+    /// <summary>The way of its data and metadata with Ø per hop (spec 2026-11-27-1346); written while it runs and at its end.</summary>
+    public DataPathDto? DataPath { get; set; }
+
     public string? Summary { get; set; }
 
     /// <summary>Kind-specific parameters (e.g. the restore request) as JSON.</summary>

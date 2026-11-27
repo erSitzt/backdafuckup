@@ -1988,6 +1988,9 @@ What is measured (prefix `bdfu_`; `pool` is the connection name of a pool or vCe
 | `bdfu_scaleout_size_bytes`, `bdfu_scaleout_free_bytes`, `bdfu_scaleout_max_free_ratio`, `bdfu_scaleout_pending_source_deletes` {scale_out} | gauge | All extents' size; free space on the extents that take new chains, and the largest free share among them; copies of moves still to delete |
 | `bdfu_repository_move_bytes_total` {scale_out} | counter | Bytes copied between extents by moves |
 | `bdfu_copy_bytes_total` {copy_job, path} | counter | Stored bytes copy jobs sent (the chunks the target lacked); `path` is `server`, `proxy` (copied on the proxy that holds both repositories) or `proxy-to-proxy` |
+| `bdfu_data_path_recorders` | gauge | Sessions whose data path is being recorded now |
+| `bdfu_data_path_tick_seconds` | histogram | Time one update of all recorded data paths took (read the flows, compute, push, write) |
+| `bdfu_data_path_pushes_total` | counter | Data path updates sent to the console |
 | `bdfu_copy_pending_restore_points`, `bdfu_copy_lag_seconds` {copy_job} | gauge | Restore points of a copy job's backup jobs not copied yet, and how long the oldest of them exists (0: none waits). Alerts: *BackdafuckupCopyLagging* (more than two days behind), *BackdafuckupCopyJobFailed* |
 | `bdfu_agents` {state}, `bdfu_agent_last_contact_timestamp_seconds` {agent} | gauge | Guest agents online and offline |
 | `bdfu_sql_last_log_backup_timestamp_seconds`, `bdfu_sql_log_backup_interval_seconds` {vm, sql_instance, database} | gauge | Newest log backup per database and the job's interval. A database that the newest run of its VM no longer saw (dropped) is left out |
@@ -2041,6 +2044,24 @@ Every backup session shows live statistics for the session, for each VM and for 
 | Bottleneck | The busiest stage, with the share of time it was busy. **Source** is reading from the hypervisor, **Processing** is hashing and compression, **Target** is writing to the repository. |
 
 **Throughput:** below the figures, a chart shows the session's rates over its run time: *Read* and *Transferred* for a backup, *Restored* and *Sent to the host* for a restore, *Copied* for a move between extents. While the session runs it grows every 10 s and its header shows the current rate; afterwards it shows the average and the peak. Hovering shows both rates at that moment, and *As a table* lists them. The server samples the session's counters every 10 s while data moves (table `session_samples`, deleted with the session); a quiet stretch without progress, such as the next VM's snapshot, is drawn flat at its average. A long session is shown in wider steps, at most about 150 points. `GET /api/sessions/{id}/throughput` returns the same points. Sessions from before this version have no chart.
+
+### Data path
+
+A session also records the way its data and metadata take: the sources it reads, the proxies, the backup server, the repositories (directories, extents, S3 buckets) and tape drives, and the hops between them. Each hop has its transport (`hotadd`, `nbd`, `nbd-direct`, `http-export`, `array-vmfs`, `agent`, `mover`, `tunnel`, `repository lane`, `data port`, `local`, `s3`, `tape`, …), the bytes it carried and its average throughput:
+
+- **Ø since start:** the bytes divided by the time the hop carried data (a hop used by one VM of six is not averaged over the whole session).
+- **Ø last 15 minutes.**
+- **Bytes per 15 minutes** since the session started, kept with the session.
+
+There are no per-second values. Read hops are measured by the bytes read from the source, the following hops by the bytes written (stored after compression, sent by a copy, written to tape or to a restore target). Metadata (indexes, manifests, plans and status between a proxy and the server) is shown, not measured. The busy shares of the stages (source, processing, target) are put on their hops and machines; one at 85 % or more is named as the bottleneck.
+
+Backups (also from array snapshots, of computers and Kubernetes), copy jobs, moves between extents, tape jobs and restores of whole VMs record their path; a route that is refused and falls back (for example a data port that cannot be reached) is not shown, only the one taken.
+
+- `GET /api/sessions/{id}/data-path` returns the path: the recorder's numbers of its last update while the session runs, else what was written with the session.
+- The sessions list carries a one-line summary (`path` on each session: the main route, Ø end to end, the bottleneck).
+- While a session runs, the console gets the path every 30 s (only clients that have the session open); the server writes it to the session at most once a minute and at the end.
+
+**Cost and switch:** the numbers come from counters the runners keep anyway; nothing is added per chunk or per network buffer. One timer updates all running sessions every 30 s. Its cost is exported as `bdfu_data_path_tick_seconds` (histogram), with `bdfu_data_path_recorders` (sessions recorded now) and `bdfu_data_path_pushes_total`. `PUT /api/settings/data-path` with `{"recording": false}` (administrators) switches the numbers off for sessions that start from then on: those show their path without numbers, and nothing is counted, timed or pushed.
 
 ## Lab verification
 

@@ -69,6 +69,20 @@ public sealed partial class ApiIntegrationTests
                 DiskStorage = new() { ["disk0"] = lab.Datastore.Value }, NetworkMap = new() { ["0"] = lab.Network.Value },
             });
             var restoredLog = string.Join("\n", restored.Log);
+
+            // The data path of the restore: from the repository through the server to the vCenter, with the bytes written.
+            Guid restoreSession;
+            await using (var db = await _factory!.Services.GetRequiredService<Microsoft.EntityFrameworkCore.IDbContextFactory<Backdafuckup.Server.Data.AppDbContext>>().CreateDbContextAsync(Ct))
+            {
+                restoreSession = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstAsync(
+                    db.Sessions.Where(s => s.Kind == SessionKind.Restore).OrderByDescending(s => s.CreatedUtc).Select(s => s.Id), Ct);
+            }
+
+            var path = (await client.GetFromJsonAsync<DataPathDto>($"/api/sessions/{restoreSession}/data-path", Ct))!;
+            var written = Assert.Single(path.Edges, e => e.From == "server" && e.Kind == DataPathEdgeKinds.Data);
+            Assert.Equal(("nbd", DataPathNodeKinds.Target), (written.Transport, path.Nodes.Single(n => n.Id == written.To).Kind));
+            Assert.True(written.Bytes > 0, written.ToString());
+            Assert.Equal(DataPathNodeKinds.Repository, path.Nodes.Single(n => n.Id == Assert.Single(path.Edges, e => e.To == "server").From).Kind);
             Assert.True(restored.Log.Any(l => l.Contains("Restoring the computer PC-07", StringComparison.Ordinal) && l.Contains("as the new VM 'pc-07-vm' (8 CPUs, 16.0 GB memory, EFI with Secure Boot, 1 disk(s), 1 NIC(s))", StringComparison.Ordinal)), restoredLog);
             Assert.Contains(restored.Log, l => l.Contains(@"Windows on C:\ on disk #0 is adapted to boot as a VM (storahci: start at boot; storahci: StartOverride removed; LSI_SAS: start at boot; " +
                 "xenbus: off (Xen PV driver); xenfilt: off (Xen PV driver); class System: XENFILT removed from UpperFilters)", StringComparison.Ordinal));

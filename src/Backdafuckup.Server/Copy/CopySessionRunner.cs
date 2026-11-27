@@ -27,7 +27,8 @@ public sealed class CopySessionRunner(
     SessionQueue queue,
     TimeProvider time,
     Telemetry.BackupMetrics metrics,
-    CopyPaths paths)
+    CopyPaths paths,
+    DataPaths dataPaths)
 {
     /// <summary>Attempts at one restore point before it is left out for good.</summary>
     public const int MaxAttempts = 3;
@@ -331,6 +332,7 @@ public sealed class CopySessionRunner(
             var path = routes.Use(paths.Choose(source, target), pinned.RepositoryId, sourceName, extentId, extentName);
             long total = 0;
             long sent = 0;
+            using var flow = dataPaths.Get(session.Id).Begin(await DataPathRoutes.CopyAsync(dbFactory, path, pinned.RepositoryId, extentId, CancellationToken.None).ConfigureAwait(false));
             try
             {
                 var outcome = await paths.CopyRestorePointAsync(
@@ -341,7 +343,11 @@ public sealed class CopySessionRunner(
                     targetId,
                     new CopyMark(job.Id, job.Name, point.Id),
                     throttle,
-                    b => task.Report(sent += b, Math.Max(total, sent)),
+                    b =>
+                    {
+                        task.Report(sent += b, Math.Max(total, sent));
+                        flow.Report(sent, sent);
+                    },
                     what,
                     $"repository {sourceName}",
                     token,
@@ -462,11 +468,12 @@ public sealed class CopySessionRunner(
             var source = (IRepositoryTransfer)pinned.Repository;
             var path = routes.Use(paths.Choose(source, target), pinned.RepositoryId, sourceName, extentId, extentName);
             long sent = 0;
+            using var flow = dataPaths.Get(session.Id).Begin(await DataPathRoutes.CopyAsync(dbFactory, path, pinned.RepositoryId, extentId, CancellationToken.None).ConfigureAwait(false));
             try
             {
                 // The copy belongs to no backup job (also when its repository is imported again).
                 var outcome = await paths.CopySqlBackupAsync(
-                    path, source, backup.Id, target, targetId, new CopyMark(job.Id, job.Name, backup.Id), throttle, b => sent += b, what, $"repository {sourceName}", token,
+                    path, source, backup.Id, target, targetId, new CopyMark(job.Id, job.Name, backup.Id), throttle, b => flow.Report(sent += b, sent), what, $"repository {sourceName}", token,
                     m => log.Warning(m)).ConfigureAwait(false);
                 await using (var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false))
                 {

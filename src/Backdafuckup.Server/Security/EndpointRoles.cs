@@ -165,6 +165,10 @@ public static class EndpointRoles
         ["GET /api/sessions/{id:guid}/log"] = Security.Policies.ScopedRead,
         ["POST /api/sessions/{id:guid}/stop"] = Security.Policies.SqlPublish, // a SQL publisher its own publishes and exports, a restore operator restore kinds (the handler checks); Operator any
         ["GET /api/sessions/{id:guid}/throughput"] = Security.Policies.ScopedRead,
+        ["GET /api/sessions/{id:guid}/data-path"] = Security.Policies.ScopedRead,
+        // settings
+        ["GET /api/settings/data-path"] = Security.Policies.ReadOnly,
+        ["PUT /api/settings/data-path"] = Security.Policies.Administer,
         // setup
         ["POST /api/setup"] = Anonymous,
         ["GET /api/setup/status"] = Anonymous,

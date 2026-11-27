@@ -48,6 +48,9 @@ public sealed class EngineOptions
 
     public int SessionHistoryDays { get; set; } = 180;
 
+    /// <summary>How often running sessions' data paths are updated (spec 2026-11-27-1346).</summary>
+    public TimeSpan DataPathTick { get; set; } = TimeSpan.FromSeconds(30);
+
     /// <summary>Pack files: GC repacks a pack once at least this share of its bytes is no longer referenced.</summary>
     public int RepackUnusedPercent { get; set; } = 20;
 
@@ -75,6 +78,8 @@ public interface ILiveNotifier
     Task TaskUpdatedAsync(SessionTaskDto task);
 
     Task LogEntryUpsertedAsync(LogEntryDto entry);
+
+    Task DataPathUpdatedAsync(Guid sessionId, DataPathDto path);
 }
 
 public sealed class NullLiveNotifier : ILiveNotifier
@@ -84,13 +89,15 @@ public sealed class NullLiveNotifier : ILiveNotifier
     public Task TaskUpdatedAsync(SessionTaskDto task) => Task.CompletedTask;
 
     public Task LogEntryUpsertedAsync(LogEntryDto entry) => Task.CompletedTask;
+
+    public Task DataPathUpdatedAsync(Guid sessionId, DataPathDto path) => Task.CompletedTask;
 }
 
 public static class DtoMapping
 {
     public static SessionSummaryDto ToDto(this SessionEntity s) => new(
         s.Id, s.Kind.ToString(), s.Name, s.State.ToString(), s.TriggeredBy, s.RunMode.ToString(), s.JobId,
-        s.CreatedUtc, s.StartedUtc, s.EndedUtc, s.Progress, s.ReadBytes, s.TransferredBytes, s.Summary, s.Metrics, s.ObjectKind);
+        s.CreatedUtc, s.StartedUtc, s.EndedUtc, s.Progress, s.ReadBytes, s.TransferredBytes, s.Summary, s.Metrics, s.ObjectKind, DataPathSummary.Of(s.DataPath));
 
     public static SessionTaskDto ToDto(this SessionTaskEntity t) => new(
         t.Id, t.SessionId, t.ObjectNativeId, t.ObjectName, t.State.ToString(), t.Attempt, t.Progress, t.ReadBytes,

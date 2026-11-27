@@ -621,6 +621,13 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.HasIndex(x => new { x.JobId, x.State });
             e.HasIndex(x => new { x.CopyJobId, x.State });
             ConfigureMetrics(e.Property(x => x.Metrics));
+            e.Property(x => x.DataPath).HasColumnType("jsonb").HasConversion(
+                v => JsonSerializer.Serialize(v, JsonSerializerOptions.Default),
+                v => JsonSerializer.Deserialize<DataPathDto>(v, JsonSerializerOptions.Default),
+                new ValueComparer<DataPathDto?>(
+                    (a, b) => JsonSerializer.Serialize(a, JsonSerializerOptions.Default) == JsonSerializer.Serialize(b, JsonSerializerOptions.Default),
+                    v => v == null ? 0 : JsonSerializer.Serialize(v, JsonSerializerOptions.Default).GetHashCode(StringComparison.Ordinal),
+                    v => v));
         });
 
         builder.Entity<SessionTaskEntity>(e =>

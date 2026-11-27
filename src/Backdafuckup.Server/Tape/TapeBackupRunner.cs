@@ -31,7 +31,8 @@ public sealed class TapeBackupRunner(
     Telemetry.BackupMetrics metrics,
     TapeOperatorRequests requests,
     SessionTracker tracker,
-    RestorePointAccess access)
+    RestorePointAccess access,
+    DataPaths dataPaths)
 {
     public async Task<(SessionState State, string Summary)> RunAsync(SessionEntity session, CancellationToken cancellationToken)
     {
@@ -79,7 +80,7 @@ public sealed class TapeBackupRunner(
         var context = new TapeWriteContext(library, drive, pool, set, kek, kdf, fingerprint, index, holder, session.Id, log);
         TapeWriteResult result;
         var failed = 0;
-        await using (var writer = new TapeSetWriter(context, dbFactory, libraries, robot, requests, options.Value, time))
+        await using (var writer = new TapeSetWriter(context, dbFactory, libraries, robot, requests, options.Value, time, dataPaths.Get(session.Id)))
         {
             // One task per restore point (its progress the bytes written of those the set lacked), one for the SQL Server backups.
             TaskProgress? current = null;

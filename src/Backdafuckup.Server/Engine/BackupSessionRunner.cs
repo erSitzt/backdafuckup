@@ -34,7 +34,8 @@ public sealed class BackupSessionRunner(
     Arrays.ArrayGroupPlanner groupPlanner,
     Core.Proxies.IProxyPool proxies,
     DirectSourceMemory directSources,
-    Proxies.ProxyMovers movers)
+    Proxies.ProxyMovers movers,
+    DataPaths dataPaths)
 {
     public async Task<(SessionState State, string Summary)> RunAsync(SessionEntity session, CancellationToken cancellationToken)
     {
@@ -160,7 +161,7 @@ public sealed class BackupSessionRunner(
                     : new WholeVmPhases(gate);
                 var task = new VmBackupTask(dbFactory, events, tracker, guestProcessing, metrics, engineOptions.Value.CheckpointWithVss, time, logger, job, session, item.Vm, item.Task.Id, attempt + 1,
                     new ChainTargets(scope, placement, chainLocks, repositories), hypervisor, job.FromStorageSnapshots ? arraySnapshots : null,
-                    Math.Max(1, Math.Min(job.MaxParallelVms, pending.Count)), pending.Count, phases, proxies, directSources, movers);
+                    Math.Max(1, Math.Min(job.MaxParallelVms, pending.Count)), pending.Count, phases, proxies, directSources, movers, dataPaths.Get(session.Id));
                 return (item, State: await task.RunAsync(cancellationToken).ConfigureAwait(false));
             })).ConfigureAwait(false);
 
@@ -325,8 +326,15 @@ internal sealed class VmBackupTask(
     VmPhases? phases = null,
     Core.Proxies.IProxyPool? proxies = null,
     DirectSourceMemory? directSources = null,
-    Proxies.ProxyMovers? movers = null)
+    Proxies.ProxyMovers? movers = null,
+    DataPathRecorder? dataPath = null)
 {
+    /// <summary>The session's data path (spec 2026-11-27-1346): each disk's route is a flow, fed by its progress.</summary>
+    private readonly DataPathRecorder _dataPath = dataPath ?? DataPathRecorder.None;
+
+    /// <summary>The flow of each disk being backed up, by disk key (under <see cref="_metricsLock"/>).</summary>
+    private readonly Dictionary<string, DataFlow> _flows = new(StringComparer.Ordinal);
+
     /// <summary>Proxy to proxy (stage 5): the reading proxies connected to the repository's proxy for this VM's restore point.</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, Lazy<Task<Proxies.ProxyMoverLease>>> _movers = new();
 
@@ -745,6 +753,16 @@ internal sealed class VmBackupTask(
         }
         finally
         {
+            lock (_metricsLock)
+            {
+                foreach (var flow in _flows.Values)
+                {
+                    flow.End();
+                }
+
+                _flows.Clear();
+            }
+
             if (baseReader is not null)
             {
                 await baseReader.DisposeAsync().ConfigureAwait(false);
@@ -1181,8 +1199,42 @@ internal sealed class VmBackupTask(
             : await backup.OpenReaderAsync(disk, readerOptions, cancellationToken).ConfigureAwait(false);
         UpdateDisk(disk.Key, d => d with { Transport = reader.TransportName });
 
+        // The data path (spec 2026-11-27-1346): the route each branch takes, as a flow of this disk.
+        var sourceNode = SourceNode(disk);
+        var (repositoryNode, bucketNode) = RepositoryNodes(writer);
+        DataPathRoute ToStore(DataPathRoute route, DataPathNode from, string transport)
+        {
+            route.Data(from, repositoryNode, transport, DataPathMeasure.Stored);
+            if (bucketNode is not null)
+            {
+                route.Data(repositoryNode, bucketNode, "s3", DataPathMeasure.Stored);
+            }
+
+            return route;
+        }
+
+        DataFlow OnProxy(Guid proxyId, string proxyName, string transport, string storeTransport)
+        {
+            var proxy = DataPathNode.Proxy(proxyId, proxyName);
+            return BeginFlow(disk.Key, ToStore(new DataPathRoute().Data(sourceNode, proxy, transport, DataPathMeasure.Read), proxy, storeTransport).Metadata(proxy));
+        }
+
         async Task<(ChunkIndex? Index, DiskBackupStats Stats, DiskBackupCounters Counters)> RunHereAsync(IDiskSource source)
         {
+            // Read here; a reader on a proxy (HotAdd, a tunnelled NBD export) relays through its tunnel.
+            var hereRoute = new DataPathRoute();
+            if (source is IProxyDiskSource { Location: { } relay })
+            {
+                var proxy = DataPathNode.Proxy(relay.ProxyId, relay.ProxyName);
+                hereRoute.Data(sourceNode, proxy, source.TransportName, DataPathMeasure.Read).Data(proxy, DataPathNode.Server, "tunnel", DataPathMeasure.Read);
+            }
+            else
+            {
+                hereRoute.Data(sourceNode, DataPathNode.Server, source.TransportName, DataPathMeasure.Read);
+            }
+
+            BeginFlow(disk.Key, ToStore(hereRoute, DataPathNode.Server, holder is null ? "local" : "repository lane"));
+
             // A disk on a proxy whose tunnel waited (it might have gone from proxy to proxy) is read through it now.
             if (source is IProxyDiskSource onAProxy)
             {
@@ -1213,7 +1265,7 @@ internal sealed class VmBackupTask(
         if (reader is IProxyDiskSource { Location: null, Direct: { Kind: DirectSourceKinds.Nbd } nbd } && writer is IProxyHostedWriter nbdHosted)
         {
             // The NBD export, read by the holder itself or by another proxy that sends the disk to it; else here.
-            if (await NbdOnProxiesAsync(nbdHosted, nbd, nbdHolder, nbdOthers, disk, key, changes, baseline, baseIndex is null ? null : (baseline!.Id, baseDisk!.DiskKey), cancellationToken)
+            if (await NbdOnProxiesAsync(nbdHosted, nbd, nbdHolder, nbdOthers, disk, key, changes, baseline, baseIndex is null ? null : (baseline!.Id, baseDisk!.DiskKey), OnProxy, cancellationToken)
                     .ConfigureAwait(false) is { } answer)
             {
                 directIndex = answer.Index;
@@ -1235,6 +1287,7 @@ internal sealed class VmBackupTask(
                 DirectSourceKinds.Nbd => $"{DiskNoun} {disk.Name}: backed up on {where}, which reads it over NBD itself, into the repository it holds: its data does not pass this server.",
                 _ => $"{DiskNoun} {disk.Name}: backed up on {where}, which reads it from the array snapshot LUN itself, into the repository it holds: its data does not pass this server.",
             });
+            var holderFlow = OnProxy(hosted.HostProxyId, onProxy.Location?.ProxyName ?? ProxyName(hosted), onProxy.Direct?.Kind is { } directKind ? DirectTransport(directKind, onHolder: true) : reader.TransportName, "local");
             try
             {
                 var answer = await RunOnProxyAsync(hosted, onProxy, where, disk, key, changes, baseIndex is null ? null : (baseline!.Id, baseDisk!.DiskKey), unchangedRegions, cancellationToken)
@@ -1246,6 +1299,7 @@ internal sealed class VmBackupTask(
             catch (DirectSourceUnavailableException ex)
             {
                 // Refused before anything was written: read here instead.
+                _dataPath.Abandon(holderFlow);
                 _log.Warning($"{DiskNoun} {disk.Name}: {where} cannot read it itself: {ex.Message.TrimEnd('.')}. It is read by this server instead, and its data passes this server.");
                 result = await RunHereAsync(reader).ConfigureAwait(false);
             }
@@ -1265,6 +1319,7 @@ internal sealed class VmBackupTask(
             {
                 _log.Info($"{DiskNoun} {disk.Name}: backed up on proxy {readOn.ProxyName}, which sends it to {toHolder.HostName} directly, into the repository held there: " +
                           "its data does not pass this server.");
+                var moverFlow = OnProxy(readOn.ProxyId, readOn.ProxyName, fromProxy.Direct?.Kind is { } moverKind ? DirectTransport(moverKind, onHolder: false) : reader.TransportName, "data port");
                 try
                 {
                     var mover = await MoverAsync(readOn.ProxyId, toHolder, baseline?.Id, cancellationToken).ConfigureAwait(false);
@@ -1286,6 +1341,7 @@ internal sealed class VmBackupTask(
                 catch (DirectSourceUnavailableException ex) when (reader is IDiskReader)
                 {
                     // Nothing was written: through the server instead, and the pair is not tried again for a while.
+                    _dataPath.Abandon(moverFlow);
                     var until = directSources.Fail(readOn.ProxyId, toHolder.HostProxyId, ex.Message);
                     _log.Warning($"{DiskNoun} {disk.Name}: proxy {readOn.ProxyName} cannot send it to {toHolder.HostName} directly: {ex.Message.TrimEnd('.')}. " +
                                  $"It is sent through this server instead; until {until.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC, without trying again.");
@@ -1300,6 +1356,16 @@ internal sealed class VmBackupTask(
 
         Interlocked.Add(ref _readBytes, result.Stats.ReadBytes);
         Interlocked.Add(ref _storedBytes, result.Stats.NewStoredBytes);
+        lock (_metricsLock)
+        {
+            if (_flows.Remove(disk.Key, out var doneFlow))
+            {
+                doneFlow.Report(result.Counters.ReadBytes, result.Counters.StoredBytes);
+                doneFlow.ReportLoads(result.Counters.SourceLoad, result.Counters.ProcessingLoad, result.Counters.TargetLoad);
+                doneFlow.End();
+            }
+        }
+
         var diskMetrics = ToMetrics(result.Counters);
         metrics.RecordDisk(Pool, disk.StorageName, result.Stats.Transport ?? reader.TransportName, result.Counters, disk.Key == SnapshotDisk.MemoryKey ? "memory" : "disk",
             !changes.IsFull || (hashCompare && baseIndex is not null) ? null : session.RunMode == SessionRunMode.ActiveFull ? FullReadReasons.ActiveFull : changes.FullReasonCode ?? FullReadReasons.Other);
@@ -1370,7 +1436,7 @@ internal sealed class VmBackupTask(
     /// </summary>
     private async Task<DirectDiskAnswer?> NbdOnProxiesAsync(
         IProxyHostedWriter hosted, DirectDiskSource source, bool holderFirst, IReadOnlyList<ProxyInfo> others, SnapshotDisk disk, string key, ChangedExtents changes,
-        RestorePointEntity? baseline, (Guid RestorePoint, string DiskKey)? baseDisk, CancellationToken cancellationToken)
+        RestorePointEntity? baseline, (Guid RestorePoint, string DiskKey)? baseDisk, Func<Guid, string, string, string, DataFlow> onProxy, CancellationToken cancellationToken)
     {
         var request = new DirectDiskRequest(disk.Key, string.Empty, disk.CapacityBytes, repository.Info.ChunkSize, baseDisk?.RestorePoint, baseDisk?.DiskKey, 8) { Source = source };
         var changesJson = JsonSerializer.SerializeToUtf8Bytes(changes, HostedDiskBackup.Json);
@@ -1382,12 +1448,14 @@ internal sealed class VmBackupTask(
         if (holderFirst)
         {
             _log.Info($"{DiskNoun} {disk.Name}: backed up on {hosted.HostName}, which reads it over NBD itself, into the repository it holds: its data does not pass this server.");
+            var holderFlow = onProxy(hosted.HostProxyId, ProxyName(hosted), "nbd-direct", "local");
             try
             {
                 return Parse(await hosted.BackupDiskOnHostAsync(request, changesJson, progress, cancellationToken).ConfigureAwait(false), hosted.HostName);
             }
             catch (DirectSourceUnavailableException ex)
             {
+                _dataPath.Abandon(holderFlow);
                 var until = directSources!.Fail(hosted.HostProxyId, job.ConnectionId, ex.Message);
                 _log.Warning($"{DiskNoun} {disk.Name}: {hosted.HostName} cannot read it itself: {ex.Message.TrimEnd('.')}. Until {Until(until)} UTC it is not asked again for disks of this pool.");
             }
@@ -1415,12 +1483,14 @@ internal sealed class VmBackupTask(
                 continue;
             }
 
+            var otherFlow = onProxy(other.Id, other.Name, "nbd", "data port");
             try
             {
                 return Parse(await mover.BackupDiskAsync(request, changesJson, progress, cancellationToken).ConfigureAwait(false), $"Proxy {other.Name}");
             }
             catch (DirectSourceUnavailableException ex)
             {
+                _dataPath.Abandon(otherFlow);
                 var until = directSources.Fail(other.Id, job.ConnectionId, ex.Message);
                 _log.Warning($"{DiskNoun} {disk.Name}: proxy {other.Name} cannot read it over NBD: {ex.Message.TrimEnd('.')}. Until {Until(until)} UTC it is not asked again for disks of this pool.");
             }
@@ -1467,6 +1537,50 @@ internal sealed class VmBackupTask(
 
     /// <summary>The proxy that holds the repository the writer writes to (its disks can be backed up there), or null.</summary>
     private static Guid? HostProxy(IRepositoryWriter writer) => writer is IProxyHostedWriter { HostProxyId: var id } && id != Guid.Empty ? id : null;
+
+    /// <summary>The transport name of a source a proxy reads itself, as the disk metrics name it.</summary>
+    private static string DirectTransport(string kind, bool onHolder) => (kind switch
+    {
+        DirectSourceKinds.Lvhd => "array-lvhd",
+        DirectSourceKinds.Vmfs => "array-vmfs",
+        _ => kind,
+    }) + (onHolder ? "-direct" : string.Empty);
+
+    /// <summary>Where a disk comes from on the data path: the computer itself, else the pool's storage the disk is on.</summary>
+    private DataPathNode SourceNode(SnapshotDisk disk) => job.Connection.Kind == HypervisorKind.Computers
+        ? DataPathNode.Source(vm.NativeId, vm.CachedName, "agent")
+        : string.IsNullOrEmpty(disk.StorageName)
+            ? DataPathNode.Source($"{job.ConnectionId:N}", Pool)
+            : DataPathNode.Source($"{job.ConnectionId:N}/{disk.StorageName}", disk.StorageName, Pool);
+
+    /// <summary>The chain's repository (or extent) on the data path, and its bucket on object storage.</summary>
+    private (DataPathNode Repository, DataPathNode? Bucket) RepositoryNodes(IRepositoryWriter writer)
+    {
+        var entity = targets.Scope.Extent(_repositoryId) ?? targets.Scope.Repository;
+        return DataPathNode.For(entity, writer is IProxyHostedWriter hosted ? ProxyName(hosted) : null);
+    }
+
+    /// <summary>The proxy's own name (the writer's host name says "proxy …").</summary>
+    private string ProxyName(IProxyHostedWriter hosted) =>
+        proxies?.Connected().FirstOrDefault(p => p.Id == hosted.HostProxyId)?.Name
+        ?? (hosted.HostName.StartsWith("proxy ", StringComparison.Ordinal) ? hosted.HostName["proxy ".Length..] : hosted.HostName);
+
+    /// <summary>The disk's route is decided: its flow replaces one it had (a refused route abandoned before).</summary>
+    private DataFlow BeginFlow(string diskKey, DataPathRoute route)
+    {
+        var flow = _dataPath.Begin(route);
+        lock (_metricsLock)
+        {
+            if (_flows.Remove(diskKey, out var previous) && !ReferenceEquals(previous, flow))
+            {
+                previous.End();
+            }
+
+            _flows[diskKey] = flow;
+        }
+
+        return flow;
+    }
 
     /// <summary>
     /// Backs the disk up on the proxy that holds the restore point (spec 2026-11-24-1246, stages 3 and 4): the proxy reads
@@ -1643,6 +1757,15 @@ internal sealed class VmBackupTask(
         var fraction = progress.TotalChunks == 0 ? 1 : progress.ProcessedChunks / (double)progress.TotalChunks;
         var counters = progress.Counters;
         UpdateDisk(disk.Key, d => d with { State = "Running", Metrics = ToMetrics(counters) });
+        lock (_metricsLock)
+        {
+            if (_flows.TryGetValue(disk.Key, out var flow))
+            {
+                flow.Report(counters.ReadBytes, counters.StoredBytes);
+                flow.ReportLoads(counters.SourceLoad, counters.ProcessingLoad, counters.TargetLoad);
+            }
+        }
+
         _log.Info(
             $"{DiskNoun} {disk.Name}: {fraction:P0} · read {Format(counters.ReadBytes)} at {MetricsText.Rate(counters.Elapsed.TotalSeconds > 0 ? counters.ReadBytes / counters.Elapsed.TotalSeconds : 0)} · stored {Format(counters.StoredBytes)}",
             key);

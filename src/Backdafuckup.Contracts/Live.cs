@@ -18,7 +18,8 @@ public sealed record SessionSummaryDto(
     long TransferredBytes,
     string? Summary,
     TransferMetricsDto? Metrics = null,
-    string? ObjectKind = null);
+    string? ObjectKind = null,
+    DataPathSummaryDto? Path = null);
 
 public sealed record SessionTaskDto(
     Guid Id,
@@ -46,6 +47,9 @@ public interface ILiveClient
     Task TaskUpdated(SessionTaskDto task);
 
     Task LogEntryUpserted(LogEntryDto entry);
+
+    /// <summary>A running session's data path changed (every 30 s at most; to the session's group only).</summary>
+    Task DataPathUpdated(Guid sessionId, DataPathDto path);
 }
 
 public static class LiveGroups

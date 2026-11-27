@@ -80,6 +80,16 @@ public sealed partial class ApiIntegrationTests
             var lines = (await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{run.Session.Id}/log", Ct))!.Select(l => l.Message).ToList();
             Assert.True(run.Session.State == "Succeeded", run.Session.Summary + "\n" + string.Join("\n", lines));
             Assert.Contains(lines, l => l.Contains("The proxy that holds the repository wrote its chunks to the drive itself", StringComparison.Ordinal));
+
+            // The data path: from the repository to the proxy that holds it, from there to its drive; nothing through the server.
+            var path = (await client.GetFromJsonAsync<DataPathDto>($"/api/sessions/{run.Session.Id}/data-path", Ct))!;
+            var toDrive = Assert.Single(path.Edges, e => e.Transport == "tape");
+            var drive = path.Nodes.Single(n => n.Id == toDrive.To);
+            Assert.Equal(DataPathNodeKinds.Drive, drive.Kind);
+            Assert.StartsWith("on ", drive.Detail, StringComparison.Ordinal);
+            Assert.Equal(DataPathNodeKinds.Proxy, path.Nodes.Single(n => n.Id == toDrive.From).Kind);
+            Assert.True(toDrive.Bytes > 0, toDrive.ToString());
+            Assert.DoesNotContain(path.Edges, e => e.Kind == DataPathEdgeKinds.Data && (e.From == "server" || e.To == "server"));
             Assert.True(log.Count(l => l.StartsWith("Tape archive file ", StringComparison.Ordinal) && l.Contains("written from the repository", StringComparison.Ordinal)) >= 2,
                 string.Join("\n", log.Where(l => l.Contains("archive", StringComparison.OrdinalIgnoreCase))));
             var copy = Assert.Single((await client.GetFromJsonAsync<List<TapeCopyDto>>("/api/tape/copies", Ct))!, c => c.Kind == "restore-point");

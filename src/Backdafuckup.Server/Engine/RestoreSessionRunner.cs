@@ -19,7 +19,8 @@ public sealed partial class RestoreSessionRunner(
     Telemetry.BackupMetrics metrics,
     TimeProvider time,
     Backdafuckup.FileLevel.ChunkCache cache,
-    RestorePointAccess access)
+    RestorePointAccess access,
+    DataPaths dataPaths)
 {
     public async Task<(SessionState State, string Summary)> RunAsync(SessionEntity session, CancellationToken cancellationToken)
     {
@@ -218,15 +219,21 @@ public sealed partial class RestoreSessionRunner(
             string MetadataId(string key, string sourceDiskId) => resume ? manifest.MemoryDiskIds![key] : sourceDiskId;
             var mapping = new Dictionary<string, string>();
 
+            // The data path (spec 2026-11-27-1346): each disk is a flow on the same route.
+            var dataPath = dataPaths.Get(session.Id);
+            var restoreRoute = await DataPathRoutes.RestoreAsync(dbFactory, point.RepositoryId, targetConnection, cancellationToken).ConfigureAwait(false);
+
             async Task<string> RestoreImageAsync(RestoreDiskTarget target, string label)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 await using var writer = await restore.CreateDiskAsync(target, cancellationToken).ConfigureAwait(false);
+                using var flow = dataPath.Begin(restoreRoute);
                 var start = done;
                 var sentBefore = transferred;
                 var lastUpdate = DateTimeOffset.MinValue;
                 var progress = new Progress<long>(bytes =>
                 {
+                    flow.Report(bytes, writer.TransferredBytes);
                     log.Info($"{label}: {bytes * 100.0 / target.CapacityBytes:0}% restored", $"disk-{target.DiskKey}");
                     if (time.GetUtcNow() - lastUpdate > TimeSpan.FromSeconds(2))
                     {
@@ -259,6 +266,7 @@ public sealed partial class RestoreSessionRunner(
 
                 done += target.CapacityBytes;
                 transferred += writer.TransferredBytes;
+                flow.Report(target.CapacityBytes, writer.TransferredBytes);
                 log.Info($"{label}: restored ({BackupFormat(target.CapacityBytes)}, {BackupFormat(writer.TransferredBytes)} transferred).", $"disk-{target.DiskKey}");
                 return writer.DiskId;
             }

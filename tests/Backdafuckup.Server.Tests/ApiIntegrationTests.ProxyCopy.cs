@@ -108,6 +108,16 @@ public sealed partial class ApiIntegrationTests
             Assert.Contains(sender.Log, l => l.StartsWith("Pushed ", StringComparison.Ordinal) && l.Contains("of the restore point of pc02", StringComparison.Ordinal) && l.Contains("to proxy copy-dst", StringComparison.Ordinal));
             Assert.Contains(holder.Log, l => l.StartsWith("Proxy to proxy: a connection writes into the copy ", StringComparison.Ordinal));
 
+            // The data path: the source repository read on copy-src, sent through the data port into the copies on copy-dst.
+            var path = (await client.GetFromJsonAsync<DataPathDto>($"/api/sessions/{run.Session.Id}/data-path", Ct))!;
+            var copySrc = Assert.Single(path.Nodes, n => n.Kind == DataPathNodeKinds.Proxy);
+            Assert.Equal("copy-src", copySrc.Name);
+            var port = Assert.Single(path.Edges, e => e.Transport == "data port");
+            Assert.Equal((copySrc.Id, "Copies on copy-dst"), (port.From, path.Nodes.Single(n => n.Id == port.To).Name));
+            Assert.True(port.Bytes > 0 && port.AverageBytesPerSecond > 0, port.ToString());
+            Assert.Equal(port.Bytes, Assert.Single(path.Edges, e => e.To == copySrc.Id).Bytes);
+            Assert.DoesNotContain(path.Nodes, n => n.Kind == DataPathNodeKinds.Server && path.Edges.Any(e => e.Kind == DataPathEdgeKinds.Data && (e.From == n.Id || e.To == n.Id)));
+
             var copy = Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?copyJobId={job.Id}", Ct))!);
             Assert.Equal((into.Id, (Guid?)null, point.Id), (copy.RepositoryId, copy.JobId, copy.CopiedFromId));
             Assert.Equal(image, await ReadDiskAsync(copy.Id));

@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using Backdafuckup.Contracts;
 using Backdafuckup.Proxy;
 using Backdafuckup.Server.Agents;
+using Backdafuckup.Server.Engine;
 using Backdafuckup.Storage.Remote;
 using Backdafuckup.Testing.Proxy;
 using Microsoft.Extensions.DependencyInjection;
@@ -44,9 +45,38 @@ public sealed partial class ApiIntegrationTests
             await AssertRestorePointMatchesAsync(fullPoint, disks);
             Assert.Equal(0, Volatile.Read(ref _peerTunnels)); // no tunnel to the server is opened for disks that go from proxy to proxy
 
-            // Incremental: only the changes, read on proxy01 against the previous index it reads from repo-proxy.
+            // The data path (spec 2026-11-27-1346): read on proxy01, through the data port into the repository on repo-proxy,
+            // metadata from proxy01 to the server; nothing through the server.
+            var (path, summary) = await LatestDataPathAsync(client, job);
+            Assert.True(path.Recording);
+            var proxy01 = Assert.Single(path.Nodes, n => n.Kind == DataPathNodeKinds.Proxy && n.Name == "proxy01");
+            var repositoryNode = Assert.Single(path.Nodes, n => n.Kind == DataPathNodeKinds.Repository);
+            Assert.Equal(("On a proxy (app04)", "on repo-proxy"), (repositoryNode.Name, repositoryNode.Detail));
+            var hotAdd = Assert.Single(path.Edges, e => e.To == proxy01.Id && e.Kind == DataPathEdgeKinds.Data);
+            Assert.StartsWith("hotadd", hotAdd.Transport, StringComparison.Ordinal);
+            var port = Assert.Single(path.Edges, e => e.From == proxy01.Id && e.To == repositoryNode.Id);
+            Assert.Equal("data port", port.Transport);
+            Assert.True(hotAdd.Bytes >= port.Bytes && port.Bytes > 0 && hotAdd.AverageBytesPerSecond > 0 && hotAdd.ActiveSeconds > 0, $"{hotAdd} {port}");
+            Assert.Contains(path.Edges, e => e.Kind == DataPathEdgeKinds.Metadata && e.From == proxy01.Id && e.To == DataPathNode.Server.Id);
+            Assert.DoesNotContain(path.Edges, e => e.Transport is "tunnel" or "repository lane");
+            Assert.EndsWith("proxy01 › On a proxy (app04)", summary!.Chain, StringComparison.Ordinal);
+
+            // Incremental, with the recording switched off: the same path, without numbers.
+            Assert.False((await Read<DataPathSettingsDto>(client.PutAsJsonAsync("/api/settings/data-path", new DataPathSettingsDto(false), Ct))).Recording);
             lab.Write(disks[0], 20L << 20, RandomNumberGenerator.GetBytes(128 << 10));
-            await RunVsphereJobAsync(client, job);
+            try
+            {
+                await RunVsphereJobAsync(client, job);
+            }
+            finally
+            {
+                await client.PutAsJsonAsync("/api/settings/data-path", new DataPathSettingsDto(true), Ct);
+            }
+
+            var (quiet, _) = await LatestDataPathAsync(client, job);
+            Assert.False(quiet.Recording);
+            Assert.Contains(quiet.Edges, e => e.Transport == "data port");
+            Assert.All(quiet.Edges, e => Assert.Equal(0, e.Bytes));
             var latest = (await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job}", Ct))!.OrderByDescending(p => p.CreatedUtc).First();
             await AssertRestorePointMatchesAsync(latest, disks);
             var read = await ReadBytesAsync(client, latest.Id);
@@ -83,6 +113,14 @@ public sealed partial class ApiIntegrationTests
             await AssertRestorePointMatchesAsync(Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job}", Ct))!), disks);
             Assert.True(Volatile.Read(ref _peerTunnels) > 0); // the server read through the tunnel, opened only then
 
+            // The data path shows the route taken: the refused data port is gone, the disk went through the tunnel and the server.
+            var (path, _) = await LatestDataPathAsync(client, job);
+            Assert.DoesNotContain(path.Edges, e => e.Transport == "data port");
+            Assert.DoesNotContain(path.Edges, e => e.Kind == DataPathEdgeKinds.Metadata);
+            var tunnel = Assert.Single(path.Edges, e => e.Transport == "tunnel");
+            Assert.Equal(DataPathNode.Server.Id, tunnel.To);
+            Assert.True(Assert.Single(path.Edges, e => e.Transport == "repository lane").Bytes > 0);
+
             // The next run does not try again.
             var next = await RunVsphereJobAsync(client, job);
             Assert.Contains(next.Log, l => l.Contains("read on proxy proxy01 and sent through this server to proxy far-repo: it could not reach it at its last try", StringComparison.Ordinal));
@@ -93,6 +131,21 @@ public sealed partial class ApiIntegrationTests
             await reader.StopAsync();
             await holder.StopAsync();
         }
+    }
+
+    /// <summary>The data path of the job's latest session, and its line in the sessions list.</summary>
+    private async Task<(DataPathDto Path, DataPathSummaryDto? Summary)> LatestDataPathAsync(HttpClient client, Guid jobId)
+    {
+        Guid sessionId;
+        await using (var db = await _factory!.Services.GetRequiredService<Microsoft.EntityFrameworkCore.IDbContextFactory<Backdafuckup.Server.Data.AppDbContext>>().CreateDbContextAsync(Ct))
+        {
+            sessionId = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstAsync(
+                db.Sessions.Where(s => s.JobId == jobId).OrderByDescending(s => s.CreatedUtc).Select(s => s.Id), Ct);
+        }
+
+        var path = (await client.GetFromJsonAsync<DataPathDto>($"/api/sessions/{sessionId}/data-path", Ct))!;
+        var detail = (await client.GetFromJsonAsync<SessionDetailDto>($"/api/sessions/{sessionId}", Ct))!;
+        return (path, detail.Session.Path);
     }
 
     /// <summary>A vSphere job of one VM into a repository on the proxy.</summary>

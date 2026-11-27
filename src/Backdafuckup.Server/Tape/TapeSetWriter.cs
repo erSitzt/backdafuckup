@@ -42,8 +42,11 @@ internal sealed class TapeSetWriter(
     TapeSessionRunner robot,
     TapeOperatorRequests requests,
     TapeOptions options,
-    TimeProvider time) : IAsyncDisposable
+    TimeProvider time,
+    DataPathRecorder? dataPath = null) : IAsyncDisposable
 {
+    private readonly DataPathRecorder _dataPath = dataPath ?? DataPathRecorder.None;
+
     private readonly List<TapeFileEntity> _files = [];
     private readonly HashSet<Guid> _skipped = [];
     private readonly List<string> _tapesUsed = [];
@@ -122,52 +125,69 @@ internal sealed class TapeSetWriter(
         long committedBytes = 0;
         progress?.Invoke(0, total);
         var onProxy = 0;
-        while (queue.Count > 0)
+        DataFlow? flow = null;
+        try
         {
-            await EnsureTapeAsync(cancellationToken).ConfigureAwait(false);
-            if (Available < 4L * context.Pool.BlockSize)
+            while (queue.Count > 0)
             {
-                await ChangeTapeAsync($"{_tape!.Barcode} has no room left", cancellationToken).ConfigureAwait(false);
-                continue;
+                await EnsureTapeAsync(cancellationToken).ConfigureAwait(false);
+                if (Available < 4L * context.Pool.BlockSize)
+                {
+                    await ChangeTapeAsync($"{_tape!.Barcode} has no room left", cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
+                var number = _fileNumber;
+                try
+                {
+                    var committed = committedBytes;
+                    var hostedHere = HostedHere(locator);
+                    flow ??= _dataPath.Begin(await DataPathRoutes.TapeAsync(dbFactory, source.RepositoryId, context.Library, context.Drive, hostedHere is not null, cancellationToken).ConfigureAwait(false));
+                    var archiveFlow = flow;
+                    void Progress(long fileBytes)
+                    {
+                        progress?.Invoke(Math.Min(committed + fileBytes, total), total);
+                        archiveFlow.Report(committed + fileBytes, committed + fileBytes);
+                    }
+
+                    ArchiveWritten archive;
+                    if (hostedHere is { } hosted)
+                    {
+                        archive = await WriteArchiveOnProxyAsync(hosted.Repository, hosted.Device, queue, Progress, cancellationToken).ConfigureAwait(false);
+                        onProxy++;
+                    }
+                    else
+                    {
+                        archive = await WriteArchiveAsync(locator, queue, Progress, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    Finished(archive.Summary, TapeFileTypes.Archive, archive.StartBlock, number, null);
+                    foreach (var location in archive.Written)
+                    {
+                        context.Index.Add(location);
+                        locations[location.Id] = location;
+                        newBytes += location.Length;
+                    }
+
+                    committedBytes += archive.ChunkBytes;
+                    archiveFlow.Report(committedBytes, committedBytes);
+
+                    var done = archive.Written.Select(l => l.Id).ToHashSet();
+                    queue.RemoveAll(done.Contains);
+                    if (archive.Stopped || archive.EarlyWarning)
+                    {
+                        await ChangeTapeAsync(archive.EarlyWarning ? $"{_tape!.Barcode} reached its early-warning zone" : $"{_tape!.Barcode} is nearly full", cancellationToken).ConfigureAwait(false);
+                    }
+                }
+                catch (TapeFullException ex)
+                {
+                    await TapeFullAsync($"{ex.Message} The archive file {number} is cut off and is written again on the next tape.", cancellationToken).ConfigureAwait(false);
+                }
             }
-
-            var number = _fileNumber;
-            try
-            {
-                var committed = committedBytes;
-                void Progress(long fileBytes) => progress?.Invoke(Math.Min(committed + fileBytes, total), total);
-                ArchiveWritten archive;
-                if (HostedHere(locator) is { } hosted)
-                {
-                    archive = await WriteArchiveOnProxyAsync(hosted.Repository, hosted.Device, queue, Progress, cancellationToken).ConfigureAwait(false);
-                    onProxy++;
-                }
-                else
-                {
-                    archive = await WriteArchiveAsync(locator, queue, Progress, cancellationToken).ConfigureAwait(false);
-                }
-
-                Finished(archive.Summary, TapeFileTypes.Archive, archive.StartBlock, number, null);
-                foreach (var location in archive.Written)
-                {
-                    context.Index.Add(location);
-                    locations[location.Id] = location;
-                    newBytes += location.Length;
-                }
-
-                committedBytes += archive.ChunkBytes;
-
-                var done = archive.Written.Select(l => l.Id).ToHashSet();
-                queue.RemoveAll(done.Contains);
-                if (archive.Stopped || archive.EarlyWarning)
-                {
-                    await ChangeTapeAsync(archive.EarlyWarning ? $"{_tape!.Barcode} reached its early-warning zone" : $"{_tape!.Barcode} is nearly full", cancellationToken).ConfigureAwait(false);
-                }
-            }
-            catch (TapeFullException ex)
-            {
-                await TapeFullAsync($"{ex.Message} The archive file {number} is cut off and is written again on the next tape.", cancellationToken).ConfigureAwait(false);
-            }
+        }
+        finally
+        {
+            flow?.End();
         }
 
         // The restore-point file: its files, then where every chunk is. Built first, started only where it fits whole.

@@ -41,7 +41,8 @@ public sealed class ChainMover(
     Sql.SqlBackupService sqlBackups,
     ExtentSpace volumes,
     TimeProvider time,
-    Copy.CopyPaths paths)
+    Copy.CopyPaths paths,
+    DataPaths dataPaths)
 {
     private static readonly TimeSpan DeleteWait = TimeSpan.FromSeconds(5);
 
@@ -83,9 +84,11 @@ public sealed class ChainMover(
 
         var total = size.ToCopy;
         long copied = 0;
+        using var flow = dataPaths.Get(sessionId).Begin(await DataPathRoutes.CopyAsync(dbFactory, path, chain.FromExtentId, chain.ToExtentId, cancellationToken).ConfigureAwait(false));
         void Copied(long bytes)
         {
             copied += bytes;
+            flow.Report(copied, copied);
             progress?.Invoke(Math.Min(copied, Math.Max(total, copied)), Math.Max(total, copied));
         }
 

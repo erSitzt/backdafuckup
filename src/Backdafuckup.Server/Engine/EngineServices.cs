@@ -29,6 +29,7 @@ public sealed class SessionRunnerService(
     ScaleOut.RepositoryMoveRunner moves,
     InstantRecovery.InstantRecoverySessionRunner instantRecoveries,
     Copy.CopySessionRunner copies,
+    DataPaths dataPaths,
     StartupRecovery recovery,
     Telemetry.BackupMetrics metrics,
     IOptions<EngineOptions> options,
@@ -141,6 +142,7 @@ public sealed class SessionRunnerService(
         try
         {
             await tracker.UpdateSessionAsync(session.Id, _ => { }, CancellationToken.None).ConfigureAwait(false);
+            await dataPaths.StartAsync(session.Id, CancellationToken.None).ConfigureAwait(false);
             (state, summary) = session.Kind switch
             {
                 SessionKind.Backup => await backups.RunAsync(session, cancellationToken).ConfigureAwait(false),
@@ -191,6 +193,7 @@ public sealed class SessionRunnerService(
         finally
         {
             running.Unregister(session.Id);
+            await dataPaths.CompleteAsync(session.Id).ConfigureAwait(false);
         }
 
         if (session.Kind == SessionKind.InstantRecovery && _serviceStopping.IsCancellationRequested && state != SessionState.Failed)
@@ -731,6 +734,8 @@ public static class EngineServiceCollectionExtensions
         services.AddSingleton<RunningSessions>();
         services.AddSingleton<SessionQueue>();
         services.AddSingleton<SessionTracker>();
+        services.AddSingleton<DataPathSettings>();
+        services.AddSingleton<DataPaths>();
         services.AddSingleton<SessionEventWriter>();
         services.AddHostedService(sp => sp.GetRequiredService<SessionEventWriter>());
         services.TryAddSingleton<ILiveNotifier, NullLiveNotifier>();

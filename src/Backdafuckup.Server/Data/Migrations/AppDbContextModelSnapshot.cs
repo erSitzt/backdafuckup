@@ -2276,6 +2276,10 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_utc");
 
+                    b.Property<string>("DataPath")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("data_path");
+
                     b.Property<DateTimeOffset?>("EndedUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("ended_utc");

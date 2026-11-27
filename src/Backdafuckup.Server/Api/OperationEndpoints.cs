@@ -28,6 +28,14 @@ public static class OperationEndpoints
         MapSessions(app.MapGroup("/api/sessions"));
         MapRestorePoints(app.MapGroup("/api/restore-points"));
 
+        app.MapGet("/api/settings/data-path", async (DataPathSettings settings, CancellationToken ct) => Results.Ok(new DataPathSettingsDto(await settings.RecordingAsync(ct))))
+            .WithSummary("Whether sessions record the numbers of their data path");
+        app.MapPut("/api/settings/data-path", async (DataPathSettingsDto request, DataPathSettings settings, CancellationToken ct) =>
+        {
+            await settings.SetRecordingAsync(request.Recording, ct);
+            return Results.Ok(new DataPathSettingsDto(request.Recording));
+        }).WithDescription("Switches the recording of data path numbers on or off for sessions that start from now on; off, sessions show their path without numbers.");
+
         app.MapPost("/api/restores", async (RestoreRequestDto request, AppDbContext db, SessionQueue queue, HttpContext http, CancellationToken ct) =>
         {
             var point = await db.RestorePoints.FindAsync([request.RestorePointId], ct);
@@ -415,6 +423,19 @@ public static class OperationEndpoints
             var (bucket, points) = SessionThroughput.Compute(samples, seconds);
             return Results.Ok(new SessionThroughputDto(started, seconds, bucket, points));
         }).WithDescription("The session's throughput over its run time (bytes per second processed, read and stored), from counters sampled every 10 s while it ran.");
+
+        sessions.MapGet("/{id:guid}/data-path", async (Guid id, AppDbContext db, DataPaths paths, CancellationToken ct) =>
+        {
+            if (await db.Sessions.AsNoTracking().Where(s => s.Id == id).Select(s => new { s.EndedUtc, s.DataPath }).FirstOrDefaultAsync(ct) is not { } session)
+            {
+                return Results.NotFound();
+            }
+
+            // Running: the recorder's numbers of its last update; else what was written with the session (null: none).
+            var recorder = paths.Get(id);
+            var path = session.EndedUtc is null && recorder.HasPath ? recorder.Current() : session.DataPath;
+            return path is null ? Results.NoContent() : Results.Ok(path);
+        }).WithDescription("The way of the session's data and metadata: machines, stores and hops with the bytes each carried and its Ø throughput (since start, last 15 minutes, per 15 minutes).");
 
         sessions.MapGet("/{id:guid}/log", async (Guid id, long? afterId, AppDbContext db, HttpContext http, CancellationToken ct) =>
         {
@@ -1104,6 +1125,8 @@ public sealed class SignalRLiveNotifier(IHubContext<LiveHub, ILiveClient> hub, L
     public Task TaskUpdatedAsync(SessionTaskDto task) => hub.Clients.Group(LiveGroups.Session(task.SessionId)).TaskUpdated(task);
 
     public Task LogEntryUpsertedAsync(LogEntryDto entry) => hub.Clients.Group(LiveGroups.Session(entry.SessionId)).LogEntryUpserted(entry);
+
+    public Task DataPathUpdatedAsync(Guid sessionId, DataPathDto path) => hub.Clients.Group(LiveGroups.Session(sessionId)).DataPathUpdated(sessionId, path);
 }
 
 /// <summary>Rejects state-changing API requests without the custom CSRF header.</summary>
