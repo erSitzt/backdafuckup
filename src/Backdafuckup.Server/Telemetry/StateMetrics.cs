@@ -379,7 +379,9 @@ public sealed class MetricsStateService(
             {
                 var open = await repositories.GetAsync(repository.Id, cancellationToken).ConfigureAwait(false);
                 var stats = await open.GetStorageStatsAsync(cancellationToken).ConfigureAwait(false);
-                (size, free) = (stats.TotalBytes, stats.FreeBytes);
+
+                // Object storage without a quota has no size and no free space to report.
+                (size, free) = stats.FreeBytes == long.MaxValue ? ((long?)null, (long?)null) : (stats.TotalBytes, stats.FreeBytes);
                 if (open is Backdafuckup.Core.Repository.IRepositoryMaintenance maintenance)
                 {
                     format = maintenance.FormatVersion;

@@ -1,0 +1,95 @@
+@* The fields of a repository on S3-compatible object storage, with a test of the bucket and the endpoint's certificate. *@
+@inject ApiClient Api
+
+<MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
+    Its data lies at the provider unencrypted: only TLS protects it on the way. Encryption of repositories follows in a later version.
+</MudAlert>
+<MudGrid>
+    <MudItem xs="12" md="6"><MudTextField @bind-Value="Form.Endpoint" Label="Endpoint (https)" Placeholder="https://s3.eu-central-1.amazonaws.com" Variant="Variant.Outlined" /></MudItem>
+    <MudItem xs="12" md="2"><MudTextField @bind-Value="Form.Region" Label="Region" Variant="Variant.Outlined" /></MudItem>
+    <MudItem xs="12" md="2"><MudTextField @bind-Value="Form.Bucket" Label="Bucket" Variant="Variant.Outlined" /></MudItem>
+    <MudItem xs="12" md="2"><MudTextField @bind-Value="Form.Prefix" Label="Folder in the bucket" Placeholder="backups/site1" Variant="Variant.Outlined" /></MudItem>
+    <MudItem xs="12" md="6"><MudTextField @bind-Value="Form.AccessKey" Label="Access key" Variant="Variant.Outlined" /></MudItem>
+    <MudItem xs="12" md="6">
+        <MudTextField @bind-Value="Form.SecretKey" Label="@(Editing ? "Secret key (empty: keep the stored one)" : "Secret key")" InputType="InputType.Password" Variant="Variant.Outlined" />
+    </MudItem>
+    <MudItem xs="12" md="4"><MudSwitch T="bool" @bind-Value="Form.PathStyle" Label="Bucket in the path (most S3-compatible services)" Color="Color.Primary" /></MudItem>
+    <MudItem xs="12" md="4"><MudSwitch T="bool" @bind-Value="Form.ChecksumsWhenRequired" Label="Checksums only where S3 requires them" Color="Color.Primary" /></MudItem>
+    <MudItem xs="12" md="4"><MudSwitch T="bool" @bind-Value="Form.Pinned" Label="Trust a pinned certificate key (own certificate)" Color="Color.Primary" /></MudItem>
+    @if (Form.Pinned)
+    {
+        <MudItem xs="12"><MudTextField @bind-Value="Form.Pin" Label="SHA-256 of the certificate's public key" Variant="Variant.Outlined" Class="mono" HelperText="Use 'Test' to read it from the endpoint." /></MudItem>
+    }
+    <MudItem xs="12" md="4"><MudNumericField T="long?" @bind-Value="Form.QuotaGiB" Label="Space it may use (GiB, empty: no limit)" Min="1" Variant="Variant.Outlined" Clearable="true" /></MudItem>
+    <MudItem xs="12" md="4">
+        <MudNumericField T="int" @bind-Value="Form.MinRepackAgeDays" Label="Repack packs only after (days)" Min="0" Max="3650" Variant="Variant.Outlined"
+                         HelperText="The provider's minimum storage time, e.g. 90; 0: none." />
+    </MudItem>
+    <MudItem xs="12" md="4">
+        <MudNumericField T="int" @bind-Value="Form.RepackUnusedPercent" Label="Repack a pack from (% unused)" Min="20" Max="100" Variant="Variant.Outlined"
+                         HelperText="Repacking downloads and uploads again." />
+    </MudItem>
+</MudGrid>
+<div class="d-flex align-center gap-2 mt-3">
+    <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.NetworkCheck" OnClick="TestAsync" Disabled="_testing">Test</MudButton>
+    @if (_testing)
+    {
+        <MudProgressCircular Size="Size.Small" Indeterminate="true" />
+    }
+</div>
+@if (_probe is { } probe)
+{
+    <MudAlert Severity="@(probe.State is "Empty" or "Repository" ? Severity.Success : probe.State == "Untrusted" ? Severity.Warning : Severity.Error)" Class="mt-3">
+        <div>@probe.Message</div>
+        @if (probe.Certificate is { } certificate)
+        {
+            <div class="cell-sub">Certificate @certificate.Subject, issued by @certificate.Issuer, valid until @certificate.NotAfter.ToLocalTime().ToString("d")</div>
+            <div class="cell-sub mono">Key SHA-256 @certificate.SpkiSha256</div>
+            @if (probe.State == "Untrusted")
+            {
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Class="mt-2" OnClick="@(() => PinAsync(certificate.SpkiSha256))">Pin this key</MudButton>
+            }
+        }
+        @if (probe.HeldBy is { } holder)
+        {
+            <MudCheckBox T="bool" @bind-Value="Form.TakeOver" Label="@($"Take it over from {holder}")" Color="Color.Warning" Class="mt-2" />
+        }
+    </MudAlert>
+}
+
+@code {
+    [Parameter, EditorRequired] public ObjectStoreForm Form { get; set; } = default!;
+
+    /// <summary>An existing repository: its stored secret is used when none is typed.</summary>
+    [Parameter] public Guid? RepositoryId { get; set; }
+
+    [Parameter] public bool Editing { get; set; }
+
+    private bool _testing;
+    private ObjectStoreProbeDto? _probe;
+
+    private async Task TestAsync()
+    {
+        _testing = true;
+        try
+        {
+            _probe = await Api.PostAsync<ObjectStoreProbeDto>(
+                "api/repositories/object-store/probe" + (RepositoryId is { } id ? $"?repositoryId={id}" : string.Empty), Form.ToRequest());
+        }
+        catch (ApiException ex)
+        {
+            _probe = new ObjectStoreProbeDto("Denied", ex.Message, null);
+        }
+        finally
+        {
+            _testing = false;
+        }
+    }
+
+    private async Task PinAsync(string spki)
+    {
+        Form.Pinned = true;
+        Form.Pin = spki;
+        await TestAsync();
+    }
+}

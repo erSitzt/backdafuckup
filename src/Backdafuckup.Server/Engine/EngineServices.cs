@@ -716,6 +716,7 @@ public static class EngineServiceCollectionExtensions
         services.AddSingleton<Agents.AgentDeploymentRunner>();
         services.AddSingleton<Clusters.ClusterAgents>();
         services.AddSingleton<ConnectionManager>();
+        services.AddSingleton<ObjectStoreRepositories>();
         services.AddSingleton<RepositoryManager>();
         services.AddSingleton<RestorePointAccess>();
         services.TryAddSingleton<ScaleOut.IVolumeSpace, ScaleOut.DriveVolumeSpace>();

@@ -16,6 +16,12 @@ public sealed record ServerPaths(string ConfigDirectory, string DataDirectory, s
 
     public string SetupTokenPath => Path.Combine(DataDirectory, "setup-token");
 
+    /// <summary>The local caches of repositories on object storage (one directory per repository).</summary>
+    public string ObjectStoreCacheDirectory => Path.Combine(DataDirectory, "object-stores");
+
+    /// <summary>This installation's id (made once): it holds the leases of repositories on object storage.</summary>
+    public string InstallationIdPath => Path.Combine(DataDirectory, "installation-id");
+
     public static ServerPaths Resolve(IConfiguration configuration, IHostEnvironment environment)
     {
         string configDir, dataDir, logDir;

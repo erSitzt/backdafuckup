@@ -619,6 +619,10 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("compression_level");
 
+                    b.Property<Guid?>("CredentialId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("credential_id");
+
                     b.Property<string>("ExtentState")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -662,6 +666,10 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasColumnType("text")
                         .HasColumnName("name");
 
+                    b.Property<string>("ObjectStore")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("object_store");
+
                     b.Property<string>("Path")
                         .IsRequired()
                         .HasColumnType("text")
@@ -697,6 +705,9 @@ namespace Backdafuckup.Server.Data.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_repositories");
+
+                    b.HasIndex("CredentialId")
+                        .HasDatabaseName("ix_repositories_credential_id");
 
                     b.HasIndex("Name")
                         .IsUnique()
@@ -4332,11 +4343,19 @@ namespace Backdafuckup.Server.Data.Migrations
 
             modelBuilder.Entity("Backdafuckup.Server.Data.BackupRepositoryEntity", b =>
                 {
+                    b.HasOne("Backdafuckup.Server.Data.Credential", "Credential")
+                        .WithMany()
+                        .HasForeignKey("CredentialId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_repositories_credentials_credential_id");
+
                     b.HasOne("Backdafuckup.Server.Data.BackupRepositoryEntity", null)
                         .WithMany()
                         .HasForeignKey("ScaleOutId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_repositories_repositories_scale_out_id");
+
+                    b.Navigation("Credential");
                 });
 
             modelBuilder.Entity("Backdafuckup.Server.Data.ChainPlacementEntity", b =>

@@ -185,7 +185,67 @@ public sealed record CreateRepositoryDto
 
     /// <summary>The backup proxy that holds it (its directory is a path on that machine); null: on this server.</summary>
     public Guid? HostProxyId { get; init; }
+
+    /// <summary>A repository on S3-compatible object storage instead of a directory (<see cref="Path"/> is then ignored).</summary>
+    public ObjectStoreRequestDto? ObjectStore { get; init; }
 }
+
+/// <summary>
+/// A repository on S3-compatible object storage (spec 2026-11-27-0924): where it is, how its certificate is trusted, its
+/// keys, and its limits. On an update, a null or empty secret keeps the stored one.
+/// </summary>
+public sealed record ObjectStoreRequestDto
+{
+    /// <summary>https endpoint, e.g. https://s3.eu-central-1.amazonaws.com or https://nas.example:9000.</summary>
+    public required string Endpoint { get; init; }
+
+    public string Region { get; init; } = "us-east-1";
+
+    public required string Bucket { get; init; }
+
+    /// <summary>The repository's folder in the bucket; empty for the whole bucket.</summary>
+    public string Prefix { get; init; } = string.Empty;
+
+    /// <summary>Bucket in the path (most S3-compatible services) rather than in the host name (AWS virtual-hosted style).</summary>
+    public bool PathStyle { get; init; } = true;
+
+    /// <summary>Only the checksums S3 requires (services that refuse the AWS SDK's newer default checksums).</summary>
+    public bool ChecksumsWhenRequired { get; init; } = true;
+
+    /// <summary>"SystemCa" (the system's certificate authorities) or "Pinned" (exactly <see cref="PinnedSpkiSha256"/>).</summary>
+    public string TrustMode { get; init; } = "SystemCa";
+
+    public IReadOnlyList<string> PinnedSpkiSha256 { get; init; } = [];
+
+    public required string AccessKey { get; init; }
+
+    public string? SecretKey { get; init; }
+
+    /// <summary>Space it may use, in GiB; null: no limit.</summary>
+    public long? QuotaGiB { get; init; }
+
+    /// <summary>Packs younger than this many days are not repacked (providers that bill a minimum storage time, e.g. 90).</summary>
+    public int MinRepackAgeDays { get; init; }
+
+    /// <summary>Garbage collection repacks a pack from this share of unused bytes on (20–100).</summary>
+    public int RepackUnusedPercent { get; init; } = 50;
+
+    /// <summary>Takes the repository over from another installation whose lease is still fresh.</summary>
+    public bool TakeOver { get; init; }
+}
+
+/// <summary>
+/// What a look at a bucket's prefix found. <paramref name="State"/>: "Empty" (a repository can be created), "Repository"
+/// (one is there: it is added and imported), "NotEmpty" (other objects), "Untrusted" (pin the certificate's key),
+/// "Unreachable" or "Denied" (see the message).
+/// </summary>
+/// <param name="HeldBy">The installation that holds the repository there now (its lease is fresh), if another.</param>
+public sealed record ObjectStoreProbeDto(string State, string Message, CertificateDto? Certificate, Guid? RepositoryId = null, int? ChunkSizeKiB = null, string? HeldBy = null);
+
+/// <summary>A repository on object storage as the list shows it (no secret).</summary>
+public sealed record ObjectStoreInfoDto(
+    string Endpoint, string Region, string Bucket, string Prefix, bool PathStyle, bool ChecksumsWhenRequired, string TrustMode, IReadOnlyList<string> PinnedSpkiSha256,
+    string AccessKey, long? QuotaGiB, int MinRepackAgeDays, int RepackUnusedPercent);
 
 /// <summary>Converts a repository with one file per chunk to pack files of <see cref="PackSizeMiB"/>.</summary>
 public sealed record ConvertRepositoryDto
@@ -218,7 +278,8 @@ public sealed record RepositoryDto(
     int Chains = 0,
     int Extents = 0,
     ScaleOutSettingsDto? Settings = null,
-    Guid? HostProxyId = null);
+    Guid? HostProxyId = null,
+    ObjectStoreInfoDto? ObjectStore = null);
 
 // ---- Jobs ----
 public sealed record ScheduleDto(string Kind, string TimeOfDay, IReadOnlyList<DayOfWeek> Days, string TimeZoneId);

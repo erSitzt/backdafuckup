@@ -434,6 +434,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.Property(x => x.ScaleOutSettings).HasColumnType("jsonb").HasConversion(
                 v => v == null ? null : JsonSerializer.Serialize(v, JsonSerializerOptions.Default),
                 v => v == null ? null : JsonSerializer.Deserialize<ScaleOutSettings>(v, JsonSerializerOptions.Default));
+            e.Property(x => x.ObjectStore).HasColumnType("jsonb").HasConversion(
+                v => v == null ? null : JsonSerializer.Serialize(v, JsonSerializerOptions.Default),
+                v => v == null ? null : JsonSerializer.Deserialize<ObjectStoreSettings>(v, JsonSerializerOptions.Default));
+            e.HasOne(x => x.Credential).WithMany().HasForeignKey(x => x.CredentialId).OnDelete(DeleteBehavior.Restrict);
         });
 
         builder.Entity<ChainPlacementEntity>(e =>

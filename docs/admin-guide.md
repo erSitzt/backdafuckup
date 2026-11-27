@@ -339,7 +339,9 @@ The API is `GET /api/home?cards=…` (the sections of those cards only), and `GE
 
 ## Repositories
 
-A repository is a directory on a volume mounted on the backup server. It describes itself (`repo.json`), so it can be added to another installation and its restore points are imported again.
+A repository is a directory on a volume mounted on the backup server, a directory on a backup proxy, or a folder of a
+bucket on S3-compatible object storage (see *S3 repositories*). It describes itself (`repo.json`), so it can be added to
+another installation and its restore points are imported again.
 
 ### Repository format and pack files
 
@@ -435,6 +437,60 @@ The same steps in the console. On Windows the agent (LocalSystem) does it itself
 
 A repository on the disk opens only while that very volume (by its volume name) has the drive letter. Restore points are committed with write-through renames and a flush of the volume, on Windows as on the backup server. Removing it (as on Linux) sets the LUN offline (its drive letter goes), unregisters and disconnects the target's session unless another repository disk uses it, and takes it out of `repository-disks.json`; the data stays on the LUN.
 
+### S3 repositories
+
+A repository can be a folder of a bucket on S3-compatible object storage: AWS S3, a provider on the internet (Hetzner,
+IONOS, Wasabi, Backblaze B2 and others) as a second fire compartment, or a service of your own (RustFS, the community
+fork of MinIO, Ceph, a NAS's S3 service). It is a full repository: backup jobs write into it, copy jobs copy into and
+out of it, and every restore, verify, garbage collection and tape job reads from it directly.
+
+**Its data lies at the provider unencrypted** for now: only TLS protects it on the way. The console marks such
+repositories; encryption of repositories follows in a later version.
+
+**Add** one under *Infrastructure → Repositories → Add repository → S3-compatible object storage* (Administrator):
+- **Endpoint** (https only), **region** (services without regions take any, e.g. `us-east-1`), **bucket** and a
+  **folder** in it. The bucket must exist; backdafuckup never creates or deletes a bucket and only touches objects below
+  its folder. A folder with other objects is refused.
+- **Access key and secret:** the secret is kept encrypted with the server's key ring and never shown again. The keys
+  need to list, read, write and delete objects in the folder, and to abort multipart uploads.
+- **Certificate:** trusted by the system's certificate authorities, or (a service with its own certificate) by its
+  pinned key. *Test* shows the certificate; *Pin this key* takes it.
+- **Bucket in the path** (path-style addressing; most S3-compatible services) and **checksums only where S3 requires
+  them** (many S3-compatible services refuse the newer checksums of the AWS SDK; integrity is checked with Content-MD5).
+- **Space it may use** (optional): its quota for the free space shown and the metrics; without one the console shows "no
+  limit".
+- **Repacking** (see below): after how many days a pack may be repacked, and from which share of unused bytes.
+
+*Test* reads the endpoint's certificate and says whether the folder is empty (a repository is created there), holds a
+repository (it is added and its restore points are imported, as with a directory), or holds other objects. A repository
+that another installation still uses (its lease, renewed every minute, is younger than ten minutes) is refused unless
+you take it over on purpose.
+
+**How it works:**
+- Same formats as a directory: packs, their index, the restore points' manifests and indexes. The server keeps a local
+  cache of the index and the metadata in `<data directory>/object-stores/<id>/` (about the size of the restore points'
+  indexes, 32 bytes per 1 MiB of each disk of each restore point); everything in it can be rebuilt from the bucket.
+- New chunks are collected in packs of the pack size on the server's disk and uploaded when full; a restore point is
+  committed by uploading its manifest after everything it refers to. Whether a chunk is there already is answered from
+  the local index, without a request.
+- Restores read whole runs of a pack per request, single chunks (file-level restore, instant recovery) one request
+  each; over the internet these are slower than from a directory.
+- **Verify:** quick checks every pack a restore point needs once, by its size (no download); full downloads what it
+  checks (which some providers bill as egress).
+- **Garbage collection** deletes packs nothing refers to at once. A pack still partly used is repacked (downloaded,
+  written anew, deleted) only from 50 % unused on (settable) and only once it is older than the minimum storage time you
+  set: providers that bill a minimum storage time (e.g. 90 days) bill an early delete anyway. At most 64 GiB are copied
+  per run.
+- **Removing** it from the console keeps the bucket's data; adding the same folder again imports it.
+
+**Settings of providers:**
+
+| Service | Endpoint | Bucket in the path | Checksums only where required | Notes |
+|---|---|---|---|---|
+| AWS S3 | `https://s3.<region>.amazonaws.com` | off or on | off or on | |
+| RustFS, MinIO fork, Ceph RGW | the service's https address | on | on | Own certificate: pin its key. |
+| Hetzner, IONOS, Wasabi, Backblaze B2 | the provider's regional endpoint | on | on | Minimum storage time: see the provider (Wasabi 90 days). |
+
 ### Scale-out repositories
 
 Several directory repositories on different volumes (**extents**) form one **scale-out repository**. Jobs write to the scale-out repository; it decides on which extent each chain lives.
@@ -493,14 +549,14 @@ The session shows one task per chain with its progress. A move that is interrupt
 
 **Limits**
 - Deduplication works within an extent, not across extents. VMs that share much data (clones of one template) deduplicate best on one extent.
-- Extents are directories for now; SMB, NFS and S3 extents come with those repository types.
+- Extents are directories for now; SMB and NFS extents come with those repository types, S3 extents later.
 - **A lost database:** add each extent's directory as a repository again, then add them as extents of a new scale-out repository. Their restore points are imported with their ids.
 
 ## Backup copy jobs
 
-A copy job copies the restore points of backup jobs into another repository: other storage in the same building, or a
-repository on a backup proxy at another site. The copies have a retention of their own; every kind of restore works
-from them.
+A copy job copies the restore points of backup jobs into another repository: other storage in the same building, a
+repository on a backup proxy at another site, or an S3 repository at a provider on the internet. The copies have a
+retention of their own; every kind of restore works from them.
 
 **Create** one under *Backup Jobs → Copy jobs → New copy job* (Administrator; running one needs Operator):
 - **What:** one or more backup jobs (VMs, computers, Kubernetes namespaces alike), and optionally their SQL Server
@@ -1948,13 +2004,14 @@ The .NET runtime (`dotnet_*`), HTTP (`http_server_*`), Kestrel and Npgsql (`db_c
 
 | Path (Linux / Windows) | Content |
 |---|---|
-| `/var/lib/backdafuckup` / `%ProgramData%\backdafuckup` | Encryption key ring (`keys/`), HTTPS certificate, setup token |
+| `/var/lib/backdafuckup` / `%ProgramData%\backdafuckup` | Encryption key ring (`keys/`), HTTPS certificate, setup token, installation id, caches of S3 repositories (`object-stores/`) |
 | `/var/log/backdafuckup` | Log files (30 days) |
 | PostgreSQL | Catalog |
 | Repository directories | Backup data (self-describing) |
 
 - **Key ring:** back up the `keys/` folder. Without it, the stored pool passwords must be re-entered.
-- **Repositories:** they are self-describing. After a loss of the server or the database, add the repository path again on a new installation. The existing restore points are imported automatically.
+- **Repositories:** they are self-describing. After a loss of the server or the database, add the repository path (or the bucket's folder) again on a new installation. The existing restore points are imported automatically; an S3 repository's cache is rebuilt from the bucket.
+- **Installation id** (`installation-id`): it holds the leases of S3 repositories. A new installation takes an S3 repository over after the old one's lease expired (ten minutes), or at once when told to.
 
 ## Session statistics
 

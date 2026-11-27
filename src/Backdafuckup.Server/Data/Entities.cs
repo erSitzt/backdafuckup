@@ -183,6 +183,9 @@ public enum CredentialKind
 
     /// <summary>A storage array's API account (backup from storage snapshots).</summary>
     StorageArray,
+
+    /// <summary>An S3 access key (the user name) and its secret, of a repository on object storage.</summary>
+    ObjectStorage,
 }
 
 /// <summary>What a Linux credential holds (stored as protected JSON): password or private key, and the sudo password.</summary>
@@ -296,6 +299,47 @@ public enum RepositoryKind
 
     /// <summary>A scale-out repository: no directory of its own, its data is on its extents (directory repositories).</summary>
     ScaleOut,
+
+    /// <summary>
+    /// A repository on S3-compatible object storage (spec 2026-11-27-0924): its data is in a bucket
+    /// (<see cref="BackupRepositoryEntity.ObjectStore"/>), with a local cache in the server's data directory.
+    /// </summary>
+    ObjectStore,
+}
+
+/// <summary>Where a repository on S3-compatible object storage is, and how it is used (its keys are in its credential).</summary>
+public sealed record ObjectStoreSettings
+{
+    /// <summary>https endpoint, e.g. https://s3.eu-central-1.amazonaws.com.</summary>
+    public required string Endpoint { get; init; }
+
+    public string Region { get; init; } = "us-east-1";
+
+    public required string Bucket { get; init; }
+
+    /// <summary>The repository's folder in the bucket ("" for the whole bucket).</summary>
+    public string Prefix { get; init; } = string.Empty;
+
+    public bool PathStyle { get; init; } = true;
+
+    public bool ChecksumsWhenRequired { get; init; } = true;
+
+    public Core.Hypervisor.TlsTrustMode TrustMode { get; init; } = Core.Hypervisor.TlsTrustMode.SystemCa;
+
+    /// <summary>SHA-256 of the pinned certificates' public keys (hex), with <see cref="Core.Hypervisor.TlsTrustMode.Pinned"/>.</summary>
+    public IReadOnlyList<string> PinnedSpkiSha256 { get; init; } = [];
+
+    /// <summary>The space it may use; null: no limit.</summary>
+    public long? QuotaBytes { get; init; }
+
+    /// <summary>Packs younger than this are never repacked (providers that bill a minimum storage time).</summary>
+    public int MinRepackAgeDays { get; init; }
+
+    /// <summary>Garbage collection repacks a pack from this share of unused bytes on (requests and uploads cost here).</summary>
+    public int RepackUnusedPercent { get; init; } = 50;
+
+    /// <summary>The repository's pack size (from its repo.json, for the list).</summary>
+    public long PackTargetSize { get; init; }
 }
 
 /// <summary>What new data may do on an extent of a scale-out repository.</summary>
@@ -367,6 +411,14 @@ public sealed class BackupRepositoryEntity
 
     /// <summary>For scale-out rows: placement and balancing settings.</summary>
     public ScaleOutSettings? ScaleOutSettings { get; set; }
+
+    /// <summary>For repositories on object storage: endpoint, bucket and prefix, trust, quota and repacking.</summary>
+    public ObjectStoreSettings? ObjectStore { get; set; }
+
+    /// <summary>For repositories on object storage: the access key (user name) and its secret.</summary>
+    public Guid? CredentialId { get; set; }
+
+    public Credential? Credential { get; set; }
 }
 
 public enum ScheduleKind

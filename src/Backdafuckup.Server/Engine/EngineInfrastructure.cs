@@ -196,7 +196,8 @@ public sealed class RepositoryManager(
     Microsoft.Extensions.Options.IOptions<EngineOptions> options,
     Microsoft.Extensions.Logging.ILogger<RepositoryManager> logger,
     Proxies.ProxyRepositoryChannels? proxyRepositories = null,
-    Proxies.ProxyAgents? proxyAgents = null) : IAsyncDisposable
+    Proxies.ProxyAgents? proxyAgents = null,
+    ObjectStoreRepositories? objectStores = null) : IAsyncDisposable
 {
     /// <summary>Why a repository at <paramref name="path"/> on the proxy cannot be used now, as its repository disks say; null: nothing known against it.</summary>
     public string? ProxyDiskProblem(Guid proxyId, string path) => proxyAgents?.RepositoryDiskProblem(proxyId, path);
@@ -299,6 +300,9 @@ public sealed class RepositoryManager(
         }
     }
 
+    /// <summary>Referenced bytes garbage collection copies out of packs per run on object storage (each is a download and an upload).</summary>
+    public const long ObjectStoreRepackMaxBytesPerRun = 64L << 30;
+
     private async Task<IBackupRepository> OpenAsync(Guid repositoryId)
     {
         await using var db = await dbFactory.CreateDbContextAsync().ConfigureAwait(false);
@@ -341,15 +345,43 @@ public sealed class RepositoryManager(
             return remote;
         }
 
-        var repository = await LocalDirectoryRepository.OpenAsync(entity.Path, CancellationToken.None, time).ConfigureAwait(false);
+        LocalDirectoryRepository repository;
+        if (entity.Kind == RepositoryKind.ObjectStore)
+        {
+            // On S3-compatible object storage (spec 2026-11-27-0924): its lease taken, its local cache brought up to date.
+            var stores = objectStores ?? throw new RepositoryUnavailableException($"{entity.Name} is on object storage, which this server does not open.");
+            var credential = entity.CredentialId is { } credentialId ? await db.Credentials.FindAsync(credentialId).ConfigureAwait(false) : null;
+            if (credential is null)
+            {
+                throw new RepositoryUnavailableException($"{entity.Name} ({entity.Path}) has no access key; enter it under Repositories.");
+            }
+
+            try
+            {
+                repository = await stores.OpenAsync(entity, credential, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or NotSupportedException or System.Security.Cryptography.CryptographicException)
+            {
+                throw new RepositoryUnavailableException($"{entity.Name} ({entity.Path}) cannot be opened: {ex.Message}");
+            }
+        }
+        else
+        {
+            repository = await LocalDirectoryRepository.OpenAsync(entity.Path, CancellationToken.None, time).ConfigureAwait(false);
+        }
+
         if (repository.Info.RepositoryId != entity.RepositoryUuid)
         {
             await repository.DisposeAsync().ConfigureAwait(false);
             throw new InvalidOperationException($"The directory {entity.Path} contains a different repository ({repository.Info.RepositoryId}).");
         }
 
-        repository.RepackUnusedPercent = options.Value.RepackUnusedPercent;
-        repository.RepackMaxBytesPerRun = options.Value.RepackMaxBytesPerRun;
+        if (entity.Kind != RepositoryKind.ObjectStore)
+        {
+            repository.RepackUnusedPercent = options.Value.RepackUnusedPercent;
+        }
+
+        repository.RepackMaxBytesPerRun = entity.Kind == RepositoryKind.ObjectStore ? Math.Min(options.Value.RepackMaxBytesPerRun, ObjectStoreRepackMaxBytesPerRun) : options.Value.RepackMaxBytesPerRun;
         foreach (var line in repository.OpenReport)
         {
             logger.LogWarning("Repository {Name} ({Path}): {Report}", entity.Name, entity.Path, line);

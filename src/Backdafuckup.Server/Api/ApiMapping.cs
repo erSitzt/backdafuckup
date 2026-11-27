@@ -28,7 +28,11 @@ internal static class ApiMapping
         r.Id, r.Name, r.Kind.ToString(), r.Path, r.RepositoryUuid, r.ChunkSize, r.CompressionLevel, r.MaxConcurrentTasks,
         r.State.ToString(), r.TotalBytes, r.FreeBytes, restorePoints, logicalBytes, r.LastError, format, packSize, packingUnfinished,
         r.ScaleOutId, r.ScaleOutId is null ? null : r.ExtentState.ToString(), r.Maintenance, r.MaintenanceSinceUtc, chains, extents,
-        r.Kind == RepositoryKind.ScaleOut ? (r.ScaleOutSettings ?? new ScaleOutSettings()).ToDto() : null, r.HostProxyId);
+        r.Kind == RepositoryKind.ScaleOut ? (r.ScaleOutSettings ?? new ScaleOutSettings()).ToDto() : null, r.HostProxyId,
+        r.ObjectStore is { } o
+            ? new ObjectStoreInfoDto(o.Endpoint, o.Region, o.Bucket, o.Prefix, o.PathStyle, o.ChecksumsWhenRequired, o.TrustMode.ToString(), o.PinnedSpkiSha256,
+                r.Credential?.Username ?? string.Empty, o.QuotaBytes is { } q ? q >> 30 : null, o.MinRepackAgeDays, o.RepackUnusedPercent)
+            : null);
 
     public static ScaleOutSettingsDto ToDto(this ScaleOutSettings s) => new()
     {

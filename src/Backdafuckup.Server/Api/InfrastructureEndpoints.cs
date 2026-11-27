@@ -370,7 +370,7 @@ public static class InfrastructureEndpoints
         repositories.MapGet("/", async (AppDbContext db, RepositoryManager manager, CancellationToken ct) => await ListRepositoriesAsync(db, manager, ct));
 
         repositories.MapPost("/", async (CreateRepositoryDto request, AppDbContext db, TimeProvider time, Sql.SqlCatalogBackfill backfill, Proxies.ProxyAgents proxies,
-            RepositoryManager manager, CancellationToken ct) =>
+            RepositoryManager manager, ObjectStoreRepositories objectStores, CredentialProtector protector, CancellationToken ct) =>
         {
             if (await db.Repositories.AnyAsync(r => r.Name == request.Name, ct))
             {
@@ -380,6 +380,13 @@ public static class InfrastructureEndpoints
             if (request.PackSizeMiB is < 16 or > 512)
             {
                 return Results.ValidationProblem(new Dictionary<string, string[]> { [nameof(CreateRepositoryDto.PackSizeMiB)] = ["The pack size must be between 16 and 512 MiB."] });
+            }
+
+            if (request.ObjectStore is { } objectStore)
+            {
+                return request.HostProxyId is null
+                    ? await CreateOnObjectStoreAsync(request, objectStore, db, objectStores, protector, manager, time, backfill, ct)
+                    : Results.Problem("A repository on object storage held by a proxy comes with a later version; add it on this server.", statusCode: StatusCodes.Status400BadRequest);
             }
 
             if (request.HostProxyId is { } proxyId)
@@ -441,6 +448,63 @@ public static class InfrastructureEndpoints
             var (format, packSize) = RepositoryVolumes.ReadFormat(created.Path);
             return Results.Created($"/api/repositories/{created.Id}", created.ToDto(0, 0, format, packSize));
         });
+
+        repositories.MapPost("/object-store/probe", async (ObjectStoreRequestDto request, Guid? repositoryId, AppDbContext db, ObjectStoreRepositories objectStores,
+            CredentialProtector protector, CancellationToken ct) =>
+        {
+            if (ObjectStoreSettingsOf(request, 0, out var problem) is not { } settings)
+            {
+                return Results.ValidationProblem(problem!);
+            }
+
+            // Testing a repository's new settings without typing its secret again.
+            var secret = request.SecretKey;
+            if (string.IsNullOrEmpty(secret) && repositoryId is { } existing)
+            {
+                secret = await db.Repositories.Where(r => r.Id == existing).Select(r => r.Credential!.ProtectedSecret).FirstOrDefaultAsync(ct) is { } stored ? protector.Unprotect(stored) : null;
+            }
+
+            return string.IsNullOrEmpty(secret)
+                ? Results.ValidationProblem(new Dictionary<string, string[]> { [nameof(ObjectStoreRequestDto.SecretKey)] = ["The secret key is needed."] })
+                : Results.Ok(await objectStores.ProbeAsync(settings, request.AccessKey, secret, ct));
+        })
+        .WithDescription("Looks at a bucket's prefix before a repository on object storage is added or changed: the endpoint's certificate (to pin it), whether the keys work, and whether the prefix is empty, holds a repository (and who holds it now) or other objects. With repositoryId and no secret key, the stored one is used.");
+
+        repositories.MapPut("/{id:guid}/object-store", async (Guid id, ObjectStoreRequestDto request, AppDbContext db, ObjectStoreRepositories objectStores, CredentialProtector protector,
+            RepositoryManager manager, TimeProvider time, CancellationToken ct) =>
+        {
+            var entity = await db.Repositories.Include(r => r.Credential).FirstOrDefaultAsync(r => r.Id == id, ct);
+            if (entity is not { Kind: RepositoryKind.ObjectStore, ObjectStore: { } current, Credential: { } credential })
+            {
+                return entity is null ? Results.NotFound() : Results.Problem($"{entity.Name} is not on object storage.", statusCode: StatusCodes.Status409Conflict);
+            }
+
+            if (ObjectStoreSettingsOf(request, current.PackTargetSize, out var problem) is not { } settings)
+            {
+                return Results.ValidationProblem(problem!);
+            }
+
+            var secret = string.IsNullOrEmpty(request.SecretKey) ? protector.Unprotect(credential.ProtectedSecret) : request.SecretKey;
+
+            // Another place must hold this very repository (moved with the data, a new endpoint name, new keys).
+            var probe = await objectStores.ProbeAsync(settings, request.AccessKey, secret, ct);
+            if (probe.State != "Repository" || probe.RepositoryId != entity.RepositoryUuid)
+            {
+                return Results.Problem(
+                    probe.State == "Repository" ? $"{settings.Bucket}/{settings.Prefix} holds another repository ({probe.RepositoryId}), not {entity.Name}." : probe.Message,
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            await manager.CloseAsync(id);
+            entity.ObjectStore = settings;
+            entity.Path = ObjectStorePath(settings);
+            credential.Username = request.AccessKey.Trim();
+            credential.ProtectedSecret = protector.Protect(secret);
+            credential.UpdatedUtc = time.GetUtcNow();
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(entity.ToDto(0, 0, RepositoryDescriptor.PackFormatVersion, settings.PackTargetSize));
+        })
+        .WithDescription("Changes a repository on object storage: endpoint, bucket and prefix (they must hold this repository), trust, keys (an empty secret keeps the stored one), quota and repacking. It is opened again with the new settings.");
 
         repositories.MapPost("/{id:guid}/gc", async (Guid id, AppDbContext db, SessionQueue queue, CancellationToken ct) =>
         {
@@ -575,13 +639,163 @@ public static class InfrastructureEndpoints
             await db.RestorePoints.Where(r => r.RepositoryId == id).ExecuteDeleteAsync(ct);
             await db.SqlBackups.Where(b => b.RepositoryId == id).ExecuteDeleteAsync(ct);
             await db.Repositories.Where(r => r.Id == id).ExecuteDeleteAsync(ct);
+            if (entity.CredentialId is { } credentialId)
+            {
+                await db.Credentials.Where(c => c.Id == credentialId && c.Kind == CredentialKind.ObjectStorage).ExecuteDeleteAsync(ct);
+            }
+
             if (entity.HostProxyId is { } host)
             {
                 await proxies.RepositoryRemovedAsync(host, ct);
             }
 
-            return Results.NoContent(); // The data on disk is kept; it can be imported again.
+            return Results.NoContent(); // The data on disk (or in the bucket) is kept; it can be imported again.
         });
+    }
+
+    /// <summary>"s3://bucket/prefix", the place a repository on object storage shows as its path.</summary>
+    private static string ObjectStorePath(ObjectStoreSettings settings) =>
+        $"s3://{settings.Bucket}{(settings.Prefix.Length > 0 ? "/" + settings.Prefix : string.Empty)}";
+
+    /// <summary>The settings of a request, checked; null and the problems when it is not valid.</summary>
+    private static ObjectStoreSettings? ObjectStoreSettingsOf(ObjectStoreRequestDto request, long packTargetSize, out Dictionary<string, string[]>? problem)
+    {
+        var problems = new Dictionary<string, string[]>();
+        if (!Enum.TryParse<Core.Hypervisor.TlsTrustMode>(request.TrustMode, ignoreCase: true, out var trust))
+        {
+            problems[nameof(ObjectStoreRequestDto.TrustMode)] = ["SystemCa or Pinned."];
+        }
+
+        if (request.MinRepackAgeDays is < 0 or > 3650)
+        {
+            problems[nameof(ObjectStoreRequestDto.MinRepackAgeDays)] = ["0 to 3650 days."];
+        }
+
+        if (request.RepackUnusedPercent is < 20 or > 100)
+        {
+            problems[nameof(ObjectStoreRequestDto.RepackUnusedPercent)] = ["20 to 100 %."];
+        }
+
+        if (request.QuotaGiB is <= 0)
+        {
+            problems[nameof(ObjectStoreRequestDto.QuotaGiB)] = ["More than 0 GiB, or empty for no limit."];
+        }
+
+        var settings = new ObjectStoreSettings
+        {
+            Endpoint = request.Endpoint.Trim(),
+            Region = string.IsNullOrWhiteSpace(request.Region) ? "us-east-1" : request.Region.Trim(),
+            Bucket = request.Bucket.Trim(),
+            Prefix = request.Prefix.Trim().Trim('/'),
+            PathStyle = request.PathStyle,
+            ChecksumsWhenRequired = request.ChecksumsWhenRequired,
+            TrustMode = trust,
+            PinnedSpkiSha256 = [.. request.PinnedSpkiSha256.Select(p => p.Trim().ToLowerInvariant()).Where(p => p.Length > 0).Distinct()],
+            QuotaBytes = request.QuotaGiB is { } quota ? quota << 30 : null,
+            MinRepackAgeDays = request.MinRepackAgeDays,
+            RepackUnusedPercent = request.RepackUnusedPercent,
+            PackTargetSize = packTargetSize,
+        };
+        try
+        {
+            _ = ObjectStoreRepositories.Settings(settings, request.AccessKey, request.SecretKey is { Length: > 0 } secret ? secret : "-");
+        }
+        catch (ArgumentException ex)
+        {
+            problems[ex.ParamName ?? nameof(ObjectStoreRequestDto.Endpoint)] = [ex.Message];
+        }
+
+        problem = problems.Count > 0 ? problems : null;
+        return problem is null ? settings : null;
+    }
+
+    /// <summary>
+    /// A repository on S3-compatible object storage (spec 2026-11-27-0924): created in an empty prefix, or the one found
+    /// there opened and its restore points imported; its keys are kept as a protected credential.
+    /// </summary>
+    private static async Task<IResult> CreateOnObjectStoreAsync(
+        CreateRepositoryDto request, ObjectStoreRequestDto objectStore, AppDbContext db, ObjectStoreRepositories objectStores, CredentialProtector protector,
+        RepositoryManager manager, TimeProvider time, Sql.SqlCatalogBackfill backfill, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(objectStore.SecretKey))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]> { [nameof(ObjectStoreRequestDto.SecretKey)] = ["The secret key is needed."] });
+        }
+
+        if (ObjectStoreSettingsOf(objectStore, request.PackSizeMiB * 1024L * 1024, out var problem) is not { } settings)
+        {
+            return Results.ValidationProblem(problem!);
+        }
+
+        var path = ObjectStorePath(settings);
+        if (await db.Repositories.AnyAsync(r => r.Kind == RepositoryKind.ObjectStore && r.Path == path, ct))
+        {
+            return Results.Problem($"A repository at {path} is registered already.", statusCode: StatusCodes.Status409Conflict);
+        }
+
+        var id = Guid.CreateVersion7();
+        LocalDirectoryRepository repository;
+        bool imported;
+        try
+        {
+            (repository, imported) = await objectStores.CreateOrOpenAsync(
+                id, settings, objectStore.AccessKey, objectStore.SecretKey, request.ChunkSizeKiB * 1024, request.CompressionLevel, settings.PackTargetSize, objectStore.TakeOver, ct);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            return Results.Problem($"{path} at {settings.Endpoint} cannot be used: {ex.Message}", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        BackupRepositoryEntity entity;
+        await using (repository)
+        {
+            if (await db.Repositories.AnyAsync(r => r.RepositoryUuid == repository.Info.RepositoryId, ct))
+            {
+                return Results.Problem("This repository is already registered.", statusCode: StatusCodes.Status409Conflict);
+            }
+
+            var now = time.GetUtcNow();
+            var credential = new Credential
+            {
+                Kind = CredentialKind.ObjectStorage,
+                Username = objectStore.AccessKey.Trim(),
+                ProtectedSecret = protector.Protect(objectStore.SecretKey),
+                Description = $"Repository {request.Name} ({path})",
+                CreatedUtc = now,
+                UpdatedUtc = now,
+            };
+            var stats = repository.GetStorageStats();
+            entity = new BackupRepositoryEntity
+            {
+                Id = id,
+                Name = request.Name,
+                Kind = RepositoryKind.ObjectStore,
+                Path = path,
+                RepositoryUuid = repository.Info.RepositoryId,
+                ChunkSize = repository.Info.ChunkSize,
+                CompressionLevel = repository.Info.CompressionLevel,
+                MaxConcurrentTasks = request.MaxConcurrentTasks,
+                TotalBytes = stats.TotalBytes,
+                FreeBytes = stats.FreeBytes == long.MaxValue ? null : stats.FreeBytes,
+                State = RepositoryState.Online,
+                ObjectStore = settings with { PackTargetSize = repository.PackTargetSize },
+                Credential = credential,
+            };
+            db.Repositories.Add(entity);
+            await db.SaveChangesAsync(ct);
+            if (imported)
+            {
+                _ = await ImportRestorePointsAsync(entity.Id, repository, db, time, ct);
+            }
+        }
+
+        // Only now: the snapshot fulls of imported restore points are read through the repository manager.
+        if (imported)
+        {
+            await backfill.RecordSnapshotFullsAsync(ct);
+        }
+
+        return Results.Created($"/api/repositories/{entity.Id}", entity.ToDto(0, 0, RepositoryDescriptor.PackFormatVersion, entity.ObjectStore.PackTargetSize));
     }
 
     /// <summary>
@@ -658,13 +872,20 @@ public static class InfrastructureEndpoints
 
     public static async Task<List<RepositoryDto>> ListRepositoriesAsync(AppDbContext db, RepositoryManager manager, CancellationToken ct)
     {
-        var repositories = await db.Repositories.OrderBy(r => r.Name).ToListAsync(ct);
+        var repositories = await db.Repositories.Include(r => r.Credential).OrderBy(r => r.Name).ToListAsync(ct);
         var stats = await db.RestorePoints.Where(r => r.State == RestorePointState.Available)
             .GroupBy(r => r.RepositoryId).Select(g => new { g.Key, Count = g.Count(), Bytes = g.Sum(r => r.LogicalBytes) }).ToListAsync(ct);
         var chains = await db.ChainPlacements.GroupBy(p => p.ExtentId).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(ct);
         foreach (var repository in repositories.Where(r => r.Kind != RepositoryKind.ScaleOut))
         {
             (repository.State, repository.TotalBytes, repository.FreeBytes) = RepositoryVolumes.Probe(repository);
+
+            // On object storage: the space it takes there (against its quota), while it is open.
+            if (repository.Kind == RepositoryKind.ObjectStore && manager.TryGetOpen(repository.Id) is { } openStore)
+            {
+                var space = openStore.GetStorageStats();
+                (repository.State, repository.TotalBytes, repository.FreeBytes) = (RepositoryState.Online, space.TotalBytes, space.FreeBytes == long.MaxValue ? null : space.FreeBytes);
+            }
 
             // On a proxy: online while its repository connection is up; the space as the proxy last reported it.
             if (repository.HostProxyId is { } proxyId)

@@ -133,6 +133,8 @@ public static class EndpointRoles
         // repositories
         ["GET /api/repositories"] = Security.Policies.ScopedRead,
         ["POST /api/repositories"] = Security.Policies.Administer,
+        ["POST /api/repositories/object-store/probe"] = Security.Policies.Administer, // tries keys against a bucket
+        ["PUT /api/repositories/{id:guid}/object-store"] = Security.Policies.Administer,
         ["DELETE /api/repositories/{id:guid}"] = Security.Policies.Administer,
         ["GET /api/repositories/{id:guid}/chains"] = Security.Policies.ReadOnly,
         ["DELETE /api/repositories/{id:guid}/evacuate"] = Security.Policies.Administer,

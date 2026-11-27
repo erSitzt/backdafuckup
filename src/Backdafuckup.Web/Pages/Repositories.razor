@@ -16,16 +16,28 @@
         <MudText Typo="Typo.h6" Class="mb-2">Add repository</MudText>
         <MudText Typo="Typo.body2" Class="mb-3">
             A directory on a volume mounted on the backup server (e.g. an iSCSI LUN), or on a backup proxy: the proxy's agent then
-            holds the repository, and the server reaches it through the proxy. If the directory already contains a backdafuckup
-            repository, it is imported together with its restore points.
+            holds the repository, and the server reaches it through the proxy. Or a bucket on S3-compatible object storage (a
+            provider on the internet, or a service of your own). If the directory or the bucket's folder already contains a
+            backdafuckup repository, it is imported together with its restore points.
         </MudText>
+        <MudRadioGroup T="bool" @bind-Value="_onObjectStore" Class="mb-2">
+            <MudRadio T="bool" Value="false" Color="Color.Primary">Directory</MudRadio>
+            <MudRadio T="bool" Value="true" Color="Color.Primary">S3-compatible object storage</MudRadio>
+        </MudRadioGroup>
         <MudGrid>
             <MudItem xs="12" md="4"><MudTextField @bind-Value="_name" Label="Name" Variant="Variant.Outlined" /></MudItem>
-            <MudItem xs="12" md="4"><RepositoryHostSelect @bind-Value="_hostProxyId" Hosts="_hosts" /></MudItem>
-            <MudItem xs="12" md="4"><MudTextField @bind-Value="_path" Label="@(_hostProxyId is null ? "Path (e.g. /mnt/backup/repo1)" : "Path on the proxy (e.g. /srv/backup/repo1 or R:\\repo1)")" Variant="Variant.Outlined" /></MudItem>
-            @if (_hostProxyId is { } hostProxy)
+            @if (!_onObjectStore)
             {
-                <MudItem xs="12"><RepositoryDiskChips Proxy="@_hosts.FirstOrDefault(p => p.Id == hostProxy)" Picked="@(path => _path = path)" /></MudItem>
+                <MudItem xs="12" md="4"><RepositoryHostSelect @bind-Value="_hostProxyId" Hosts="_hosts" /></MudItem>
+                <MudItem xs="12" md="4"><MudTextField @bind-Value="_path" Label="@(_hostProxyId is null ? "Path (e.g. /mnt/backup/repo1)" : "Path on the proxy (e.g. /srv/backup/repo1 or R:\\repo1)")" Variant="Variant.Outlined" /></MudItem>
+                @if (_hostProxyId is { } hostProxy)
+                {
+                    <MudItem xs="12"><RepositoryDiskChips Proxy="@_hosts.FirstOrDefault(p => p.Id == hostProxy)" Picked="@(path => _path = path)" /></MudItem>
+                }
+            }
+            else
+            {
+                <MudItem xs="12"><ObjectStoreFields Form="_objectStore" /></MudItem>
             }
             <MudItem xs="12" md="4">
                 <MudSelect T="int" @bind-Value="_chunkKiB" Label="Block size" Variant="Variant.Outlined">
@@ -48,6 +60,23 @@
             <MudButton OnClick="@(() => _adding = false)">Cancel</MudButton>
             <MudSpacer />
             <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="AddAsync">Add</MudButton></RoleGate>
+        </div>
+    </MudPaper>
+}
+
+@if (_editingStore is { } edited)
+{
+    <MudPaper Class="pa-4 mb-4" Elevation="2">
+        <MudText Typo="Typo.h6" Class="mb-2">Object storage of @edited.Name</MudText>
+        <MudText Typo="Typo.body2" Class="mb-3">
+            New keys, a new endpoint name, another trust, quota or repacking. Endpoint, bucket and folder must hold this very repository
+            (e.g. after its data was moved); it is opened again with the new settings.
+        </MudText>
+        <ObjectStoreFields Form="_editForm" RepositoryId="edited.Id" Editing="true" />
+        <div class="d-flex gap-2 mt-4">
+            <MudButton OnClick="@(() => _editingStore = null)">Cancel</MudButton>
+            <MudSpacer />
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="SaveObjectStoreAsync">Save</MudButton></RoleGate>
         </div>
     </MudPaper>
 }
@@ -112,6 +141,11 @@ else
                     {
                         <span class="mini-chip info" title="Held by this backup proxy; the server reaches it through the proxy">on proxy @(_proxyNames.GetValueOrDefault(holder) ?? "?")</span>
                     }
+                    @if (context.ObjectStore is { } store)
+                    {
+                        <span class="mini-chip info" title="@store.Endpoint">S3</span>
+                        <span class="mini-chip warning" title="Its data lies at the provider unencrypted; only TLS protects it on the way. Encryption follows in a later version.">unencrypted at the provider</span>
+                    }
                 }
             </MudTd>
             <MudTd><StateChip State="@context.State" /></MudTd>
@@ -134,7 +168,14 @@ else
                     {
                         <MudMenuItem Icon="@Icons.Material.Filled.OpenInNew" Href="@($"/infrastructure/repositories/{context.Id}")">Open: chains, rebalance, settings</MudMenuItem>
                     }
-                    <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.AddBox" OnClick="@(() => StartExtentAsync(context))">@(context.Kind == "ScaleOut" ? "Add extent…" : "Add extent (makes it a scale-out repository)…")</MudMenuItem>
+                    @if (context.ObjectStore is { } objectStore)
+                    {
+                        <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Settings" OnClick="@(() => StartEditingStore(context, objectStore))">Object storage settings…</MudMenuItem>
+                    }
+                    else
+                    {
+                        <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.AddBox" OnClick="@(() => StartExtentAsync(context))">@(context.Kind == "ScaleOut" ? "Add extent…" : "Add extent (makes it a scale-out repository)…")</MudMenuItem>
+                    }
                     <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.CleaningServices" OnClick="@(() => CollectGarbageAsync(context))">Remove unreferenced data now</MudMenuItem>
                     <MudMenuItem title="@Auth.Needs(UserRoles.Operator)" Disabled="@(!Auth.Can(UserRoles.Operator))" Icon="@Icons.Material.Filled.Sync" OnClick="@(() => RescanAsync(context))">Import restore points missing in the catalog</MudMenuItem>
                     @if (context.Kind == "ScaleOut")
@@ -190,6 +231,10 @@ else
     private string _extentName = string.Empty;
     private string _extentPath = string.Empty;
     private Guid? _extentHost;
+    private bool _onObjectStore;
+    private ObjectStoreForm _objectStore = new();
+    private RepositoryDto? _editingStore;
+    private ObjectStoreForm _editForm = new();
 
     protected override Task OnInitializedAsync() => LoadAsync();
 
@@ -264,13 +309,40 @@ else
         {
             await Api.PostAsync("api/repositories", new CreateRepositoryDto
             {
-                Name = _name.Trim(), Path = _path.Trim(), ChunkSizeKiB = _chunkKiB, CompressionLevel = _compression, MaxConcurrentTasks = _maxTasks, PackSizeMiB = _packMiB,
-                HostProxyId = _hostProxyId,
+                Name = _name.Trim(), Path = _onObjectStore ? string.Empty : _path.Trim(), ChunkSizeKiB = _chunkKiB, CompressionLevel = _compression, MaxConcurrentTasks = _maxTasks,
+                PackSizeMiB = _packMiB, HostProxyId = _onObjectStore ? null : _hostProxyId, ObjectStore = _onObjectStore ? _objectStore.ToRequest() : null,
             });
             Snackbar.Add($"Repository {_name} added.", Severity.Success);
             _adding = false;
             _name = string.Empty;
             _path = string.Empty;
+            _objectStore = new ObjectStoreForm();
+            await LoadAsync();
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void StartEditingStore(RepositoryDto repository, ObjectStoreInfoDto store)
+    {
+        _editingStore = repository;
+        _editForm = ObjectStoreForm.From(store);
+    }
+
+    private async Task SaveObjectStoreAsync()
+    {
+        _busy = true;
+        try
+        {
+            await Api.PutAsync<RepositoryDto>($"api/repositories/{_editingStore!.Id}/object-store", _editForm.ToRequest());
+            Snackbar.Add($"Object storage settings of {_editingStore.Name} saved.", Severity.Success);
+            _editingStore = null;
             await LoadAsync();
         }
         catch (ApiException ex)

@@ -50,6 +50,11 @@ public sealed class ScaleOutAdmin(
             throw new ScaleOutRequestException($"{target.Name} is an extent; add the new extent to its scale-out repository.");
         }
 
+        if (target.Kind == RepositoryKind.ObjectStore)
+        {
+            throw new ScaleOutRequestException($"{target.Name} is on object storage, which cannot be an extent of a scale-out repository yet.");
+        }
+
         var converting = target.Kind != RepositoryKind.ScaleOut;
         var scaleOutName = request.ScaleOutName?.Trim();
         if (converting && string.IsNullOrEmpty(scaleOutName))
