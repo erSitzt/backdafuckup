@@ -270,13 +270,13 @@ else
                             @foreach (var e in extents)
                             {
                                 var used = Used(e);
-                                <div style="@($"flex:{Math.Max(1, (e.TotalBytes ?? 1) / (1L << 30))} 1 0")">
+                                <div style="@($"flex:{Math.Max(1, (e.TotalBytes ?? 1) / (1L << 30))} 1 160px")">
                                     <MudProgressLinear Value="@(used * 100)" Rounded="true" Size="Size.Small" Color="@(used > 0.9 ? Color.Error : used > 0.75 ? Color.Warning : Color.Primary)" />
                                     <span class="cell-sub">@e.Name · @Fmt.Bytes(e.FreeBytes) free</span>
                                 </div>
                             }
                         </div>
-                        <div class="repo-actions">@Actions(so)</div>
+                        <div class="repo-scaleout-menu">@Actions(so)</div>
                     </div>
                     <div class="cq">
                         <MudSimpleTable Dense="true" Hover="true" Elevation="0">

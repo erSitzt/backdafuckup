@@ -325,5 +325,7 @@ html, body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helveti
 .repo-actions { text-align: right; white-space: nowrap; width: 1%; }
 .repo-scaleout-head { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-bottom: 8px; }
 .repo-scaleout-name { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; }
-.repo-extent-bars { flex: 2 1 360px; display: flex; gap: 6px; min-width: 0; }
-.repo-extent-bars > div { min-width: 60px; display: flex; flex-direction: column; gap: 2px; }
+.repo-extent-bars { flex: 2 1 360px; display: flex; flex-wrap: wrap; gap: 6px 10px; min-width: 0; }
+.repo-extent-bars > div { min-width: 160px; display: flex; flex-direction: column; gap: 2px; }
+.repo-extent-bars .cell-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.repo-scaleout-menu { margin-left: auto; }
