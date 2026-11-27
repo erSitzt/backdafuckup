@@ -343,6 +343,13 @@ A repository is a directory on a volume mounted on the backup server, a director
 bucket on S3-compatible object storage (see *S3 repositories*). It describes itself (`repo.json`), so it can be added to
 another installation and its restore points are imported again.
 
+*Backup Infrastructure → Repositories* shows a section per kind, each with the columns that fit it: *On the backup
+server* and *On backup proxies* (path, proxy, space, restore points, storage format), *S3 object storage* (bucket,
+endpoint, who reaches it, quota, protection, repacking) and *Scale-out* (each scale-out with its extents' space, and its
+extents below). Above them, tiles sum up the repositories, the used space with a limit, the restore points and what needs
+attention: offline, 80 % full or more, in maintenance, or still one file per chunk. The filter shows one kind, or only what
+needs attention.
+
 ### Repository format and pack files
 
 New repositories keep their chunks (the deduplicated, compressed pieces of disks, file trees and SQL Server backups) in **pack files** of 64 MiB (format 2). Repositories made by versions before pack files keep one file per chunk (format 1). About 20 million chunk files per 10 TB make garbage collection, verify, copies and tape slow; packs bring that down to a few hundred thousand files.

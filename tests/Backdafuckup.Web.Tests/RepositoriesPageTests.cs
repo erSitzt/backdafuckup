@@ -70,6 +70,62 @@ public sealed class RepositoriesPageTests : BunitContext
         cut.WaitForAssertion(() => Assert.Contains("is empty and writable", cut.Markup, StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void Each_kind_has_its_section_and_columns_and_the_filter_shows_a_kind_or_what_needs_a_look()
+    {
+        TestAuth.SignedIn(Services, UserRoles.Administrator);
+        var scaleOut = Guid.NewGuid();
+        var proxy = Guid.NewGuid();
+        RepositoryDto Directory(string name, string state, long total, long free, Guid? holder = null, int format = 2, Guid? scaleOutId = null, bool maintenance = false) =>
+            new(Guid.NewGuid(), name, "LocalDirectory", $"/srv/{name}", Guid.NewGuid(), 1 << 20, 3, 4, state, total, free, 5, 10L << 30, null, format, 64L << 20,
+                ScaleOutId: scaleOutId, Maintenance: maintenance, HostProxyId: holder);
+        _api.Answers["api/repositories"] = new List<RepositoryDto>
+        {
+            Directory("primary", "Online", 12L << 40, 4L << 40),
+            Directory("usb-rotate", "Offline", 4L << 40, 0),
+            Directory("nas-repo", "Online", 8L << 40, 1L << 40, holder: proxy),
+            Directory("win-repo", "Online", 4L << 40, 3L << 40, holder: proxy, format: 1),
+            new(Guid.NewGuid(), "offsite-s3", "ObjectStore", "s3://offsite/site1", Guid.NewGuid(), 1 << 20, 3, 4, "Online", 0, null, 12, 48L << 30, null, 2, 64L << 20,
+                ObjectStore: new ObjectStoreInfoDto("https://s3.provider.example", "eu-central-1", "offsite", "site1", true, true, "SystemCa", [], "AKIDEXAMPLE", null, 90, 50)),
+            new(scaleOut, "archive", "ScaleOut", string.Empty, Guid.NewGuid(), 1 << 20, 3, 4, "Online", 40L << 40, 20L << 40, 30, 1L << 40, null, 2, 64L << 20, Chains: 9, Extents: 2),
+            Directory("ext-1", "Online", 20L << 40, 10L << 40, scaleOutId: scaleOut),
+            Directory("ext-2", "Online", 20L << 40, 10L << 40, scaleOutId: scaleOut, maintenance: true),
+        };
+        Render<MudPopoverProvider>();
+        var cut = Render<Repositories>();
+        cut.WaitForAssertion(() => Assert.Contains("primary", cut.Markup, StringComparison.Ordinal));
+
+        string[] Sections() => [.. cut.FindAll(".repo-section-head .mud-typography").Select(e => e.TextContent.Trim())];
+        string[] Filters() => [.. cut.FindAll(".repo-filter").Select(e => System.Text.RegularExpressions.Regex.Replace(e.TextContent.Trim(), @"\s+", " "))];
+        Assert.Equal(["On the backup server", "On backup proxies", "S3 object storage", "Scale-out"], Sections());
+        Assert.Equal(["All 6", "On the server 2", "On proxies 2", "S3 1", "Scale-out 1", "Needs attention 4"], Filters());
+
+        // Columns per kind: the proxy only where proxies hold them, endpoint and repacking only for S3, the extents under their scale-out.
+        var heads = cut.FindAll(".repo-section").Select(s => string.Join("|", s.QuerySelectorAll("thead th").Select(th => th.TextContent.Trim()))).ToList();
+        Assert.Equal("Name · path|State|Space|Restore points|Storage|Actions", heads[0]);
+        Assert.Equal("Name · path|Proxy|State|Space|Restore points|Storage|Actions", heads[1]);
+        Assert.Equal("Name · bucket|Endpoint|Reached by|State|Space|Restore points|Protection|Repacking|Actions", heads[2]);
+        Assert.Contains("s3.provider.example", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("from 50 % unused", cut.Markup, StringComparison.Ordinal);
+        Assert.Equal(["ext-1", "ext-2"], cut.FindAll(".repo-section")[3].QuerySelectorAll("tbody tr td:first-child").Select(td => td.FirstChild!.TextContent.Trim()));
+
+        // The tile names why: offline, nearly full, the old format, an extent in maintenance.
+        var tile = cut.FindAll(".repo-tile-warn .cell-sub")[1].TextContent;
+        Assert.Contains("usb-rotate: offline", tile, StringComparison.Ordinal);
+        Assert.Contains("nas-repo: 88", tile, StringComparison.Ordinal);
+        Assert.Contains("win-repo: one file per chunk", tile, StringComparison.Ordinal);
+        Assert.Contains("archive: ext-2 in maintenance", tile, StringComparison.Ordinal);
+
+        // Needs attention: only those rows; S3: only its section.
+        cut.FindAll(".repo-filter").Single(b => b.TextContent.Contains("Needs attention", StringComparison.Ordinal)).Click();
+        Assert.Equal(["On the backup server", "On backup proxies", "Scale-out"], Sections());
+        Assert.DoesNotContain(">primary<", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("usb-rotate", cut.Markup, StringComparison.Ordinal);
+        cut.FindAll(".repo-filter").Single(b => b.TextContent.Trim().StartsWith("S3", StringComparison.Ordinal)).Click();
+        Assert.Equal(["S3 object storage"], Sections());
+        Assert.Equal("true", cut.FindAll(".repo-filter").Single(b => b.TextContent.Trim().StartsWith("S3", StringComparison.Ordinal)).GetAttribute("aria-pressed"));
+    }
+
     private sealed class FakeApi : HttpMessageHandler
     {
         public Dictionary<string, object> Answers { get; } = new(StringComparer.Ordinal);

@@ -124,97 +124,282 @@
 }
 else
 {
-    <div class="cq">
-    <MudTable Items="@(_items.Where(r => r.ScaleOutId is null))" Hover="true" Dense="true" Elevation="1" Breakpoint="Breakpoint.None">
-        <HeaderContent>
-            <MudTh>Name</MudTh><MudTh>State</MudTh><MudTh Class="c-560">Capacity</MudTh><MudTh Class="c-760">Restore points</MudTh><MudTh Class="c-950 num">Block size</MudTh><MudTh Class="c-950">Storage</MudTh><MudTh></MudTh>
-        </HeaderContent>
-        <RowTemplate>
-            <MudTd>
-                @if (context.Kind == "ScaleOut")
-                {
-                    <MudLink Href="@($"/infrastructure/repositories/{context.Id}")">@context.Name</MudLink><span class="cell-sub">scale-out, @context.Extents extent(s), @context.Chains chain(s)</span>
-                }
-                else
-                {
-                    @context.Name<span class="cell-sub mono">@context.Path</span>
-                    @if (context.HostProxyId is { } holder)
-                    {
-                        <span class="mini-chip info" title="Held by this backup proxy; the server reaches it through the proxy">on proxy @(_proxyNames.GetValueOrDefault(holder) ?? "?")</span>
-                    }
-                    @if (context.ObjectStore is { } store)
-                    {
-                        <span class="mini-chip info" title="@store.Endpoint">S3</span>
-                        <span class="mini-chip warning" title="Its data lies at the provider unencrypted; only TLS protects it on the way. Encryption follows in a later version.">unencrypted at the provider</span>
-                    }
-                }
-            </MudTd>
-            <MudTd><StateChip State="@context.State" /></MudTd>
-            <MudTd Class="c-560"><CapacityBar Repository="context" /></MudTd>
-            <MudTd Class="c-760">@context.RestorePoints<span class="cell-sub">@Fmt.Bytes(context.LogicalBytes) of VM disks</span></MudTd>
-            <MudTd Class="c-950 num">@Fmt.Bytes(context.ChunkSize)</MudTd>
-            <MudTd Class="c-950">
-                @if (context.Format == 2)
-                {
-                    <span>Pack files</span><span class="cell-sub">@Fmt.Bytes(context.PackSize) each@(context.PackingUnfinished ? ", packing old chunks" : "")</span>
-                }
-                else if (context.Format == 1)
-                {
-                    <span>One file per chunk</span><span class="cell-sub">convert to pack files</span>
-                }
-            </MudTd>
-            <MudTd Style="text-align:right; white-space:nowrap">
-                <MudMenu Icon="@Icons.Material.Filled.MoreVert" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Dense="true" AriaLabel="@($"Actions for {context.Name}")">
-                    @if (context.Kind == "ScaleOut")
-                    {
-                        <MudMenuItem Icon="@Icons.Material.Filled.OpenInNew" Href="@($"/infrastructure/repositories/{context.Id}")">Open: chains, rebalance, settings</MudMenuItem>
-                    }
-                    @if (context.ObjectStore is { } objectStore)
-                    {
-                        <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Settings" OnClick="@(() => StartEditingStore(context, objectStore))">Object storage settings…</MudMenuItem>
-                    }
-                    else
-                    {
-                        <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.AddBox" OnClick="@(() => StartExtentAsync(context))">@(context.Kind == "ScaleOut" ? "Add extent…" : "Add extent (makes it a scale-out repository)…")</MudMenuItem>
-                    }
-                    <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.CleaningServices" OnClick="@(() => CollectGarbageAsync(context))">Remove unreferenced data now</MudMenuItem>
-                    <MudMenuItem title="@Auth.Needs(UserRoles.Operator)" Disabled="@(!Auth.Can(UserRoles.Operator))" Icon="@Icons.Material.Filled.Sync" OnClick="@(() => RescanAsync(context))">Import restore points missing in the catalog</MudMenuItem>
-                    @if (context.Kind == "ScaleOut")
-                    {
-                    }
-                    else if (context.Format == 1)
-                    {
-                        <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Inventory2" OnClick="@(() => ConvertAsync(context))">Convert to pack files…</MudMenuItem>
-                    }
-                    else if (context.PackingUnfinished)
-                    {
-                        <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Inventory2" OnClick="@(() => ConvertAsync(context))">Continue packing old chunks</MudMenuItem>
-                    }
-                    <MudDivider />
-                    <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="@(() => RemoveAsync(context))">Remove from the console (data is kept)</MudMenuItem>
-                </MudMenu>
-            </MudTd>
-        </RowTemplate>
-        <ChildRowContent>
-            @foreach (var extent in _items.Where(e => e.ScaleOutId == context.Id))
-            {
-                <MudTr>
-                    <MudTd><div class="pl-6">@extent.Name<span class="cell-sub mono">@extent.Path</span></div></MudTd>
-                    <MudTd><ExtentStateChips Extent="extent" /></MudTd>
-                    <MudTd Class="c-560"><CapacityBar Repository="extent" /></MudTd>
-                    <MudTd Class="c-760">@extent.RestorePoints<span class="cell-sub">@extent.Chains chain(s)</span></MudTd>
-                    <MudTd Class="c-950 num">@Fmt.Bytes(extent.ChunkSize)</MudTd>
-                    <MudTd Class="c-950">@(extent.Format == 2 ? "Pack files" : extent.Format == 1 ? "One file per chunk" : "")</MudTd>
-                    <MudTd Style="text-align:right; white-space:nowrap"><ExtentMenu Extent="extent" Changed="LoadAsync" /></MudTd>
-                </MudTr>
-            }
-        </ChildRowContent>
-        <NoRecordsContent><MudText>No repository yet.</MudText></NoRecordsContent>
-    </MudTable>
+    var top = _items.Where(r => r.ScaleOutId is null).ToList();
+    <div class="repo-tiles">
+        <div class="repo-tile">
+            <span class="cell-sub">Repositories</span>
+            <span class="repo-tile-value">@top.Count</span>
+            <span class="cell-sub">@string.Join(" · ", Groups.Select(g => (g, n: top.Count(r => KindOf(r) == g.Key))).Where(x => x.n > 0).Select(x => $"{x.n} {x.g.Short}"))</span>
+        </div>
+        <div class="repo-tile">
+            <span class="cell-sub">Used</span>
+            <span class="repo-tile-value">@Fmt.Bytes(top.Where(r => r.TotalBytes is > 0 && r.FreeBytes is not null).Sum(r => r.TotalBytes!.Value - r.FreeBytes!.Value))</span>
+            <span class="cell-sub">of @Fmt.Bytes(top.Where(r => r.TotalBytes is > 0 && r.FreeBytes is not null).Sum(r => r.TotalBytes!.Value)) with a limit@(top.Any(r => r.ObjectStore is not null && r.TotalBytes is not > 0) ? "; S3 without a quota not counted" : "")</span>
+        </div>
+        <div class="repo-tile">
+            <span class="cell-sub">Restore points</span>
+            <span class="repo-tile-value">@top.Sum(r => r.RestorePoints)</span>
+            <span class="cell-sub">@Fmt.Bytes(top.Sum(r => r.LogicalBytes)) of VM disks</span>
+        </div>
+        @{ var attention = top.Where(NeedsAttention).ToList(); }
+        <div class="@($"repo-tile{(attention.Count > 0 ? " repo-tile-warn" : "")}")">
+            <span class="cell-sub">Needs attention</span>
+            <span class="repo-tile-value">@attention.Count</span>
+            <span class="cell-sub">@(attention.Count == 0 ? "nothing" : string.Join(" · ", attention.Select(r => $"{r.Name}: {Attention(r)}")))</span>
+        </div>
     </div>
-}
 
+    <div class="repo-filters" role="group" aria-label="Show">
+        @foreach (var (key, label, count) in Filters(top))
+        {
+            if (count == 0 && key is not ("all" or "attention"))
+            {
+                continue;
+            }
+
+            <button type="button" class="@($"repo-filter{(_filter == key ? " on" : "")}{(key == "attention" && count > 0 ? " warn" : "")}")" aria-pressed="@(_filter == key ? "true" : "false")" @onclick="@(() => _filter = key)">
+                @label <b>@count</b>
+            </button>
+        }
+    </div>
+
+    var shown = top.Where(Shows).ToList();
+    @if (shown.Count == 0)
+    {
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">@(top.Count == 0 ? "No repository yet." : "Nothing to show for this filter.")</MudText>
+    }
+
+    var onServer = shown.Where(r => KindOf(r) == "server").ToList();
+    @if (onServer.Count > 0)
+    {
+        <section class="repo-section">
+            <div class="repo-section-head"><MudText Typo="Typo.subtitle1">On the backup server</MudText><span class="cell-sub">directories on volumes mounted here</span></div>
+            <div class="cq">
+                <MudSimpleTable Dense="true" Hover="true" Elevation="1">
+                    <thead><tr><th>Name · path</th><th>State</th><th class="c-560">Space</th><th class="c-760 num">Restore points</th><th class="c-950">Storage</th><th><span class="sr-only">Actions</span></th></tr></thead>
+                    <tbody>
+                        @foreach (var r in onServer)
+                        {
+                            <tr>
+                                <td>@r.Name<span class="cell-sub mono">@r.Path</span></td>
+                                <td><StateChip State="@r.State" /></td>
+                                <td class="c-560"><CapacityBar Repository="r" /></td>
+                                <td class="c-760 num">@r.RestorePoints<span class="cell-sub">@Fmt.Bytes(r.LogicalBytes) of VM disks</span></td>
+                                <td class="c-950">@Storage(r)</td>
+                                <td class="repo-actions">@Actions(r)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </MudSimpleTable>
+            </div>
+        </section>
+    }
+
+    var onProxies = shown.Where(r => KindOf(r) == "proxy").ToList();
+    @if (onProxies.Count > 0)
+    {
+        <section class="repo-section">
+            <div class="repo-section-head"><MudText Typo="Typo.subtitle1">On backup proxies</MudText><span class="cell-sub">the proxy holds the repository; its data does not pass this server</span></div>
+            <div class="cq">
+                <MudSimpleTable Dense="true" Hover="true" Elevation="1">
+                    <thead><tr><th>Name · path</th><th class="c-560">Proxy</th><th>State</th><th class="c-560">Space</th><th class="c-760 num">Restore points</th><th class="c-950">Storage</th><th><span class="sr-only">Actions</span></th></tr></thead>
+                    <tbody>
+                        @foreach (var r in onProxies)
+                        {
+                            <tr>
+                                <td>@r.Name<span class="cell-sub mono">@r.Path</span></td>
+                                <td class="c-560">@ProxyName(r.HostProxyId)</td>
+                                <td><StateChip State="@r.State" /></td>
+                                <td class="c-560"><CapacityBar Repository="r" /></td>
+                                <td class="c-760 num">@r.RestorePoints<span class="cell-sub">@Fmt.Bytes(r.LogicalBytes) of VM disks</span></td>
+                                <td class="c-950">@Storage(r)</td>
+                                <td class="repo-actions">@Actions(r)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </MudSimpleTable>
+            </div>
+        </section>
+    }
+
+    var onS3 = shown.Where(r => KindOf(r) == "s3").ToList();
+    @if (onS3.Count > 0)
+    {
+        <section class="repo-section">
+            <div class="repo-section-head"><MudText Typo="Typo.subtitle1">S3 object storage</MudText><span class="cell-sub">a bucket's folder, reached by this server or a proxy</span></div>
+            <div class="cq">
+                <MudSimpleTable Dense="true" Hover="true" Elevation="1">
+                    <thead><tr><th>Name · bucket</th><th class="c-760">Endpoint</th><th class="c-560">Reached by</th><th>State</th><th class="c-560">Space</th><th class="c-760 num">Restore points</th><th class="c-950">Protection</th><th class="c-1100">Repacking</th><th><span class="sr-only">Actions</span></th></tr></thead>
+                    <tbody>
+                        @foreach (var r in onS3)
+                        {
+                            var store = r.ObjectStore!;
+                            <tr>
+                                <td>@r.Name<span class="cell-sub mono">@r.Path</span></td>
+                                <td class="c-760">@Host(store.Endpoint)<span class="cell-sub">@store.Region · @(store.TrustMode == "Pinned" ? "pinned key" : "system CA")</span></td>
+                                <td class="c-560">@(r.HostProxyId is null ? "this server" : ProxyName(r.HostProxyId))</td>
+                                <td><StateChip State="@r.State" /></td>
+                                <td class="c-560"><CapacityBar Repository="r" /></td>
+                                <td class="c-760 num">@r.RestorePoints<span class="cell-sub">@Fmt.Bytes(r.LogicalBytes) of VM disks</span></td>
+                                <td class="c-950"><span class="mini-chip warning" title="Its data lies at the provider unencrypted; only TLS protects it on the way. Encryption follows in a later version.">unencrypted at the provider</span></td>
+                                <td class="c-1100">from @store.RepackUnusedPercent % unused<span class="cell-sub">@(store.MinRepackAgeDays > 0 ? $"after {store.MinRepackAgeDays} days" : "at once")</span></td>
+                                <td class="repo-actions">@Actions(r)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </MudSimpleTable>
+            </div>
+        </section>
+    }
+
+    var scaleOuts = shown.Where(r => KindOf(r) == "scaleout").ToList();
+    @if (scaleOuts.Count > 0)
+    {
+        <section class="repo-section">
+            <div class="repo-section-head"><MudText Typo="Typo.subtitle1">Scale-out</MudText><span class="cell-sub">several directories as one repository; each chain lives on one extent</span></div>
+            @foreach (var so in scaleOuts)
+            {
+                var extents = _items.Where(e => e.ScaleOutId == so.Id).ToList();
+                <MudPaper Class="pa-3 mb-3" Elevation="1">
+                    <div class="repo-scaleout-head">
+                        <div class="repo-scaleout-name">
+                            <MudLink Href="@($"/infrastructure/repositories/{so.Id}")">@so.Name</MudLink>
+                            <span class="cell-sub">@so.Extents extent(s) · @so.Chains chain(s) · @so.RestorePoints restore point(s)</span>
+                        </div>
+                        <div class="repo-extent-bars" role="img" aria-label="@string.Join(", ", extents.Select(e => $"{e.Name} {Used(e):P0} used"))">
+                            @foreach (var e in extents)
+                            {
+                                var used = Used(e);
+                                <div style="@($"flex:{Math.Max(1, (e.TotalBytes ?? 1) / (1L << 30))} 1 0")">
+                                    <MudProgressLinear Value="@(used * 100)" Rounded="true" Size="Size.Small" Color="@(used > 0.9 ? Color.Error : used > 0.75 ? Color.Warning : Color.Primary)" />
+                                    <span class="cell-sub">@e.Name · @Fmt.Bytes(e.FreeBytes) free</span>
+                                </div>
+                            }
+                        </div>
+                        <div class="repo-actions">@Actions(so)</div>
+                    </div>
+                    <div class="cq">
+                        <MudSimpleTable Dense="true" Hover="true" Elevation="0">
+                            <thead><tr><th>Extent · path</th><th class="c-560">Where</th><th>State</th><th class="c-560">Space</th><th class="c-760 num">Restore points</th><th class="c-950">Storage</th><th><span class="sr-only">Actions</span></th></tr></thead>
+                            <tbody>
+                                @foreach (var extent in extents)
+                                {
+                                    <tr>
+                                        <td>@extent.Name<span class="cell-sub mono">@extent.Path</span></td>
+                                        <td class="c-560">@(extent.HostProxyId is null ? "this server" : ProxyName(extent.HostProxyId))</td>
+                                        <td><ExtentStateChips Extent="extent" /></td>
+                                        <td class="c-560"><CapacityBar Repository="extent" /></td>
+                                        <td class="c-760 num">@extent.RestorePoints<span class="cell-sub">@extent.Chains chain(s)</span></td>
+                                        <td class="c-950">@(extent.Format == 2 ? "Pack files" : extent.Format == 1 ? "One file per chunk" : "")</td>
+                                        <td class="repo-actions"><ExtentMenu Extent="extent" Changed="LoadAsync" /></td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </MudSimpleTable>
+                    </div>
+                </MudPaper>
+            }
+        </section>
+    }
+}
 @code {
+    private string _filter = "all";
+
+    /// <summary>The kinds of repositories, each a section with its own columns (and a filter).</summary>
+    private static readonly (string Key, string Label, string Short)[] Groups =
+    [
+        ("server", "On the server", "on the server"),
+        ("proxy", "On proxies", "on proxies"),
+        ("s3", "S3", "S3"),
+        ("scaleout", "Scale-out", "scale-out"),
+    ];
+
+    private static string KindOf(RepositoryDto r) =>
+        r.Kind == "ScaleOut" ? "scaleout" : r.ObjectStore is not null ? "s3" : r.HostProxyId is not null ? "proxy" : "server";
+
+    private static double Used(RepositoryDto r) =>
+        r.TotalBytes is > 0 && r.FreeBytes is { } free ? (r.TotalBytes.Value - free) / (double)r.TotalBytes.Value : 0;
+
+    /// <summary>Why a repository needs a look (offline, nearly full, in maintenance, an old format), or null.</summary>
+    private string? Attention(RepositoryDto r)
+    {
+        if (r.State != "Online")
+        {
+            return r.State.ToLowerInvariant();
+        }
+
+        if (r.Kind == "ScaleOut")
+        {
+            var extents = (_items ?? []).Where(e => e.ScaleOutId == r.Id).Select(e => (e.Name, Why: Attention(e))).Where(e => e.Why is not null).ToList();
+            return extents.Count == 0 ? null : string.Join(", ", extents.Select(e => $"{e.Name} {e.Why}"));
+        }
+
+        return Used(r) >= 0.8 ? $"{Fmt.Percent(Used(r))} full"
+            : r.Maintenance ? "in maintenance"
+            : r.Format == 1 ? "one file per chunk"
+            : r.PackingUnfinished ? "packing old chunks"
+            : null;
+    }
+
+    private bool NeedsAttention(RepositoryDto r) => Attention(r) is not null;
+
+    private IEnumerable<(string Key, string Label, int Count)> Filters(List<RepositoryDto> top) =>
+        [("all", "All", top.Count), .. Groups.Select(g => (g.Key, g.Label, top.Count(r => KindOf(r) == g.Key))), ("attention", "Needs attention", top.Count(NeedsAttention))];
+
+    private bool Shows(RepositoryDto r) => _filter switch
+    {
+        "all" => true,
+        "attention" => NeedsAttention(r),
+        var kind => KindOf(r) == kind,
+    };
+
+    private string ProxyName(Guid? id) => id is { } proxy ? _proxyNames.GetValueOrDefault(proxy) ?? "a proxy" : "this server";
+
+    private static string Host(string endpoint) => Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) ? uri.Authority : endpoint;
+
+    /// <summary>The actions of a repository (a menu at the end of its row).</summary>
+    private RenderFragment Actions(RepositoryDto context) => @<MudMenu Icon="@Icons.Material.Filled.MoreVert" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Dense="true" AriaLabel="@($"Actions for {context.Name}")">
+            @if (context.Kind == "ScaleOut")
+            {
+                <MudMenuItem Icon="@Icons.Material.Filled.OpenInNew" Href="@($"/infrastructure/repositories/{context.Id}")">Open: chains, rebalance, settings</MudMenuItem>
+            }
+            @if (context.ObjectStore is { } objectStore)
+            {
+                <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Settings" OnClick="@(() => StartEditingStore(context, objectStore))">Object storage settings…</MudMenuItem>
+            }
+            else
+            {
+                <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.AddBox" OnClick="@(() => StartExtentAsync(context))">@(context.Kind == "ScaleOut" ? "Add extent…" : "Add extent (makes it a scale-out repository)…")</MudMenuItem>
+            }
+            <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.CleaningServices" OnClick="@(() => CollectGarbageAsync(context))">Remove unreferenced data now</MudMenuItem>
+            <MudMenuItem title="@Auth.Needs(UserRoles.Operator)" Disabled="@(!Auth.Can(UserRoles.Operator))" Icon="@Icons.Material.Filled.Sync" OnClick="@(() => RescanAsync(context))">Import restore points missing in the catalog</MudMenuItem>
+            @if (context.Kind == "ScaleOut")
+            {
+            }
+            else if (context.Format == 1)
+            {
+                <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Inventory2" OnClick="@(() => ConvertAsync(context))">Convert to pack files…</MudMenuItem>
+            }
+            else if (context.PackingUnfinished)
+            {
+                <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Inventory2" OnClick="@(() => ConvertAsync(context))">Continue packing old chunks</MudMenuItem>
+            }
+            <MudDivider />
+            <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="@(() => RemoveAsync(context))">Remove from the console (data is kept)</MudMenuItem>
+        </MudMenu>;
+
+    /// <summary>How a repository stores its chunks.</summary>
+    private RenderFragment Storage(RepositoryDto context) => @<span>
+        @if (context.Format == 2)
+        {
+            <span>Pack files</span><span class="cell-sub">@Fmt.Bytes(context.PackSize) each@(context.PackingUnfinished ? ", packing old chunks" : "")</span>
+        }
+        else if (context.Format == 1)
+        {
+            <span>One file per chunk</span><span class="cell-sub">convert to pack files</span>
+        }
+    </span>;
+
     private List<RepositoryDto>? _items;
     private bool _adding;
     private bool _busy;
