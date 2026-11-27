@@ -87,6 +87,10 @@ public sealed class DataPathRecorderTests
         Assert.Equal(("iscsi", 50_000_000L), (from.Transport, from.Bytes));
         Assert.Contains("write", path.Nodes.Single(n => n.Id == lun.Id).Roles);
         Assert.Single(path.Nodes, n => n.Id == lun.Id);
+
+        // Every new hop is looked up once, the metadata to the server too.
+        Assert.Contains(recorder.Unresolved(), l => l.Kind == DataPathEdgeKinds.Metadata);
+        Assert.Contains(recorder.Unresolved(), l => l.Transport == "iscsi");
     }
 
     [Fact]

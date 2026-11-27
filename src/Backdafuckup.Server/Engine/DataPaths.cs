@@ -340,7 +340,7 @@ public sealed class DataPathRecorder
     {
         lock (_lock)
         {
-            return [.. _edges.Where(e => !e.Resolved && e.Leg.Kind == DataPathEdgeKinds.Data).Select(e => e.Leg)];
+            return [.. _edges.Where(e => !e.Resolved).Select(e => e.Leg)];
         }
     }
 
