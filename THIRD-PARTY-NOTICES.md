@@ -6,6 +6,7 @@ backdafuckup uses the following third-party components. Keep this list in sync w
 |---|---|---|
 | .NET runtime / ASP.NET Core / EF Core (Microsoft) | MIT | all |
 | ZstdSharp.Port | MIT | Storage (chunk compression), Tape (indexes and catalogs on tape) |
+| AWSSDK.S3 with AWSSDK.Core (AWS SDK for .NET) | Apache-2.0 | Storage.S3 (repositories on S3-compatible object storage) |
 | Konscious.Security.Cryptography.Argon2 | MIT | Tape (Argon2id key derivation from tape passphrases) |
 | Polly.Core | BSD-3-Clause | Xen (XAPI retries) |
 | KubernetesClient (kubernetes-client/csharp) with Fractions and YamlDotNet | Apache-2.0; Fractions and YamlDotNet MIT | Kubernetes (the cluster API: inventory, snapshots, mover pods) |
