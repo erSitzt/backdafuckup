@@ -10,9 +10,11 @@ namespace Backdafuckup.Server.Engine;
 /// The network interfaces of a data path's hops (spec 2026-11-27-1346). On this server: a route lookup to the peer, the
 /// interface that has the local address. On a proxy: the interfaces its agent reported, the one whose subnet holds the peer
 /// (else the one with the default route). Peers: proxies as this server sees them and as they see each other, this server as
-/// each proxy reaches it, buckets and restore targets by name. Hops on one machine (local disks, HotAdd, array LUNs, a
-/// proxy's own drive) have none; a machine whose interfaces are unknown stays unknown. Resolved per machine and peer, kept
-/// for 10 minutes.
+/// each proxy reaches it (also for the metadata a proxy exchanges with it), an array's iSCSI portals and the NBD hosts the
+/// reading proxy reaches, the LUNs under repository disks, buckets and restore targets by name. A machine this server does not
+/// manage gets its address, in the subnet of a known interface that holds it. Hops on one machine (local disks, HotAdd, a
+/// proxy's own drive, a target on the proxy itself) have none; a machine whose interfaces are unknown stays unknown.
+/// Resolved per machine and peer, kept for 10 minutes.
 /// </summary>
 public sealed class DataPathInterfaces(IProxyPool proxies, TimeProvider time)
 {
@@ -27,14 +29,23 @@ public sealed class DataPathInterfaces(IProxyPool proxies, TimeProvider time)
     /// <summary>The local address this server uses for a peer (tests replace the route lookup).</summary>
     internal Func<IPAddress, IPAddress?> RouteLookup { get; set; } = HostInterfaces.LocalAddressFor;
 
-    /// <summary>Whether a hop goes over the network at all (not within one machine).</summary>
+    /// <summary>The transport of a hop to an iSCSI target on the proxy itself (a lab's target server): within one machine.</summary>
+    public const string IscsiLoopback = "iscsi loopback";
+
+    /// <summary>
+    /// Whether a hop goes over the network at all (not within one machine): data except local disks, tape drives, HotAdd and
+    /// an array snapshot hot-added by an ESXi host; an array snapshot LUN is read over the storage network (iSCSI). Metadata
+    /// between a proxy and this server goes over its control connection.
+    /// </summary>
     public static bool OverNetwork(DataPathLeg leg)
     {
         ArgumentNullException.ThrowIfNull(leg);
-        return leg.Kind == DataPathEdgeKinds.Data
-               && leg.Transport is not ("local" or "tape")
-               && !leg.Transport.StartsWith("hotadd", StringComparison.Ordinal)
-               && !leg.Transport.StartsWith("array-", StringComparison.Ordinal);
+        return leg.Kind == DataPathEdgeKinds.Metadata
+            ? leg.From.Machine != leg.To.Machine
+            : leg.Kind == DataPathEdgeKinds.Data
+              && leg.Transport is not ("local" or "tape" or IscsiLoopback)
+              && !leg.Transport.StartsWith("hotadd", StringComparison.Ordinal)
+              && !leg.Transport.StartsWith("array-esxi", StringComparison.Ordinal);
     }
 
     /// <summary>The interfaces on both ends of a hop (null where not known).</summary>
@@ -48,7 +59,43 @@ public sealed class DataPathInterfaces(IProxyPool proxies, TimeProvider time)
         var connected = proxies.Connected();
         var to = await AddressOfAsync(leg.To.Machine, leg.From.Machine, connected, cancellationToken).ConfigureAwait(false);
         var from = await AddressOfAsync(leg.From.Machine, leg.To.Machine, connected, cancellationToken).ConfigureAwait(false);
-        return (to is null ? null : InterfaceOf(leg.From.Machine, to, connected), from is null ? null : InterfaceOf(leg.To.Machine, from, connected));
+        var fromInterface = to is null ? null : InterfaceOf(leg.From.Machine, to, connected);
+        var toInterface = from is null ? null : InterfaceOf(leg.To.Machine, from, connected);
+        return (fromInterface ?? Unmanaged(leg.From.Machine, from, connected), toInterface ?? Unmanaged(leg.To.Machine, to, connected));
+    }
+
+    /// <summary>
+    /// What a repository lies on when that is a machine of its own: the iSCSI LUN under the repository disk of the proxy
+    /// that holds it (as the proxy reported its disks), reached over the network, or on the proxy itself.
+    /// </summary>
+    public (DataPathNode Node, string Transport)? BackingOf(DataPathNode node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        if (node.Kind != DataPathNodeKinds.Repository || node.Path is not { } path || Proxy(node.Machine, proxies.Connected()) is not { } holder
+            || proxies.RepositoryLunOf(holder.Id, path) is not { } lun)
+        {
+            return null;
+        }
+
+        var backing = DataPathNode.Lun(holder.Id, lun);
+        var own = (holder.Interfaces?.SelectMany(n => n.Addresses) ?? holder.Addresses ?? []).Select(a => a.Split('/')[0]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var portals = backing.Machine?.Split(',') ?? [];
+        return (backing, portals.Length > 0 && portals.All(own.Contains) ? IscsiLoopback : "iscsi");
+    }
+
+    /// <summary>
+    /// A machine this server does not manage (an array's portal, a NAS, a hypervisor host): no interface name, its address,
+    /// and the subnet of a known interface (this server's, a connected proxy's) that holds it; null when none does.
+    /// </summary>
+    private DataPathInterfaceDto? Unmanaged(string? machine, IPAddress? address, IReadOnlyList<ProxyInfo> connected)
+    {
+        if (machine is null || address is null || machine == "server" || machine.StartsWith("proxy:", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var known = Own(time.GetUtcNow()).Concat(connected.SelectMany(p => p.Interfaces ?? [])).ToList();
+        return HostInterfaces.SubnetOf(known, address) is { } subnet ? new DataPathInterfaceDto(string.Empty, address.ToString(), subnet, null) : null;
     }
 
     /// <summary>The address under which <paramref name="peer"/> reaches <paramref name="machine"/>.</summary>

@@ -89,6 +89,59 @@ public sealed class DataPathCardTests : BunitContext
     }
 
     [Fact]
+    public void In_the_networks_view_the_array_the_lun_and_the_server_sit_in_their_subnets()
+    {
+        var path = new DataPathDto
+        {
+            Recording = true,
+            StartedUtc = DateTimeOffset.UtcNow.AddMinutes(-5),
+            UpdatedUtc = DateTimeOffset.UtcNow,
+            Nodes =
+            [
+                new("source:pool/sr1/array", DataPathNodeKinds.Source, "sr1", "snapshot on array-1") { Roles = ["source"] },
+                new("proxy:p", DataPathNodeKinds.Proxy, "san-proxy") { Roles = ["read"] },
+                new("repository:r", DataPathNodeKinds.Repository, "nas1", "on proxy-b") { Roles = ["store"] },
+                new("lun:b/disk1", DataPathNodeKinds.Lun, "nas-1", "iSCSI LUN of repository disk disk1") { Roles = ["write"] },
+                new("server", DataPathNodeKinds.Server, "Backup server") { Roles = ["metadata"] },
+            ],
+            Edges =
+            [
+                new("e1", "source:pool/sr1/array", "proxy:p", DataPathEdgeKinds.Data, "array-lvhd")
+                {
+                    Bytes = 9_700_000_000, ActiveSeconds = 17, AverageBytesPerSecond = 579_000_000,
+                    FromInterface = new(string.Empty, "10.40.1.25", "10.40.1.0/24", null), ToInterface = new("Storage A", "10.40.1.111", "10.40.1.0/24", 10_000_000_000),
+                },
+                new("e2", "proxy:p", "repository:r", DataPathEdgeKinds.Data, "data port")
+                {
+                    Bytes = 7_000_000, ActiveSeconds = 17, AverageBytesPerSecond = 400_000,
+                    FromInterface = new("Frontend", "10.0.1.111", "10.0.1.0/24", 20_000_000_000), ToInterface = new("ens224", "10.0.2.73", "10.0.2.0/24", 10_000_000_000),
+                },
+                new("e3", "repository:r", "lun:b/disk1", DataPathEdgeKinds.Data, "iscsi")
+                {
+                    Bytes = 7_000_000, ActiveSeconds = 17, AverageBytesPerSecond = 400_000,
+                    FromInterface = new("ens224", "10.0.2.73", "10.0.2.0/24", 10_000_000_000), ToInterface = new(string.Empty, "10.0.1.8", "10.0.1.0/24", null),
+                },
+                new("m1", "proxy:p", "server", DataPathEdgeKinds.Metadata, "metadata")
+                {
+                    FromInterface = new("Frontend", "10.0.1.111", "10.0.1.0/24", 20_000_000_000), ToInterface = new("Ethernet0", "10.0.1.5", "10.0.1.0/24", 10_000_000_000),
+                },
+            ],
+        };
+        Render<MudPopoverProvider>();
+        var cut = Render<DataPathCard>(p => p.Add(c => c.Path, path));
+        cut.FindAll("button").Single(b => b.TextContent.Trim() == "Networks").Click();
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".dp-band-label")));
+
+        // A band per subnet; the array's portal and the NAS only by address; the server where the proxy reaches it.
+        Assert.Equal(
+            ["10.40.1.0/24 · Storage A · 10 GbE", "10.0.1.0/24 · Frontend, Ethernet0 · 20 GbE", "10.0.2.0/24 · ens224 · 10 GbE"],
+            cut.FindAll(".dp-band-label").Select(e => e.TextContent).ToList());
+        Assert.Contains("Backup server", cut.FindAll(".dp-svg-name").Select(e => e.TextContent));
+        Assert.Contains("10.40.1.25 → Storage A (10.40.1.111)", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("ens224 (10.0.2.73) → 10.0.1.8", cut.Markup, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Recorded_without_numbers_it_shows_the_path_and_says_so()
     {
         Render<MudPopoverProvider>();

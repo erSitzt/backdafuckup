@@ -105,6 +105,29 @@ public static class HostInterfaces
         return parsed.FirstOrDefault(ip => For(interfaces?.Select(n => n with { DefaultRoute = false }).ToList(), ip) is not null) ?? parsed.FirstOrDefault();
     }
 
+    /// <summary>The subnet of <paramref name="interfaces"/> that holds <paramref name="address"/> (the longest prefix), or null; no default route is taken.</summary>
+    public static string? SubnetOf(IReadOnlyList<HostInterface>? interfaces, IPAddress address) =>
+        For(interfaces?.Select(n => n with { DefaultRoute = false }).ToList(), address)?.Subnet;
+
+    /// <summary>The address of an endpoint written "address", "address:port" or "[v6 address]:port".</summary>
+    public static string HostOf(string endpoint)
+    {
+        ArgumentNullException.ThrowIfNull(endpoint);
+        var trimmed = endpoint.Trim();
+        if (trimmed.StartsWith('[') && trimmed.IndexOf(']', StringComparison.Ordinal) is > 0 and var close)
+        {
+            return trimmed[1..close];
+        }
+
+        if (IPAddress.TryParse(trimmed, out _))
+        {
+            return trimmed;
+        }
+
+        var colon = trimmed.LastIndexOf(':');
+        return colon > 0 && trimmed.IndexOf(':', StringComparison.Ordinal) == colon ? trimmed[..colon] : trimmed;
+    }
+
     /// <summary>The local address this machine uses to reach <paramref name="peer"/>: a route lookup by connecting a UDP socket (no packet is sent).</summary>
     public static IPAddress? LocalAddressFor(IPAddress peer)
     {

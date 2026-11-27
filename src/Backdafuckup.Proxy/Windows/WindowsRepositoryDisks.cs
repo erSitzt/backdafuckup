@@ -385,8 +385,8 @@ public sealed class WindowsRepositoryDisks(
                 ? $"another volume ({state.VolumeName}) has the drive letter {record.MountPath}, not {record.FsUuid}"
                 : null;
         return problem is null
-            ? new ProxyRepositoryDisk(record.Name, record.Serial, record.TargetIqn, record.MountPath, state!.FileSystem, record.FsUuid, true, state.TotalBytes, state.FreeBytes, null)
-            : new ProxyRepositoryDisk(record.Name, record.Serial, record.TargetIqn, record.MountPath, state?.FileSystem ?? "?", record.FsUuid, false, 0, 0, problem);
+            ? new ProxyRepositoryDisk(record.Name, record.Serial, record.TargetIqn, record.MountPath, state!.FileSystem, record.FsUuid, true, state.TotalBytes, state.FreeBytes, null, record.Portals)
+            : new ProxyRepositoryDisk(record.Name, record.Serial, record.TargetIqn, record.MountPath, state?.FileSystem ?? "?", record.FsUuid, false, 0, 0, problem, record.Portals);
     }
 
     private sealed class RefusedException(string message) : InvalidOperationException(message);

@@ -26,6 +26,9 @@ public enum DataPathMeasure
 /// <param name="Machine">Where it runs, for its network interfaces: <c>server</c>, <c>proxy:&lt;id&gt;</c>, or an address.</param>
 public sealed record DataPathNode(string Id, string Kind, string Name, string? Detail = null, string? Machine = null)
 {
+    /// <summary>A repository's directory on the machine that holds it (to find the repository disk under it); not shown.</summary>
+    public string? Path { get; init; }
+
     public static DataPathNode Server { get; } = new("server", DataPathNodeKinds.Server, "Backup server", null, "server");
 
     public static DataPathNode Proxy(Guid id, string name, string? detail = null) =>
@@ -43,7 +46,10 @@ public sealed record DataPathNode(string Id, string Kind, string Name, string? D
     public static (DataPathNode Repository, DataPathNode? Bucket) For(Data.BackupRepositoryEntity repository, string? holderName)
     {
         ArgumentNullException.ThrowIfNull(repository);
-        var node = Repository(repository.Id, repository.Name, repository.HostProxyId, repository.HostProxyId is null ? null : holderName ?? "a proxy");
+        var node = Repository(repository.Id, repository.Name, repository.HostProxyId, repository.HostProxyId is null ? null : holderName ?? "a proxy") with
+        {
+            Path = repository.HostProxyId is null ? null : repository.Path,
+        };
         if (repository.ObjectStore is not { } store)
         {
             return (node, null);
@@ -65,6 +71,33 @@ public sealed record DataPathNode(string Id, string Kind, string Name, string? D
 
     public static DataPathNode Target(string key, string name, string? detail = null, string? address = null) =>
         new($"target:{key}", DataPathNodeKinds.Target, name, detail, address);
+
+    /// <summary>The iSCSI LUN under a repository disk of a proxy: named after its target, reached at its portals.</summary>
+    public static DataPathNode Lun(Guid proxyId, Core.Proxies.ProxyRepositoryLun lun)
+    {
+        ArgumentNullException.ThrowIfNull(lun);
+        var portals = lun.Portals.Select(Core.Proxies.HostInterfaces.HostOf).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return new($"lun:{proxyId:N}/{lun.Disk}", DataPathNodeKinds.Lun, TargetName(lun.TargetIqn), $"iSCSI LUN of repository disk {lun.Disk}",
+            portals.Count > 0 ? string.Join(",", portals) : null);
+    }
+
+    /// <summary>
+    /// "srv-nas" of "iqn.2000-01.com.example:srv-nas.default-target.1a2b": the part after the colon up to its first dot; other
+    /// names (eui., naa.) as they are.
+    /// </summary>
+    public static string TargetName(string iqn)
+    {
+        ArgumentNullException.ThrowIfNull(iqn);
+        var colon = iqn.IndexOf(':', StringComparison.Ordinal);
+        if (colon < 0 || colon == iqn.Length - 1)
+        {
+            return iqn;
+        }
+
+        var name = iqn[(colon + 1)..];
+        var dot = name.IndexOf('.', StringComparison.Ordinal);
+        return dot > 0 ? name[..dot] : name;
+    }
 }
 
 /// <summary>One hop of a flow.</summary>
@@ -220,19 +253,26 @@ public sealed class DataPathRecorder
 
     internal int BucketSeconds { get; init; } = 900;
 
+    /// <summary>
+    /// What a repository lies on, when that is a machine of its own (the iSCSI LUN under a proxy's repository disk): the node
+    /// and the transport to it. Null: nothing is added.
+    /// </summary>
+    internal Func<DataPathNode, (DataPathNode Node, string Transport)?>? Backing { get; init; }
+
     /// <summary>The route of a disk, object, archive or restore is decided: its legs join the path, and its counters are read from now on.</summary>
     public DataFlow Begin(DataPathRoute route)
     {
         ArgumentNullException.ThrowIfNull(route);
-        var flow = new DataFlow(this, [.. route.Legs], _time, Recording && !Discards);
-        if (Discards || route.Legs.Count == 0)
+        var legs = Backing is null || Discards ? route.Legs : WithBacking(route.Legs, Backing);
+        var flow = new DataFlow(this, [.. legs], _time, Recording && !Discards);
+        if (Discards || legs.Count == 0)
         {
             return flow;
         }
 
         lock (_lock)
         {
-            foreach (var leg in route.Legs)
+            foreach (var leg in legs)
             {
                 AddNode(leg.From);
                 AddNode(leg.To);
@@ -424,6 +464,43 @@ public sealed class DataPathRecorder
 
     private static double? Larger(double? a, double? b) => a is null ? b : b is null ? a : Math.Max(a.Value, b.Value);
 
+    /// <summary>
+    /// The legs with the hops to what their repositories lie on: what is stored into a repository goes on to its LUN, what is
+    /// read from one comes from its LUN first.
+    /// </summary>
+    private static IReadOnlyList<DataPathLeg> WithBacking(IReadOnlyList<DataPathLeg> legs, Func<DataPathNode, (DataPathNode Node, string Transport)?> backing)
+    {
+        List<DataPathLeg>? result = null;
+        foreach (var leg in legs)
+        {
+            if (leg.Kind != DataPathEdgeKinds.Data)
+            {
+                continue;
+            }
+
+            if (leg.Measure == DataPathMeasure.Stored && leg.To.Kind == DataPathNodeKinds.Repository && backing(leg.To) is { } into)
+            {
+                Add(new DataPathLeg(leg.To, into.Node, into.Transport, DataPathMeasure.Stored));
+            }
+
+            if (leg.Measure == DataPathMeasure.Read && leg.From.Kind == DataPathNodeKinds.Repository && backing(leg.From) is { } from)
+            {
+                Add(new DataPathLeg(from.Node, leg.From, from.Transport, DataPathMeasure.Read));
+            }
+        }
+
+        return result ?? legs;
+
+        void Add(DataPathLeg added)
+        {
+            result ??= [.. legs];
+            if (result.All(l => l.Id != added.Id))
+            {
+                result.Add(added);
+            }
+        }
+    }
+
     private void AddNode(DataPathNode node)
     {
         if (_nodeStates.ContainsKey(node.Id))
@@ -462,7 +539,7 @@ public sealed class DataPathRecorder
                     {
                         DataPathNodeKinds.Repository => "store",
                         DataPathNodeKinds.Bucket => "upload",
-                        DataPathNodeKinds.Drive => "write",
+                        DataPathNodeKinds.Drive or DataPathNodeKinds.Lun => "write",
                         DataPathNodeKinds.Target => "restore",
                         _ => "relay",
                     });
@@ -904,7 +981,7 @@ public sealed class DataPaths : IDisposable
     public async Task<DataPathRecorder> StartAsync(Guid sessionId, CancellationToken cancellationToken)
     {
         var recording = await _settings.RecordingAsync(cancellationToken).ConfigureAwait(false);
-        var recorder = _recorders.GetOrAdd(sessionId, id => new DataPathRecorder(id, recording, _time));
+        var recorder = _recorders.GetOrAdd(sessionId, id => new DataPathRecorder(id, recording, _time) { Backing = _interfaces.BackingOf });
         if (recording)
         {
             lock (_timerLock)

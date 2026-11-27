@@ -67,6 +67,29 @@ public sealed class DataPathRecorderTests
     }
 
     [Fact]
+    public void A_repository_on_a_lun_gets_the_hop_to_it_for_what_is_stored_and_from_it_for_what_is_read()
+    {
+        var lun = new DataPathNode("lun:b/disk1", DataPathNodeKinds.Lun, "nas-1", "iSCSI LUN of repository disk disk1", "10.0.1.8");
+        var recorder = new DataPathRecorder(Guid.NewGuid(), recording: true, _clock)
+        {
+            Backing = node => node.Id == Repository.Id ? (lun, "iscsi") : null,
+        };
+        var backup = recorder.Begin(Route());
+        var restore = recorder.Begin(new DataPathRoute().Data(Repository, ProxyA, "data port", DataPathMeasure.Read));
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        backup.Report(400_000_000, 100_000_000);
+        restore.Report(50_000_000, 0);
+        var (path, _) = recorder.Tick(_clock.GetUtcNow());
+
+        var into = path.Edges.Single(e => e.From == Repository.Id && e.To == lun.Id);
+        var from = path.Edges.Single(e => e.From == lun.Id && e.To == Repository.Id);
+        Assert.Equal(("iscsi", 100_000_000L), (into.Transport, into.Bytes));
+        Assert.Equal(("iscsi", 50_000_000L), (from.Transport, from.Bytes));
+        Assert.Contains("write", path.Nodes.Single(n => n.Id == lun.Id).Roles);
+        Assert.Single(path.Nodes, n => n.Id == lun.Id);
+    }
+
+    [Fact]
     public void Bytes_go_into_15_minute_buckets_from_the_start_of_the_session()
     {
         var recorder = new DataPathRecorder(Guid.NewGuid(), recording: true, _clock);

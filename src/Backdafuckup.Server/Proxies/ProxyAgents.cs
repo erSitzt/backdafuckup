@@ -472,6 +472,12 @@ public sealed class ProxyAgents(
             ? $"repository disk {disk.Name} on proxy {connection.Name}: {disk.Problem}"
             : null;
 
+    /// <inheritdoc />
+    public ProxyRepositoryLun? RepositoryLunOf(Guid proxyId, string path) =>
+        _connections.TryGetValue(proxyId, out var connection) && connection.RepositoryDisks?.FirstOrDefault(d => OnDisk(path, d.MountPath)) is { TargetIqn.Length: > 0 } disk
+            ? new ProxyRepositoryLun(disk.Name, disk.TargetIqn, disk.Portals ?? [])
+            : null;
+
     /// <summary>The mount path of the proxy's repository disk <paramref name="path"/> lies on, or null.</summary>
     public string? RepositoryDiskOf(Guid proxyId, string path) =>
         _connections.TryGetValue(proxyId, out var connection) ? connection.RepositoryDisks?.FirstOrDefault(d => OnDisk(path, d.MountPath))?.MountPath : null;
@@ -649,7 +655,7 @@ public sealed class ProxyAgents(
     }
 
     private static ProxyRepositoryDiskDto ToDto(ProxyRepositoryDisk disk) =>
-        new(disk.Name, disk.Serial, disk.TargetIqn, disk.MountPath, disk.FileSystem, disk.Mounted, disk.TotalBytes, disk.FreeBytes, disk.Problem);
+        new(disk.Name, disk.Serial, disk.TargetIqn, disk.MountPath, disk.FileSystem, disk.Mounted, disk.TotalBytes, disk.FreeBytes, disk.Problem, disk.Portals);
 
     public async Task<ProxyDto> SetTapeAsync(Guid proxyId, bool enabled, CancellationToken cancellationToken)
     {

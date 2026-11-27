@@ -1200,7 +1200,7 @@ internal sealed class VmBackupTask(
         UpdateDisk(disk.Key, d => d with { Transport = reader.TransportName });
 
         // The data path (spec 2026-11-27-1346): the route each branch takes, as a flow of this disk.
-        var sourceNode = SourceNode(disk);
+        var sourceNode = _arrayLease is { } arraySource ? ArraySourceNode(disk, arraySource) : SourceNode(disk);
         var (repositoryNode, bucketNode) = RepositoryNodes(writer);
         DataPathRoute ToStore(DataPathRoute route, DataPathNode from, string transport)
         {
@@ -1560,6 +1560,22 @@ internal sealed class VmBackupTask(
         : string.IsNullOrEmpty(disk.StorageName)
             ? DataPathNode.Source($"{job.ConnectionId:N}", Pool)
             : DataPathNode.Source($"{job.ConnectionId:N}/{disk.StorageName}", disk.StorageName, Pool);
+
+    /// <summary>
+    /// A disk read from an array snapshot comes from the array: the storage's node with the array's name, at the iSCSI portals
+    /// the reading proxy reaches (none known: Fibre Channel, or an agent that could not say).
+    /// </summary>
+    private DataPathNode ArraySourceNode(SnapshotDisk disk, ArrayReadLease array)
+    {
+        var plain = SourceNode(disk);
+        var portals = array.Portals.Select(HostInterfaces.HostOf).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return plain with
+        {
+            Id = $"{plain.Id}/array",
+            Detail = $"snapshot on {array.Info.System}",
+            Machine = portals.Count > 0 ? string.Join(",", portals) : null,
+        };
+    }
 
     /// <summary>The chain's repository (or extent) on the data path, and its bucket on object storage.</summary>
     private (DataPathNode Repository, DataPathNode? Bucket) RepositoryNodes(IRepositoryWriter writer)

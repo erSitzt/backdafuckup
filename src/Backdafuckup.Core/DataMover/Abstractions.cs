@@ -198,6 +198,9 @@ public abstract class ArrayReadLease : IAsyncDisposable
     /// <summary>For the restore point's manifest: which array snapshots, how, and how long the VM snapshot lived.</summary>
     public abstract Repository.ArraySnapshotInfo Info { get; }
 
+    /// <summary>The array's iSCSI portals ("address:port") the reading proxy reaches; empty: Fibre Channel, or not known.</summary>
+    public virtual IReadOnlyList<string> Portals => [];
+
     public abstract ChangedExtents GetChangedExtents(SnapshotDisk disk);
 
     public abstract ChangeToken? GetNewChangeToken(SnapshotDisk disk);

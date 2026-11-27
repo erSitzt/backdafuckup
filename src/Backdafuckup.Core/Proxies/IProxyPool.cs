@@ -118,7 +118,16 @@ public interface IProxyPool
     /// vanished disk until the next rescan; Linux has deleted it already).
     /// </summary>
     Task RescanAsync(Guid proxyId, CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>
+    /// The iSCSI LUN under the proxy's repository disk that <paramref name="path"/> lies on, as the proxy last reported its
+    /// disks (the target and its portals); null: not on such a disk, or not known.
+    /// </summary>
+    ProxyRepositoryLun? RepositoryLunOf(Guid proxyId, string path) => null;
 }
+
+/// <summary>The iSCSI LUN a repository disk of a proxy lies on: the disk's name, the target and the portals the proxy logs in to.</summary>
+public sealed record ProxyRepositoryLun(string Disk, string TargetIqn, IReadOnlyList<string> Portals);
 
 /// <summary>
 /// The answer of <see cref="IProxyPool.ProbeIscsiAsync"/>: the portals that answered, the ones that did not (with why),

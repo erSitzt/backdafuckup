@@ -702,7 +702,7 @@ public sealed class ArraySnapshotService(
         // The SAN proxy is chosen automatically (one array snapshot serves the VMs of several jobs); one left out of automatic
         // selection is a candidate when one of these jobs names it.
         var named = members.SelectMany(m => m.Context.AllowedProxyIds ?? []).ToHashSet();
-        (state.Proxy, state.HostName) = await ChooseProxyAsync(state.Array, system, [.. portals.Select(p => p.Address).Distinct(StringComparer.Ordinal)], preferred, named, log, ct)
+        (state.Proxy, state.HostName, state.Portals) = await ChooseProxyAsync(state.Array, system, [.. portals.Select(p => p.Address).Distinct(StringComparer.Ordinal)], preferred, named, log, ct)
             .ConfigureAwait(false);
         MarkBusy(state.Proxy.Id);
 
@@ -805,7 +805,7 @@ public sealed class ArraySnapshotService(
     /// holds the job's repository (<paramref name="preferred"/>) is tried first, so the disks are backed up there; when it
     /// is not used, the log says why.
     /// </remarks>
-    private async Task<(ProxyInfo Proxy, string HostName)> ChooseProxyAsync(
+    private async Task<(ProxyInfo Proxy, string HostName, IReadOnlyList<string> Portals)> ChooseProxyAsync(
         IStorageArraySession array, StorageSystemEntity system, IReadOnlyList<string> portals, Guid? preferred, IReadOnlySet<Guid> named, IOperationLog log, CancellationToken ct)
     {
         // Why the proxy holding the repository was not chosen, as found on the way.
@@ -822,7 +822,7 @@ public sealed class ArraySnapshotService(
 
         return chosen;
 
-        async Task<(ProxyInfo Proxy, string HostName)> ChooseAsync()
+        async Task<(ProxyInfo Proxy, string HostName, IReadOnlyList<string> Portals)> ChooseAsync()
         {
             // Those automatic selection may pick, and those the jobs name.
             var all = proxies.Connected();
@@ -880,7 +880,7 @@ public sealed class ArraySnapshotService(
                         log.Info($"Proxy {proxy.Name} reads from {Where(system)}; not used: {string.Join("; ", unreachable)}.");
                     }
 
-                    return (proxy, host!.Name);
+                    return (proxy, host!.Name, reach.Reached);
                 }
                 else
                 {
@@ -894,7 +894,7 @@ public sealed class ArraySnapshotService(
 
             if (unknown.Count > 0)
             {
-                return (unknown[0].Proxy, unknown[0].Host.Name);
+                return (unknown[0].Proxy, unknown[0].Host.Name, portals);
             }
 
             throw new ArrayPathException($"No proxy reaches the iSCSI addresses of {Where(system)}: {string.Join("; ", unreachable)}.", "no_proxy");
@@ -1093,6 +1093,9 @@ public sealed class ArraySnapshotService(
 
         public string HostName { get; set; } = string.Empty;
 
+        /// <summary>The array's iSCSI portals the proxy reaches (all of them when it could not say).</summary>
+        public IReadOnlyList<string> Portals { get; set; } = [];
+
         public IReadOnlyList<ArraySnapshot> Snapshots { get; set; } = [];
 
         public List<ArrayPresentation> Presentations { get; } = [];
@@ -1196,6 +1199,8 @@ public sealed class ArraySnapshotService(
         public override string Description => $"array snapshot {state.Names} on {plan.System.Name}";
 
         public override string Transport => plan.Reader == ArrayReaderStates.Vmfs6 ? "array-vmfs" : "array-lvhd";
+
+        public override IReadOnlyList<string> Portals => state.Portals;
 
         public override ArraySnapshotInfo Info => new()
         {

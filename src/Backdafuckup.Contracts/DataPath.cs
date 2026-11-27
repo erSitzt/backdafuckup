@@ -48,6 +48,9 @@ public static class DataPathNodeKinds
 
     /// <summary>Where a restore writes: a hypervisor's host or storage.</summary>
     public const string Target = "Target";
+
+    /// <summary>The iSCSI LUN under a proxy's repository disk (a NAS or array target).</summary>
+    public const string Lun = "Lun";
 }
 
 /// <param name="Id">Stable within a session: <c>proxy:&lt;id&gt;</c>, <c>repository:&lt;id&gt;</c>, <c>server</c>, …</param>
@@ -104,6 +107,8 @@ public sealed record DataPathEdgeDto(string Id, string From, string To, string K
 }
 
 /// <param name="Subnet">CIDR, e.g. 10.0.0.0/24: the network band the interface is in.</param>
+/// <param name="Name">The interface's name; empty for a machine this server does not manage (an array's portal, a NAS, a
+/// hypervisor host), whose address is known and whose subnet is one of the known interfaces'.</param>
 public sealed record DataPathInterfaceDto(string Name, string? Address, string? Subnet, long? SpeedBitsPerSecond);
 
 /// <summary>Whether sessions record the numbers of their data path (a server setting).</summary>

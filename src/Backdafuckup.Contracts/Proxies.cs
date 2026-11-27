@@ -47,8 +47,10 @@ public sealed record SetProxyAutomaticDto(bool ExcludeFromAutomatic);
 
 /// <summary>A repository disk of a proxy: a LUN with one file system, mounted at <paramref name="MountPath"/> for repositories.</summary>
 /// <param name="Problem">Why it cannot be used now (not mounted, another file system there, no answer), or null.</param>
+/// <param name="Portals">The target's portals the proxy logs in to; null when its agent does not say.</param>
 public sealed record ProxyRepositoryDiskDto(
-    string Name, string Serial, string TargetIqn, string MountPath, string FileSystem, bool Mounted, long TotalBytes, long FreeBytes, string? Problem);
+    string Name, string Serial, string TargetIqn, string MountPath, string FileSystem, bool Mounted, long TotalBytes, long FreeBytes, string? Problem,
+    IReadOnlyList<string>? Portals = null);
 
 /// <summary>A LUN of the target as the proxy sees it; <paramref name="Refusal"/> says why it cannot become a repository disk.</summary>
 public sealed record ProxyDiskCandidateDto(string Device, string? Serial, long SizeBytes, string? Model, string? Refusal);

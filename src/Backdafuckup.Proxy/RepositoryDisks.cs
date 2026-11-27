@@ -12,8 +12,10 @@ public sealed record ProxyDiskCandidate(string Device, string? Serial, long Size
 /// mounted where repositories can be created.
 /// </summary>
 /// <param name="Problem">Why it cannot be used now (not mounted, another file system there, the file system does not answer), or null.</param>
+/// <param name="Portals">The portals of the target the agent logs in to (for the data path's interfaces); null from older agents.</param>
 public sealed record ProxyRepositoryDisk(
-    string Name, string Serial, string TargetIqn, string MountPath, string FileSystem, string FsUuid, bool Mounted, long TotalBytes, long FreeBytes, string? Problem);
+    string Name, string Serial, string TargetIqn, string MountPath, string FileSystem, string FsUuid, bool Mounted, long TotalBytes, long FreeBytes, string? Problem,
+    IReadOnlyList<string>? Portals = null);
 
 /// <summary>What to make a repository disk of: the LUN of the target (by the serial and size the scan showed), and its name.</summary>
 public sealed record RepositoryDiskRequest(string Name, IReadOnlyList<string> Portals, string TargetIqn, string Serial, long SizeBytes);
@@ -675,7 +677,7 @@ public sealed partial class LinuxRepositoryDisks(
                                          "The agent mounts it again once the LUN answers.");
         }
 
-        return new ProxyRepositoryDisk(record.Name, record.Serial, record.TargetIqn, record.MountPath, "xfs", record.FsUuid, mounted, total, free, problem);
+        return new ProxyRepositoryDisk(record.Name, record.Serial, record.TargetIqn, record.MountPath, "xfs", record.FsUuid, mounted, total, free, problem, record.Portals);
     }
 
     /// <summary>Why the mounted file system cannot be read (an I/O error reading its root), or null.</summary>

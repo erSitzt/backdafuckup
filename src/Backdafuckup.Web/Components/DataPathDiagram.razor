@@ -122,12 +122,12 @@
             foreach (var subnet in order)
             {
                 var members = Layout.Path.Nodes.Where(n => bandOf[n.Id] == subnet && (Layout.Columns.ContainsKey(n.Id) || Layout.MetadataOnly.Contains(n))).ToList();
-                var stacked = members.GroupBy(n => Layout.Columns.GetValueOrDefault(n.Id)).Select(g => g.Count()).DefaultIfEmpty(1).Max();
+                var stacked = members.GroupBy(n => Layout.ColumnOf(n.Id)).Select(g => g.Count()).DefaultIfEmpty(1).Max();
                 var height = 32 + (stacked * (NodeH + 16)) + 8;
                 var seen = new Dictionary<int, int>();
                 foreach (var node in members)
                 {
-                    var column = Layout.Columns.GetValueOrDefault(node.Id);
+                    var column = Layout.ColumnOf(node.Id);
                     var index = seen[column] = seen.GetValueOrDefault(column) + (seen.ContainsKey(column) ? 1 : 0);
                     places[node.Id] = (Pad + (column * (NodeW + GapX)), y + 32 + (index * (NodeH + 16)));
                 }
@@ -174,7 +174,7 @@
 
     private string Interfaces(DataPathEdgeDto edge)
     {
-        static string? One(DataPathInterfaceDto? nic) => nic is null ? null : $"{nic.Name} ({nic.Address})";
+        static string? One(DataPathInterfaceDto? nic) => nic is null ? null : nic.Name.Length == 0 ? nic.Address : $"{nic.Name} ({nic.Address})";
         return (One(edge.FromInterface), One(edge.ToInterface)) switch
         {
             (null, null) => edge.Transport,

@@ -44,19 +44,32 @@ public sealed class DataPathLayout
     public IReadOnlyList<DataPathNodeDto> MetadataOnly =>
         [.. Path.Nodes.Where(n => !_data.Any(e => e.From == n.Id || e.To == n.Id) && Metadata.Any(e => e.From == n.Id || e.To == n.Id))];
 
-    /// <summary>The network band of a node: the subnet of the interface its data leaves (or arrives) by; null: not resolved, or a hop on one machine.</summary>
+    /// <summary>
+    /// The network band of a node: the subnet of the interface its data leaves (or arrives) by, else that of its metadata (the
+    /// server, reached by a proxy's control connection); null: not resolved, or a hop on one machine.
+    /// </summary>
     public string? Band(string nodeId) =>
         _data.Where(e => e.From == nodeId).Select(e => e.FromInterface?.Subnet).FirstOrDefault(s => s is not null)
-        ?? _data.Where(e => e.To == nodeId).Select(e => e.ToInterface?.Subnet).FirstOrDefault(s => s is not null);
+        ?? _data.Where(e => e.To == nodeId).Select(e => e.ToInterface?.Subnet).FirstOrDefault(s => s is not null)
+        ?? Metadata.Where(e => e.To == nodeId).Select(e => e.ToInterface?.Subnet).FirstOrDefault(s => s is not null)
+        ?? Metadata.Where(e => e.From == nodeId).Select(e => e.FromInterface?.Subnet).FirstOrDefault(s => s is not null);
+
+    /// <summary>The column of a node: its stage, or for one that only exchanges metadata, that of the first machine it talks to.</summary>
+    public int ColumnOf(string nodeId) =>
+        Columns.TryGetValue(nodeId, out var column)
+            ? column
+            : Metadata.Where(e => e.To == nodeId || e.From == nodeId).Select(e => e.To == nodeId ? e.From : e.To).Where(Columns.ContainsKey).Select(id => Columns[id])
+                .DefaultIfEmpty(0).Min();
 
     /// <summary>The bands in order of the routes, each with the interfaces in it and their fastest link speed.</summary>
     public IReadOnlyList<(string Subnet, IReadOnlyList<string> Interfaces, long? Speed)> Bands()
     {
         var bands = new List<(string, IReadOnlyList<string>, long?)>();
-        foreach (var subnet in Chains.SelectMany(c => c.Nodes).Select(n => Band(n.Id)).OfType<string>().Distinct(StringComparer.Ordinal))
+        var edges = _data.Concat(Metadata).ToList();
+        foreach (var subnet in Chains.SelectMany(c => c.Nodes).Concat(MetadataOnly).Select(n => Band(n.Id)).OfType<string>().Distinct(StringComparer.Ordinal))
         {
-            var interfaces = _data.SelectMany(e => new[] { e.FromInterface, e.ToInterface }).OfType<DataPathInterfaceDto>().Where(i => i.Subnet == subnet).ToList();
-            bands.Add((subnet, interfaces.Select(i => i.Name).Distinct(StringComparer.Ordinal).ToList(), interfaces.Max(i => i.SpeedBitsPerSecond)));
+            var interfaces = edges.SelectMany(e => new[] { e.FromInterface, e.ToInterface }).OfType<DataPathInterfaceDto>().Where(i => i.Subnet == subnet).ToList();
+            bands.Add((subnet, interfaces.Select(i => i.Name).Where(n => n.Length > 0).Distinct(StringComparer.Ordinal).ToList(), interfaces.Max(i => i.SpeedBitsPerSecond)));
         }
 
         return bands;
@@ -134,8 +147,9 @@ public sealed class DataPathLayout
             rows.Add(("Busy", Fmt.Percent(busy)));
         }
 
-        var interfaces = _data.Where(e => e.From == node.Id).Select(e => e.FromInterface).Concat(_data.Where(e => e.To == node.Id).Select(e => e.ToInterface))
-            .OfType<DataPathInterfaceDto>().DistinctBy(i => i.Name).ToList();
+        var edges = _data.Concat(Metadata).ToList();
+        var interfaces = edges.Where(e => e.From == node.Id).Select(e => e.FromInterface).Concat(edges.Where(e => e.To == node.Id).Select(e => e.ToInterface))
+            .OfType<DataPathInterfaceDto>().DistinctBy(i => (i.Name, i.Address)).ToList();
         foreach (var nic in interfaces)
         {
             rows.Add(("Interface", Interface(nic)));
@@ -145,7 +159,7 @@ public sealed class DataPathLayout
     }
 
     private static string Interface(DataPathInterfaceDto nic) =>
-        string.Join(" · ", new[] { nic.Name, nic.Address, nic.SpeedBitsPerSecond is { } s ? LinkSpeed(s) : null }.OfType<string>());
+        string.Join(" · ", new[] { nic.Name, nic.Address, nic.SpeedBitsPerSecond is { } s ? LinkSpeed(s) : null }.Where(t => !string.IsNullOrEmpty(t)));
 
     private List<Chain> BuildChains()
     {
