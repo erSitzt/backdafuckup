@@ -285,6 +285,8 @@ else
     }
     }
 
+    <DataPathCard Path="_path" Summary="_session.Path" Running="running" />
+
     @if (_tasks.Values.Any(t => t.Metrics?.Disks is { Count: > 0 }))
     {
     <MudPaper Class="pa-3 mb-3" Elevation="1">
@@ -468,12 +470,14 @@ else
     private SessionThroughputDto? _throughput;
     private DateTimeOffset _throughputLoaded;
     private readonly SortedDictionary<long, LogEntryDto> _log = [];
+    private DataPathDto? _path;
 
     protected override async Task OnInitializedAsync()
     {
         Live.SessionUpdated += OnSession;
         Live.TaskUpdated += OnTask;
         Live.LogEntryUpserted += OnLog;
+        Live.DataPathUpdated += OnDataPath;
         try
         {
             await Live.JoinSessionAsync(Id);
@@ -498,6 +502,29 @@ else
         await LoadExportFileAsync();
         await LoadDayAsync();
         await LoadThroughputAsync();
+        await LoadDataPathAsync();
+    }
+
+    /// <summary>The session's data path (none for kinds without one, or from before it was recorded).</summary>
+    private async Task LoadDataPathAsync()
+    {
+        try
+        {
+            _path = await Api.GetOrNullAsync<DataPathDto>($"api/sessions/{Id}/data-path");
+        }
+        catch (ApiException)
+        {
+            _path = null;
+        }
+    }
+
+    private void OnDataPath(Guid sessionId, DataPathDto path)
+    {
+        if (sessionId == Id)
+        {
+            _path = path;
+            _ = InvokeAsync(StateHasChanged);
+        }
     }
 
     /// <summary>The throughput chart's points; a running session's at most every 10 s (its counters are sampled that often).</summary>
@@ -600,6 +627,11 @@ else
                 await LoadExportFileAsync();
                 await LoadDayAsync();
                 await LoadThroughputAsync(force: ended);
+                if (ended)
+                {
+                    await LoadDataPathAsync();
+                }
+
                 StateHasChanged();
             });
         }
@@ -640,6 +672,7 @@ else
         Live.SessionUpdated -= OnSession;
         Live.TaskUpdated -= OnTask;
         Live.LogEntryUpserted -= OnLog;
+        Live.DataPathUpdated -= OnDataPath;
         try
         {
             await Live.LeaveSessionAsync(Id);

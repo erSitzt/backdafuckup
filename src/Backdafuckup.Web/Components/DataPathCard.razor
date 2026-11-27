@@ -1,0 +1,77 @@
+@* A session's data path (spec 2026-11-27-1346): collapsed by default, expandable into the stages and the networks. *@
+@if (Path is { Nodes.Count: > 0 } && _layout is not null)
+{
+    <MudPaper Class="pa-3 mb-3" Elevation="1">
+        <div class="dp-head">
+            <MudText Typo="Typo.subtitle2">Data path</MudText>
+            <span class="dp-summary">
+                @if (Path.Recording && Summary?.BytesPerSecond is { } rate)
+                {
+                    <span>Ø @Fmt.Rate(rate) end to end</span>
+                }
+                @if (Path.BottleneckReason is { } reason)
+                {
+                    <span class="dp-summary-hot">Bottleneck: @reason</span>
+                }
+                else if (Path.Recording && Path.Edges.Any(e => e.Bytes > 0))
+                {
+                    <span>no bottleneck (no stage or link at 85 % or more)</span>
+                }
+            </span>
+            <MudSpacer />
+            <MudToggleGroup T="string" @bind-Value="_view" Size="Size.Small" Color="Color.Primary" Outlined="true" Delimiters="true" Class="dp-views">
+                <MudToggleItem Value="@("collapsed")" Text="Collapsed" />
+                <MudToggleItem Value="@("stages")" Text="Stages" />
+                <MudToggleItem Value="@("networks")" Text="Networks" />
+            </MudToggleGroup>
+        </div>
+        @if (!Path.Recording)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">The recording of data path numbers was off for this session (Settings): the path without numbers.</MudText>
+        }
+        @switch (_view)
+        {
+            case "stages":
+                <DataPathDiagram Layout="_layout" Running="Running" />
+                break;
+            case "networks":
+                @if (!Path.Edges.Any(e => e.FromInterface is not null || e.ToInterface is not null))
+                {
+                    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">No network interfaces were resolved for this path (hops on one machine, or proxies without the reporting agent).</MudText>
+                }
+                <DataPathDiagram Layout="_layout" Running="Running" ByNetwork="true" />
+                break;
+            default:
+                <DataPathStrip Layout="_layout" Running="Running" />
+                break;
+        }
+        @if (Running)
+        {
+            <MudText Typo="Typo.caption" Color="Color.Secondary">Ø since each hop started to carry data; updated every 30 s.</MudText>
+        }
+    </MudPaper>
+}
+
+@code {
+    private DataPathLayout? _layout;
+    private DataPathDto? _laidOut;
+    private string _view = "collapsed";
+
+    [Parameter]
+    public DataPathDto? Path { get; set; }
+
+    [Parameter]
+    public DataPathSummaryDto? Summary { get; set; }
+
+    [Parameter]
+    public bool Running { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        if (Path is not null && !ReferenceEquals(Path, _laidOut))
+        {
+            _layout = new DataPathLayout(Path);
+            _laidOut = Path;
+        }
+    }
+}

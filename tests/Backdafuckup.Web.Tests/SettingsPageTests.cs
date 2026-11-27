@@ -31,7 +31,7 @@ public sealed class SettingsPageTests : BunitContext
         Render<MudPopoverProvider>();
         var cut = Render<Settings>();
         cut.WaitForAssertion(() => Assert.Contains("Sign-in through Active Directory", cut.Markup, StringComparison.Ordinal));
-        Assert.Equal(["Active Directory sign-in (on)", "Identity provider sign-in"], cut.FindAll(".mud-tab").Select(t => t.TextContent.Trim()));
+        Assert.Equal(["Active Directory sign-in (on)", "Identity provider sign-in", "Sessions"], cut.FindAll(".mud-tab").Select(t => t.TextContent.Trim()));
         Assert.Equal("corp.example", cut.Find("input[placeholder='corp.example']").GetAttribute("value"));
 
         cut.FindAll("button").Single(b => b.TextContent.Trim() == "Save").Click();
@@ -78,6 +78,7 @@ public sealed class SettingsPageTests : BunitContext
             {
                 ("GET", "api/object-groups") => new List<ObjectGroupDto> { new(Group, "dev-sql", null, [], [], 0, []) },
                 ("GET", "api/credentials") => new List<WindowsCredentialDto>(),
+                ("GET", "api/settings/data-path") => new DataPathSettingsDto(true),
                 ("GET", "api/sign-in-sources/ad") => ad,
                 ("GET", "api/sign-in-sources/oidc") => new OidcSettingsDto(false, "Entra ID", string.Empty, string.Empty, null, false, "roles",
                     new Dictionary<string, string>(), null, "https://backup.test/signin-oidc"),

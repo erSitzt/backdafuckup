@@ -434,6 +434,19 @@ Against an S3-compatible service of the lab (RustFS on a lab VM, its own certifi
 | S4 | Delete restore points there, run garbage collection after the safety window. | Packs nothing refers to are deleted in the bucket at once; partly used ones are repacked only from the set share and age on. |
 | S5 | An S3 repository held by the Linux test proxy (another prefix of the same bucket); a copy job of a lab job in the NAS repository on that proxy into it. | The proxy talks to S3; the copies run on the proxy; the server's connection to it carries no chunk data. |
 
+### E. Data path view
+
+The data path of running and finished sessions (session page: collapsed, *Stages*, *Networks*; the sessions list). Compare
+the numbers with the TCP counters of the machines (`ss -tin` on Linux proxies).
+
+| Check | Steps | Expected |
+|---|---|---|
+| E1 | A backup read by the proxy that holds the repository (NBD or HotAdd). | Source → proxy → repository (`local`), metadata to the server; Ø of the read hop matches the bytes read ÷ the transfer time. |
+| E2 | A backup read on one proxy into a repository on another (data port). | The data port hop with both proxies' interfaces, their subnet as a band in *Networks*, link use from the link speed. |
+| E3 | A copy job into an S3 repository held by a proxy. | Repository → proxy → repository → bucket; the upload hop with the proxy's interface towards the endpoint. |
+| E4 | A tape job and a restore. | Repository → (proxy or server) → drive; repository → server → target host. |
+| E5 | The same job with the recording on and off (Settings → Sessions). | Off: the path without numbers, no pushes. Duration and throughput within 1 % of each other; `bdfu_data_path_tick_seconds` stays in milliseconds. |
+
 ## Results
 
 | Check | Date | Server / agent version | Result | Notes |

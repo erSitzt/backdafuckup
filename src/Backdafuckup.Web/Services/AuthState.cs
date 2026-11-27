@@ -132,6 +132,9 @@ public sealed class LiveConnection(Microsoft.AspNetCore.Components.NavigationMan
 
     public event Action<LogEntryDto>? LogEntryUpserted;
 
+    /// <summary>A running session's data path (every 30 s at most, only for sessions this connection joined).</summary>
+    public event Action<Guid, DataPathDto>? DataPathUpdated;
+
     public async Task EnsureStartedAsync()
     {
         if (_hub is not null)
@@ -143,6 +146,7 @@ public sealed class LiveConnection(Microsoft.AspNetCore.Components.NavigationMan
         _hub.On<SessionSummaryDto>(nameof(ILiveClient.SessionUpdated), s => SessionUpdated?.Invoke(s));
         _hub.On<SessionTaskDto>(nameof(ILiveClient.TaskUpdated), t => TaskUpdated?.Invoke(t));
         _hub.On<LogEntryDto>(nameof(ILiveClient.LogEntryUpserted), e => LogEntryUpserted?.Invoke(e));
+        _hub.On<Guid, DataPathDto>(nameof(ILiveClient.DataPathUpdated), (id, path) => DataPathUpdated?.Invoke(id, path));
         await _hub.StartAsync();
     }
 

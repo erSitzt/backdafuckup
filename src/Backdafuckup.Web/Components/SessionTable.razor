@@ -32,6 +32,14 @@
                     <td style="min-width:170px">
                         <span class="kind-name" title="@kind.Title">@AppIcons.Svg(kind.Icon, $"kind-icon {kind.Css}")<MudLink Href="@($"/sessions/{s.Id}")">@s.Name</MudLink></span>
                         <span class="cell-sub kind-indent">@Fmt.Kind(s.Kind, s.ObjectKind)<span class="n-560"> · @Fmt.Time(when)</span></span>
+                        @if (s.Path is { } path)
+                        {
+                            <span class="cell-sub kind-indent dp-chain" title="Data path: the main route, Ø from the source">@path.Chain@(path.BytesPerSecond is { } rate ? $" · Ø {Fmt.Rate(rate)}" : "")</span>
+                            @if (path.Bottleneck is { } bottleneck)
+                            {
+                                <span class="kind-indent"><span class="dp-chip-hot" title="Bottleneck of the data path">@bottleneck</span></span>
+                            }
+                        }
                     </td>
                     <td><StateChip State="@s.State" /></td>
                     <td class="c-560 nowrap">

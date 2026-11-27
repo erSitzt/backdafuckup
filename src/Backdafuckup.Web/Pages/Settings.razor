@@ -195,12 +195,29 @@ else
                 </div>
             </MudPaper>
         </MudTabPanel>
+        <MudTabPanel Text="@($"Sessions{(_dataPath ? string.Empty : " (data path off)")}")" Icon="@Icons.Material.Filled.Route">
+            <MudPaper Class="pa-4" Elevation="1">
+                <div class="d-flex align-center mb-2" style="gap:12px">
+                    <MudText Typo="Typo.h6">Data path numbers</MudText>
+                    <MudSpacer />
+                    <MudSwitch T="bool" Value="_dataPath" ValueChanged="SetDataPathAsync" Disabled="_busy" Color="Color.Primary" Label="Recorded" />
+                </div>
+                <MudText Typo="Typo.body2">
+                    A running session shows the way of its data: sources, proxies, this server, repositories, buckets and drives, with the bytes and
+                    the average throughput of every hop and the network interfaces it uses. The numbers come from counters the sessions keep anyway;
+                    one update every 30 seconds for all sessions, sent only to consoles that have the session open. Its cost is exported as the
+                    metric <span class="mono">bdfu_data_path_tick_seconds</span>. Switched off, sessions that start from then on show their path
+                    without numbers: nothing is counted, timed, looked up or sent.
+                </MudText>
+            </MudPaper>
+        </MudTabPanel>
     </MudTabs>
 }
 
 @code {
     private int _tab;
     private bool _busy;
+    private bool _dataPath = true;
     private string? _error;
     private List<ObjectGroupDto> _groups = [];
 
@@ -252,6 +269,33 @@ else
         catch (ApiException ex)
         {
             _error = ex.Message;
+        }
+
+        try
+        {
+            _dataPath = (await Api.GetAsync<DataPathSettingsDto>("api/settings/data-path")).Recording;
+        }
+        catch (ApiException)
+        {
+            // An older server: the switch stays on.
+        }
+    }
+
+    private async Task SetDataPathAsync(bool recording)
+    {
+        _busy = true;
+        try
+        {
+            _dataPath = (await Api.PutAsync<DataPathSettingsDto>("api/settings/data-path", new DataPathSettingsDto(recording))).Recording;
+            Snackbar.Add(recording ? "Sessions that start from now on record their data path's numbers." : "Sessions that start from now on show their data path without numbers.", Severity.Success);
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Warning);
+        }
+        finally
+        {
+            _busy = false;
         }
     }
 

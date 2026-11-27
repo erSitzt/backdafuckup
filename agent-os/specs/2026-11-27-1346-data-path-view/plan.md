@@ -94,7 +94,7 @@ derived from the stored path.
 
 ### Console
 
-- **Sessions list:** one line per session: the chain (`source › proxy › repository`), Ø end to end and a bottleneck
+- **Sessions list:** one line per session: the chain (`source › proxy › repository`), Ø from the source and a bottleneck
   chip.
 - **Session page:** a card *Data path* between the tiles and the disks.
   - **Collapsed (default):** for each distinct route a chain of node chips and edges.
@@ -163,3 +163,35 @@ Each task: full suite green, docs, commit, deploy on the test server (check sess
 - **API:** paths of backups, copies, tape and restores, with and without the recording.
 - **bUnit:** the card's three forms.
 - **Lab:** the views against measured TCP bytes; the overhead with the recording on and off.
+
+## As built
+
+### Differences from the design above
+- **The summary's rate** is the Ø of the main route's first hop (what the session takes from its source), not of its
+  last: later hops carry less after deduplication and compression, so "end to end" said little (seen in the first lab
+  run: 63 MB/s read, 10 MB/s stored).
+- **Stages and networks** are one component (`DataPathDiagram`) with two layouts: a row per route, or a band per
+  subnet. SVG labels are written as encoded markup (Razor reserves `<text>`).
+- **Interfaces** need no capability: the hello's `Interfaces` field is new and optional; an agent from before this version
+  sends none and its hops stay without interfaces.
+- **Source hosts** (ESXi, XCP-ng hosts, NBD endpoints) are not resolved yet: their hops show the reader's side only when
+  its peer address is known; open item.
+
+### P1 (2026-11-27, `b90d115`)
+`DataPathDto` and friends; `DataPaths` (one 30 s tick, pushes to the session group, writes at most once a minute and at the
+end), `DataPathRecorder`, `DataFlow`, `DataPathRoute`, `DataPathRoutes` (copy, tape, restore), `DataPathSummary`,
+`DataPathSettings`; migration `DataPath` (jsonb `sessions.data_path`); hooks in `BackupSessionRunner` (all branches,
+abandoned routes removed), `CopySessionRunner`, `ChainMover`, `TapeSetWriter`, `RestoreSessionRunner`;
+`GET /api/sessions/{id}/data-path`, `GET/PUT /api/settings/data-path`, `ILiveClient.DataPathUpdated`, metrics.
+Found by the tests: a proxy that writes small tape archives sends no progress lines; each finished archive now counts.
+- First lab run (the lab Ubuntu VM, XCP-ng NBD read by the Linux test proxy that holds the repository): SR → proxy
+  `nbd-direct` 515 MB in 8.2 s (Ø 63 MB/s), proxy → repository `local` 85 MB, metadata to the server.
+
+### P2 and P3
+- `HostInterfaces` (Core): this machine's interfaces, the one for a peer (longest prefix, else the default route), route
+  lookup. The proxy agent reports its interfaces in the hello; the server keeps the addresses of each control connection.
+- `DataPathInterfaces`: interfaces per hop, cached 10 minutes; link use from the slower end; a link at 85 % or more is the
+  bottleneck before any stage.
+- Console: `DataPathCard` (collapsed, stages, networks), `DataPathStrip` (chains, busy bars, animated dashes, tooltips),
+  `DataPathDiagram`, `DataPathLayout`; the session page loads the path and follows `DataPathUpdated`; the sessions list
+  shows the chain, Ø and the bottleneck; Settings → Sessions has the switch.

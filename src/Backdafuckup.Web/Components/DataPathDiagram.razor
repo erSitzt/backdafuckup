@@ -1,0 +1,219 @@
+@using System.Globalization
+@* The data path expanded (spec 2026-11-27-1346). By stages: machines in columns from the source to the store, a row per
+   route. By networks: the same columns, rows are the IP subnets the hops use (a band each, with its interfaces and link
+   speed). Hops with Ø and transport, metadata dashed to the server, the bottleneck in orange; below, a row per hop. *@
+<div class="dp-diagram">
+    <svg viewBox="@($"0 0 {Width} {Height}")" role="img" aria-label="@Summary" style="@($"max-width:{Width}px")">
+        @foreach (var band in _bands)
+        {
+            <rect x="0" y="@N(band.Y)" width="@Width" height="@N(band.Height)" rx="10" class="@($"dp-band{(band.Subnet is null ? " dp-band-none" : "")}")" />
+            @Text(12, band.Y + 18, "dp-band-label", band.Label)
+        }
+        <defs>
+            <marker id="dp-head" orient="auto" markerWidth="8" markerHeight="8" refX="7" refY="4"><path d="M0 0 L8 4 L0 8 Z" class="dp-arrow" /></marker>
+            <marker id="dp-head-hot" orient="auto" markerWidth="8" markerHeight="8" refX="7" refY="4"><path d="M0 0 L8 4 L0 8 Z" class="dp-arrow dp-hot" /></marker>
+            <marker id="dp-head-meta" orient="auto" markerWidth="8" markerHeight="8" refX="7" refY="4"><path d="M0 0 L8 4 L0 8 Z" class="dp-arrow dp-meta" /></marker>
+        </defs>
+        @foreach (var edge in Layout.Metadata)
+        {
+            if (_places.TryGetValue(edge.From, out var a) && _places.TryGetValue(edge.To, out var b))
+            {
+                <path d="@Elbow(a.X + NodeW / 2, a.Y + NodeH, b.X + NodeW / 2, b.Y, vertical: true)" class="dp-svg-edge dp-meta" marker-end="url(#dp-head-meta)"><title>@Layout.Node(edge.From).Name → @Layout.Node(edge.To).Name: metadata</title></path>
+            }
+        }
+        @foreach (var edge in Layout.DataEdges)
+        {
+            if (_places.TryGetValue(edge.From, out var a) && _places.TryGetValue(edge.To, out var b))
+            {
+                var hot = Layout.IsBottleneck(edge.Id);
+                var (x1, y1, x2, y2) = Ends(a, b);
+                <path d="@Elbow(x1, y1, x2, y2, vertical: false)" class="@($"dp-svg-edge{(hot ? " dp-hot" : "")}{(Running && edge.Active ? " dp-svg-flow" : "")}")"
+                      style="@($"animation-duration:{DataPathLayout.FlowSeconds(edge)}s")" marker-end="@(hot ? "url(#dp-head-hot)" : "url(#dp-head)")">
+                    <title>@Layout.Node(edge.From).Name → @Layout.Node(edge.To).Name: @string.Join(", ", Layout.Details(edge).Select(r => $"{r.Label} {r.Value}"))</title>
+                </path>
+                @Text(LabelX(x1, y1, x2, y2), y1 - 10, hot ? "dp-svg-rate dp-hot" : "dp-svg-rate", Layout.RateLabel(edge), middle: true)
+                @Text(LabelX(x1, y1, x2, y2), y1 + 20, "dp-svg-transport", DataPathLayout.TransportLabel(edge), middle: true)
+            }
+        }
+        @foreach (var (id, place) in _places)
+        {
+            var node = Layout.Node(id);
+            var hot = Layout.IsBottleneck(id);
+            var meta = Layout.MetadataOnly.Any(n => n.Id == id);
+            <g>
+                <title>@node.Name: @string.Join(", ", Layout.Details(node).Select(r => $"{r.Label} {r.Value}"))</title>
+                <rect x="@N(place.X)" y="@N(place.Y)" width="@NodeW" height="@NodeH" rx="10" class="@($"dp-svg-node{(hot ? " dp-hot" : "")}{(meta ? " dp-meta" : "")}")" />
+                @Text(place.X + 12, place.Y + 22, "dp-svg-name", Clip(node.Name, 22))
+                @Text(place.X + 12, place.Y + 40, "dp-svg-detail", Clip(node.Detail ?? string.Join(", ", node.Roles), 26))
+                @if (Layout.Path.Recording && node.Busy is { } busy)
+                {
+                    <rect x="@N(place.X + 12)" y="@N(place.Y + 50)" width="@(NodeW - 24)" height="4" rx="2" class="dp-svg-track" />
+                    <rect x="@N(place.X + 12)" y="@N(place.Y + 50)" width="@N((NodeW - 24) * Math.Clamp(busy, 0, 1))" height="4" rx="2" class="@($"dp-svg-busy{(busy >= 0.85 ? " dp-hot" : "")}")" />
+                }
+            </g>
+        }
+    </svg>
+</div>
+
+<div class="cq">
+    <MudSimpleTable Dense="true" Elevation="0" Class="dp-table">
+        <thead>
+            <tr><th>Hop</th><th class="c-760">@(ByNetwork ? "Interfaces" : "Transport · link")</th><th class="num">Ø since start</th><th class="c-560 num">Ø last 15 min</th><th class="num">Moved</th><th class="c-760 num">Busy</th><th class="c-950 num">Link use</th></tr>
+        </thead>
+        <tbody>
+            @foreach (var edge in Layout.DataEdges)
+            {
+                <tr class="@(Layout.IsBottleneck(edge.Id) ? "dp-row-hot" : "")">
+                    <td>@Layout.Node(edge.From).Name → @Layout.Node(edge.To).Name</td>
+                    <td class="c-760">@(ByNetwork ? Interfaces(edge) : DataPathLayout.TransportLabel(edge))</td>
+                    <td class="num">@(Layout.Path.Recording && edge.AverageBytesPerSecond > 0 ? Fmt.Rate(edge.AverageBytesPerSecond) : "–")</td>
+                    <td class="c-560 num">@(edge.RecentBytesPerSecond is { } recent ? Fmt.Rate(recent) : "–")</td>
+                    <td class="num">@(Layout.Path.Recording ? Fmt.Bytes(edge.Bytes) : "–")</td>
+                    <td class="c-760 num">@(edge.Busy is { } busy ? Fmt.Percent(busy) : "–")</td>
+                    <td class="c-950 num">@(edge.LinkUse is { } use ? Fmt.Percent(use) : "–")</td>
+                </tr>
+            }
+        </tbody>
+    </MudSimpleTable>
+</div>
+
+@code {
+    private const int NodeW = 184;
+    private const int NodeH = 64;
+    private const int GapX = 132;
+    private const int GapY = 56;
+    private const int Pad = 16;
+    private Dictionary<string, (double X, double Y)> _places = [];
+
+    [Parameter, EditorRequired]
+    public DataPathLayout Layout { get; set; } = null!;
+
+    [Parameter]
+    public bool Running { get; set; }
+
+    /// <summary>Rows are the networks (IP subnets) the hops use instead of the routes.</summary>
+    [Parameter]
+    public bool ByNetwork { get; set; }
+
+    private List<(string? Subnet, string Label, double Y, double Height)> _bands = [];
+
+    private int Width { get; set; }
+
+    private int Height { get; set; }
+
+    private string Summary => $"Data path: {string.Join("; ", Layout.Chains.Select(c => string.Join(" → ", c.Nodes.Select(n => n.Name))))}";
+
+    protected override void OnParametersSet()
+    {
+        var places = new Dictionary<string, (double, double)>(StringComparer.Ordinal);
+        _bands = [];
+        if (ByNetwork)
+        {
+            // A band per subnet in the order of the routes, the unresolved last; in a band, machines of one column stack.
+            var bandOf = Layout.Path.Nodes.ToDictionary(n => n.Id, n => Layout.Band(n.Id), StringComparer.Ordinal);
+            var subnets = Layout.Bands();
+            var order = subnets.Select(b => (string?)b.Subnet).ToList();
+            if (bandOf.Values.Any(b => b is null))
+            {
+                order.Add(null);
+            }
+
+            var y = (double)Pad;
+            foreach (var subnet in order)
+            {
+                var members = Layout.Path.Nodes.Where(n => bandOf[n.Id] == subnet && (Layout.Columns.ContainsKey(n.Id) || Layout.MetadataOnly.Contains(n))).ToList();
+                var stacked = members.GroupBy(n => Layout.Columns.GetValueOrDefault(n.Id)).Select(g => g.Count()).DefaultIfEmpty(1).Max();
+                var height = 32 + (stacked * (NodeH + 16)) + 8;
+                var seen = new Dictionary<int, int>();
+                foreach (var node in members)
+                {
+                    var column = Layout.Columns.GetValueOrDefault(node.Id);
+                    var index = seen[column] = seen.GetValueOrDefault(column) + (seen.ContainsKey(column) ? 1 : 0);
+                    places[node.Id] = (Pad + (column * (NodeW + GapX)), y + 32 + (index * (NodeH + 16)));
+                }
+
+                var info = subnets.FirstOrDefault(b => b.Subnet == subnet);
+                var label = subnet is null
+                    ? "On one machine, or not resolved"
+                    : string.Join(" · ", new[] { subnet, info.Interfaces.Count > 0 ? string.Join(", ", info.Interfaces) : null, info.Speed is { } speed ? DataPathLayout.LinkSpeed(speed) : null }.OfType<string>());
+                _bands.Add((subnet, label, y, height));
+                y += height + 12;
+            }
+        }
+        else
+        {
+            // A row per route; a machine stays in the first row that has it, in the column of its stage.
+            var row = 0;
+            foreach (var chain in Layout.Chains)
+            {
+                var added = false;
+                foreach (var node in chain.Nodes)
+                {
+                    if (!places.ContainsKey(node.Id))
+                    {
+                        places[node.Id] = (Pad + (Layout.Columns[node.Id] * (NodeW + GapX)), Pad + 24 + (row * (NodeH + GapY)));
+                        added = true;
+                    }
+                }
+
+                row += added ? 1 : 0;
+            }
+
+            // Machines that only exchange metadata (the server): a row below, under the first machine that talks to them.
+            foreach (var node in Layout.MetadataOnly)
+            {
+                var from = Layout.Metadata.Where(e => e.To == node.Id).Select(e => e.From).FirstOrDefault(places.ContainsKey);
+                places[node.Id] = (from is null ? Pad : places[from].Item1, Pad + 24 + (row * (NodeH + GapY)) + 24);
+            }
+        }
+
+        _places = places;
+        Width = (int)(places.Values.Select(p => p.Item1).DefaultIfEmpty(0).Max() + NodeW + Pad);
+        Height = (int)Math.Max(places.Values.Select(p => p.Item2).DefaultIfEmpty(0).Max() + NodeH + Pad, _bands.Count > 0 ? _bands[^1].Y + _bands[^1].Height + Pad : 0);
+    }
+
+    private string Interfaces(DataPathEdgeDto edge)
+    {
+        static string? One(DataPathInterfaceDto? nic) => nic is null ? null : $"{nic.Name} ({nic.Address})";
+        return (One(edge.FromInterface), One(edge.ToInterface)) switch
+        {
+            (null, null) => edge.Transport,
+            (var from, null) => $"{from} · {edge.Transport}",
+            (null, var to) => $"{edge.Transport} · {to}",
+            var (from, to) => $"{from} → {to}",
+        };
+    }
+
+    private static (double X1, double Y1, double X2, double Y2) Ends((double X, double Y) a, (double X, double Y) b) =>
+        b.X > a.X ? (a.X + NodeW, a.Y + (NodeH / 2.0), b.X - 2, b.Y + (NodeH / 2.0)) : (a.X + (NodeW / 2.0), a.Y + NodeH, b.X + (NodeW / 2.0), b.Y - 2);
+
+    /// <summary>Straight, or with a bend in the middle of the gap (horizontal first, or vertical first for metadata).</summary>
+    private static string Elbow(double x1, double y1, double x2, double y2, bool vertical)
+    {
+        if (Math.Abs(y1 - y2) < 0.5 || Math.Abs(x1 - x2) < 0.5)
+        {
+            return $"M {N(x1)} {N(y1)} L {N(x2)} {N(y2)}";
+        }
+
+        if (vertical)
+        {
+            var midY = (y1 + y2) / 2;
+            return $"M {N(x1)} {N(y1)} L {N(x1)} {N(midY)} L {N(x2)} {N(midY)} L {N(x2)} {N(y2)}";
+        }
+
+        var midX = x1 + Math.Min(GapX / 2.0, (x2 - x1) / 2);
+        return $"M {N(x1)} {N(y1)} L {N(midX)} {N(y1)} L {N(midX)} {N(y2)} L {N(x2)} {N(y2)}";
+    }
+
+    /// <summary>The middle of the first horizontal stretch of an edge (its labels sit above and below it).</summary>
+    private static double LabelX(double x1, double y1, double x2, double y2) =>
+        Math.Abs(y1 - y2) < 0.5 ? (x1 + x2) / 2 : x1 + (Math.Min(GapX / 2.0, (x2 - x1) / 2) / 2);
+
+    private static string N(double value) => value.ToString("0.#", CultureInfo.InvariantCulture);
+
+    /// <summary>An SVG text element (Razor reserves the text tag); its content encoded.</summary>
+    private static MarkupString Text(double x, double y, string css, string content, bool middle = false) =>
+        new($"<text x=\"{N(x)}\" y=\"{N(y)}\"{(middle ? " text-anchor=\"middle\"" : string.Empty)} class=\"{css}\">{System.Net.WebUtility.HtmlEncode(content)}</text>");
+
+    private static string Clip(string text, int length) => text.Length <= length ? text : text[..(length - 1)] + "…";
+}

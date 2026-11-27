@@ -33,6 +33,15 @@ public sealed class ApiClient(HttpClient http)
         return (await response.Content.ReadFromJsonAsync<T>(Json))!;
     }
 
+    /// <summary>A resource that may not exist yet: null on 204 No Content.</summary>
+    public async Task<T?> GetOrNullAsync<T>(string url)
+        where T : class
+    {
+        using var response = await http.GetAsync(url);
+        await EnsureSuccessAsync(response);
+        return response.StatusCode == HttpStatusCode.NoContent ? null : await response.Content.ReadFromJsonAsync<T>(Json);
+    }
+
     /// <summary>A text resource (e.g. a manifest), as it is.</summary>
     public async Task<string> GetStringAsync(string url)
     {

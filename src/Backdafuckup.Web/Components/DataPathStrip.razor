@@ -1,0 +1,84 @@
+@* The data path collapsed (spec 2026-11-27-1346): each route as a chain of machines and hops. A bar under each machine
+   shows how busy its stage was; each hop shows its Ø and transport, its dashes move while data goes over it (faster for
+   more throughput; still with reduced motion). Hovering or focusing shows the numbers. *@
+<div class="dp-strips">
+    @foreach (var chain in Layout.Chains)
+    {
+        <div class="dp-strip">
+            @for (var i = 0; i < chain.Nodes.Count; i++)
+            {
+                var node = chain.Nodes[i];
+                <MudTooltip Placement="Placement.Bottom" Arrow="true">
+                    <ChildContent>
+                        <button type="button" class="@($"dp-node{(Layout.IsBottleneck(node.Id) ? " dp-hot" : "")}")" aria-label="@Aria(node)">
+                            <span class="dp-node-name">@node.Name</span>
+                            @if (node.Detail is { } detail)
+                            {
+                                <span class="dp-node-detail">@detail</span>
+                            }
+                            @if (Layout.Path.Recording && node.Busy is { } busy)
+                            {
+                                <span class="dp-busy"><span class="@(busy >= 0.85 ? "dp-busy-hot" : "")" style="@($"width:{busy * 100:0.#}%".Replace(',', '.'))"></span></span>
+                            }
+                        </button>
+                    </ChildContent>
+                    <TooltipContent>
+                        <div class="dp-tip">
+                            <b>@node.Name</b>
+                            @foreach (var (label, value) in Layout.Details(node))
+                            {
+                                <div class="dp-tip-row"><span>@label</span><span>@value</span></div>
+                            }
+                        </div>
+                    </TooltipContent>
+                </MudTooltip>
+                @if (i < chain.Edges.Count)
+                {
+                    var edge = chain.Edges[i];
+                    var hot = Layout.IsBottleneck(edge.Id);
+                    <MudTooltip Placement="Placement.Bottom" Arrow="true" RootClass="dp-edge-root">
+                        <ChildContent>
+                            <button type="button" class="@($"dp-edge{(hot ? " dp-hot" : "")}")" aria-label="@Aria(edge)">
+                                <span class="dp-rate">@Layout.RateLabel(edge)</span>
+                                <span class="@($"dp-line{(Running && edge.Active ? " dp-flow" : "")}")" style="@($"animation-duration:{DataPathLayout.FlowSeconds(edge)}s")"><i></i></span>
+                                <span class="dp-transport">@DataPathLayout.TransportLabel(edge)</span>
+                            </button>
+                        </ChildContent>
+                        <TooltipContent>
+                            <div class="dp-tip">
+                                <b>@Layout.Node(edge.From).Name → @Layout.Node(edge.To).Name</b>
+                                @foreach (var (label, value) in Layout.Details(edge))
+                                {
+                                    <div class="dp-tip-row"><span>@label</span><span>@value</span></div>
+                                }
+                                @if (hot && Layout.Path.BottleneckReason is { } reason)
+                                {
+                                    <div class="dp-tip-note">Bottleneck: @reason</div>
+                                }
+                            </div>
+                        </TooltipContent>
+                    </MudTooltip>
+                }
+            }
+            @if (Layout.Metadata.Any(e => chain.Nodes.Any(n => n.Id == e.From)))
+            {
+                <MudTooltip Placement="Placement.Bottom" Arrow="true" Text="Indexes, manifests, plans and status between the proxies and the backup server: no chunk data.">
+                    <span class="dp-node dp-meta" tabindex="0"><span class="dp-node-name">Backup server</span><span class="dp-node-detail">metadata</span></span>
+                </MudTooltip>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public DataPathLayout Layout { get; set; } = null!;
+
+    [Parameter]
+    public bool Running { get; set; }
+
+    private string Aria(DataPathNodeDto node) => $"{node.Name}: {string.Join(", ", Layout.Details(node).Select(r => $"{r.Label} {r.Value}"))}";
+
+    private string Aria(DataPathEdgeDto edge) =>
+        $"{Layout.Node(edge.From).Name} to {Layout.Node(edge.To).Name}: {string.Join(", ", Layout.Details(edge).Select(r => $"{r.Label} {r.Value}"))}";
+}
