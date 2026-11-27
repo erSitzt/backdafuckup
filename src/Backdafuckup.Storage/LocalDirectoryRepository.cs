@@ -22,6 +22,10 @@ namespace Backdafuckup.Storage;
 /// Garbage collection is mark-and-sweep: chunks referenced by committed manifests, by active writers or by
 /// writers that committed while GC was running are kept; deletions of restore points wait for GC. In format 2 it
 /// deletes packs without referenced chunks and repacks packs that are mostly unreferenced.
+/// <para>
+/// A repository on object storage (<see cref="ObjectStoreRepository"/>) is the same with the directory as its local
+/// cache: sealed packs, index segments and committed objects are in the object store (see <see cref="ObjectStoreBackend"/>).
+/// </para>
 /// </summary>
 public sealed partial class LocalDirectoryRepository : IBackupRepository
 {
@@ -51,24 +55,30 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
     private readonly ConcurrentDictionary<string, byte> _knownPrefixDirectories = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _gcMutex = new(1, 1);
     private readonly Lock _lateMarksLock = new();
+    private readonly ObjectStoreBackend? _remote;
     private HashSet<ChunkId>? _lateMarks;
     private int _disposed;
 
-    private LocalDirectoryRepository(string root, RepositoryDescriptor descriptor, FileStream ownerLock, TimeProvider time)
+    private LocalDirectoryRepository(string root, RepositoryDescriptor descriptor, FileStream ownerLock, TimeProvider time, ObjectStoreBackend? remote = null)
     {
         Root = root;
         _descriptor = descriptor;
         _ownerLock = ownerLock;
         _time = time;
+        _remote = remote;
         _chunksDirectory = Path.Combine(root, "chunks");
         _restorePointsDirectory = Path.Combine(root, "restore-points");
         _sqlBackupsDirectory = Path.Combine(root, "sql-backups");
         _tempDirectory = Path.Combine(root, "tmp");
-        Info = new RepositoryInfo(descriptor.RepositoryId, root, descriptor.ChunkSize, descriptor.Hash, descriptor.Compression.Codec, descriptor.Compression.Level);
+        Info = new RepositoryInfo(descriptor.RepositoryId, remote?.Location ?? root, descriptor.ChunkSize, descriptor.Hash, descriptor.Compression.Codec, descriptor.Compression.Level);
         Chunks = new ChunkReader(this);
     }
 
+    /// <summary>The directory (for a repository on object storage: its local cache).</summary>
     public string Root { get; }
+
+    /// <summary>Whether its data is in an object store (the directory is a cache).</summary>
+    public bool OnObjectStore => _remote is not null;
 
     public RepositoryInfo Info { get; }
 
@@ -84,15 +94,7 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
         long packTargetSize = DefaultPackTargetSize)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        if (chunkSize < 64 * 1024 || chunkSize > 16 * 1024 * 1024 || (chunkSize % (64 * 1024)) != 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(chunkSize), "Chunk size must be a multiple of 64 KiB between 64 KiB and 16 MiB.");
-        }
-
-        ArgumentOutOfRangeException.ThrowIfLessThan(compressionLevel, 0);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(compressionLevel, 19);
-        CheckPackTargetSize(packTargetSize, chunkSize, allowLoose: true);
-
+        var descriptor = NewDescriptor(chunkSize, compressionLevel, packTargetSize, time ?? TimeProvider.System, allowLoose: true);
         var root = Path.GetFullPath(path);
         Directory.CreateDirectory(root);
         if (File.Exists(Path.Combine(root, DescriptorFileName)))
@@ -114,23 +116,41 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
             PackStore.CreateDirectories(root);
         }
 
-        var descriptor = new RepositoryDescriptor
-        {
-            FormatVersion = packed ? RepositoryDescriptor.PackFormatVersion : RepositoryDescriptor.LooseFormatVersion,
-            RepositoryId = Guid.CreateVersion7(),
-            CreatedUtc = (time ?? TimeProvider.System).GetUtcNow(),
-            ChunkSize = chunkSize,
-            Compression = new RepositoryCompression(compressionLevel > 0 ? "zstd" : "none", compressionLevel),
-            Packs = packed ? new RepositoryPacks(packTargetSize) : null,
-        };
         var json = JsonSerializer.SerializeToUtf8Bytes(descriptor, CoreJsonContext.Default.RepositoryDescriptor);
         await AtomicFile.WriteAsync(Path.Combine(root, "tmp"), Path.Combine(root, DescriptorFileName), json, overwrite: false, cancellationToken).ConfigureAwait(false);
         AtomicFile.SyncDirectory(root);
         return await OpenAsync(root, cancellationToken, time).ConfigureAwait(false);
     }
 
+    /// <summary>The self-description of a new repository, its settings checked.</summary>
+    internal static RepositoryDescriptor NewDescriptor(int chunkSize, int compressionLevel, long packTargetSize, TimeProvider time, bool allowLoose)
+    {
+        if (chunkSize < 64 * 1024 || chunkSize > 16 * 1024 * 1024 || (chunkSize % (64 * 1024)) != 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(chunkSize), "Chunk size must be a multiple of 64 KiB between 64 KiB and 16 MiB.");
+        }
+
+        ArgumentOutOfRangeException.ThrowIfLessThan(compressionLevel, 0);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(compressionLevel, 19);
+        CheckPackTargetSize(packTargetSize, chunkSize, allowLoose);
+        var packed = packTargetSize > 0;
+        return new RepositoryDescriptor
+        {
+            FormatVersion = packed ? RepositoryDescriptor.PackFormatVersion : RepositoryDescriptor.LooseFormatVersion,
+            RepositoryId = Guid.CreateVersion7(),
+            CreatedUtc = time.GetUtcNow(),
+            ChunkSize = chunkSize,
+            Compression = new RepositoryCompression(compressionLevel > 0 ? "zstd" : "none", compressionLevel),
+            Packs = packed ? new RepositoryPacks(packTargetSize) : null,
+        };
+    }
+
     /// <summary>Opens an existing repository, takes ownership and recovers from interrupted operations.</summary>
-    public static async Task<LocalDirectoryRepository> OpenAsync(string path, CancellationToken cancellationToken, TimeProvider? time = null)
+    public static Task<LocalDirectoryRepository> OpenAsync(string path, CancellationToken cancellationToken, TimeProvider? time = null) =>
+        OpenCoreAsync(path, cancellationToken, time, remote: null);
+
+    /// <summary>Opens the repository in <paramref name="path"/>, or the local cache of one on object storage (<paramref name="remote"/>, its lease taken).</summary>
+    internal static async Task<LocalDirectoryRepository> OpenCoreAsync(string path, CancellationToken cancellationToken, TimeProvider? time, ObjectStoreBackend? remote)
     {
         var root = Path.GetFullPath(path);
         var descriptorPath = Path.Combine(root, DescriptorFileName);
@@ -161,9 +181,16 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
             throw new RepositoryLockedException(root, ex);
         }
 
-        var repository = new LocalDirectoryRepository(root, descriptor, ownerLock, time ?? TimeProvider.System);
+        var repository = new LocalDirectoryRepository(root, descriptor, ownerLock, time ?? TimeProvider.System, remote);
         try
         {
+            if (remote is not null)
+            {
+                Directory.CreateDirectory(repository._restorePointsDirectory);
+                Directory.CreateDirectory(repository._sqlBackupsDirectory);
+                repository._openReport = await remote.SyncObjectsAsync(repository._tempDirectory, cancellationToken).ConfigureAwait(false);
+            }
+
             repository.Recover();
             if (descriptor.FormatVersion == RepositoryDescriptor.PackFormatVersion)
             {
@@ -242,7 +269,7 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
 
             if (_restorePoints.TryGetValue(restorePointId, out var directory))
             {
-                RemoveObjectDirectory(_restorePoints, restorePointId, directory);
+                await RemoveObjectDirectoryAsync(_restorePoints, restorePointId, directory, cancellationToken).ConfigureAwait(false);
             }
         }
         finally
@@ -253,10 +280,15 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
 
     /// <summary>
     /// Under the GC mutex: renames the manifest first (an interrupted delete leaves no committed object behind), then
-    /// removes the object's directory.
+    /// removes the object's directory. On object storage the object goes there first (its manifest first).
     /// </summary>
-    private void RemoveObjectDirectory(ConcurrentDictionary<Guid, string> objects, Guid id, string directory)
+    private async Task RemoveObjectDirectoryAsync(ConcurrentDictionary<Guid, string> objects, Guid id, string directory, CancellationToken cancellationToken)
     {
+        if (_remote is { } remote)
+        {
+            await remote.DeleteObjectAsync(directory, cancellationToken).ConfigureAwait(false);
+        }
+
         var manifest = Path.Combine(directory, ManifestFileName);
         if (File.Exists(manifest))
         {
@@ -382,6 +414,14 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
             var packResult = _packs is { } packs
                 ? await CollectPacksAsync(packs, marked, cutoff, progress, cancellationToken).ConfigureAwait(false)
                 : default;
+            if (_remote is { } remote)
+            {
+                var leftovers = await remote.RemoveLeftoversAsync(new DateTimeOffset(cutoff, TimeSpan.Zero), _activeWriters.ContainsKey, cancellationToken).ConfigureAwait(false);
+                if (leftovers > 0)
+                {
+                    progress?.Report($"Removed {leftovers} leftover(s) of interrupted backups or deletes in {remote.Location}.");
+                }
+            }
 
             PurgeTemp(olderThan: TimeSpan.FromHours(1));
             var result = new GcResult(
@@ -413,6 +453,12 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
         var problems = new List<string>();
         long checkedChunks = 0;
         await using var reader = await OpenRestorePointAsync(restorePointId, cancellationToken).ConfigureAwait(false);
+        if (_remote is { } remote)
+        {
+            await remote.CheckObjectAsync(GetRestorePointDirectory(restorePointId), $"Restore point {restorePointId}", problems, cancellationToken).ConfigureAwait(false);
+        }
+
+        var checkedPacks = new Dictionary<PackFile, string?>();
         var buffer = ArrayPool<byte>.Shared.Rent(_descriptor.ChunkSize);
         try
         {
@@ -466,7 +512,7 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
                         }
                         else
                         {
-                            await CheckChunkHeaderAsync(id, cancellationToken).ConfigureAwait(false);
+                            await CheckChunkHeaderAsync(id, checkedPacks, cancellationToken).ConfigureAwait(false);
                         }
                     }
                     catch (IOException ex)
@@ -494,6 +540,11 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
 
     public StorageStats GetStorageStats()
     {
+        if (_remote is { } remote)
+        {
+            return remote.Stats(GetPackStats()?.PackBytes ?? 0);
+        }
+
         var drive = new DriveInfo(Root);
         return new StorageStats(drive.TotalSize, drive.AvailableFreeSpace);
     }
@@ -511,6 +562,11 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
         }
 
         _packs?.Dispose();
+        if (_remote is not null)
+        {
+            await _remote.DisposeAsync().ConfigureAwait(false);
+        }
+
         await _ownerLock.DisposeAsync().ConfigureAwait(false);
         _gcMutex.Dispose();
     }
@@ -607,10 +663,30 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
             ? directory
             : throw new KeyNotFoundException($"Restore point {restorePointId} does not exist in repository {Info.RepositoryId}.");
 
-    private async Task CheckChunkHeaderAsync(ChunkId id, CancellationToken cancellationToken)
+    /// <param name="checkedPacks">
+    /// Packs on object storage checked already in this verify: there a quick verify asks once per pack whether it is there
+    /// with its size, instead of reading every chunk's header (a request each).
+    /// </param>
+    private async Task CheckChunkHeaderAsync(ChunkId id, Dictionary<PackFile, string?>? checkedPacks, CancellationToken cancellationToken)
     {
         if (_packs is { } packs && packs.TryLocate(id, out var location))
         {
+            if (location.Pack.Remote && _remote is { } remote)
+            {
+                if (checkedPacks is null || !checkedPacks.TryGetValue(location.Pack, out var problem))
+                {
+                    problem = await remote.CheckPackAsync(location.Pack, cancellationToken).ConfigureAwait(false);
+                    checkedPacks?.TryAdd(location.Pack, problem);
+                }
+
+                if (problem is not null)
+                {
+                    throw new ChunkMissingException(id, Info.Location, problem);
+                }
+
+                return;
+            }
+
             var packed = new byte[ChunkCodec.HeaderSize];
             try
             {

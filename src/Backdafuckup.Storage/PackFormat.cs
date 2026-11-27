@@ -94,13 +94,29 @@ public static class PackFormat
     public static PackTrailerEntry[] ReadTrailer(Microsoft.Win32.SafeHandles.SafeFileHandle handle, string path)
     {
         var length = RandomAccess.GetLength(handle);
+        Span<byte> footer = stackalloc byte[FooterSize];
+        if (length >= HeaderSize + FooterSize)
+        {
+            ReadExactly(handle, footer, length - FooterSize, path);
+        }
+
+        var (trailerOffset, trailerLength) = ParseFooter(footer, length, path);
+        var trailer = new byte[trailerLength];
+        ReadExactly(handle, trailer, trailerOffset, path);
+        return ParseTrailer(trailer, footer, trailerOffset, path);
+    }
+
+    /// <summary>
+    /// Checks the footer (the last <see cref="FooterSize"/> bytes) of a sealed pack of <paramref name="length"/> bytes and
+    /// returns where its trailer lies.
+    /// </summary>
+    public static (long Offset, int Length) ParseFooter(ReadOnlySpan<byte> footer, long length, string path)
+    {
         if (length < HeaderSize + FooterSize)
         {
             throw new InvalidDataException($"Pack '{path}' is too short ({length} bytes) to have a footer.");
         }
 
-        Span<byte> footer = stackalloc byte[FooterSize];
-        ReadExactly(handle, footer, length - FooterSize, path);
         if (BinaryPrimitives.ReadUInt32BigEndian(footer) != FooterMagic || footer[4] != Version)
         {
             throw new InvalidDataException($"Pack '{path}' has no valid footer (not sealed or damaged).");
@@ -114,8 +130,12 @@ public static class PackFormat
             throw new InvalidDataException($"Pack '{path}' has an inconsistent footer (trailer at {trailerOffset}, {trailerLength} bytes, file {length} bytes).");
         }
 
-        var trailer = new byte[trailerLength];
-        ReadExactly(handle, trailer, trailerOffset, path);
+        return (trailerOffset, (int)trailerLength);
+    }
+
+    /// <summary>Checks a trailer against its footer's hash and returns its entries.</summary>
+    public static PackTrailerEntry[] ParseTrailer(ReadOnlySpan<byte> trailer, ReadOnlySpan<byte> footer, long trailerOffset, string path)
+    {
         Span<byte> hash = stackalloc byte[32];
         SHA256.HashData(trailer, hash);
         if (!hash.SequenceEqual(footer.Slice(28, 32)))
@@ -123,10 +143,10 @@ public static class PackFormat
             throw new InvalidDataException($"Pack '{path}' has a damaged trailer (SHA-256 mismatch).");
         }
 
-        var entries = new PackTrailerEntry[count];
+        var entries = new PackTrailerEntry[trailer.Length / TrailerEntrySize];
         for (var i = 0; i < entries.Length; i++)
         {
-            var entry = ReadTrailerEntry(trailer.AsSpan(i * TrailerEntrySize, TrailerEntrySize));
+            var entry = ReadTrailerEntry(trailer.Slice(i * TrailerEntrySize, TrailerEntrySize));
             if (entry.Offset < HeaderSize + RecordIdSize || (long)entry.Offset + entry.StoredLength > trailerOffset || entry.StoredLength < ChunkCodec.HeaderSize)
             {
                 throw new InvalidDataException($"Pack '{path}' has a trailer entry outside its records (offset {entry.Offset}, {entry.StoredLength} bytes).");

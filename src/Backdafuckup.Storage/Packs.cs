@@ -46,6 +46,15 @@ internal sealed class PackFile(Guid id, string path, PackState state, long lengt
     /// <summary>The appender writing this pack, while it is open.</summary>
     public PackAppender? Owner { get; set; }
 
+    /// <summary>Sealed into object storage (read by range requests there), not a file of this machine.</summary>
+    public bool Remote
+    {
+        get => Volatile.Read(ref _remote);
+        set => Volatile.Write(ref _remote, value);
+    }
+
+    private bool _remote;
+
     /// <summary>Completes when the pack is sealed and durable; faults when sealing failed.</summary>
     public TaskCompletionSource Sealed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 

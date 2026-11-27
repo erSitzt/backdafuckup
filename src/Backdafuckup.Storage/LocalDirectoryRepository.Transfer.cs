@@ -178,7 +178,7 @@ public sealed partial class LocalDirectoryRepository : IRepositoryTransfer
                 return DeleteOutcome.NotFound;
             }
 
-            RemoveObjectDirectory(objects, id, directory);
+            await RemoveObjectDirectoryAsync(objects, id, directory, cancellationToken).ConfigureAwait(false);
             return DeleteOutcome.Deleted;
         }
         finally

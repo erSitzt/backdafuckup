@@ -367,6 +367,10 @@ public sealed partial class LocalDirectoryRepository : IChunkLocator, IRepositor
         var sparse = new List<(PackFile Pack, long Live)>();
         var small = new List<(PackFile Pack, long Live)>();
         long unused = 0;
+
+        // On object storage a repack costs requests and an upload, and a provider with a minimum storage time bills
+        // the rest of it anyway: younger packs are only deleted when nothing in them is used.
+        var repackCutoff = _remote is { Options.MinRepackAge: var age } && age > TimeSpan.Zero ? cutoff - age : cutoff;
         foreach (var pack in packs.Packs.Where(p => p.State == PackState.Sealed).ToList())
         {
             var used = live.TryGetValue(pack, out var bytes) ? bytes + fixedBytes : 0;
@@ -378,6 +382,10 @@ public sealed partial class LocalDirectoryRepository : IChunkLocator, IRepositor
             else if (used == 0)
             {
                 empty.Add(pack);
+            }
+            else if (pack.SealedUtc > repackCutoff)
+            {
+                unused += dead;
             }
             else if (dead * 100 >= (long)RepackUnusedPercent * pack.Length && dead > 0)
             {
@@ -441,7 +449,7 @@ public sealed partial class LocalDirectoryRepository : IChunkLocator, IRepositor
                 PackTrailerEntry[] entries;
                 try
                 {
-                    entries = packs.ReadTrailer(pack);
+                    entries = await packs.ReadTrailerAsync(pack, cancellationToken).ConfigureAwait(false);
                 }
                 catch (InvalidDataException ex)
                 {
@@ -486,7 +494,7 @@ public sealed partial class LocalDirectoryRepository : IChunkLocator, IRepositor
             await packs.PersistAsync(cancellationToken).ConfigureAwait(false);
             foreach (var pack in candidates.Where(p => p.State == PackState.Retiring))
             {
-                freed += packs.DeletePack(pack);
+                freed += await packs.DeletePackAsync(pack, cancellationToken).ConfigureAwait(false);
                 deletedPacks++;
             }
         }
@@ -515,10 +523,10 @@ public sealed partial class LocalDirectoryRepository : IChunkLocator, IRepositor
 
     private async Task OpenPacksAsync(CancellationToken cancellationToken)
     {
-        var store = new PackStore(Root, Info.RepositoryId, _descriptor.Packs!.TargetSize, _time);
+        var store = new PackStore(Root, Info.RepositoryId, _descriptor.Packs!.TargetSize, _time, _remote);
         try
         {
-            _openReport = await store.OpenAsync(_descriptor.ChunkSize, cancellationToken).ConfigureAwait(false);
+            _openReport = [.. _openReport, .. await store.OpenAsync(_descriptor.ChunkSize, cancellationToken).ConfigureAwait(false)];
         }
         catch
         {

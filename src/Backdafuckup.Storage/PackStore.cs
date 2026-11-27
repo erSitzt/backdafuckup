@@ -7,7 +7,8 @@ namespace Backdafuckup.Storage;
 
 /// <summary>
 /// The packs of a format 2 repository: the registry of pack files, the index (chunk id → pack and offset) and the
-/// writing and sealing of packs.
+/// writing and sealing of packs. For a repository on object storage (<see cref="ObjectStoreBackend"/>) the packs being
+/// written and the index stay in the local cache, and a pack is sealed by uploading it (spec 2026-11-27-0924).
 /// <para>
 /// The index has three layers, searched newest first: <c>live</c> (records of packs not yet in an index segment, in
 /// memory), delta segments (one per commit or batch of sealed packs, in memory) and the base segment (on disk, only its
@@ -33,12 +34,14 @@ internal sealed class PackStore : IDisposable
     private readonly SemaphoreSlim _indexLock = new(1, 1);
     private readonly PackHandleCache _handles = new(256);
     private readonly List<DiskSegment> _retiredBases = [];
+    private readonly ObjectStoreBackend? _remote;
     private Snapshot _snapshot = new(null, []);
     private long _seq;
 
-    public PackStore(string root, Guid repositoryId, long targetSize, TimeProvider time)
+    public PackStore(string root, Guid repositoryId, long targetSize, TimeProvider time, ObjectStoreBackend? remote = null)
     {
         _root = root;
+        _remote = remote;
         _repositoryId = repositoryId;
         TargetSize = targetSize;
         _time = time;
@@ -50,7 +53,8 @@ internal sealed class PackStore : IDisposable
 
     public long TargetSize { get; }
 
-    public string PacksDirectory => _packsDirectory;
+    /// <summary>Where sealed packs are, for messages.</summary>
+    public string PacksDirectory => _remote is { } remote ? $"{remote.Location}/packs" : _packsDirectory;
 
     public int DeltaCount => Volatile.Read(ref _snapshot).Deltas.Length;
 
@@ -100,6 +104,14 @@ internal sealed class PackStore : IDisposable
     {
         var report = new List<string>();
         CreateDirectories(_root);
+        if (_remote is { } store && !Directory.EnumerateFiles(_indexDirectory, "*" + PackSegmentFormat.Extension).Any())
+        {
+            var downloaded = await store.DownloadSegmentsAsync(_indexDirectory, _tempDirectory, cancellationToken).ConfigureAwait(false);
+            if (downloaded > 0)
+            {
+                report.Add($"Took the index ({downloaded} segment(s)) from {store.Location} into the local cache '{_indexDirectory}'.");
+            }
+        }
 
         // Packs that were never sealed (a writer or GC stopped before sealing them) are salvaged, not deleted: every
         // complete record, checked against its id, goes into a sealed pack that the trailer scan below indexes. A commit
@@ -108,7 +120,7 @@ internal sealed class PackStore : IDisposable
         int salvagedPacks = 0, salvagedChunks = 0, abandoned = 0;
         foreach (var file in Directory.EnumerateFiles(_incomingDirectory).ToList())
         {
-            switch (SalvageIncoming(file, maxChunkSize, report))
+            switch (await SalvageIncomingAsync(file, maxChunkSize, report, cancellationToken).ConfigureAwait(false))
             {
                 case > 0 and var chunks:
                     salvagedPacks++;
@@ -122,7 +134,7 @@ internal sealed class PackStore : IDisposable
 
         if (salvagedPacks > 0)
         {
-            report.Add($"Sealed {salvagedPacks} unsealed pack(s) of interrupted writes from '{_incomingDirectory}' into '{_packsDirectory}': " +
+            report.Add($"Sealed {salvagedPacks} unsealed pack(s) of interrupted writes from '{_incomingDirectory}' into '{PacksDirectory}': " +
                        $"{salvagedChunks} complete chunk(s), each checked against its id; those no restore point refers to go with the next garbage collection.");
         }
 
@@ -131,15 +143,25 @@ internal sealed class PackStore : IDisposable
             report.Add($"Removed {abandoned} unsealed pack(s) of interrupted writes from '{_incomingDirectory}' (no complete chunk in them).");
         }
 
-        foreach (var file in Directory.EnumerateFiles(_packsDirectory, "*" + PackFormat.Extension, SearchOption.AllDirectories))
+        if (_remote is { } packStore)
         {
-            if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out var id))
+            await foreach (var (id, info) in packStore.ListPacksAsync(cancellationToken).ConfigureAwait(false))
             {
-                continue;
+                _registry[id] = new PackFile(id, packStore.PackPath(id), PackState.Sealed, info.Size, info.LastModified.UtcDateTime) { Remote = true };
             }
+        }
+        else
+        {
+            foreach (var file in Directory.EnumerateFiles(_packsDirectory, "*" + PackFormat.Extension, SearchOption.AllDirectories))
+            {
+                if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out var id))
+                {
+                    continue;
+                }
 
-            var info = new FileInfo(file);
-            _registry[id] = new PackFile(id, file, PackState.Sealed, info.Length, info.LastWriteTimeUtc);
+                var info = new FileInfo(file);
+                _registry[id] = new PackFile(id, file, PackState.Sealed, info.Length, info.LastWriteTimeUtc);
+            }
         }
 
         foreach (var pack in _registry.Values)
@@ -169,6 +191,7 @@ internal sealed class PackStore : IDisposable
             foreach (var stale in segments.Where(s => (s.IsBase && s.Seq != baseSeq) || (!s.IsBase && s.Seq <= baseSeq)))
             {
                 File.Delete(stale.Path);
+                await DeleteRemoteSegmentAsync(stale.Path, cancellationToken).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException)
@@ -181,6 +204,7 @@ internal sealed class PackStore : IDisposable
             foreach (var segment in segments)
             {
                 File.Delete(segment.Path);
+                await DeleteRemoteSegmentAsync(segment.Path, cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -191,7 +215,7 @@ internal sealed class PackStore : IDisposable
         if (gone.Count > 0)
         {
             report.Add(
-                $"The index names {gone.Count} pack(s) that are not in '{_packsDirectory}' ({string.Join(", ", gone.Take(5).Select(g => g.ToString("N") + PackFormat.Extension))}" +
+                $"The index names {gone.Count} pack(s) that are not in '{PacksDirectory}' ({string.Join(", ", gone.Take(5).Select(g => g.ToString("N") + PackFormat.Extension))}" +
                 $"{(gone.Count > 5 ? ", …" : "")}); their chunks are missing. Run a verify of the restore points to see which are affected.");
         }
 
@@ -222,8 +246,20 @@ internal sealed class PackStore : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                using var handle = File.OpenHandle(pack.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                var repositoryId = ReadHeaderOf(handle, pack.Path);
+                Guid repositoryId;
+                PackTrailerEntry[] entries;
+                if (pack.Remote)
+                {
+                    repositoryId = await _remote!.ReadPackHeaderAsync(pack, cancellationToken).ConfigureAwait(false);
+                    entries = repositoryId == _repositoryId ? await _remote.ReadTrailerAsync(pack, cancellationToken).ConfigureAwait(false) : [];
+                }
+                else
+                {
+                    using var handle = File.OpenHandle(pack.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    repositoryId = ReadHeaderOf(handle, pack.Path);
+                    entries = repositoryId == _repositoryId ? PackFormat.ReadTrailer(handle, pack.Path) : [];
+                }
+
                 if (repositoryId != _repositoryId)
                 {
                     report.Add($"Pack '{pack.Path}' belongs to repository {repositoryId}, not {_repositoryId}; it is left alone and not used.");
@@ -231,7 +267,6 @@ internal sealed class PackStore : IDisposable
                     continue;
                 }
 
-                var entries = PackFormat.ReadTrailer(handle, pack.Path);
                 foreach (var entry in entries)
                 {
                     _live[entry.Id] = new PackLocation(pack, entry.Offset, entry.StoredLength, entry.RawLength);
@@ -309,6 +344,30 @@ internal sealed class PackStore : IDisposable
             await Task.Yield();
             var tail = PackFormat.BuildTail(open.Entries, open.Position);
             RandomAccess.Write(open.Handle, tail, open.Position);
+            if (_remote is { } remote)
+            {
+                // Durable once uploaded; the local file goes once readers find the pack there.
+                open.Handle.Dispose();
+                var local = pack.Path;
+                await remote.UploadPackAsync(pack.Id, local, CancellationToken.None).ConfigureAwait(false);
+                pack.Length = open.Position + tail.Length;
+                pack.SealedUtc = _time.GetUtcNow().UtcDateTime;
+                pack.Remote = true;
+                pack.Path = remote.PackPath(pack.Id);
+                pack.Owner = null;
+                pack.State = PackState.Sealed;
+                _handles.Forget(pack);
+                TryDelete(local);
+                _unpersisted[pack] = [.. open.Entries];
+                pack.Sealed.TrySetResult();
+                if (_unpersisted.Count >= PersistAfterSealedPacks)
+                {
+                    await PersistAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+
+                return;
+            }
+
             RandomAccess.FlushToDisk(open.Handle);
             open.Handle.Dispose();
 
@@ -399,6 +458,11 @@ internal sealed class PackStore : IDisposable
             }
 
             AtomicFile.SyncDirectory(_indexDirectory);
+            if (_remote is { } remote)
+            {
+                await remote.UploadSegmentAsync(path, cancellationToken).ConfigureAwait(false);
+            }
+
             var ordinals = packTable.Select((p, i) => (p, i)).ToDictionary(x => x.p, x => x.i);
             ChunkId? previous = null;
             foreach (var (entry, pack) in entries)
@@ -429,7 +493,7 @@ internal sealed class PackStore : IDisposable
 
             if (Volatile.Read(ref _snapshot).Deltas.Length > MaxDeltas)
             {
-                MergeDeltasLocked();
+                await MergeDeltasLockedAsync(cancellationToken).ConfigureAwait(false);
             }
         }
         finally
@@ -454,6 +518,12 @@ internal sealed class PackStore : IDisposable
 
     public int ReadStored(PackLocation location, Span<byte> destination)
     {
+        if (location.Pack.Remote)
+        {
+            _remote!.ReadRange(location.Pack, location.Offset, destination[..(int)location.StoredLength]);
+            return (int)location.StoredLength;
+        }
+
         using var lease = _handles.Acquire(location.Pack);
         PackFormat.ReadExactly(lease.Handle, destination[..(int)location.StoredLength], location.Offset, location.Pack.Path);
         return (int)location.StoredLength;
@@ -461,8 +531,14 @@ internal sealed class PackStore : IDisposable
 
     public async ValueTask<int> ReadStoredAsync(PackLocation location, Memory<byte> destination, CancellationToken cancellationToken)
     {
-        using var lease = _handles.Acquire(location.Pack);
         var length = (int)location.StoredLength;
+        if (location.Pack.Remote)
+        {
+            await _remote!.ReadRangeAsync(location.Pack, location.Offset, destination[..length], cancellationToken).ConfigureAwait(false);
+            return length;
+        }
+
+        using var lease = _handles.Acquire(location.Pack);
         var read = 0;
         while (read < length)
         {
@@ -481,6 +557,12 @@ internal sealed class PackStore : IDisposable
     /// <summary>Reads a contiguous range of a pack (several neighbouring records at once).</summary>
     public async ValueTask ReadRangeAsync(PackFile pack, long offset, Memory<byte> destination, CancellationToken cancellationToken)
     {
+        if (pack.Remote)
+        {
+            await _remote!.ReadRangeAsync(pack, offset, destination, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
         using var lease = _handles.Acquire(pack);
         var read = 0;
         while (read < destination.Length)
@@ -495,8 +577,13 @@ internal sealed class PackStore : IDisposable
         }
     }
 
-    public PackTrailerEntry[] ReadTrailer(PackFile pack)
+    public async ValueTask<PackTrailerEntry[]> ReadTrailerAsync(PackFile pack, CancellationToken cancellationToken)
     {
+        if (pack.Remote)
+        {
+            return await _remote!.ReadTrailerAsync(pack, cancellationToken).ConfigureAwait(false);
+        }
+
         using var lease = _handles.Acquire(pack);
         return PackFormat.ReadTrailer(lease.Handle, pack.Path);
     }
@@ -577,12 +664,18 @@ internal sealed class PackStore : IDisposable
     // ---- GC support ----
 
     /// <summary>Deletes a pack whose records were copied or are unreferenced; its index entries are ignored from now on.</summary>
-    public long DeletePack(PackFile pack)
+    public async Task<long> DeletePackAsync(PackFile pack, CancellationToken cancellationToken)
     {
         pack.State = PackState.Dead;
         _registry.TryRemove(pack.Id, out _);
         _unpersisted.TryRemove(pack, out _);
         _handles.Forget(pack);
+        if (pack.Remote)
+        {
+            await _remote!.DeletePackAsync(pack, cancellationToken).ConfigureAwait(false);
+            return pack.Length;
+        }
+
         return TryDelete(pack.Path) ? pack.Length : 0;
     }
 
@@ -629,6 +722,11 @@ internal sealed class PackStore : IDisposable
             }
 
             AtomicFile.SyncDirectory(_indexDirectory);
+            if (_remote is { } remote)
+            {
+                await remote.UploadSegmentAsync(path, cancellationToken).ConfigureAwait(false);
+            }
+
             var newBase = DiskSegment.Open(path, id => _registry.GetValueOrDefault(id));
             Volatile.Write(ref _snapshot, new Snapshot(newBase, []));
 
@@ -643,11 +741,13 @@ internal sealed class PackStore : IDisposable
             {
                 _retiredBases.Add(snapshot.Base);
                 TryDelete(snapshot.Base.Path);
+                await DeleteRemoteSegmentAsync(snapshot.Base.Path, cancellationToken).ConfigureAwait(false);
             }
 
             foreach (var delta in snapshot.Deltas)
             {
                 TryDelete(delta.Path);
+                await DeleteRemoteSegmentAsync(delta.Path, cancellationToken).ConfigureAwait(false);
             }
         }
         finally
@@ -704,7 +804,7 @@ internal sealed class PackStore : IDisposable
     }
 
     /// <summary>Merges the delta segments into one (they stay in memory; the base is untouched).</summary>
-    private void MergeDeltasLocked()
+    private async Task MergeDeltasLockedAsync(CancellationToken cancellationToken)
     {
         var snapshot = Volatile.Read(ref _snapshot);
         var seq = ++_seq;
@@ -732,12 +832,36 @@ internal sealed class PackStore : IDisposable
         }
 
         AtomicFile.SyncDirectory(_indexDirectory);
+        if (_remote is { } remote)
+        {
+            await remote.UploadSegmentAsync(path, cancellationToken).ConfigureAwait(false);
+        }
+
         var ordinals = packTable.Select((p, i) => (p, i)).ToDictionary(x => x.p, x => x.i);
         var entries = merged.Select(m => new SegmentEntry(m.Id, ordinals[m.Pack], m.Entry.Offset, m.Entry.StoredLength, m.Entry.RawLength)).ToArray();
         Volatile.Write(ref _snapshot, new Snapshot(snapshot.Base, [new MemorySegment(seq, path, entries, packTable)]));
         foreach (var delta in snapshot.Deltas)
         {
             TryDelete(delta.Path);
+            await DeleteRemoteSegmentAsync(delta.Path, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Removes a segment the local index dropped from the object store too (its packs' trailers stay the truth).</summary>
+    private async Task DeleteRemoteSegmentAsync(string path, CancellationToken cancellationToken)
+    {
+        if (_remote is not { } remote)
+        {
+            return;
+        }
+
+        try
+        {
+            await remote.DeleteSegmentAsync(path, cancellationToken).ConfigureAwait(false);
+        }
+        catch (IOException)
+        {
+            // A stale segment there costs another installation only its look at newer ones.
         }
     }
 
@@ -812,7 +936,7 @@ internal sealed class PackStore : IDisposable
     /// Seals an unsealed pack's complete records (cut after the last one that decodes and matches its id) and moves it
     /// into <c>packs/</c>. Returns the number of records; 0 when it had none (it is deleted); null when it is left alone.
     /// </summary>
-    private int? SalvageIncoming(string file, int maxChunkSize, List<string> report)
+    private async Task<int?> SalvageIncomingAsync(string file, int maxChunkSize, List<string> report, CancellationToken cancellationToken)
     {
         try
         {
@@ -858,9 +982,17 @@ internal sealed class PackStore : IDisposable
             }
 
             var name = Path.GetFileNameWithoutExtension(file);
-            if (!Guid.TryParseExact(name, "N", out _))
+            if (!Guid.TryParseExact(name, "N", out var id))
             {
-                name = Guid.NewGuid().ToString("N");
+                id = Guid.NewGuid();
+                name = id.ToString("N");
+            }
+
+            if (_remote is { } remote)
+            {
+                await remote.UploadPackAsync(id, file, cancellationToken).ConfigureAwait(false);
+                File.Delete(file);
+                return count;
             }
 
             var directory = Path.Combine(_packsDirectory, name[..2]);
@@ -870,7 +1002,7 @@ internal sealed class PackStore : IDisposable
             AtomicFile.SyncDirectory(_packsDirectory);
             return count;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or HttpRequestException)
         {
             report.Add($"Unsealed pack '{file}' could not be salvaged ({ex.Message}); it is left in place and tried again at the next open.");
             return null;

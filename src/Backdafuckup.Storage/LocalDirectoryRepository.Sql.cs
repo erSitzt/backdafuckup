@@ -72,7 +72,7 @@ public sealed partial class LocalDirectoryRepository
 
             if (_sqlBackups.TryGetValue(sqlBackupId, out var directory))
             {
-                RemoveObjectDirectory(_sqlBackups, sqlBackupId, directory);
+                await RemoveObjectDirectoryAsync(_sqlBackups, sqlBackupId, directory, cancellationToken).ConfigureAwait(false);
             }
         }
         finally
@@ -86,6 +86,12 @@ public sealed partial class LocalDirectoryRepository
         var problems = new List<string>();
         long checkedChunks = 0;
         await using var reader = (SqlBackupReader)await OpenSqlBackupAsync(sqlBackupId, cancellationToken).ConfigureAwait(false);
+        if (_remote is { } remote)
+        {
+            await remote.CheckObjectAsync(reader.Directory, $"SQL Server backup {sqlBackupId}", problems, cancellationToken).ConfigureAwait(false);
+        }
+
+        var checkedPacks = new Dictionary<PackFile, string?>();
         foreach (var file in reader.Manifest.Files)
         {
             ChunkIndex index;
@@ -137,7 +143,7 @@ public sealed partial class LocalDirectoryRepository
                 cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
-                    await CheckChunkHeaderAsync(id, cancellationToken).ConfigureAwait(false);
+                    await CheckChunkHeaderAsync(id, checkedPacks, cancellationToken).ConfigureAwait(false);
                 }
                 catch (IOException ex)
                 {
@@ -323,6 +329,11 @@ public sealed partial class LocalDirectoryRepository
             await SealForCommitAsync(cancellationToken).ConfigureAwait(false);
             FileSystemSync.SyncFileSystem(Repository.Root);
             var json = JsonSerializer.SerializeToUtf8Bytes(manifest, SqlBackupJsonContext.Default.SqlBackupManifest);
+            if (Repository._remote is { } remote)
+            {
+                await remote.PublishObjectAsync(directory, json, cancellationToken).ConfigureAwait(false);
+            }
+
             await AtomicFile.WriteAsync(Repository._tempDirectory, Path.Combine(directory, ManifestFileName), json, overwrite: false, cancellationToken).ConfigureAwait(false);
             AtomicFile.SyncDirectory(directory);
             AtomicFile.SyncDirectory(vmDirectory);

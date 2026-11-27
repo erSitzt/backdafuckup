@@ -42,7 +42,9 @@ public abstract class RepositoryContractTests : IAsyncDisposable
 
         var verify = await repo.VerifyAsync(id, VerifyDepth.Full, null, Ct);
         Assert.True(verify.Ok, string.Join("; ", verify.Problems));
-        Assert.True((await repo.GetStorageStatsAsync(Ct)).TotalBytes > 0);
+        // A volume reports its size; object storage without a quota reports no limit.
+        var stats = await repo.GetStorageStatsAsync(Ct);
+        Assert.True(stats.TotalBytes > 0 || stats.FreeBytes == long.MaxValue, $"{stats}");
     }
 
     [Fact]
@@ -495,6 +497,34 @@ internal static class InMemoryWebSockets
             }
 
             base.Dispose(disposing);
+        }
+    }
+}
+
+/// <summary>
+/// The contract for a repository on object storage (spec 2026-11-27-0924): the directory repository as the local cache
+/// of an object store, here one in memory.
+/// </summary>
+public sealed class ObjectStoreRepositoryContractTests : RepositoryContractTests
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "bdfu-contract-tests", Guid.NewGuid().ToString("N"));
+    private LocalDirectoryRepository? _repository;
+
+    protected override async Task<IBackupRepository> CreateAsync() =>
+        _repository = await ObjectStoreRepository.CreateAsync(
+            new Testing.ObjectStores.FakeObjectStore(Time), _root, new ObjectStoreOptions { OwnerId = Guid.NewGuid(), OwnerName = "contract tests" }, TestContext.Current.CancellationToken,
+            ChunkSize, 3, Time, 4 * (ChunkSize + 1024));
+
+    public override async ValueTask DisposeAsync()
+    {
+        if (_repository is not null)
+        {
+            await _repository.DisposeAsync();
+        }
+
+        if (Directory.Exists(_root))
+        {
+            Directory.Delete(_root, recursive: true);
         }
     }
 }

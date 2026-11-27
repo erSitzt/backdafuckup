@@ -668,6 +668,13 @@ public sealed partial class LocalDirectoryRepository
             await SealForCommitAsync(cancellationToken).ConfigureAwait(false);
             FileSystemSync.SyncFileSystem(Repository.Root);
             var json = JsonSerializer.SerializeToUtf8Bytes(manifest, CoreJsonContext.Default.RestorePointManifest);
+
+            // On object storage the commit is the manifest put there (after the object's files); the local copy follows.
+            if (Repository._remote is { } remote)
+            {
+                await remote.PublishObjectAsync(directory, json, cancellationToken).ConfigureAwait(false);
+            }
+
             await AtomicFile.WriteAsync(Repository._tempDirectory, Path.Combine(directory, ManifestFileName), json, overwrite: false, cancellationToken).ConfigureAwait(false);
             AtomicFile.SyncDirectory(directory);
             AtomicFile.SyncDirectory(vmDirectory);
