@@ -39,6 +39,16 @@ public interface IDiskSource : IAsyncDisposable
 }
 
 /// <summary>
+/// A source read over the network from one host (an NBD export): its address, for the data path's network interfaces
+/// (spec 2026-11-27-1346).
+/// </summary>
+public interface INetworkDiskSource
+{
+    /// <summary>The host the data comes from, as connected (an address or a name).</summary>
+    string RemoteHost { get; }
+}
+
+/// <summary>
 /// A source the proxy holding the repository reads itself, for a backup there without the data passing the server (spec
 /// 2026-11-24-1246): a disk open on that proxy (a hot-added disk, stage 3; an array snapshot LUN, stage 4), or one the
 /// proxy reaches on its own (the hypervisor's NBD export, stage 4).

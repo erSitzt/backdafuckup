@@ -16,15 +16,15 @@ public sealed class HostInterfacesTests
     private static readonly IReadOnlyList<HostInterface> Proxy =
     [
         new("ens192", ["10.0.1.21/24", "fe80::1/64"], 1_000_000_000, DefaultRoute: true),
-        new("ens224", ["172.16.1.21/24"], 10_000_000_000, DefaultRoute: false),
-        new("ens256", ["172.16.0.21/16"], 10_000_000_000, DefaultRoute: false),
+        new("ens224", ["10.20.1.21/24"], 10_000_000_000, DefaultRoute: false),
+        new("ens256", ["10.20.0.21/16"], 10_000_000_000, DefaultRoute: false),
     ];
 
     [Fact]
     public void The_subnet_that_holds_the_peer_wins_the_longest_prefix_first_else_the_default_route()
     {
-        Assert.Equal(("ens224", "172.16.1.21", "172.16.1.0/24"), Pick(IPAddress.Parse("172.16.1.8")));
-        Assert.Equal(("ens256", "172.16.0.21", "172.16.0.0/16"), Pick(IPAddress.Parse("172.16.9.8")));
+        Assert.Equal(("ens224", "10.20.1.21", "10.20.1.0/24"), Pick(IPAddress.Parse("10.20.1.8")));
+        Assert.Equal(("ens256", "10.20.0.21", "10.20.0.0/16"), Pick(IPAddress.Parse("10.20.9.8")));
         Assert.Equal(("ens192", "10.0.1.21", "10.0.1.0/24"), Pick(IPAddress.Parse("10.0.1.200")));
         Assert.Equal(("ens192", "10.0.1.21", "10.0.1.0/24"), Pick(IPAddress.Parse("203.0.113.9")));
         Assert.Null(HostInterfaces.For([new HostInterface("lan", ["10.0.1.21/24"], null, false)], IPAddress.Parse("203.0.113.9")));
@@ -34,7 +34,7 @@ public sealed class HostInterfacesTests
     [Fact]
     public void The_nearest_address_of_a_peer_shares_a_subnet_with_us_else_it_is_its_first()
     {
-        Assert.Equal(IPAddress.Parse("172.16.1.30"), HostInterfaces.Nearest(["192.168.5.30/24", "172.16.1.30/24"], Proxy));
+        Assert.Equal(IPAddress.Parse("10.20.1.30"), HostInterfaces.Nearest(["192.168.5.30/24", "10.20.1.30/24"], Proxy));
         Assert.Equal(IPAddress.Parse("192.168.5.30"), HostInterfaces.Nearest(["192.168.5.30", "192.168.6.30"], Proxy));
         Assert.Null(HostInterfaces.Nearest([], Proxy));
     }
@@ -68,6 +68,44 @@ public sealed class HostInterfacesTests
         Assert.Equal(edge.Id, path.Bottleneck);
         Assert.Equal("proxy-dmz → offsite/site1, link 91 % used", path.BottleneckReason);
         Assert.Null(path.Edges.Single(e => e.Transport == "nbd").LinkUse);
+    }
+
+    [Fact]
+    public async Task A_hop_gets_the_interfaces_of_both_ends_by_route_lookup_and_by_subnet()
+    {
+        var proxyId = Guid.NewGuid();
+        var pool = new Proxies([new ProxyInfo(proxyId, "proxy-a", null, null, null, [], Interfaces: Proxy, Addresses: ["10.0.1.21", "10.20.1.21"], RemoteAddress: "10.0.1.21",
+            ServerAddress: "10.0.1.5")]);
+        var interfaces = new DataPathInterfaces(pool, new FakeTimeProvider())
+        {
+            OwnInterfaces = () => [new HostInterface("Ethernet0", ["10.0.1.5/24"], 10_000_000_000, true), new HostInterface("Ethernet1", ["10.30.3.146/24"], 10_000_000_000, false)],
+            RouteLookup = peer => peer.ToString().StartsWith("10.30.3.", StringComparison.Ordinal) ? IPAddress.Parse("10.30.3.146") : IPAddress.Parse("10.0.1.5"),
+        };
+        var proxy = DataPathNode.Proxy(proxyId, "proxy-a");
+
+        // The server reads an NBD export of a host on the NBD network: its interface there; the host's side is not ours to know.
+        var nbd = new DataPathLeg(DataPathNode.Source("pool/sr1", "sr1") with { Machine = "10.30.3.132" }, DataPathNode.Server, "nbd", DataPathMeasure.Read);
+        Assert.Equal((null, new DataPathInterfaceDto("Ethernet1", "10.30.3.146", "10.30.3.0/24", 10_000_000_000)), await interfaces.ForAsync(nbd, CancellationToken.None));
+
+        // A proxy reads one of the offered endpoints: the one in its storage subnet.
+        var offered = new DataPathLeg(DataPathNode.Source("pool/sr1", "sr1") with { Machine = "192.168.9.9,10.20.1.40" }, proxy, "nbd-direct", DataPathMeasure.Read);
+        Assert.Equal((null, new DataPathInterfaceDto("ens224", "10.20.1.21", "10.20.1.0/24", 10_000_000_000)), await interfaces.ForAsync(offered, CancellationToken.None));
+
+        // Proxy and server: each as the control connection shows the other.
+        var lane = new DataPathLeg(proxy, DataPathNode.Server, "repository lane", DataPathMeasure.Read);
+        Assert.Equal(
+            (new DataPathInterfaceDto("ens192", "10.0.1.21", "10.0.1.0/24", 1_000_000_000), new DataPathInterfaceDto("Ethernet0", "10.0.1.5", "10.0.1.0/24", 10_000_000_000)),
+            await interfaces.ForAsync(lane, CancellationToken.None));
+
+        // Within one machine: none.
+        Assert.Equal((null, null), await interfaces.ForAsync(new DataPathLeg(proxy, DataPathNode.Repository(Guid.NewGuid(), "r", proxyId, "proxy-a"), "local", DataPathMeasure.Stored), CancellationToken.None));
+    }
+
+    private sealed class Proxies(IReadOnlyList<ProxyInfo> connected) : IProxyPool
+    {
+        public IReadOnlyList<ProxyInfo> Connected() => connected;
+
+        public Task<IProxyDisk> AttachAsync(Guid proxyId, string serial, long sizeBytes, bool writable, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     private static (string, string, string)? Pick(IPAddress peer) =>

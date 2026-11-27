@@ -81,7 +81,20 @@ public sealed class DataPathInterfaces(IProxyPool proxies, TimeProvider time)
             return HostInterfaces.Nearest(own, Proxy(peer, connected)?.Interfaces);
         }
 
-        return machine.StartsWith("proxy:", StringComparison.Ordinal) ? null : await ResolveAsync(machine, cancellationToken).ConfigureAwait(false);
+        if (machine.StartsWith("proxy:", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        // Several addresses (the NBD endpoints a platform offers): the one in a subnet of the reading proxy, else the first.
+        if (machine.Contains(',', StringComparison.Ordinal))
+        {
+            var candidates = machine.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var near = HostInterfaces.Nearest(candidates, Proxy(peer, connected)?.Interfaces);
+            return near ?? await ResolveAsync(candidates[0], cancellationToken).ConfigureAwait(false);
+        }
+
+        return await ResolveAsync(machine, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>The interface of <paramref name="machine"/> that carries its traffic to <paramref name="peer"/>.</summary>

@@ -1213,24 +1213,32 @@ internal sealed class VmBackupTask(
             return route;
         }
 
+        // A proxy reading the NBD export: the endpoints the platform offered (the resolver takes the one in the proxy's subnet).
+        var nbdEndpoints = (reader as IProxyDiskSource)?.Direct is { Kind: DirectSourceKinds.Nbd, Endpoints: { Count: > 0 } offered }
+            ? string.Join(",", offered.Select(e => e.Host).Distinct(StringComparer.OrdinalIgnoreCase))
+            : null;
+
         DataFlow OnProxy(Guid proxyId, string proxyName, string transport, string storeTransport)
         {
             var proxy = DataPathNode.Proxy(proxyId, proxyName);
-            return BeginFlow(disk.Key, ToStore(new DataPathRoute().Data(sourceNode, proxy, transport, DataPathMeasure.Read), proxy, storeTransport).Metadata(proxy));
+            var from = transport.StartsWith("nbd", StringComparison.Ordinal) && nbdEndpoints is not null ? sourceNode with { Machine = nbdEndpoints } : sourceNode;
+            return BeginFlow(disk.Key, ToStore(new DataPathRoute().Data(from, proxy, transport, DataPathMeasure.Read), proxy, storeTransport).Metadata(proxy));
         }
 
         async Task<(ChunkIndex? Index, DiskBackupStats Stats, DiskBackupCounters Counters)> RunHereAsync(IDiskSource source)
         {
-            // Read here; a reader on a proxy (HotAdd, a tunnelled NBD export) relays through its tunnel.
+            // Read here; a reader on a proxy (HotAdd, a tunnelled NBD export) relays through its tunnel. A source read over the
+            // network names the host it is read from (for the interfaces).
             var hereRoute = new DataPathRoute();
+            var origin = source is INetworkDiskSource { RemoteHost: { Length: > 0 } remote } ? sourceNode with { Machine = remote } : sourceNode;
             if (source is IProxyDiskSource { Location: { } relay })
             {
                 var proxy = DataPathNode.Proxy(relay.ProxyId, relay.ProxyName);
-                hereRoute.Data(sourceNode, proxy, source.TransportName, DataPathMeasure.Read).Data(proxy, DataPathNode.Server, "tunnel", DataPathMeasure.Read);
+                hereRoute.Data(origin, proxy, source.TransportName, DataPathMeasure.Read).Data(proxy, DataPathNode.Server, "tunnel", DataPathMeasure.Read);
             }
             else
             {
-                hereRoute.Data(sourceNode, DataPathNode.Server, source.TransportName, DataPathMeasure.Read);
+                hereRoute.Data(origin, DataPathNode.Server, source.TransportName, DataPathMeasure.Read);
             }
 
             BeginFlow(disk.Key, ToStore(hereRoute, DataPathNode.Server, holder is null ? "local" : "repository lane"));

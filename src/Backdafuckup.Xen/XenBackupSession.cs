@@ -761,7 +761,7 @@ internal sealed class XenBackupSession : IVmBackupSession, Backdafuckup.Core.Arr
                 $"export size {XenFormat.Bytes(pool.Size)}, max request {XenFormat.Bytes(pool.MaxPayload)}, {pool.OpenConnections} of {connections} connection(s) open). Reading via NBD.");
             var host = connect.Host;
             return new NbdDiskReader(pool, connections * options.MaxInFlightPerConnection,
-                reconnects => _telemetry?.NbdReconnects(disk.StorageName, host, reconnects));
+                reconnects => _telemetry?.NbdReconnects(disk.StorageName, host, reconnects), host);
         }
 
         throw new XenNbdUnavailableException(
@@ -1239,8 +1239,11 @@ internal sealed class XenBackupSession : IVmBackupSession, Backdafuckup.Core.Arr
 }
 
 /// <summary>Exposes an NBD connection pool as a data-mover disk reader.</summary>
-internal sealed class NbdDiskReader(NbdConnectionPool pool, int maxConcurrentRequests, Action<int>? reportReconnects = null) : IDiskReader
+internal sealed class NbdDiskReader(NbdConnectionPool pool, int maxConcurrentRequests, Action<int>? reportReconnects = null, string remoteHost = "")
+    : IDiskReader, INetworkDiskSource
 {
+    public string RemoteHost => remoteHost;
+
     public long Capacity => pool.Size;
 
     public string TransportName => "nbd";
