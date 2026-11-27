@@ -7,9 +7,14 @@ namespace Backdafuckup.Core.Proxies;
 /// <param name="SanRefusal">Why the proxy offers no SAN access (its self-check), one reason per line, or null.</param>
 /// <param name="Platform">Where the agent runs, <see cref="ProxyPlatforms"/> (null: an agent from before, Linux).</param>
 /// <param name="Automatic">Whether automatic proxy selection may pick it; false: only jobs that name it use it.</param>
+/// <param name="Interfaces">Its network interfaces as its agent reported them (null: an agent that does not report them).</param>
+/// <param name="Addresses">Its addresses as its agent reported them.</param>
+/// <param name="RemoteAddress">Its address as this server sees its control connection.</param>
+/// <param name="ServerAddress">This server's address the proxy's control connection came in on.</param>
 public sealed record ProxyInfo(
     Guid Id, string Name, string? HostName, string? SmbiosUuid, string? BiosSerial, IReadOnlyList<string> Capabilities, string? InitiatorName = null, string? SanRefusal = null,
-    string? Platform = null, bool Automatic = true)
+    string? Platform = null, bool Automatic = true, IReadOnlyList<HostInterface>? Interfaces = null, IReadOnlyList<string>? Addresses = null, string? RemoteAddress = null,
+    string? ServerAddress = null)
 {
     /// <summary>Whether a job or restore may use it: one with its own list when the list names it, one without when it is automatic.</summary>
     public bool UsableFor(IReadOnlyCollection<Guid>? allowed) => allowed is { Count: > 0 } ? allowed.Contains(Id) : Automatic;

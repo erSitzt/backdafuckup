@@ -111,6 +111,6 @@ public sealed record DataPathSettingsDto(bool Recording);
 
 /// <summary>A session's path in one line for the sessions list.</summary>
 /// <param name="Chain">The nodes of the main data route: "esx-02 › proxy-a › lab1".</param>
-/// <param name="BytesPerSecond">Ø end to end (the store or last data edge).</param>
+/// <param name="BytesPerSecond">Ø of the first hop: what the session takes from its source.</param>
 /// <param name="Bottleneck">"proxy-a → proxy-b, 92 % busy", or null.</param>
 public sealed record DataPathSummaryDto(string Chain, double? BytesPerSecond, string? Bottleneck);

@@ -11,8 +11,10 @@ public sealed record ProxyAgentSettings(Uri ServerUrl, Guid ProxyId, string Agen
 /// <summary>What the agent tells the server about the machine it runs on.</summary>
 /// <param name="Platform">Where the agent runs (<see cref="Core.Proxies.ProxyPlatforms"/>); null: this process's.</param>
 /// <param name="HotAdd">Whether it offers HotAdd: only the Linux agent, which may run in a VM.</param>
+/// <param name="Interfaces">Its network interfaces (for the data path view); null: not reported.</param>
 public sealed record ProxyHostInfo(
-    string HostName, string? SmbiosUuid, string? BiosSerial, IReadOnlyList<string> Addresses, string AgentVersion, string? FilesHash, string? Platform = null, bool HotAdd = true);
+    string HostName, string? SmbiosUuid, string? BiosSerial, IReadOnlyList<string> Addresses, string AgentVersion, string? FilesHash, string? Platform = null, bool HotAdd = true,
+    IReadOnlyList<Core.Proxies.HostInterface>? Interfaces = null);
 
 /// <summary>
 /// The proxy agent's side of the control connection: connects out to the server (and again after a break), reports
@@ -105,6 +107,7 @@ public sealed class ProxyAgentClient(
             SmbiosUuid = host.SmbiosUuid,
             BiosSerial = host.BiosSerial,
             Addresses = host.Addresses,
+            Interfaces = host.Interfaces,
             Capabilities =
             [
                 .. host.HotAdd ? [ProxyAgentProtocol.CapabilityHotAdd] : Array.Empty<string>(),

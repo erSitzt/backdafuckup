@@ -320,7 +320,7 @@ internal static class Program
             var (uuid, serial) = await WindowsHostFacts.ReadAsync(powershell, cancellationToken).ConfigureAwait(false);
             client = new ProxyAgentClient(
                 new ProxyAgentSettings(server, config.ProxyId, config.AgentKey),
-                new ProxyHostInfo(Environment.MachineName, uuid, serial, Addresses(), version, hash, ProxyPlatforms.Windows, HotAdd: false),
+                new ProxyHostInfo(Environment.MachineName, uuid, serial, Addresses(), version, hash, ProxyPlatforms.Windows, HotAdd: false, Interfaces: HostInterfaces.Current()),
                 new WindowsBlockDevices(new Win32Disks(), powershell),
                 (uri, bearer, ct) => ConnectAsync(uri, bearer, config.ServerPins, ct),
                 AgentLog.Write,
@@ -337,7 +337,7 @@ internal static class Program
         {
             client = new ProxyAgentClient(
                 new ProxyAgentSettings(server, config.ProxyId, config.AgentKey),
-                new ProxyHostInfo(Environment.MachineName, ReadDmi("product_uuid"), ReadDmi("product_serial"), Addresses(), version, hash, ProxyPlatforms.Linux),
+                new ProxyHostInfo(Environment.MachineName, ReadDmi("product_uuid"), ReadDmi("product_serial"), Addresses(), version, hash, ProxyPlatforms.Linux, Interfaces: HostInterfaces.Current()),
                 new LinuxBlockDevices(),
                 (uri, bearer, ct) => ConnectAsync(uri, bearer, config.ServerPins, ct),
                 AgentLog.Write,

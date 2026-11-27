@@ -295,6 +295,30 @@ public sealed class DataPathRecorder
         }
     }
 
+    /// <summary>Data hops whose network interfaces were not looked up yet.</summary>
+    internal IReadOnlyList<DataPathLeg> Unresolved()
+    {
+        lock (_lock)
+        {
+            return [.. _edges.Where(e => !e.Resolved && e.Leg.Kind == DataPathEdgeKinds.Data).Select(e => e.Leg)];
+        }
+    }
+
+    /// <summary>The interfaces on both ends of a hop (null where not known); looked up once.</summary>
+    internal void SetInterfaces(string legId, DataPathInterfaceDto? from, DataPathInterfaceDto? to)
+    {
+        lock (_lock)
+        {
+            if (_edgesById.TryGetValue(legId, out var edge))
+            {
+                edge.FromInterface = from;
+                edge.ToInterface = to;
+                edge.Resolved = true;
+                _changed |= from is not null || to is not null;
+            }
+        }
+    }
+
     /// <summary>Whether anything was declared (a path to show).</summary>
     public bool HasPath
     {
@@ -461,12 +485,19 @@ public sealed class DataPathRecorder
         string? reason = null;
         if (Recording)
         {
+            var links = edges.Where(e => e.LinkUse >= BottleneckThreshold).OrderByDescending(e => e.LinkUse).FirstOrDefault();
             var candidates = edges.Where(e => e.Busy is not null).Select(e => (e.Id, Busy: e.Busy!.Value, Label: $"{Name(nodes, e.From)} → {Name(nodes, e.To)}"))
                 .Concat(nodes.Where(n => n.Busy is not null && n.Roles.Contains("read", StringComparer.Ordinal))
                     .Select(n => (n.Id, Busy: n.Busy!.Value, Label: $"processing on {n.Name}")))
                 .OrderByDescending(c => c.Busy)
                 .ToList();
-            if (candidates.FirstOrDefault() is { Id: not null } top && top.Busy >= BottleneckThreshold)
+            if (links is not null)
+            {
+                // A link that runs near its speed limits the session, whatever the stages measure.
+                bottleneck = links.Id;
+                reason = $"{Name(nodes, links.From)} → {Name(nodes, links.To)}, link {links.LinkUse!.Value.ToString("P0", CultureInfo.InvariantCulture)} used";
+            }
+            else if (candidates.FirstOrDefault() is { Id: not null } top && top.Busy >= BottleneckThreshold)
             {
                 bottleneck = top.Id;
                 reason = $"{top.Label}, {top.Busy.ToString("P0", CultureInfo.InvariantCulture)} busy";
@@ -521,6 +552,12 @@ public sealed class DataPathRecorder
         public double? Busy { get; set; }
 
         public double? LastBusy { get; set; }
+
+        public bool Resolved { get; set; }
+
+        public DataPathInterfaceDto? FromInterface { get; set; }
+
+        public DataPathInterfaceDto? ToInterface { get; set; }
 
         /// <summary>Counts the flows' bytes up to <paramref name="now"/>; true when anything moved.</summary>
         public bool Advance(DateTimeOffset from, DateTimeOffset now, DateTimeOffset started, int bucketSeconds)
@@ -581,16 +618,26 @@ public sealed class DataPathRecorder
             return delta > 0;
         }
 
-        public DataPathEdgeDto ToDto(bool recording) => new(Leg.Id, Leg.From.Id, Leg.To.Id, Leg.Kind, Leg.Transport)
+        public DataPathEdgeDto ToDto(bool recording)
         {
-            Bytes = recording ? Bytes : 0,
-            ActiveSeconds = recording ? Math.Round(ActiveSeconds, 1) : 0,
-            AverageBytesPerSecond = recording && ActiveSeconds > 0 ? Math.Round(Bytes / ActiveSeconds) : 0,
-            RecentBytesPerSecond = recording && Recent is { } r ? Math.Round(r) : null,
-            Buckets = recording ? [.. Buckets] : [],
-            Active = recording && Active,
-            Busy = recording ? Round(LastBusy) : null,
-        };
+            var average = recording && ActiveSeconds > 0 ? Math.Round(Bytes / ActiveSeconds) : 0;
+            var speed = new[] { FromInterface?.SpeedBitsPerSecond, ToInterface?.SpeedBitsPerSecond }.Where(s => s is > 0).Min();
+            return new DataPathEdgeDto(Leg.Id, Leg.From.Id, Leg.To.Id, Leg.Kind, Leg.Transport)
+            {
+                Bytes = recording ? Bytes : 0,
+                ActiveSeconds = recording ? Math.Round(ActiveSeconds, 1) : 0,
+                AverageBytesPerSecond = average,
+                RecentBytesPerSecond = recording && Recent is { } r ? Math.Round(r) : null,
+                Buckets = recording ? [.. Buckets] : [],
+                Active = recording && Active,
+                Busy = recording ? Round(LastBusy) : null,
+                FromInterface = FromInterface,
+                ToInterface = ToInterface,
+
+                // The share of the slower end's link speed the hop used on average.
+                LinkUse = recording && speed is { } bits && average > 0 ? Math.Round(Math.Min(1, average * 8 / bits), 3) : null,
+            };
+        }
 
         private static DateTimeOffset Min(DateTimeOffset a, DateTimeOffset b) => a < b ? a : b;
 
@@ -735,7 +782,8 @@ public static class DataPathSummary
 {
     /// <summary>
     /// The main data route: from the first source along the data edges that carried the most, its names joined; Ø of its
-    /// last hop (end to end); the bottleneck's reason.
+    /// first hop (what the session takes from its source; later hops carry less after deduplication and compression); the
+    /// bottleneck's reason.
     /// </summary>
     public static DataPathSummaryDto? Of(DataPathDto? path)
     {
@@ -750,11 +798,11 @@ public static class DataPathSummary
                     ?? path.Nodes[0];
         var names = new List<string> { start.Name };
         var visited = new HashSet<string>(StringComparer.Ordinal) { start.Id };
-        DataPathEdgeDto? last = null;
+        DataPathEdgeDto? first = null;
         var current = start.Id;
         while (data.Where(e => e.From == current && !visited.Contains(e.To)).OrderByDescending(e => e.Bytes).FirstOrDefault() is { } next && names.Count < 6)
         {
-            last = next;
+            first ??= next;
             current = next.To;
             visited.Add(current);
             names.Add(path.Nodes.FirstOrDefault(n => n.Id == current)?.Name ?? current);
@@ -762,7 +810,7 @@ public static class DataPathSummary
 
         return new DataPathSummaryDto(
             string.Join(" › ", names),
-            path.Recording && last is { AverageBytesPerSecond: > 0 } end ? end.AverageBytesPerSecond : null,
+            path.Recording && first is { AverageBytesPerSecond: > 0 } from ? from.AverageBytesPerSecond : null,
             path.BottleneckReason);
     }
 }
@@ -819,6 +867,7 @@ public sealed class DataPaths : IDisposable
     private readonly IDbContextFactory<AppDbContext> _dbFactory;
     private readonly ILiveNotifier _notifier;
     private readonly DataPathSettings _settings;
+    private readonly DataPathInterfaces _interfaces;
     private readonly TimeProvider _time;
     private readonly ILogger<DataPaths> _logger;
     private readonly TimeSpan _interval;
@@ -830,12 +879,13 @@ public sealed class DataPaths : IDisposable
     private long _ticks;
 
     public DataPaths(
-        IDbContextFactory<AppDbContext> dbFactory, ILiveNotifier notifier, DataPathSettings settings, IOptions<EngineOptions> options, TimeProvider time,
-        IMeterFactory meterFactory, ILogger<DataPaths> logger)
+        IDbContextFactory<AppDbContext> dbFactory, ILiveNotifier notifier, DataPathSettings settings, DataPathInterfaces interfaces, IOptions<EngineOptions> options,
+        TimeProvider time, IMeterFactory meterFactory, ILogger<DataPaths> logger)
     {
         _dbFactory = dbFactory;
         _notifier = notifier;
         _settings = settings;
+        _interfaces = interfaces;
         _time = time;
         _logger = logger;
         _interval = options.Value.DataPathTick > TimeSpan.Zero ? options.Value.DataPathTick : TimeSpan.FromSeconds(30);
@@ -876,6 +926,7 @@ public sealed class DataPaths : IDisposable
 
         try
         {
+            await ResolveAsync(recorder).ConfigureAwait(false);
             var (path, _) = recorder.Tick(_time.GetUtcNow());
             await WriteAsync(sessionId, path).ConfigureAwait(false);
             await _notifier.DataPathUpdatedAsync(sessionId, path).ConfigureAwait(false);
@@ -908,6 +959,7 @@ public sealed class DataPaths : IDisposable
 
                 try
                 {
+                    await ResolveAsync(recorder).ConfigureAwait(false);
                     var (path, changed) = recorder.Tick(now);
                     if (!changed || path.Nodes.Count == 0)
                     {
@@ -939,6 +991,29 @@ public sealed class DataPaths : IDisposable
     {
         _timer?.Dispose();
         _tickGate.Dispose();
+    }
+
+    /// <summary>The interfaces of new hops (recording only: switched off, nothing is looked up).</summary>
+    private async Task ResolveAsync(DataPathRecorder recorder)
+    {
+        if (!recorder.Recording)
+        {
+            return;
+        }
+
+        foreach (var leg in recorder.Unresolved())
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try
+            {
+                var (from, to) = await _interfaces.ForAsync(leg, timeout.Token).ConfigureAwait(false);
+                recorder.SetInterfaces(leg.Id, from, to);
+            }
+            catch (OperationCanceledException)
+            {
+                recorder.SetInterfaces(leg.Id, null, null);
+            }
+        }
     }
 
     private async Task WriteAsync(Guid sessionId, DataPathDto path)

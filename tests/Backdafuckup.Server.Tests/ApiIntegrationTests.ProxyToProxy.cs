@@ -61,6 +61,13 @@ public sealed partial class ApiIntegrationTests
             Assert.DoesNotContain(path.Edges, e => e.Transport is "tunnel" or "repository lane");
             Assert.EndsWith("proxy01 › On a proxy (app04)", summary!.Chain, StringComparison.Ordinal);
 
+            // The interfaces of the data port hop (P2): proxy01's toward repo-proxy (no shared subnet: its default route), repo-proxy's
+            // toward proxy01; the link use from the 1 GbE both report. HotAdd is local to proxy01: no interface.
+            Assert.Equal(new DataPathInterfaceDto("eth0", "10.26.16.91", "10.26.16.0/24", 1_000_000_000), port.FromInterface);
+            Assert.Equal(new DataPathInterfaceDto("eth0", "127.0.0.1", "127.0.0.0/24", 1_000_000_000), port.ToInterface);
+            Assert.Equal(Math.Round(Math.Min(1, port.AverageBytesPerSecond * 8 / 1e9), 3), port.LinkUse);
+            Assert.Null(hotAdd.FromInterface ?? hotAdd.ToInterface);
+
             // Incremental, with the recording switched off: the same path, without numbers.
             Assert.False((await Read<DataPathSettingsDto>(client.PutAsJsonAsync("/api/settings/data-path", new DataPathSettingsDto(false), Ct))).Recording);
             lab.Write(disks[0], 20L << 20, RandomNumberGenerator.GetBytes(128 << 10));
@@ -195,7 +202,8 @@ public sealed partial class ApiIntegrationTests
             host => Task.FromResult(ProxyDataPort.Open(host, log.Enqueue, 0, IPAddress.Loopback))) { MaxPause = TimeSpan.FromMilliseconds(300) };
         agent = new ProxyAgentClient(
             new ProxyAgentSettings(_factory.Server.BaseAddress, id, key),
-            new ProxyHostInfo($"{name}.corp.example", hotAdd ? Vsphere.ProxySmbiosUuid : null, null, addresses, "test", null),
+            new ProxyHostInfo($"{name}.corp.example", hotAdd ? Vsphere.ProxySmbiosUuid : null, null, addresses, "test", null,
+                Interfaces: [.. addresses.Select((a, i) => new Core.Proxies.HostInterface($"eth{i}", [$"{a}/24"], 1_000_000_000, DefaultRoute: i == 0))]),
             hotAdd ? Vsphere.ProxyDevices : new FileBlockDevices(),
             async (uri, bearer, ct) =>
             {

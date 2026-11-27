@@ -85,7 +85,7 @@ public static class ProxyEndpoints
             }
 
             using var socket = await http.WebSockets.AcceptWebSocketAsync(accept);
-            await Agents.AgentSocketShutdown.RunAsync(socket, lifetime, ct, token => agents.RunControlAsync(proxy, socket, Remote(http), token));
+            await Agents.AgentSocketShutdown.RunAsync(socket, lifetime, ct, token => agents.RunControlAsync(proxy, socket, Remote(http), token, Addresses(http)));
             return Results.Empty;
         }).AllowAnonymous().ExcludeFromDescription();
 
@@ -218,6 +218,13 @@ public static class ProxyEndpoints
 
             return Results.Empty;
         }).AllowAnonymous().ExcludeFromDescription();
+    }
+
+    /// <summary>The proxy's address and this server's on the connection (IPv4 when mapped).</summary>
+    private static (string? Proxy, string? Server) Addresses(HttpContext http)
+    {
+        static string? Plain(System.Net.IPAddress? address) => (address is { IsIPv4MappedToIPv6: true } ? address.MapToIPv4() : address)?.ToString();
+        return (Plain(http.Connection.RemoteIpAddress), Plain(http.Connection.LocalIpAddress));
     }
 
     private static string Remote(HttpContext http)

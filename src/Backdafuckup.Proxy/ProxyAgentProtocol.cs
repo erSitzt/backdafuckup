@@ -210,6 +210,9 @@ public sealed record ProxyAgentMessage
 
     public IReadOnlyList<string>? Addresses { get; init; }
 
+    /// <summary>Hello: the agent's network interfaces (name, addresses with prefix, link speed, default route), for the data path view.</summary>
+    public IReadOnlyList<Core.Proxies.HostInterface>? Interfaces { get; init; }
+
     public IReadOnlyList<string>? Capabilities { get; init; }
 
     public IReadOnlyList<ProxyDevice>? Devices { get; init; }

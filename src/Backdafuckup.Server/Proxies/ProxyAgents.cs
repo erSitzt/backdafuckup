@@ -166,7 +166,8 @@ public sealed class ProxyAgents(
     }
 
     /// <summary>The proxy's control connection, until it closes.</summary>
-    internal async Task RunControlAsync(ProxyEntity proxy, WebSocket socket, string remote, CancellationToken cancellationToken)
+    /// <param name="addresses">The proxy's address and this server's, as the connection shows them (for the data path's interfaces).</param>
+    internal async Task RunControlAsync(ProxyEntity proxy, WebSocket socket, string remote, CancellationToken cancellationToken, (string? Proxy, string? Server) addresses = default)
     {
         ProxyAgentMessage? hello;
         try
@@ -192,7 +193,10 @@ public sealed class ProxyAgents(
         }
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var connection = new ProxyConnection(proxy.Id, proxy.Name, socket, hello, stop) { Automatic = !proxy.ExcludeFromAutomatic };
+        var connection = new ProxyConnection(proxy.Id, proxy.Name, socket, hello, stop)
+        {
+            Automatic = !proxy.ExcludeFromAutomatic, RemoteAddress = addresses.Proxy, ServerAddress = addresses.Server,
+        };
         if (_connections.TryGetValue(proxy.Id, out var older))
         {
             await older.Stop.CancelAsync().ConfigureAwait(false);
@@ -882,7 +886,7 @@ public sealed class ProxyAgents(
 
     public IReadOnlyList<ProxyInfo> Connected() =>
         [.. _connections.Values.Select(c => new ProxyInfo(c.ProxyId, c.Name, c.Hello.HostName, c.Hello.SmbiosUuid, c.Hello.BiosSerial, c.Hello.Capabilities ?? [], c.Hello.InitiatorName, c.Hello.SanRefusal,
-            ProxyPlatforms.Of(c.Hello.Platform), c.Automatic))];
+            ProxyPlatforms.Of(c.Hello.Platform), c.Automatic, c.Hello.Interfaces, c.Hello.Addresses, c.RemoteAddress, c.ServerAddress))];
 
     public async Task LoginIscsiAsync(Guid proxyId, IReadOnlyList<string> portals, string targetIqn, CancellationToken cancellationToken)
     {
@@ -1202,6 +1206,12 @@ internal sealed class ProxyConnection(Guid proxyId, string name, WebSocket socke
 
     /// <summary>Whether automatic proxy selection may pick it (the proxy's setting, kept current while it is connected).</summary>
     public bool Automatic { get; set; } = true;
+
+    /// <summary>The proxy's address as this server sees the control connection.</summary>
+    public string? RemoteAddress { get; init; }
+
+    /// <summary>This server's address the control connection came in on.</summary>
+    public string? ServerAddress { get; init; }
 
     /// <summary>The data port the agent opened for other proxies (stage 5), and its TLS key; null: none.</summary>
     public (int Port, string Pin)? Data { get; set; }

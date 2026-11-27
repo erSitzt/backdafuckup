@@ -735,6 +735,7 @@ public static class EngineServiceCollectionExtensions
         services.AddSingleton<SessionQueue>();
         services.AddSingleton<SessionTracker>();
         services.AddSingleton<DataPathSettings>();
+        services.AddSingleton<DataPathInterfaces>();
         services.AddSingleton<DataPaths>();
         services.AddSingleton<SessionEventWriter>();
         services.AddHostedService(sp => sp.GetRequiredService<SessionEventWriter>());
