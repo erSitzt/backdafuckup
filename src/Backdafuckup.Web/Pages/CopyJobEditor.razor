@@ -6,8 +6,8 @@
 @inject NavigationManager Navigation
 @inject AuthState Auth
 
-<PageTitle>@(Id is null ? "New copy job" : _name) – backdafuckup</PageTitle>
-<PageHeader Title="@(Id is null ? "New copy job" : $"Copy job {_name}")" Back="/jobs"
+<PageTitle>@(Id is null ? "New Copy Job" : $"Edit {_name}") – backdafuckup</PageTitle>
+<PageHeader Title="@(Id is null ? "New Copy Job" : $"Edit {_name}")" Back="/jobs"
             Description="Copies the restore points of backup jobs into another repository (another storage, a proxy at another site), with a retention of their own." />
 
 @if (_backupJobs is null || _repositories is null)
@@ -20,7 +20,7 @@ else
         <div class="form-wide">
             <div class="field-grid cols-2">
                 <MudTextField @bind-Value="_name" Label="Name" Variant="Variant.Outlined" MaxLength="100" />
-                <MudTextField @bind-Value="_description" Label="Description (optional)" Variant="Variant.Outlined" />
+                <MudTextField @bind-Value="_description" Label="Description" Variant="Variant.Outlined" />
             </div>
 
             <div class="form-subhead">What and where to</div>
@@ -42,7 +42,7 @@ else
                     }
                 </MudSelect>
             </div>
-            <MudCheckBox T="bool" @bind-Value="_sql" Label="With their SQL Server backups (log and full backups), for point-in-time restores from the copies" Color="Color.Primary" />
+            <MudCheckBox T="bool" @bind-Value="_sql" Label="With their SQL Server log and full backups, for point-in-time restores from the copies" Color="Color.Primary" />
 
             <div class="form-subhead">When</div>
             <MudRadioGroup T="string" @bind-Value="_mode">
@@ -53,8 +53,8 @@ else
             {
                 <div class="field-grid cols-fixed mt-2">
                     <MudSelect T="string" @bind-Value="_scheduleKind" Label="Schedule" Variant="Variant.Outlined">
-                        <MudSelectItem T="string" Value="@("Daily")">daily</MudSelectItem>
-                        <MudSelectItem T="string" Value="@("Weekly")">weekly</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("Daily")">Daily</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("Weekly")">Weekly</MudSelectItem>
                     </MudSelect>
                     <MudTextField @bind-Value="_time" Label="At (HH:mm)" Variant="Variant.Outlined" />
                 </div>
@@ -64,7 +64,7 @@ else
                 }
             }
 
-            <MudSwitch T="bool" @bind-Value="_windowOn" Label="Only in a time window (e.g. at night over a slow link)" Color="Color.Primary" Class="mt-2" />
+            <MudSwitch T="bool" @bind-Value="_windowOn" Label="Only in a time window" Color="Color.Primary" Class="mt-2" />
             @if (_windowOn)
             {
                 <div class="field-grid cols-fixed mt-2">
@@ -72,27 +72,28 @@ else
                     <MudTextField @bind-Value="_windowEnd" Label="To (HH:mm)" Variant="Variant.Outlined" HelperText="Before the start: the next day." />
                 </div>
                 <WeekdayPicker Days="_windowDays" />
-                <MudText Typo="Typo.caption" Class="help-text">
+                <Hint Class="mt-2 mb-4" Manual="copy-jobs#when-a-copy-job-runs">
                     A copy still running at the window's end pauses and continues at its next start; what it sent so far is not sent again.
-                </MudText>
+                </Hint>
             }
             <div class="field-grid cols-fixed mt-2">
-                <MudTextField @bind-Value="_timeZone" Label="Time zone (IANA, e.g. Europe/Berlin)" Variant="Variant.Outlined"
-                              HelperText="For the schedule, the window and the weekly, monthly and yearly points." />
-                <MudNumericField T="int?" @bind-Value="_maxMBps" Label="At most MB/s (empty: no limit)" Min="1" Max="100000" Variant="Variant.Outlined" Clearable="true" />
+                <MudTextField @bind-Value="_timeZone" Label="Time zone" Variant="Variant.Outlined"
+                              HelperText="An IANA name, such as Europe/Berlin. It counts for the schedule, the window and the weekly, monthly and yearly points." />
+                <MudNumericField T="int?" @bind-Value="_maxMBps" Label="Speed limit (MB/s)" Min="1" Max="100000" Variant="Variant.Outlined" Clearable="true"
+                                 HelperText="Empty: no limit." />
             </div>
 
             <div class="form-subhead">Keep</div>
             <div class="field-grid cols-fixed">
-                <MudNumericField @bind-Value="_retention" Label="Restore points" Min="1" Max="10000" Variant="Variant.Outlined" HelperText="Newest copies per VM" />
-                <MudNumericField @bind-Value="_weekly" Label="Weekly" Min="0" Max="520" Variant="Variant.Outlined" HelperText="Weeks, from Monday" />
-                <MudNumericField @bind-Value="_monthly" Label="Monthly" Min="0" Max="240" Variant="Variant.Outlined" HelperText="Months" />
-                <MudNumericField @bind-Value="_yearly" Label="Yearly" Min="0" Max="100" Variant="Variant.Outlined" HelperText="Years" />
+                <MudNumericField @bind-Value="_retention" Label="Restore points" Min="1" Max="10000" Variant="Variant.Outlined" HelperText="Newest copies per VM or computer." />
+                <MudNumericField @bind-Value="_weekly" Label="Weekly" Min="0" Max="520" Variant="Variant.Outlined" HelperText="Weeks, from Monday. 0: none." />
+                <MudNumericField @bind-Value="_monthly" Label="Monthly" Min="0" Max="240" Variant="Variant.Outlined" HelperText="Months. 0: none." />
+                <MudNumericField @bind-Value="_yearly" Label="Yearly" Min="0" Max="100" Variant="Variant.Outlined" HelperText="Years. 0: none." />
             </div>
-            <MudText Typo="Typo.caption" Class="help-text">
-                The copies have their own retention, independent of the backup job's: a restore point the backup job has deleted stays as a copy. Only restore points
+            <Hint Class="mt-2 mb-4" Manual="copy-jobs#what-a-copy-job-keeps">
+                The copies have their own <Term Key="retention">retention</Term>: a restore point the backup job has deleted stays as a copy. Only restore points
                 this retention keeps are copied; older ones of a first run are left out.
-            </MudText>
+            </Hint>
 
             <MudSwitch T="bool" @bind-Value="_enabled" Label="Enabled" Color="Color.Primary" />
         </div>

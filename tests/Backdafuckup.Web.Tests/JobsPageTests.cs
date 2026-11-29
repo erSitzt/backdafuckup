@@ -30,6 +30,7 @@ public sealed class JobsPageTests : BunitContext
         Services.AddMudServices();
         Services.AddSingleton(new ApiClient(new HttpClient(_api) { BaseAddress = new Uri("https://backup.test/") }));
         Services.AddScoped<LiveConnection>();
+        Services.AddScoped<HelpState>();
         _api.Answers["api/jobs"] = new List<JobDto>
         {
             Job(OwnJob, "dev nightly", 0, ("vm-dev1", "dev-web01"), ("vm-dev2", "dev-db01")),
@@ -107,6 +108,26 @@ public sealed class JobsPageTests : BunitContext
         Assert.Contains("after each backup · 20:00–06:00 · ≤ 50 MB/s", cut.Markup, StringComparison.Ordinal);
         Assert.Contains("3 restore point(s)", cut.Markup, StringComparison.Ordinal);
         Assert.False(RunButton(cut, "Offsite").HasAttribute("disabled"));
+    }
+
+    [Fact]
+    public void A_computer_job_counts_computers_with_the_computer_icon()
+    {
+        TestAuth.SignedIn(Services, UserRoles.Operator);
+        _api.Answers["api/tape/jobs"] = new List<TapeJobDto>();
+        _api.Answers["api/copy-jobs"] = new List<CopyJobDto>();
+        _api.Answers["api/sql/schedules"] = new List<SqlScheduleDto>();
+        _api.Answers["api/connections"] = new List<ConnectionDto>
+        {
+            new(PoolId, "Computers", "Computers", string.Empty, 0, null, null, null, null, "Connected", null, null, string.Empty, false, []),
+        };
+        var cut = Render<Jobs>();
+        cut.WaitForAssertion(() => Assert.Contains("2 computers", cut.Markup, StringComparison.Ordinal));
+
+        var row = cut.FindAll("tbody tr").Single(r => r.TextContent.Contains("dev nightly", StringComparison.Ordinal));
+        Assert.NotNull(row.QuerySelector(".kind-icon.kind-computer"));
+        Assert.DoesNotContain("pool", row.TextContent, StringComparison.Ordinal);
+        Assert.Contains("GET api/connections", _api.Requests);
     }
 
     private static JobDto Job(Guid id, string name, int hidden, params (string Id, string Name)[] vms) =>

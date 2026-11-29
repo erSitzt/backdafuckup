@@ -51,18 +51,18 @@ else
                     </MudSimpleTable>
                     @if (IsVcenter(pool))
                     {
-                        <MudText Typo="Typo.body2" Class="mb-3">
-                            Backups and restores read and write disks through a backup proxy VM in this vCenter (HotAdd; see <MudLink Href="/infrastructure/proxies">Backup Proxies</MudLink>),
-                            with changed block tracking for incremental backups. ESXi host certificates are only used to copy the agent into guests through VMware Tools.
-                        </MudText>
+                        <Hint Class="mb-3" Manual="vsphere#set-up-a-backup-proxy">
+                            Backups and restores read and write disks through a <Term Key="backup-proxy">backup proxy</Term> VM in this vCenter, under
+                            <MudLink Href="/infrastructure/proxies">Backup Proxies</MudLink>. The ESXi hosts' certificates are used only to copy the agent into guests through VMware Tools.
+                        </Hint>
                     }
                     else
                     {
-                        <MudText Typo="Typo.body2" Class="mb-3">
-                            Backups read disks over NBD. A pool network needs the NBD purpose, e.g.
-                            <span class="mono">xe network-param-add param-name=purpose param-key=nbd uuid=&lt;network-uuid&gt;</span>
-                            (see Inventory for the NBD state of each network).
-                        </MudText>
+                        <Hint Class="mb-3" Manual="xcp-ng-pools#enable-nbd-on-a-pool-network">
+                            Backups read disks over <Term Key="nbd">NBD</Term>: give a pool network the NBD purpose with
+                            <span class="mono">xe network-param-add param-name=purpose param-key=nbd uuid=&lt;network-uuid&gt;</span>.
+                            <MudLink Href="/inventory">Inventory</MudLink> shows the NBD state of each network.
+                        </Hint>
                     }
                     <RoleGate Min="@UserRoles.Operator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" OnClick="@(() => RescanAsync(pool))" Class="mr-2">Rescan</MudButton></RoleGate>
                     <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" OnClick="@(() => RemoveAsync(pool))">Remove</MudButton></RoleGate>

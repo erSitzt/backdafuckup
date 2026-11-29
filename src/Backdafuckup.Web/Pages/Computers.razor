@@ -4,8 +4,12 @@
 @inject NavigationManager Navigation
 
 <PageTitle>Computers – backdafuckup</PageTitle>
-<PageHeader Title="Computers"
-            Description="Physical computers backed up by the backdafuckup agent on them: every fixed disk as an image through a VSS shadow copy, so a computer comes back as files, as a VM on XCP-ng or vSphere, or to bare metal. An agent outside the connected hypervisors is listed here by itself; an agent in a VM can be added by hand. Install the agent as for guests (Guest Agents: push over SMB, or the setup package).">
+<PageHeader Title="Computers">
+    <DescriptionContent>
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-1">
+            Physical computers backed up by the agent on them: every fixed disk as an image, or chosen folders file by file. <ManualLink To="computers" />
+        </MudText>
+    </DescriptionContent>
     <Actions>
         <MudButton Variant="Variant.Outlined" StartIcon="@AppIcons.Agent" Href="/infrastructure/agents">Guest agents and setup</MudButton>
         <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Href="/jobs/new?kind=computers">New computer job</MudButton></RoleGate>
@@ -90,10 +94,10 @@ else
             </MudSelect>
             <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" Color="Color.Primary" Disabled="@(HostList.Count == 0 || _credentialId == Guid.Empty || _installing)" OnClick="InstallAsync" Class="mt-1">Install</MudButton></RoleGate>
         </div>
-        <MudText Typo="Typo.caption" Class="help-text">
-            Over SMB (port 445 and the admin share ADMIN$ open to this server); for a local administrator account Windows also needs LocalAccountTokenFilterPolicy. Windows credentials are managed under
-            <MudLink Href="/infrastructure/credentials">Credentials</MudLink>. The setup package (Guest Agents → Download setup) installs it by group policy or software distribution instead.
-        </MudText>
+        <Hint Class="mt-3" Manual="computers#install-the-agent-on-computers">
+            The agent is installed over SMB: port 445 and the admin share ADMIN$ must be open to this server. Add accounts under
+            <MudLink Href="/infrastructure/credentials">Administration → Credentials</MudLink>. For group policy or software distribution, use the setup package under Guest Agents.
+        </Hint>
     </MudPaper>
 
     @if (Candidates.Any())
@@ -110,9 +114,9 @@ else
                 </MudSelect>
                 <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" Color="Color.Primary" Disabled="@(_candidate == Guid.Empty)" OnClick="AddAsync">Add</MudButton></RoleGate>
             </div>
-            <MudText Typo="Typo.caption" Class="help-text">
-                For a VM on a hypervisor this server does not back up (Hyper-V, Proxmox …), or to test computer backups with a VM. A VM of a connected pool is still backed up as a VM by its VM jobs.
-            </MudText>
+            <Hint Class="mt-3" Manual="computers#add-an-agents-machine-as-a-computer">
+                For a VM on a hypervisor this server does not back up, such as Hyper-V or Proxmox, or to test computer backups with a VM. A VM of a connected pool is still backed up as a VM by its VM jobs.
+            </Hint>
         </MudPaper>
     }
 }

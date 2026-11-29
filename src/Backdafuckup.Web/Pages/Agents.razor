@@ -3,10 +3,16 @@
 @inject ISnackbar Snackbar
 @inject IDialogService Dialogs
 @inject NavigationManager Navigation
+@inject AuthState Auth
 
-<PageTitle>Guest agents – backdafuckup</PageTitle>
-<PageHeader Title="Guest Agents"
-            Description="The backdafuckup agent in a Windows VM freezes the applications through VSS while the VM snapshot is taken, so backups are application-consistent (SQL Server, Active Directory, Exchange …). It only connects outbound to this server; no port has to be opened in the VM. Install it here over SMB (port 445, Windows administrator credentials) or with the setup package by group policy or software distribution.">
+<PageTitle>Guest Agents – backdafuckup</PageTitle>
+<PageHeader Title="Guest Agents">
+    <DescriptionContent>
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-1">
+            The agent in a Windows VM freezes its applications through <Term Key="vss">VSS</Term> while the VM snapshot is taken, so backups are
+            <Term Key="application-consistent">application-consistent</Term>. <ManualLink To="guest-agents" />
+        </MudText>
+    </DescriptionContent>
     <Actions>
         <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Download" Href="api/agents/package" Target="_blank" Disabled="@(_settings?.ServerUrl is null || _settings.Builds.Count == 0)">Download setup</MudButton></RoleGate>
     </Actions>
@@ -28,6 +34,7 @@
                     <MudTextField Value="@_settings.EnrollmentSecret" Label="Enrollment secret" ReadOnly="true" Variant="Variant.Outlined"
                                   InputType="@(_showSecret ? InputType.Text : InputType.Password)" Adornment="Adornment.End"
                                   AdornmentIcon="@(_showSecret ? Icons.Material.Filled.VisibilityOff : Icons.Material.Filled.Visibility)" OnAdornmentClick="@(() => _showSecret = !_showSecret)"
+                                  AdornmentAriaLabel="@(_showSecret ? "Hide the secret" : "Show the secret")"
                                   HelperText="Part of the setup package. Renewing it does not affect enrolled agents." />
                     <RoleGate Min="@UserRoles.Administrator"><MudButton Size="Size.Small" Color="Color.Warning" OnClick="RenewSecretAsync">Renew secret</MudButton></RoleGate>
                 </MudItem>
@@ -47,7 +54,7 @@
                         Agent builds:
                         @if (_settings.Builds.Count == 0)
                         {
-                            <span style="color:#c62828">none in <span class="mono">@_settings.PackageDirectory</span> (scripts/build-agent.sh)</span>
+                            <span style="color:#c62828">none. The server has no agent package in <span class="mono">@_settings.PackageDirectory</span>; ask whoever installed the server to add it.</span>
                         }
                         else
                         {
@@ -69,7 +76,7 @@
 }
 else if (_pools.Count == 0)
 {
-    <MudAlert Severity="Severity.Info">Add a virtualization pool first.</MudAlert>
+    <MudAlert Severity="Severity.Info">Add a pool or vCenter under Sources → Virtualization first.</MudAlert>
 }
 else
 {
@@ -95,7 +102,7 @@ else
     </MudPaper>
     @if (_credentials.Count == 0)
     {
-        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">For the push installation add Windows credentials first (<MudLink Href="/infrastructure/credentials">Windows Credentials</MudLink>).</MudAlert>
+        <Hint Class="mb-3" Manual="guest-agents#accounts-for-the-push-installation">For the push installation, add a Windows administrator account under <MudLink Href="/infrastructure/credentials">Administration → Credentials</MudLink> first.</Hint>
     }
 
     @if (_testing)
@@ -157,13 +164,13 @@ else
                 @if (context.Agent is { Online: true })
                 {
                     <RoleGate Min="@UserRoles.Operator"><MudTooltip Text="Test VSS: prepare, freeze for a moment and thaw (no snapshot)">
-                        <MudIconButton Size="Size.Small" Icon="@AppIcons.Verify" Disabled="_testing" OnClick="@(() => TestAsync(context.Agent))" />
+                        <MudIconButton Size="Size.Small" Icon="@AppIcons.Verify" Disabled="_testing" OnClick="@(() => TestAsync(context.Agent))" aria-label="Test VSS: prepare, freeze for a moment and thaw (no snapshot)" />
                     </MudTooltip></RoleGate>
                 }
                 @if (context.Agent is not null)
                 {
                     <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="Forget this agent (its key stops working; a running agent enrolls again)">
-                        <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.LinkOff" OnClick="@(() => ForgetAsync(context.Agent))" />
+                        <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.LinkOff" OnClick="@(() => ForgetAsync(context.Agent))" aria-label="Forget this agent (its key stops working; a running agent enrolls again)" />
                     </MudTooltip></RoleGate>
                 }
             </MudTd>
@@ -209,8 +216,13 @@ else
 
     protected override async Task OnInitializedAsync()
     {
-        _settings = await Api.GetAsync<AgentSettingsDto>("api/agents/settings");
-        _serverUrl = _settings.ServerUrl ?? $"{new Uri(Navigation.BaseUri).GetLeftPart(UriPartial.Authority)}/";
+        // The settings hold the enrollment secret: administrators only (the server refuses them to everyone else).
+        if (Auth.Can(UserRoles.Administrator))
+        {
+            _settings = await Api.GetAsync<AgentSettingsDto>("api/agents/settings");
+            _serverUrl = _settings.ServerUrl ?? $"{new Uri(Navigation.BaseUri).GetLeftPart(UriPartial.Authority)}/";
+        }
+
         _credentials = await Api.GetAsync<List<WindowsCredentialDto>>("api/credentials");
         _credentialId = _credentials.Count == 1 ? _credentials[0].Id : null;
         _pools = await Api.GetAsync<List<ConnectionDto>>("api/connections?kind=XenServer,VSphere");

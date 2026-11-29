@@ -7,8 +7,8 @@
 @inject LiveConnection Live
 @inject AuthState Auth
 
-<PageTitle>Backup jobs – backdafuckup</PageTitle>
-<PageHeader Title="Backup Jobs" Description="What is backed up, where to and when. Run a job now, or pause it.">
+<PageTitle>Backup Jobs – backdafuckup</PageTitle>
+<PageHeader Title="Backup Jobs" Description="What is backed up, where to and when; run a job now, or pause it.">
     <Actions><RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Href="/jobs/new">New job</MudButton></RoleGate></Actions>
 </PageHeader>
 
@@ -25,14 +25,14 @@ else
         </HeaderContent>
         <RowTemplate>
             <MudTd>
-                <span class="kind-icon @(IsCluster(context) ? ObjectKindUi.KubernetesCss : ObjectKindUi.VmCss)" title="@(IsCluster(context) ? "Kubernetes namespaces" : "VMs")">
-                    <MudIcon Icon="@(IsCluster(context) ? AppIcons.Kubernetes : AppIcons.Vm)" Size="Size.Small" Style="vertical-align: middle" />
+                <span class="kind-icon @ObjectKindUi.Css(ObjectKind(context))" title="@(IsCluster(context) ? "Kubernetes namespaces" : IsComputers(context) ? "Computers" : "VMs")">
+                    <MudIcon Icon="@ObjectKindUi.Icon(ObjectKind(context))" Size="Size.Small" Style="vertical-align: middle" />
                 </span>
                 <MudLink Href="@($"/jobs/{context.Id}")">@context.Name</MudLink>
                 @if (!context.Enabled) { <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Icon="@Icons.Material.Filled.PauseCircle">disabled</MudChip> }
                 <span class="cell-sub n-560">@Describe(context.Schedule) · next @Fmt.Time(context.NextRunUtc)@(SqlLine(context) is { } sql ? $" · {sql}" : "")</span>
             </MudTd>
-            <MudTd Class="c-760">@BacksUp(context)<span class="cell-sub">@(IsCluster(context) ? "cluster" : _vcenters.Contains(context.ConnectionId) ? "vCenter" : "pool") @context.ConnectionName</span>@if (context.HiddenObjects > 0) {<span class="cell-sub" title="The job backs up VMs of other teams too, which your roles on object groups do not show.">and @context.HiddenObjects more of other teams</span>}</MudTd>
+            <MudTd Class="c-760">@BacksUp(context)@if (!IsComputers(context)) {<span class="cell-sub">@(IsCluster(context) ? "cluster" : _vcenters.Contains(context.ConnectionId) ? "vCenter" : "pool") @context.ConnectionName</span>}@if (context.HiddenObjects > 0) {<span class="cell-sub" title="The job backs up VMs of other teams too, which your roles on object groups do not show.">and @context.HiddenObjects more of other teams</span>}</MudTd>
             <MudTd Class="c-950 nowrap">@context.RepositoryName</MudTd>
             <MudTd Class="c-560 nowrap">
                 @Describe(context.Schedule)
@@ -63,7 +63,7 @@ else
                 <div class="d-flex align-center justify-end">
                 @if (context.IsRunning)
                 {
-                    <MudTooltip Text="Open running session"><MudIconButton Icon="@Icons.Material.Filled.Visibility" OnClick="@(() => OpenRunningAsync(context))" /></MudTooltip>
+                    <MudTooltip Text="Open running session"><MudIconButton Icon="@Icons.Material.Filled.Visibility" OnClick="@(() => OpenRunningAsync(context))" aria-label="Open running session" /></MudTooltip>
                 }
                 else
                 {
@@ -90,7 +90,7 @@ else
             <MudSpacer />
             <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Storage" Href="/sql/databases">SQL Server</MudButton>
         </div>
-        <MudText Typo="Typo.body2" Class="mb-2">Log backups run on their interval inside the jobs' VMs, independent of the job schedule; native and system full backups on their own schedules.</MudText>
+        <Hint Class="mb-2" Manual="backup-jobs#sql-server-backups-log-chain">Log backups run on their interval inside the jobs' VMs, independent of the job schedule; native and system full backups on their own schedules.</Hint>
         <div class="cq">
         <MudTable Items="_sqlSchedules" Hover="true" Dense="true" Elevation="1" Breakpoint="Breakpoint.None">
             <HeaderContent>
@@ -134,9 +134,9 @@ else
         </div>
         @if (_copyJobs.Count == 0)
         {
-            <MudText Typo="Typo.body2" Class="help-text">
+            <Hint Manual="copy-jobs">
                 A copy job copies the restore points of backup jobs into another repository (other storage, a proxy at another site), with a retention of its own.
-            </MudText>
+            </Hint>
         }
         else
         {
@@ -234,6 +234,15 @@ else
 
     private bool IsCluster(JobDto job) => _clusters.Contains(job.ConnectionId);
 
+    private HashSet<Guid> _computers = [];
+
+    /// <summary>A job of the computers' built-in connection.</summary>
+    private bool IsComputers(JobDto job) => _computers.Contains(job.ConnectionId);
+
+    /// <summary>What the job's restore points hold, for the kind's icon and color.</summary>
+    private string ObjectKind(JobDto job) =>
+        IsCluster(job) ? RestorePointObjectKinds.KubernetesNamespace : IsComputers(job) ? RestorePointObjectKinds.Computer : RestorePointObjectKinds.Vm;
+
     /// <summary>
     /// Run, pause or resume: Operator, or Operator on object groups that hold every VM of the job (the server checks the same;
     /// a job with VMs of other teams, which the user does not see, never).
@@ -245,9 +254,14 @@ else
     private string? OperateNeeds(JobDto job) =>
         CanOperate(job) ? null : $"Needs the {UserRoles.Display(UserRoles.Operator)} role, or it on groups that hold every VM of the job";
 
-    /// <summary>What a job backs up: the whole cluster, its namespaces (and those chosen by labels), or its VMs.</summary>
+    /// <summary>What a job backs up: the whole cluster, its namespaces (and those chosen by labels), its computers or its VMs.</summary>
     private string BacksUp(JobDto job)
     {
+        if (IsComputers(job))
+        {
+            return $"{job.Objects.Count} {(job.Objects.Count == 1 ? "computer" : "computers")}";
+        }
+
         if (!IsCluster(job))
         {
             return $"{job.Objects.Count} {(job.Objects.Count == 1 ? "VM" : "VMs")}";
@@ -279,9 +293,10 @@ else
         _copyJobs = global ? await Api.GetAsync<List<CopyJobDto>>("api/copy-jobs") : [];
         _jobs = await Api.GetAsync<List<JobDto>>("api/jobs");
         _sqlSchedules = global ? await Api.GetAsync<List<SqlScheduleDto>>("api/sql/schedules") : [];
-        var connections = await Api.GetAsync<List<ConnectionDto>>("api/connections?kind=Kubernetes,VSphere");
+        var connections = await Api.GetAsync<List<ConnectionDto>>("api/connections?kind=Kubernetes,VSphere,Computers");
         _clusters = [.. connections.Where(c => c.Kind == "Kubernetes").Select(c => c.Id)];
         _vcenters = [.. connections.Where(c => c.Kind == "VSphere").Select(c => c.Id)];
+        _computers = [.. connections.Where(c => c.Kind == "Computers").Select(c => c.Id)];
     }
 
     /// <summary>"SQL log every 15 min" for a job with SQL Server backups, else null.</summary>

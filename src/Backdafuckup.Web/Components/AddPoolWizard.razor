@@ -14,7 +14,7 @@
         </MudToggleGroup>
         <MudText Typo="Typo.body2" Class="mb-3">
             @(Vcenter
-                ? "Enter the address of the vCenter Server (a standalone ESXi host is not enough: backups need vCenter for snapshots, change tracking and HotAdd). The certificate is shown for confirmation next."
+                ? "Enter the address of the vCenter Server. A standalone ESXi host is not enough: backups need vCenter for snapshots, change tracking and HotAdd. The certificate is shown for confirmation next."
                 : "Enter the address of any host of the pool. The certificate is shown for confirmation next.")
         </MudText>
         <MudStack Row="true" AlignItems="AlignItems.Start">
@@ -27,7 +27,7 @@
         @if (Vcenter)
         {
             <MudAlert Severity="Severity.Warning" Class="mb-3">
-                Verify the certificate before you trust it, e.g. compare the certificate SHA-256 with the one your browser shows for the vSphere Client, or on the
+                Verify the certificate before you trust it, for example compare the certificate SHA-256 with the one your browser shows for the vSphere Client, or on the
                 vCenter appliance: <span class="mono">openssl x509 -in /etc/vmware-vpx/ssl/rui.crt -noout -fingerprint -sha256</span>. The ESXi hosts' certificates
                 are then taken from vCenter.
             </MudAlert>
@@ -57,18 +57,18 @@
     {
         <MudStack>
             <MudTextField @bind-Value="_displayName" Label="Display name" Variant="Variant.Outlined" />
-            <MudTextField @bind-Value="_userName" Label="@(Vcenter ? "User name (vCenter SSO, e.g. backup@vsphere.local)" : "User name (pool admin)")" Variant="Variant.Outlined" />
+            <MudTextField @bind-Value="_userName" Label="User name" Variant="Variant.Outlined"
+                          HelperText="@(Vcenter ? "A vCenter SSO account, such as backup@vsphere.local." : "Usually root; with role-based access, an account with Pool Admin or Pool Operator.")" />
             <MudTextField @bind-Value="_password" Label="Password" InputType="InputType.Password" Variant="Variant.Outlined" />
             @if (Vcenter)
             {
-                <MudText Typo="Typo.caption">
-                    The account needs the privileges listed in the admin guide (VMware vSphere → vCenter account): snapshots, change tracking, adding disks to the
-                    proxy VMs, guest operations and, for restores, creating VMs. A local SSO user needs its domain (user@vsphere.local).
-                </MudText>
+                <Hint Manual="permissions#vcenter-account">
+                    The account needs privileges for snapshots, change tracking, adding disks to the proxy VMs, guest operations and, for restores, creating VMs.
+                </Hint>
             }
             else
             {
-                <MudCheckBox @bind-Value="_allowInsecureNbd" Label="Allow unencrypted NBD (networks with purpose insecure_nbd)" />
+                <MudCheckBox @bind-Value="_allowInsecureNbd" Label="Allow unencrypted NBD on networks with the purpose insecure_nbd" />
             }
         </MudStack>
     }
