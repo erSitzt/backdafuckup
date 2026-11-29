@@ -8,8 +8,8 @@ Every backed-up VM, computer and Kubernetes namespace with its newest restore po
 points and restore from any of them.
 
 ## Everyone
-- **By job** and **By VM** switch the grouping. The search and the filters narrow the list, for example **State** →
-  **Missed a run**, or **Contains** → **SQL Server**.
+- **By job** and **By VM** (**By VM or namespace** when there are namespaces) switch the grouping. The search and the
+  filters narrow the list, for example **State** → **Missed a run**, or **Contains** → **SQL Server**.
 - The chips sum up a restore point: **application-consistent** or **crash-consistent**, **RAM**, **AD**, **copy**,
   **on tape**. Hover over a chip for what it means.
 - Filters, grouping and sort are part of the address: bookmark a filtered view to open it again.

@@ -448,6 +448,19 @@ the numbers with the TCP counters of the machines (`ss -tin` on Linux proxies).
 | E4 | A tape job and a restore. | Repository → (proxy or server) → drive; repository → server → target host. |
 | E5 | The same job with the recording on and off (Settings → Sessions). | Off: the path without numbers, no pushes. Duration and throughput within 1 % of each other; `bdfu_data_path_tick_seconds` stays in milliseconds. |
 
+### M. Manual and context help
+
+The manual under **Help**, the help drawer, terms, empty states, getting started and the tour, signed in as each role
+(local users with the role, or users of the directory test OU).
+
+| Check | Steps | Expected |
+|---|---|---|
+| M1 | Open **Help**, a chapter with a section link, search for two words. | The chapter in the console's font, "On this page", the section scrolled to; search finds sections with every word. |
+| M2 | On each role's main page press F1 (Read-only on Backups & Restore, Restore operator on Backups & Restore, Operator on Backup Jobs, SQL publisher on SQL Server). | The drawer shows the page's intro, the tips for Everyone and for each role the user has, none above it; **Read more** shows the section in the drawer. |
+| M3 | Sign in for the first time as each role. | The tour starts once; it skips menu entries the role does not see and the folded Administration entries; it does not start again. |
+| M4 | As an administrator, Home on a set-up server. | **Getting started** with the steps done from the catalog, **Mark as done** only for the key ring, **Hide**. |
+| M5 | Hover a term, open a page whose list is empty. | The term's tooltip is the glossary's first sentence; an empty list says what would be there, offers the action to roles that may take it, and links the manual. |
+
 ## Results
 
 | Check | Date | Server / agent version | Result | Notes |
@@ -611,3 +624,8 @@ the numbers with the TCP counters of the machines (`ss -tin` on Linux proxies).
 | E3 | 2026-11-27 | 0.3.0 (`46bd518`, `7b1fadd`) | passed | Into S3 on the Linux test proxy: repository → proxy → repository → bucket, the upload hop with the proxy's interface towards the endpoint (10 GbE, 2 %). Through the server into a fresh prefix (3.4 GB): the repository lane and the upload both on the server's second NIC (10 GbE, 2 %), 26 MB/s — as in S1 (27 MB/s) before that NIC became vmxnet3 and the server got 4 instead of 2 vCPUs: the copy through the server, not the network, limits it. |
 | E4 | 2026-11-27 | 0.3.0 (`7b1fadd`) | open, found, fixed | The tape job to the Linux test proxy's VTL drive waited for a cartridge: the only one in the drive belongs to a set that is kept. The virtual drive presents an ejected cartridge again at once, so the refusal was logged every 10 s; it is now said once per cartridge (the tape fix of this day). Tape and restore paths are covered by the API tests; the lab run follows with a blank cartridge in the VTL. |
 | E5 | 2026-11-27 | 0.3.0 (`7b1fadd`) | passed | The lab Ubuntu VM's active full (32.2 GB over XCP-ng NBD through the server into S3), the same job twice: recording off 486 MB/s (66.3 s), on 480 MB/s (67.1 s) — within the source's variance (98 % busy; another run that day did 681 MB/s, the morning's 790 MB/s, from another host). The recording's own cost: 56 updates in 74 ms (1.3 ms each, every 30 s). Since `096bdb8` the NBD hop shows the server's interface (its second NIC, 10 GbE, peaks of 860 MB/s on it). |
+| M1 | 2026-11-29 | 0.3.0 (`312afb1`) | passed, found, fixed | 40 chapters, 36 page topics, 36 glossary terms served; the XCP-ng chapter with "On this page", a section link scrolled to its heading. Found: bold text and table heads looked plain because the manual used the browser's system font; now the console's font. |
+| M2 | 2026-11-29 | 0.3.0 (`6f45351`) | passed | Temporary local users, deleted afterwards: Read-only on Backups & Restore saw only the tips for everyone (restore actions greyed); Restore operator saw "As restore operator"; Operator on Backup Jobs "As operator", not the administrator's; the SQL publisher (role on the group dev-sql-server only) on SQL Server "As SQL publisher". Found: the page help named the grouping toggle "By VM" where the console says "By VM or namespace"; fixed. |
+| M3 | 2026-11-29 | 0.3.0 (`6f45351`, `c18d762`) | passed, found, fixed | The tour started once per user and not again. The SQL publisher's tour had 7 stops (SQL Server, API Tokens, Help, About). Found: for the other roles it also stopped at API Tokens and About inside the folded Administration group; a folded entry now counts as hidden, the tour has 20 stops. |
+| M4 | 2026-11-29 | 0.3.0 (`6f45351`) | passed | Getting started "7 of 8 done": repository, source, credentials, job, backup, restore and users from the catalog; only *Back up the server's key ring* open, with **Mark as done**. |
+| M5 | 2026-11-29 | 0.3.0 (`6f45351`) | passed | Terms with the glossary's tooltip on Backups & Restore (restore point), SQL Server (log chain, publish) and Inventory (CBT, NBD); empty states checked in the console tests (no empty list on the test server). |
