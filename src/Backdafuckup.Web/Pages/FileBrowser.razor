@@ -6,10 +6,11 @@
 @inject NavigationManager Navigation
 @inject AuthState Auth
 
-<PageTitle>Restore files – backdafuckup</PageTitle>
+<PageTitle>Restore Files – backdafuckup</PageTitle>
 
 @if (_error is not null)
 {
+    <PageHeader Title="Restore Files" Back="/backups" />
     <MudAlert Severity="Severity.Error" Class="mb-3">@_error</MudAlert>
     @* Not open, so whose restore point it is is unknown here: a role on some group may open it, the server says whether it reaches it. *@
     <RoleGate Min="@UserRoles.RestoreOperator" Allow="@(Auth.Can(UserRoles.RestoreOperator) || Auth.HasScopedAtLeast(UserRoles.RestoreOperator))"
@@ -18,20 +19,21 @@
 }
 else if (_mount is null)
 {
-    <MudText Typo="Typo.h5" Class="mb-2">Restore files</MudText>
+    <PageHeader Title="Restore Files" Back="/backups" />
     <MudProgressLinear Color="Color.Primary" Indeterminate="true" Class="mb-2" />
     <MudText Typo="Typo.body2">Opening the restore point: reading partitions and file systems…</MudText>
 }
 else
 {
-    <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-3" Wrap="Wrap.Wrap">
-        <MudText Typo="Typo.h5">Restore files: @_mount.VmName</MudText>
-        <MudChip T="string" Size="Size.Small" Color="Color.Default">@_mount.RestorePointCreatedUtc.ToLocalTime().ToString("g")</MudChip>
-        <ConsistencyChip Consistency="@_mount.Consistency" Reason="@_mount.ConsistencyReason" Warning="@_mount.ConsistencyWarning" Hooks="@(_mount.ObjectKind == RestorePointObjectKinds.KubernetesNamespace)" />
-        <MudSpacer />
-        <MudText Typo="Typo.caption">Closes after @_mount.IdleTimeoutMinutes minutes without use.</MudText>
-        <RoleGate Min="@UserRoles.RestoreOperator" On="@ScopeId"><MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="CloseAsync" StartIcon="@Icons.Material.Filled.Close">Close</MudButton></RoleGate>
-    </MudStack>
+    <PageHeader Title="Restore Files" Back="/backups" Description="@($"{_mount.VmName}, restore point of {_mount.RestorePointCreatedUtc.ToLocalTime():g}")">
+        <TitleContent>
+            <ConsistencyChip Consistency="@_mount.Consistency" Reason="@_mount.ConsistencyReason" Warning="@_mount.ConsistencyWarning" Hooks="@(_mount.ObjectKind == RestorePointObjectKinds.KubernetesNamespace)" />
+        </TitleContent>
+        <Actions>
+            <MudText Typo="Typo.caption">Closes after @_mount.IdleTimeoutMinutes minutes without use.</MudText>
+            <RoleGate Min="@UserRoles.RestoreOperator" On="@ScopeId"><MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="CloseAsync" StartIcon="@Icons.Material.Filled.Close">Close</MudButton></RoleGate>
+        </Actions>
+    </PageHeader>
 
     @foreach (var warning in _mount.Warnings)
     {
@@ -68,7 +70,9 @@ else
                 else
                 {
                     <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Wrap="Wrap.Wrap" Class="mb-1">
-                        <MudIconButton Icon="@Icons.Material.Filled.ArrowUpward" Size="Size.Small" Disabled="@(_path.Count == 0)" OnClick="UpAsync" />
+                        <MudTooltip Text="Up one folder">
+                            <MudIconButton Icon="@Icons.Material.Filled.ArrowUpward" aria-label="Up one folder" Size="Size.Small" Disabled="@(_path.Count == 0)" OnClick="UpAsync" />
+                        </MudTooltip>
                         <MudBreadcrumbs Items="Breadcrumbs" Class="pa-0" />
                         <MudSpacer />
                         <RoleGate Min="@UserRoles.RestoreOperator" On="@ScopeId"><MudTooltip Text="One file downloads as it is; several files or folders as a ZIP file.">
@@ -157,10 +161,10 @@ else
             </MudRadioGroup>
             @if (AgentOnly && _volume?.Family == "unix")
             {
-                <MudAlert Severity="Severity.Info" Dense="true">
+                <Hint Manual="restore#what-your-role-allows">
                     With a role on an object group, files go back into a VM or computer through its guest agent. A Linux VM is reached through SSH, which needs the role
                     @UserRoles.Display(UserRoles.RestoreOperator): download the files instead.
-                </MudAlert>
+                </Hint>
             }
             else if (_restoreTarget == "share")
             {
@@ -168,7 +172,7 @@ else
                               HelperText="The selected items go directly into this folder. Missing folders are created." />
                 @if (_credentials is { Count: 0 })
                 {
-                    <MudAlert Severity="Severity.Info" Dense="true">No Windows credential yet. Add one with write access to the share under <MudLink Href="/infrastructure/credentials">Credentials</MudLink>.</MudAlert>
+                    <Hint Manual="credentials#windows-credentials">No Windows credential yet. Add one with write access to the share under <MudLink Href="/infrastructure/credentials">Credentials</MudLink>.</Hint>
                 }
                 else
                 {
@@ -184,7 +188,7 @@ else
             {
                 <MudText Typo="Typo.body2">
                     @_volume?.Title is a pod volume (an emptyDir), which lives only as long as its pod: its files go into a PVC of namespace @_mount?.VmName instead,
-                    through a mover pod, while the workloads keep running. The PVC has to be bound (in use by a pod, or bound at once by its StorageClass).
+                    through a <Term Key="mover-pod">mover pod</Term>, while the workloads keep running. The PVC has to be bound (in use by a pod, or bound at once by its StorageClass).
                 </MudText>
                 <MudTextField T="string" @bind-Value="_targetClaim" Label="PVC" Variant="Variant.Outlined" HelperText="A PVC of the namespace the restore point is of." />
                 <MudTextField T="string" @bind-Value="_guestFolder" Label="Folder in the PVC" Placeholder="/restore" Variant="Variant.Outlined"
@@ -193,7 +197,7 @@ else
             else if (_restoreTarget == "pvc")
             {
                 <MudText Typo="Typo.body2">
-                    A mover pod mounts the PVC @Claim in namespace @_mount?.VmName next to the workload (on the node of the pods that use it) and puts the files there while the workload keeps running.
+                    A <Term Key="mover-pod">mover pod</Term> mounts the PVC @Claim in namespace @_mount?.VmName next to the workload (on the node of the pods that use it) and puts the files there while the workload keeps running.
                 </MudText>
                 <MudRadioGroup T="bool" Value="_toOriginal" ValueChanged="OnLocationChanged">
                     <MudRadio T="bool" Value="true" Color="Color.Primary">Original location: @Claim:@PvcLocation</MudRadio>
@@ -204,7 +208,8 @@ else
                     <MudTextField T="string" @bind-Value="_guestFolder" Label="Folder in the PVC" Placeholder="/restore" Variant="Variant.Outlined"
                                   HelperText="From the PVC's root. The selected items go directly into this folder. Missing folders are created." />
                 }
-                <MudCheckBox T="bool" @bind-Value="_restorePermissions" Color="Color.Primary" Label="Restore owner and group from the backup (otherwise those of the folder each item goes into)" />
+                <MudCheckBox T="bool" @bind-Value="_restorePermissions" Color="Color.Primary" Label="Restore owner and group from the backup" />
+                <MudText Typo="Typo.caption" Class="mt-n3">Otherwise each item gets those of the folder it goes into.</MudText>
             }
             else
             {
@@ -212,16 +217,16 @@ else
                 {
                     <MudStack Row="true" Spacing="2">
                         <MudTextField T="string" @bind-Value="_sshAddress" Label="Address of the VM" Variant="Variant.Outlined" Placeholder="from the guest tools"
-                                      HelperText="Empty: the addresses the guest tools report" />
+                                      HelperText="Empty: the addresses the guest tools report." />
                         <MudNumericField T="int" @bind-Value="_sshPort" Label="SSH port" Variant="Variant.Outlined" Min="1" Max="65535" Style="max-width:120px" />
                     </MudStack>
                     @if (_linuxCredentials is { Count: 0 })
                     {
-                        <MudAlert Severity="Severity.Info" Dense="true">No Linux credential yet. Add root or an account with sudo under <MudLink Href="/infrastructure/credentials">Credentials</MudLink>.</MudAlert>
+                        <Hint Manual="credentials#linux-credentials">No Linux credential yet. Add root or an account with sudo under <MudLink Href="/infrastructure/credentials">Credentials</MudLink>.</Hint>
                     }
                     else
                     {
-                        <MudSelect T="Guid?" @bind-Value="_linuxCredentialId" Label="Linux account" Variant="Variant.Outlined" HelperText="root, or an account with sudo">
+                        <MudSelect T="Guid?" @bind-Value="_linuxCredentialId" Label="Linux account" Variant="Variant.Outlined" HelperText="Root, or an account with sudo.">
                             @foreach (var credential in _linuxCredentials ?? [])
                             {
                                 <MudSelectItem T="Guid?" Value="@credential.Id">@credential.UserName@(string.IsNullOrEmpty(credential.Description) ? "" : $" – {credential.Description}")</MudSelectItem>
@@ -249,13 +254,14 @@ else
                                   HelperText="The selected items go directly into this folder. Missing folders are created." />
                 }
                 <MudCheckBox T="bool" @bind-Value="_restorePermissions" Color="Color.Primary"
-                             Label="@(_volume?.Family == "unix" ? "Restore owner and group from the backup (otherwise those of the restore folder)" : "Restore owner and permissions from the backup (otherwise they are inherited from the target folder)")" />
+                             Label="@(_volume?.Family == "unix" ? "Restore owner and group from the backup" : "Restore owner and permissions from the backup")" />
+                <MudText Typo="Typo.caption" Class="mt-n3">@(_volume?.Family == "unix" ? "Otherwise each item gets those of the restore folder." : "Otherwise they are inherited from the target folder.")</MudText>
             }
             <MudRadioGroup T="FileRestoreModeDto" @bind-Value="_restoreMode">
                 <MudRadio T="FileRestoreModeDto" Value="FileRestoreModeDto.Overwrite" Color="Color.Primary">Replace existing files</MudRadio>
                 <MudRadio T="FileRestoreModeDto" Value="FileRestoreModeDto.Keep" Color="Color.Primary">Keep existing files and restore as RESTORED-&lt;name&gt;</MudRadio>
             </MudRadioGroup>
-            <MudText Typo="Typo.caption">
+            <Hint Manual="@RestoreManual">
                 @if (_restoreTarget == "share")
                 {
                     <span>Shares get the content, times and attributes, not the permissions. Links and special files are not restored.</span>
@@ -279,7 +285,7 @@ else
                 {
                     <span>Every file is written under a temporary name and replaces the old one only when complete. Files in use in the VM are reported. Links and junctions are not restored yet.</span>
                 }
-            </MudText>
+            </Hint>
         </MudStack>
     </DialogContent>
     <DialogActions>
@@ -291,6 +297,14 @@ else
 @code {
     private const char Separator = '\u0001';
     private const int PageSize = 500;
+
+    /// <summary>The manual section on the chosen restore target.</summary>
+    private string RestoreManual => _restoreTarget switch
+    {
+        "share" => "file-restore#copy-files-to-a-network-share",
+        "pvc" => "kubernetes-restore#restore-files-of-a-pvc",
+        _ => _volume?.Family == "unix" ? "file-restore#restore-files-into-a-linux-vm-over-ssh" : "file-restore#restore-files-into-a-windows-vm-or-computer",
+    };
 
     [Parameter]
     public Guid RestorePointId { get; set; }

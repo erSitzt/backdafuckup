@@ -2,10 +2,10 @@
    what containers wrote into their own file systems. Restored pods start with those empty. *@
 @if (Read.Count > 0)
 {
-    <MudAlert Severity="Severity.Info" Dense="true" Class="@Class">
+    <Hint Manual="kubernetes-restore#pod-volumes" Class="@Class">
         The files of @Read.Count pod volume(s) are in this restore point (@string.Join(", ", Read.Select(v => $"{v.Pod}/{v.Volume}").Take(6))@(Read.Count > 6 ? ", …" : string.Empty)):
-        restore them under Files – browse, download, into a PVC or onto a share. Restored pods start with these volumes empty.
-    </MudAlert>
+        restore them under Files and folders of a PVC – browse, download, into a PVC or onto a share. Restored pods start with these volumes empty.
+    </Hint>
 }
 @if (Missing.Count > 0 || Layers.Count > 0)
 {

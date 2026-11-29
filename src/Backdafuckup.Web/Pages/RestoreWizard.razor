@@ -3,8 +3,8 @@
 @inject NavigationManager Navigation
 @inject AuthState Auth
 
-<PageTitle>@(IsComputer ? "Restore computer as VM" : "Restore VM") – backdafuckup</PageTitle>
-<PageHeader Title="@(IsComputer ? "Restore Computer as VM" : FromTape ? "Restore Entire VM from Tape" : "Restore Entire VM")" Back="@(FromTape ? "/infrastructure/tape" : "/backups")" />
+<PageTitle>@Title – backdafuckup</PageTitle>
+<PageHeader Title="@Title" Back="@(FromTape ? "/infrastructure/tape" : "/backups")" />
 
 @if (_point is null || _pools is null)
 {
@@ -26,31 +26,32 @@ else
                     <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
                         This VM was a domain controller@(string.IsNullOrEmpty(_point.AdDomain) ? string.Empty : $" of {_point.AdDomain}"), and the backup has no VM generation id of it
                         (its VM has none, or the restore point is older than this record). The restored VM gets none either, so Windows cannot tell that it was restored: if other
-                        domain controllers of the domain still run, a USN rollback can follow. Start it without network and follow "Restoring a whole domain controller" in the admin guide.
+                        domain controllers of the domain still run, a USN rollback can follow. Start it without network and follow the steps for a whole domain controller.
                         Single objects come back safely under Restore → Active Directory objects.
+                        <ManualLink To="active-directory#restore-a-whole-domain-controller" />
                     </MudAlert>
                 }
                 else if (_point.DomainController)
                 {
-                    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+                    <Hint Manual="restore-vm#domain-controllers" Class="mb-3">
                         This VM was a domain controller@(string.IsNullOrEmpty(_point.AdDomain) ? string.Empty : $" of {_point.AdDomain}"). The restored VM gets a new VM generation id,
                         so at its first start Windows restores Active Directory non-authoritatively and takes the newer changes from the other domain controllers.
                         Objects deleted since the backup do not come back this way.
-                    </MudAlert>
+                    </Hint>
                 }
                 @if (FromTape)
                 {
-                    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
-                        The restore point is on tape. The server reads it into a cache on its own disk (up to @Fmt.Bytes(_point.NewStoredBytes)), frees the drive, restores the VM
-                        from there, and deletes the cache. A tape that is not in the library is asked for.
-                    </MudAlert>
+                    <Hint Manual="restore-vm#restore-a-vm-from-tape" Class="mb-3">
+                        The <Term Key="restore-point">restore point</Term> is on tape. The server reads it into a cache on its own disk (up to @Fmt.Bytes(_point.NewStoredBytes)), frees the drive,
+                        restores the VM from there, and deletes the cache. A tape that is not in the library is asked for.
+                    </Hint>
                 }
                 @if (IsComputer)
                 {
-                    <MudText Typo="Typo.body2" Class="mb-3">
+                    <Hint Manual="restore-vm#restore-a-computer-as-a-vm" Class="mb-3">
                         A physical computer comes back as a new VM in an XCP-ng pool or a vCenter (P2V): with its CPUs, memory and firmware unless you change them below,
                         a disk controller and network adapter Windows has drivers for, and its disks. The computer itself is not touched.
-                    </MudText>
+                    </Hint>
                     @if (!Auth.Can(UserRoles.RestoreOperator))
                     {
                         @* The server refuses it for roles on object groups: the VM would go into a pool or vCenter of the user's choice. *@
@@ -68,32 +69,32 @@ else
                     }
                     <MudText Typo="Typo.subtitle1" Class="mb-2">Hardware of the VM</MudText>
                     <div class="d-flex gap-3 flex-wrap">
-                        <MudNumericField T="int" @bind-Value="_cpus" Label="CPUs" Min="1" Max="128" Variant="Variant.Outlined" Style="max-width: 140px" HelperText="@($"the computer has {_point.VCpus}")" />
-                        <MudNumericField T="int" @bind-Value="_memoryGiB" Label="Memory (GiB)" Min="1" Max="2048" Variant="Variant.Outlined" Style="max-width: 160px" HelperText="@($"the computer has {Fmt.Bytes(_point.MemoryBytes)}")" />
+                        <MudNumericField T="int" @bind-Value="_cpus" Label="CPUs" Min="1" Max="128" Variant="Variant.Outlined" Style="max-width: 140px" HelperText="@($"The computer has {_point.VCpus}.")" />
+                        <MudNumericField T="int" @bind-Value="_memoryGiB" Label="Memory (GiB)" Min="1" Max="2048" Variant="Variant.Outlined" Style="max-width: 160px" HelperText="@($"The computer has {Fmt.Bytes(_point.MemoryBytes)}.")" />
                     </div>
-                    <MudSelect T="string" @bind-Value="_controller" Label="Disk controller (vSphere)" Variant="Variant.Outlined" Class="mt-3">
+                    <MudSelect T="string" @bind-Value="_controller" Label="Disk controller" Variant="Variant.Outlined" Class="mt-3"
+                               HelperText="vSphere only. On XCP-ng the VM gets the pool's template for its Windows, with emulated IDE disks until the XCP-ng guest tools are installed.">
                         <MudSelectItem T="string" Value="@("auto")">Automatic: LSI Logic SAS (Windows has the driver)</MudSelectItem>
                         <MudSelectItem T="string" Value="@("sata")">SATA (AHCI)</MudSelectItem>
                         <MudSelectItem T="string" Value="@("pvscsi")">VMware Paravirtual (needs VMware Tools on the computer)</MudSelectItem>
                         <MudSelectItem T="string" Value="@("ide")">IDE (at most 4 disks)</MudSelectItem>
                     </MudSelect>
-                    <MudSelect T="string" @bind-Value="_nicModel" Label="Network adapter (vSphere)" Variant="Variant.Outlined" Class="mt-3">
+                    <MudSelect T="string" @bind-Value="_nicModel" Label="Network adapter" Variant="Variant.Outlined" Class="mt-3" HelperText="vSphere only.">
                         <MudSelectItem T="string" Value="@("auto")">Automatic: E1000E (Windows has the driver)</MudSelectItem>
                         <MudSelectItem T="string" Value="@("e1000")">E1000</MudSelectItem>
                         <MudSelectItem T="string" Value="@("vmxnet3")">VMXNET3 (needs VMware Tools in the VM)</MudSelectItem>
                     </MudSelect>
-                    <MudText Typo="Typo.caption">On XCP-ng the VM is made from the pool's template for its Windows; Windows sees emulated IDE disks until the XCP-ng guest tools are installed.</MudText>
-                    <MudCheckBox @bind-Value="_bootFixups" Label="Adapt Windows to boot on the VM's disk controller (recommended)" Class="mt-2" />
+                    <MudCheckBox @bind-Value="_bootFixups" Label="Adapt Windows to boot on the VM's disk controller" Class="mt-2" />
                     <MudText Typo="Typo.caption">
-                        The restored disk's SYSTEM hive starts the inbox drivers of virtual controllers at boot; the backup itself is not changed. Without it, Windows that only
+                        Recommended. The restored disk's SYSTEM hive starts the inbox drivers of virtual controllers at boot; the backup itself is not changed. Without it, Windows that only
                         knew its own controller (NVMe, RAID) stops with INACCESSIBLE_BOOT_DEVICE.
                     </MudText>
                     @if (_point.DomainController)
                     {
-                        <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">
+                        <Hint Manual="restore-vm#domain-controllers" Class="mt-2">
                             The computer was a domain controller: the restored Windows is marked to restore Active Directory non-authoritatively at its first start and takes the newer
                             changes from the other domain controllers.
-                        </MudAlert>
+                        </Hint>
                     }
                     break;
                 }
@@ -154,18 +155,18 @@ else
                     }
                     else if (_quickRollback)
                     {
-                        <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">
-                            The VM is shut down and a safety snapshot taken; changed block tracking tells which blocks changed since the restore point, and only those are
-                            written back, which takes minutes instead of hours for large disks. If anything fails, the VM goes back to the safety snapshot. Afterwards change
-                            tracking is reset, so the next backup reads the disks fully. It needs the VM with the same disks and change tracking on since the restore point;
-                            for damage of the disks themselves (storage errors) restore the VM fully.
-                        </MudAlert>
-                        <MudCheckBox @bind-Value="_keepSafetySnapshot" Label="Keep the safety snapshot (the VM as it was before the rollback) instead of removing it" />
+                        <Hint Manual="restore-vm#quick-rollback-on-vsphere" Class="mt-2">
+                            The VM is shut down and a safety snapshot taken; <Term Key="cbt">changed block tracking</Term> tells which blocks changed since the restore point, and only
+                            those are written back. If anything fails, the VM goes back to the safety snapshot. For damaged storage, restore the VM fully instead.
+                        </Hint>
+                        <MudCheckBox @bind-Value="_keepSafetySnapshot" Label="Keep the safety snapshot instead of removing it" />
+                        <MudText Typo="Typo.caption">The snapshot holds the VM as it was before the rollback.</MudText>
                     }
                 }
                 @if (_mode == RestoreModeDto.OriginalLocation && !QuickRollback)
                 {
-                    <MudCheckBox @bind-Value="_replace" Label="Replace the existing VM if it still exists (it is shut down and renamed; its jobs then back up the restored VM)" Class="mt-2" />
+                    <MudCheckBox @bind-Value="_replace" Label="Replace the existing VM if it still exists" Class="mt-2" />
+                    <MudText Typo="Typo.caption">It is shut down and renamed; its jobs then back up the restored VM.</MudText>
                     @if (_replace)
                     {
                         <MudCheckBox @bind-Value="_deleteReplaced" Label="Delete the replaced VM and its disks after a successful restore" Color="Color.Error" />
@@ -187,10 +188,10 @@ else
                     }
                     else if (_resume)
                     {
-                        <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">
+                        <Hint Manual="restore-vm#resume-a-vm-with-its-memory" Class="mt-2">
                             The memory image (@Fmt.Bytes(_point.MemoryImageBytes.Value) stored) is restored as well, and the VM is created suspended. It resumes only in the pool it was
                             backed up in. A copy at another location gets no network connections, since its memory holds the original's addresses and connections.
-                        </MudAlert>
+                        </Hint>
                     }
                 }
                 break;
@@ -215,7 +216,8 @@ else
                         }
                     </MudSelect>
                     <MudTextField @bind-Value="_vmName" Label="VM name" Variant="Variant.Outlined" Class="mb-3" HelperText="The name of the new VM in the target." />
-                    <MudSelect T="string" @bind-Value="_host" Label="Host (optional)" Variant="Variant.Outlined" Clearable="true" Class="mb-3" ToStringFunc="InventoryName">
+                    <MudSelect T="string" @bind-Value="_host" Label="Host" Variant="Variant.Outlined" Clearable="true" Class="mb-3" ToStringFunc="InventoryName"
+                               HelperText="Empty: the pool or vCenter chooses.">
                         @foreach (var host in _inventory.Where(i => i.Kind == "Host"))
                         {
                             <MudSelectItem T="string" Value="host.NativeId">@host.Name</MudSelectItem>
@@ -245,8 +247,8 @@ else
                 <MudText Typo="Typo.subtitle1" Class="mb-2">@(TargetIsVsphere ? "Datastore per disk (new disks are thin)" : "Storage per disk")</MudText>
                 @foreach (var disk in _point.Disks)
                 {
-                    <MudSelect T="string" Value="@_storage.GetValueOrDefault(disk.Key)" ValueChanged="@(v => _storage[disk.Key] = v)" Label="@($"{disk.Name} ({Fmt.Bytes(disk.CapacityBytes)})")" Variant="Variant.Outlined" Class="mb-3" Disabled="@(_mode == RestoreModeDto.OriginalLocation)"
-                               ToStringFunc="InventoryName" HelperText="@(IsComputer ? "a disk of the computer" : $"Was on {disk.StorageName ?? disk.StorageId ?? "unknown"}")">
+                    <MudSelect T="string" Value="@_storage.GetValueOrDefault(disk.Key)" ValueChanged="@(v => _storage[disk.Key] = v)" Label="@disk.Name" Variant="Variant.Outlined" Class="mb-3" Disabled="@(_mode == RestoreModeDto.OriginalLocation)"
+                               ToStringFunc="InventoryName" HelperText="@(IsComputer ? $"{Fmt.Bytes(disk.CapacityBytes)}, a disk of the computer." : $"{Fmt.Bytes(disk.CapacityBytes)}, was on {disk.StorageName ?? disk.StorageId ?? "unknown"}.")">
                         @foreach (var sr in _inventory.Where(i => i.Kind == "Storage"))
                         {
                             <MudSelectItem T="string" Value="sr.NativeId">@sr.Name (@sr.Properties.GetValueOrDefault("type"))</MudSelectItem>
@@ -258,14 +260,14 @@ else
             case 2:
                 @if (_resume && _mode == RestoreModeDto.AlternateLocation)
                 {
-                    <MudText>The copy resumes without network connections: its NICs are removed, since its memory holds the original's addresses. Add a NIC (e.g. on an isolated network) once it may be connected.</MudText>
+                    <MudText>The copy resumes without network connections: its NICs are removed, since its memory holds the original's addresses. Add a NIC, for example on an isolated network, once it may be connected.</MudText>
                 }
                 else if (_mode == RestoreModeDto.AlternateLocation)
                 {
                     @foreach (var nic in _point.Nics)
                     {
-                        <MudSelect T="string" Value="@_networks.GetValueOrDefault(nic.Device)" ValueChanged="@(v => _networks[nic.Device] = v)" Label="@($"NIC {nic.Device} (was {nic.NetworkName}, {nic.Mac})")" Variant="Variant.Outlined" Class="mb-3"
-                                   ToStringFunc="InventoryName">
+                        <MudSelect T="string" Value="@_networks.GetValueOrDefault(nic.Device)" ValueChanged="@(v => _networks[nic.Device] = v)" Label="@($"NIC {nic.Device}")" Variant="Variant.Outlined" Class="mb-3"
+                                   ToStringFunc="InventoryName" HelperText="@($"Was on {nic.NetworkName}, MAC address {nic.Mac}.")">
                             @foreach (var net in _inventory.Where(i => i.Kind == "Network"))
                             {
                                 <MudSelectItem T="string" Value="net.NativeId">@net.Name</MudSelectItem>
@@ -282,23 +284,28 @@ else
                     }
                     else
                     {
-                    <MudCheckBox @bind-Value="_regenerateMacs" Label="Generate new MAC addresses (recommended when the original VM still exists)" />
+                    <MudCheckBox @bind-Value="_regenerateMacs" Label="Generate new MAC addresses" />
+                    <MudText Typo="Typo.caption">Recommended while the original VM still exists.</MudText>
                     }
                     @if (TargetIsVsphere && !IsComputer)
                     {
-                        <MudSelect T="string" @bind-Value="_connectNics" Label="Network connection at the first start" Variant="Variant.Outlined" Class="mt-3">
+                        <MudSelect T="string" @bind-Value="_connectNics" Label="Network connection at the first start" Variant="Variant.Outlined" Class="mt-3"
+                                   HelperText="A copy comes up with the original's network settings inside the guest (addresses, host name): keep it off the network while the original runs.">
                             <MudSelectItem T="string" Value="@("auto")">Automatic: disconnected while the original VM exists, else connected</MudSelectItem>
                             <MudSelectItem T="string" Value="@("on")">Connected</MudSelectItem>
                             <MudSelectItem T="string" Value="@("off")">Disconnected (connect the NICs in vCenter later)</MudSelectItem>
                         </MudSelect>
-                        <MudText Typo="Typo.caption">A copy comes up with the original's network settings inside the guest (addresses, host name): keep it off the network while the original runs.</MudText>
                     }
                 }
                 else
                 {
                     <MudText>The VM keeps its original networks and MAC addresses.</MudText>
                 }
-                <MudCheckBox @bind-Value="_powerOn" Label="@(_resume ? "Resume the VM after the restore (otherwise it stays suspended)" : "Power on the VM after the restore")" Class="mt-2" />
+                <MudCheckBox @bind-Value="_powerOn" Label="@(_resume ? "Resume the VM after the restore" : "Power on the VM after the restore")" Class="mt-2" />
+                @if (_resume)
+                {
+                    <MudText Typo="Typo.caption">Otherwise it stays suspended.</MudText>
+                }
                 @if (_point.DomainController && _mode == RestoreModeDto.AlternateLocation && _powerOn)
                 {
                     <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
@@ -383,6 +390,8 @@ else
 
 @code {
     private string[] Steps => IsComputer ? ["Hardware", "Target", "Network", "Summary"] : ["Mode", "Target", "Network", "Summary"];
+
+    private string Title => IsComputer ? "Restore Computer as VM" : FromTape ? "Restore Entire VM from Tape" : "Restore Entire VM";
 
     [Parameter] public Guid Id { get; set; }
 

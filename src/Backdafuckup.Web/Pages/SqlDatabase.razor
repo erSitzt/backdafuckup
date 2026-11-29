@@ -77,14 +77,15 @@ else
                 <MudText Typo="Typo.caption">@Fmt.Time(to)</MudText>
             </div>
             <div class="d-flex align-center justify-center mb-2" style="gap:4px">
-                <MudTooltip Text="The oldest restorable point"><MudIconButton Icon="@Icons.Material.Filled.FirstPage" Size="Size.Small" OnClick="@(() => JumpAsync(from))" aria-label="Oldest point" /></MudTooltip>
-                <MudTooltip Text="The end of the previous backup"><MudIconButton Icon="@Icons.Material.Filled.ChevronLeft" Size="Size.Small" OnClick="@(() => StepAsync(-1))" aria-label="Previous backup" /></MudTooltip>
+                <MudTooltip Text="Oldest restorable point"><MudIconButton Icon="@Icons.Material.Filled.FirstPage" Size="Size.Small" OnClick="@(() => JumpAsync(from))" aria-label="Oldest restorable point" /></MudTooltip>
+                <MudTooltip Text="End of the previous backup"><MudIconButton Icon="@Icons.Material.Filled.ChevronLeft" Size="Size.Small" OnClick="@(() => StepAsync(-1))" aria-label="End of the previous backup" /></MudTooltip>
                 <MudText Typo="Typo.body1" Class="mx-2" Style="flex:0 1 260px;text-align:center"><b>@SelectedText(to)</b></MudText>
-                <MudTooltip Text="The end of the next backup"><MudIconButton Icon="@Icons.Material.Filled.ChevronRight" Size="Size.Small" OnClick="@(() => StepAsync(1))" aria-label="Next backup" /></MudTooltip>
-                <MudTooltip Text="The latest backup"><MudIconButton Icon="@Icons.Material.Filled.LastPage" Size="Size.Small" OnClick="LatestAsync" aria-label="Latest point" /></MudTooltip>
+                <MudTooltip Text="End of the next backup"><MudIconButton Icon="@Icons.Material.Filled.ChevronRight" Size="Size.Small" OnClick="@(() => StepAsync(1))" aria-label="End of the next backup" /></MudTooltip>
+                <MudTooltip Text="Latest backup"><MudIconButton Icon="@Icons.Material.Filled.LastPage" Size="Size.Small" OnClick="LatestAsync" aria-label="Latest backup" /></MudTooltip>
             </div>
             <div class="d-flex gap-2 align-center mb-2" style="flex-wrap:wrap">
-                <MudTextField T="string" @bind-Value="_timeText" Label="Exact time (yyyy-MM-dd HH:mm:ss, local)" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:300px" Immediate="true" />
+                <MudTextField T="string" @bind-Value="_timeText" Label="Exact time" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:300px" Immediate="true"
+                              HelperText="Local time, as yyyy-MM-dd HH:mm:ss." />
                 <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="TypedAsync">Use</MudButton>
             </div>
             <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mb-2">Green: restorable · dark marks: ends of full (tall) and log backups (short) · orange: not covered · red: the chosen time</MudText>
@@ -124,10 +125,10 @@ else
     {
         <MudPaper Class="pa-3 mt-4" Elevation="1">
             <MudText Typo="Typo.h6" Class="section-title">Full backups (.bak)</MudText>
-            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
+            <Hint Manual="sql-server#download-a-full-backup" Class="mb-2">
                 The full backups the agent took, read straight from the repository. Restore one anywhere with
                 <span class="mono">RESTORE DATABASE … FROM DISK = N'…' WITH MOVE …</span> (<span class="mono">RESTORE FILELISTONLY</span> lists the files).
-            </MudText>
+            </Hint>
             <MudTable Items="_detail.Fulls" Dense="true" Elevation="0" Hover="true" Breakpoint="Breakpoint.Sm">
                 <HeaderContent>
                     <MudTh>Finished</MudTh>
@@ -169,19 +170,19 @@ else
             }
             else if (_export)
             {
-                <MudText Typo="Typo.body2">
+                <Hint Manual="sql-publishing#export-a-bak-file">
                     The database of the restore point is published on the instance you choose (nothing is copied), backed up from there copy-only
                     with checksums and verified, then unpublished again. The .bak is downloaded to the backup server; download it from the session
                     page within 24 hours.
-                </MudText>
+                </Hint>
             }
             else if (_publish)
             {
-                <MudText Typo="Typo.body2">
+                <Hint Manual="sql-publishing#publish-a-database">
                     The agent in the target VM mounts the volumes of the restore point (read from the backup, nothing is copied), restores the
-                    database from its SQL Server snapshot onto them and applies the log backups up to the chosen time. Everything it writes goes to
+                    database from its <Term Key="sql-server-snapshot">SQL Server snapshot</Term> onto them and applies the log backups up to the chosen time. Everything it writes goes to
                     a temporary overlay in the VM and is discarded when the database is unpublished; the backup stays as it is.
-                </MudText>
+                </Hint>
             }
             <MudGrid Spacing="2">
                 <MudItem xs="12" md="6">
@@ -207,16 +208,16 @@ else
             {
                 @if (_targets is { All: false })
                 {
-                    <MudAlert Severity="Severity.Info" Dense="true">None of the VMs of your groups (@(_targets.Groups.Count == 0 ? "none yet" : string.Join(", ", _targets.Groups))) has an agent that can publish SQL Server databases. An administrator adds instances to your groups under Users &amp; Roles.</MudAlert>
+                    <Hint Manual="users-and-roles#sql-publishers">None of the VMs of your groups (@(_targets.Groups.Count == 0 ? "none yet" : string.Join(", ", _targets.Groups))) has an agent that can publish SQL Server databases. An administrator adds instances to your groups under Users &amp; Roles.</Hint>
                 }
                 else
                 {
-                    <MudAlert Severity="Severity.Info" Dense="true">No VM has an agent that can @(_publish ? "publish" : "restore") SQL Server databases. Install the agent under Guest Agents; agents update themselves after a server update.</MudAlert>
+                    <Hint Manual="guest-agents#install-the-agent-from-the-console">No VM has an agent that can @(_publish ? "publish" : "restore") SQL Server databases. Install the agent under Guest Agents; agents update themselves after a server update.</Hint>
                 }
             }
             @if (_accounts.Count == 0)
             {
-                <MudAlert Severity="Severity.Info" Dense="true">No account yet. Add a Windows credential or a SQL Server login under <MudLink Href="/infrastructure/credentials">Credentials</MudLink>.</MudAlert>
+                <Hint Manual="sql-server#accounts-and-rights">No account yet. Add a Windows credential or a SQL Server login under <MudLink Href="/infrastructure/credentials">Credentials</MudLink>.</Hint>
             }
             <div>
                 <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher" Allow="@MayPublish"><MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.Cable" Disabled="@(_targetVm is null || _accountId is null || _checking)" OnClick="CheckTargetAsync">Connect</MudButton></RoleGate>
@@ -260,7 +261,8 @@ else
                 }
                 else if (_overwrite)
                 {
-                    <MudCheckBox T="bool" @bind-Value="_keepReplaced" Color="Color.Primary" Label="Keep the previous files (as *.bdfu-replaced beside the database's files)" />
+                    <MudCheckBox T="bool" @bind-Value="_keepReplaced" Color="Color.Primary" Label="Keep the previous files" />
+                    <MudText Typo="Typo.caption" Class="mt-n3">As *.bdfu-replaced beside the database's files.</MudText>
                 }
                 else if (!_publish)
                 {
@@ -273,7 +275,8 @@ else
                     {
                         <MudGrid Spacing="2">
                             <MudItem xs="12" md="6"><MudTextField T="string" @bind-Value="_dataFolder" Label="Folder for the data files" Placeholder="D:\SQL\Data" Variant="Variant.Outlined" Immediate="true" Margin="Margin.Dense" /></MudItem>
-                            <MudItem xs="12" md="6"><MudTextField T="string" @bind-Value="_logFolder" Label="Folder for the log files" Placeholder="(the data folder)" Variant="Variant.Outlined" Immediate="true" Margin="Margin.Dense" /></MudItem>
+                            <MudItem xs="12" md="6"><MudTextField T="string" @bind-Value="_logFolder" Label="Folder for the log files" Variant="Variant.Outlined" Immediate="true" Margin="Margin.Dense"
+                                                                  HelperText="Empty: the folder for the data files." /></MudItem>
                         </MudGrid>
                     }
                     @if (Targets() is { } paths && _plan is not null)

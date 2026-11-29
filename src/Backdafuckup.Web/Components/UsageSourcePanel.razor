@@ -5,12 +5,12 @@
    emptyDirs and containers' writable layers, the kubelet's kubelet_volume_stats for PVCs, cAdvisor's write rates). Backups
    and the inventory name what is not backed up with these sizes. *@
 <div class="pa-4">
-    <MudText Typo="Typo.body2" Class="mb-3">
+    <Hint Manual="kubernetes#usage-numbers" Class="mb-3">
         Sizes of what backups do not hold – pod volumes without a PVC, what containers write into their own file systems – and of the PVCs come from a
         Prometheus that has the cluster's storage metrics: the <span class="mono">ephemeral-storage-exporter</span> for emptyDirs and writable layers,
         the kubelet's <span class="mono">kubelet_volume_stats</span> for PVCs, cAdvisor's <span class="mono">container_fs_writes_bytes_total</span> for write rates.
         This server queries it at each scan and backup; it needs to reach its address.
-    </MudText>
+    </Hint>
 
     @if (Cluster.UsageSource is { } current && !_editing)
     {
@@ -35,36 +35,37 @@
     }
     else if (!_editing)
     {
-        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">No usage numbers: backups name pod volumes and containers' file systems without their sizes.</MudAlert>
+        <Hint Class="mb-3">No usage numbers: backups name pod volumes and containers' file systems without their sizes.</Hint>
         <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" OnClick="Edit">Add Prometheus</MudButton></RoleGate>
     }
     else
     {
         <div class="form-wide">
             <MudTextField @bind-Value="_url" Label="Prometheus URL" Variant="Variant.Outlined" Class="mb-2"
-                          HelperText="The address of its API, without /api/v1: https://prometheus.example:9090 (Thanos, Mimir and VictoriaMetrics answer the same queries)." />
+                          HelperText="The address of its API, without /api/v1: https://prometheus.example.com:9090 (Thanos, Mimir and VictoriaMetrics answer the same queries)." />
             <div class="d-flex gap-2 mb-2">
-                <MudTextField @bind-Value="_username" Label="User (optional)" Variant="Variant.Outlined" HelperText="With a user: basic authentication; without: the secret is a bearer token." />
-                <MudTextField @bind-Value="_secret" Label="@(Cluster.UsageSource?.HasSecret == true ? "Password or token (empty: keep)" : "Password or token (optional)")" Variant="Variant.Outlined" InputType="InputType.Password" />
+                <MudTextField @bind-Value="_username" Label="User" Variant="Variant.Outlined" HelperText="With a user: basic authentication. Empty: the secret is a bearer token." />
+                <MudTextField @bind-Value="_secret" Label="Password or token" Variant="Variant.Outlined" InputType="InputType.Password"
+                              HelperText="@(Cluster.UsageSource?.HasSecret == true ? "Empty: keep the stored one." : "Empty: no sign-in.")" />
             </div>
             @if (Cluster.UsageSource?.HasSecret == true)
             {
                 <MudCheckBox T="bool" @bind-Value="_removeSecret" Dense="true" Color="Color.Primary" Label="Remove the stored password or token" />
             }
-            <MudTextField @bind-Value="_filter" Label="Label filter (optional)" Variant="Variant.Outlined" Class="mb-2"
-                          HelperText="For a Prometheus of several clusters: label matchers every query gets, e.g. cluster=&quot;prod&quot;." />
-            <MudTextField @bind-Value="_caPem" Label="CA certificate (optional, PEM)" Variant="Variant.Outlined" Lines="3" Class="mb-2"
-                          HelperText="Trust certificates issued by this CA instead of the system's." />
+            <MudTextField @bind-Value="_filter" Label="Label filter" Variant="Variant.Outlined" Class="mb-2"
+                          HelperText="For a Prometheus of several clusters: label matchers every query gets, for example cluster=&quot;prod&quot;. Empty: none." />
+            <MudTextField @bind-Value="_caPem" Label="CA certificate" Variant="Variant.Outlined" Lines="3" Class="mb-2"
+                          HelperText="In PEM format: certificates issued by this CA are trusted instead of the system's. Empty: the system's CAs." />
             @if (_pin is not null)
             {
                 <div class="cell-sub mb-2">Trusts exactly the certificate with the public key <span class="mono">@_pin</span>. <MudLink OnClick="@(() => _pin = null)">Trust by CA again</MudLink></div>
             }
             <MudExpansionPanels Elevation="0" Class="mb-2">
                 <MudExpansionPanel Text="Queries">
-                    <MudText Typo="Typo.caption" Class="mb-2 d-block">
+                    <Hint Class="mb-2">
                         Empty: the default. <span class="mono">$namespace</span> becomes the namespace (a regular expression), <span class="mono">$filter</span> the label filter.
                         Each gives an instant vector with the labels namespace (or pod_namespace), pod (pod_name) and volume (volume_name), container, or persistentvolumeclaim.
-                    </MudText>
+                    </Hint>
                     <MudTextField @bind-Value="_podVolumesQuery" Label="Pod volumes (bytes)" Placeholder="@_defaults?.PodVolumes" Variant="Variant.Outlined" Lines="2" Class="mb-2 mono" />
                     <MudTextField @bind-Value="_layersQuery" Label="Containers' file systems (bytes)" Placeholder="@_defaults?.ContainerLayers" Variant="Variant.Outlined" Lines="2" Class="mb-2 mono" />
                     <MudTextField @bind-Value="_claimsQuery" Label="PVCs (bytes)" Placeholder="@_defaults?.Claims" Variant="Variant.Outlined" Lines="2" Class="mb-2 mono" />

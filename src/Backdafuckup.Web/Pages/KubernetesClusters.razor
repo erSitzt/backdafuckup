@@ -4,9 +4,9 @@
 @inject IDialogService Dialogs
 @inject IJSRuntime JS
 
-<PageTitle>Kubernetes clusters – backdafuckup</PageTitle>
+<PageTitle>Kubernetes Clusters – backdafuckup</PageTitle>
 <PageHeader Title="Kubernetes Clusters"
-            Description="Clusters whose namespaces are backed up: their objects, and the data of volumes whose storage takes snapshots. backdafuckup reaches each cluster's API with a ServiceAccount token from the setup manifest, directly or through an agent in the cluster that dials out.">
+            Description="Clusters whose namespaces are backed up, with their objects and the data of their volumes, reached directly or through an agent in the cluster.">
     <Actions>
         <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Description" OnClick="ToggleSetupAsync">Setup manifest</MudButton></RoleGate>
         <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Inventory2" OnClick="@(() => _showMover = !_showMover)">Mover image</MudButton>
@@ -22,9 +22,11 @@
             <MudSpacer />
             <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.ContentCopy" OnClick="CopySetupAsync">Copy</MudButton>
             <RoleGate Min="@UserRoles.Administrator"><MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Download" Href="@SetupUrl(download: true)">Download</MudButton></RoleGate>
-            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Close" aria-label="Close" OnClick="@(() => { _setup = null; _setupFor = null; })" />
+            <MudTooltip Text="Close">
+                <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Close" aria-label="Close" OnClick="@(() => { _setup = null; _setupFor = null; })" />
+            </MudTooltip>
         </div>
-        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
+        <Hint Manual="kubernetes#connect-a-cluster" Class="mb-2">
             Apply it in the cluster yourself (kubectl apply -f @KubernetesSetupFile, or through a GitOps tool such as Fleet or Argo CD). It creates the work namespace backdafuckup-system, a ServiceAccount
             with a token, and the roles. Backup reads every object, Secrets included, takes and removes volume snapshots and runs hooks in pods.
             @if (_setupFor is null)
@@ -35,19 +37,20 @@
             {
                 <span>With the agent: a Deployment that dials out to this server, and its connect token. Keep the manifest like a password.</span>
             }
-        </MudText>
-        <MudSwitch T="bool" Value="_withRestore" ValueChanged="OnRestoreChangedAsync" Color="Color.Primary" Class="mb-2"
-                   Label="With the restore role: create and change objects in any namespace (leave it off for an account that only backs up)" />
+        </Hint>
+        <MudSwitch T="bool" Value="_withRestore" ValueChanged="OnRestoreChangedAsync" Color="Color.Primary"
+                   Label="With the restore role: create and change objects in any namespace" />
+        <MudText Typo="Typo.caption" Class="d-block mb-2">Leave it off for an account that only backs up.</MudText>
         <MudSwitch T="bool" Value="_withNodeAgent" ValueChanged="OnNodeAgentChangedAsync" Color="Color.Primary" Class="mb-2"
-                   Label="With the node agent: reads pod volumes (emptyDirs), CSI volumes without snapshots that pods have mounted, and the kubelets' usage numbers on every node" />
+                   Label="With the node agent: reads pod volumes, CSI volumes without snapshots that pods have mounted, and the kubelets' usage numbers on every node" />
         @if (_withNodeAgent)
         {
-            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
-                A DaemonSet in its own namespace backdafuckup-node, which Pod Security lets run privileged pods: the agent mounts the kubelet's directory
-                (read-only) to read pod volumes there. The agent itself runs as root with one capability only, DAC_READ_SEARCH (reading every file), a read-only
+            <Hint Manual="kubernetes#install-the-node-agent" Class="mb-2">
+                The <Term Key="node-agent">node agent</Term> is a DaemonSet in its own namespace backdafuckup-node, which Pod Security lets run privileged pods: it mounts the kubelet's directory
+                (read-only) to read pod volumes such as emptyDirs there. The agent itself runs as root with one capability only, DAC_READ_SEARCH (reading every file), a read-only
                 root file system and no host network; its ServiceAccount may only read the kubelets' statistics (nodes/stats). It sends the files to this
                 server's address, like the movers.
-            </MudText>
+            </Hint>
         }
         <pre class="mono" style="max-height: 360px; overflow: auto; background: var(--mud-palette-background-gray); padding: 12px; border-radius: 8px; margin: 0">@_setup</pre>
     </MudPaper>
@@ -205,14 +208,15 @@ else if (_clusters.Count > 0)
                     </div>
                 </MudTabPanel>
                 <MudTabPanel Text="Pod volumes">
-                    <div class="d-flex align-center flex-wrap gap-2 px-4 pt-3">
-                        <MudText Typo="Typo.body2">
-                            Volumes of running pods that are not PVCs, and what containers write into their own file systems, per workload. Backups hold none of it unless asked
+                    <div class="px-4 pt-3">
+                        <Hint Manual="kubernetes#pod-volumes-and-container-file-systems">
+                            Volumes of running pods that are not <Term Key="pvc">PVCs</Term>, and what containers write into their own file systems, per workload. Backups hold none of it unless asked
                             for (the job's switch, or the pod annotation <span class="mono">backup.velero.io/backup-volumes</span>), and reading pod volumes needs the node agent.
                             @(selected.UsageSource is null ? "Sizes need usage numbers (tab Usage numbers)." : string.Empty)
-                        </MudText>
-                        <MudSpacer />
-                        <MudSwitch T="bool" @bind-Value="_showPlatformVolumes" Color="Color.Primary" Label="Platforms' volumes too" />
+                        </Hint>
+                        <div class="d-flex justify-end">
+                            <MudSwitch T="bool" @bind-Value="_showPlatformVolumes" Color="Color.Primary" Label="Platforms' volumes too" />
+                        </div>
                     </div>
                     <div class="cq" style="overflow-x: auto">
                         <MudSimpleTable Dense="true" Hover="true" Elevation="0">
@@ -296,7 +300,7 @@ else if (_clusters.Count > 0)
 
                             @foreach (var note in platforms.Effective.Where(p => p.Notes is not null))
                             {
-                                <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">@note.Name: @note.Notes</MudAlert>
+                                <Hint Class="mb-2">@note.Name: @note.Notes</Hint>
                             }
 
                             @if (_editingPlatforms == selected.Id && _catalog is not null)
@@ -311,7 +315,7 @@ else if (_clusters.Count > 0)
                                             @foreach (var p in category)
                                             {
                                                 <MudCheckBox T="bool" Value="@_chosenPlatforms.Contains(p.Id)" ValueChanged="@(on => TogglePlatform(p.Id, on))" Dense="true" Color="Color.Primary"
-                                                             Label="@($"{p.Name}{(p.Tested ? string.Empty : " (untested)")}")" />
+                                                             Label="@($"{p.Name}{(p.Tested ? string.Empty : " · untested")}")" />
                                             }
                                         }
                                     }

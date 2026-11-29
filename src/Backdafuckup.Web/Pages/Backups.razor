@@ -5,8 +5,14 @@
 @inject ISnackbar Snackbar
 @inject AuthState Auth
 
-<PageTitle>Backups – backdafuckup</PageTitle>
-<PageHeader Title="Backups &amp; Restore" Description="Every backed-up VM and Kubernetes namespace with its newest restore point, by job or by VM. Expand one for all its restore points; restore a whole VM, files, SQL Server databases or Active Directory objects, or a namespace, its apps and PVCs, from any of them.">
+<PageTitle>Backups &amp; Restore – backdafuckup</PageTitle>
+<PageHeader Title="Backups &amp; Restore">
+    <DescriptionContent>
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-1">
+            Every backed-up VM, computer and Kubernetes namespace with its newest <Term Key="restore-point">restore point</Term>: expand a row for all its restore points
+            and restore from any of them.
+        </MudText>
+    </DescriptionContent>
     <Actions>
         <MudToggleGroup T="string" Value="@Grouping" ValueChanged="@(v => Navigate(("group", v == "vm" ? "vm" : null)))" Size="Size.Small" Outlined="true" Color="Color.Primary">
             <MudToggleItem Value="@("job")" Text="By job" />
@@ -18,7 +24,7 @@
 <MudPaper Elevation="1" Class="pa-2 mb-3">
     @if (ShowKinds)
     {
-        @* What kind of object: VMs and Kubernetes namespaces (later more) side by side, each with its icon and color. *@
+        @* What kind of object: VMs, Kubernetes namespaces and computers side by side, each with its icon and color. *@
         <div class="kind-filter" role="group" aria-label="Kind of object">
             <button type="button" class="@(Kind is null ? "kind-chip active" : "kind-chip")" @onclick="@(() => Navigate(("kind", null)))">All <span class="kind-count">@_vms!.Count</span></button>
             <button type="button" class="@(Kind == "vm" ? "kind-chip active" : "kind-chip")" @onclick="@(() => Navigate(("kind", "vm")))">
@@ -27,6 +33,12 @@
             <button type="button" class="@(Kind == "k8s" ? "kind-chip active" : "kind-chip")" @onclick="@(() => Navigate(("kind", "k8s")))">
                 @AppIcons.Svg(AppIcons.Kubernetes, "kind-icon kind-k8s")Kubernetes namespaces <span class="kind-count">@KindCount(RestorePointObjectKinds.KubernetesNamespace)</span>
             </button>
+            @if (Kind == "computer" || KindCount(RestorePointObjectKinds.Computer) > 0)
+            {
+                <button type="button" class="@(Kind == "computer" ? "kind-chip active" : "kind-chip")" @onclick="@(() => Navigate(("kind", "computer")))">
+                    @AppIcons.Svg(AppIcons.PhysicalComputer, "kind-icon kind-computer")Computers <span class="kind-count">@KindCount(RestorePointObjectKinds.Computer)</span>
+                </button>
+            }
         </div>
     }
     <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
@@ -111,7 +123,13 @@
 <MudMenu @ref="_restoreMenu" PositionAtCursor="true" Dense="true">
     <ActivatorContent><span></span></ActivatorContent>
     <ChildContent>
-        @if (_menuPoint is { ObjectKind: RestorePointObjectKinds.KubernetesNamespace })
+        @if (_menuPoint is { ObjectKind: RestorePointObjectKinds.KubernetesCluster })
+        {
+            @* The cluster-scoped objects of a whole-cluster run come back with the whole cluster from that run, as in the restore point list. *@
+            <MudMenuItem title="@Auth.Needs(UserRoles.RestoreOperator)" Disabled="@(!Auth.Can(UserRoles.RestoreOperator) || _menuRun is null)" Icon="@AppIcons.Kubernetes"
+                         Href="@(_menuRun is { } run ? $"/restore-cluster/{run}" : null)">Whole cluster from this run</MudMenuItem>
+        }
+        else if (_menuPoint is { ObjectKind: RestorePointObjectKinds.KubernetesNamespace })
         {
             <MudMenuItem title="@Auth.Needs(UserRoles.RestoreOperator)" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Kubernetes" Href="@($"/restore-namespace/{_menuPoint.Id}")">Namespace, apps or PVCs</MudMenuItem>
             <MudMenuItem title="@Auth.Needs(UserRoles.RestoreOperator)" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@AppIcons.Files" Href="@($"/files/{_menuPoint.Id}")">Files and folders of a PVC</MudMenuItem>
@@ -240,7 +258,7 @@ else
 
     [SupplyParameterFromQuery(Name = "sort")] public string? SortParameter { get; set; }
 
-    /// <summary><c>vm</c> or <c>k8s</c>: only that kind of object; null: all.</summary>
+    /// <summary><c>vm</c>, <c>k8s</c> or <c>computer</c>: only that kind of object; null: all.</summary>
     [SupplyParameterFromQuery(Name = "kind")] public string? KindParameter { get; set; }
 
     private List<BackupVmDto>? _vms;
@@ -263,7 +281,7 @@ else
 
     private string Sorting => SortParameter is "oldest" or "size" ? SortParameter : "name";
 
-    private string? Kind => KindParameter is "vm" or "k8s" ? KindParameter : null;
+    private string? Kind => KindParameter is "vm" or "k8s" or "computer" ? KindParameter : null;
 
     /// <summary>The kind filter appears once there is more than one kind of object (or it is set).</summary>
     private bool ShowKinds => _vms is not null && (Kind is not null || _vms.Select(KindOf).Distinct().Count() > 1);
@@ -458,7 +476,7 @@ else
 
     private IEnumerable<Group> BuildGroups()
     {
-        var wanted = Kind switch { "vm" => RestorePointObjectKinds.Vm, "k8s" => RestorePointObjectKinds.KubernetesNamespace, _ => null };
+        var wanted = Kind switch { "vm" => RestorePointObjectKinds.Vm, "k8s" => RestorePointObjectKinds.KubernetesNamespace, "computer" => RestorePointObjectKinds.Computer, _ => null };
         var vms = _vms!.Where(v => wanted is null || KindOf(v) == wanted).ToList();
         if (vms.Count == 0)
         {
@@ -522,10 +540,28 @@ else
     /// <summary>The native id of the menu's VM or computer: a role on a group that holds it allows its restores.</summary>
     private string? _menuVm;
 
+    /// <summary>The run of the menu's cluster-scoped objects (the session the cluster restore starts from).</summary>
+    private Guid? _menuRun;
+
     private async Task OpenRestoreMenuAsync((MouseEventArgs Args, BackupVmPointDto Point, string VmNativeId) click)
     {
         _menuPoint = click.Point;
         _menuVm = click.VmNativeId;
+        _menuRun = null;
+        if (ObjectKindUi.IsClusterScope(click.Point.ObjectKind))
+        {
+            // The row has the restore point but not its run; the restore point itself names it.
+            try
+            {
+                _menuRun = (await Api.GetAsync<RestorePointDto>($"api/restore-points/{click.Point.Id}")).SessionId;
+            }
+            catch (ApiException ex)
+            {
+                Snackbar.Add(ex.Message, Severity.Error);
+                return;
+            }
+        }
+
         await _restoreMenu!.OpenMenuAsync(click.Args);
     }
 

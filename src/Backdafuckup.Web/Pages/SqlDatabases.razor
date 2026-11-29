@@ -5,8 +5,12 @@
 @inject ISnackbar Snackbar
 
 <PageTitle>SQL Server – backdafuckup</PageTitle>
-<PageHeader Title="SQL Server databases"
-            Description="The databases of the backed-up SQL Server instances: what their log chain covers and whether it is intact. Open one to restore it to any second of that time. Jobs back up the logs when their SQL Server backups are turned on (job settings).">
+<PageHeader Title="SQL Server">
+    <DescriptionContent>
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-1">
+            The databases of the backed-up SQL Server instances and what their <Term Key="log-chain">log chain</Term> covers: open one to restore it to any second of that time.
+        </MudText>
+    </DescriptionContent>
     <Actions>
         <MudTextField T="string" @bind-Value="_filter" Placeholder="Filter (VM, instance, database)" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search"
                       Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" Style="width:300px" />
@@ -17,7 +21,9 @@
 {
     <MudPaper Class="pa-3 mb-4" Elevation="1">
         <MudText Typo="Typo.h6" Class="section-title">My publishes</MudText>
-        <MudText Typo="Typo.body2" Class="mb-2">Databases you published that are attached now. Unpublish removes the database and the backup's volumes again; changes made to it are discarded.</MudText>
+        <Hint Manual="sql-publishing#unpublish" Class="mb-2">
+            Databases you <Term Key="publish">published</Term> that are attached now. Unpublish removes the database and the backup's volumes again; changes made to it are discarded.
+        </Hint>
         <MudSimpleTable Dense="true" Elevation="0">
             <thead><tr><th>Publish</th><th>Since</th><th></th></tr></thead>
             <tbody>

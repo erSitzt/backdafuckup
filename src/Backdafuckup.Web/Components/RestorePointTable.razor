@@ -91,7 +91,7 @@
                     <td style="text-align:right;white-space:nowrap">
                         <RoleGate Min="@UserRoles.RestoreOperator" On="@(ObjectKindUi.IsNamespace(p.ObjectKind) ? null : p.VmNativeId)"><button type="button" class="mud-button-root mud-button mud-button-filled mud-button-filled-primary mud-button-filled-size-small"
                                 @onclick="@(e => OpenAsync(_restore, e, p))"><span class="mud-button-label">Restore</span></button></RoleGate>
-                        <button type="button" class="mud-button-root mud-icon-button mud-icon-button-size-small" aria-label="More actions" title="Verify or delete"
+                        <button type="button" class="mud-button-root mud-icon-button mud-icon-button-size-small" aria-label="Verify or delete" title="Verify or delete"
                                 @onclick="@(e => OpenAsync(_more, e, p))"><span class="mud-icon-button-label">⋮</span></button>
                     </td>
                 </tr>

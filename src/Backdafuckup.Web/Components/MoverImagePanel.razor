@@ -22,12 +22,14 @@
             }
         }
         <MudSpacer />
-        <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Close" aria-label="Close" OnClick="OnClose" />
+        <MudTooltip Text="Close">
+            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Close" aria-label="Close" OnClick="OnClose" />
+        </MudTooltip>
     </div>
-    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">
+    <Hint Manual="kubernetes#set-up-the-mover-image" Class="mb-3">
         A small Linux container that runs next to each volume during a backup or restore and moves its data to or from this server. The server pushes the image it
-        ships to your registry and the pods pull it from there, referenced by its digest. A backup pushes a newer image itself after a server update.
-    </MudText>
+        ships to your registry and the <Term Key="mover-pod">mover pods</Term> pull it from there, referenced by its digest. A backup pushes a newer image itself after a server update.
+    </Hint>
 
     @if (_image is null)
     {
@@ -64,12 +66,12 @@
 
         <div class="form-wide">
             <div class="field-grid" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)">
-                <MudTextField @bind-Value="_registry" Label="Registry" Variant="Variant.Outlined" Placeholder="registry.corp.example:8443"
+                <MudTextField @bind-Value="_registry" Label="Registry" Variant="Variant.Outlined" Placeholder="registry.example.com:8443"
                               HelperText="Host name and port of the registry's API, without https:// (Nexus: the Docker connector of a hosted repository)." />
                 <MudTextField @bind-Value="_repository" Label="Repository" Variant="Variant.Outlined" HelperText="Path of the image in the registry." />
                 <MudTextField @bind-Value="_userName" Label="Push user" Variant="Variant.Outlined" HelperText="May push to the repository." />
                 <MudTextField @bind-Value="_password" Label="Password" InputType="InputType.Password" Variant="Variant.Outlined"
-                              Placeholder="@(_image.HasPassword ? "stored – leave empty to keep it" : null)" />
+                              HelperText="@(_image.HasPassword ? "Empty: keep the stored password." : null)" />
                 <MudTextField @bind-Value="_userAgent" Label="User-Agent" Variant="Variant.Outlined" Placeholder="@_image.DefaultUserAgent" Style="grid-column: 1 / -1"
                               HelperText="Sent to the registry. Empty: the default, which starts like the Docker client's, as proxies in front of registries often let only Docker clients through." />
             </div>
@@ -85,10 +87,10 @@
             @if (_pullSecret == MoverPullSecretModes.Create)
             {
                 <div class="field-grid mt-2" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)">
-                    <MudTextField @bind-Value="_pullUserName" Label="Pull user (optional)" Variant="Variant.Outlined"
+                    <MudTextField @bind-Value="_pullUserName" Label="Pull user" Variant="Variant.Outlined"
                                   HelperText="A read-only user for the cluster. Empty: the push user's credentials go into the secret." />
                     <MudTextField @bind-Value="_pullPassword" Label="Pull password" InputType="InputType.Password" Variant="Variant.Outlined"
-                                  Placeholder="@(_image.HasPullPassword ? "stored – leave empty to keep it" : null)" Disabled="@string.IsNullOrWhiteSpace(_pullUserName)" />
+                                  HelperText="@(_image.HasPullPassword ? "Empty: keep the stored password." : null)" Disabled="@string.IsNullOrWhiteSpace(_pullUserName)" />
                 </div>
             }
             else if (_pullSecret == MoverPullSecretModes.Existing)

@@ -4,9 +4,9 @@
 @inject ISnackbar Snackbar
 @inject NavigationManager Navigation
 
-<PageTitle>AD objects – backdafuckup</PageTitle>
+<PageTitle>Active Directory Objects – backdafuckup</PageTitle>
 
-<PageHeader Title="Active Directory objects" Back="/backups">
+<PageHeader Title="Active Directory Objects" Back="/backups">
     <TitleContent>
         @if (_point is not null)
         {
@@ -27,7 +27,7 @@
                     Recycle Bin @(mount.RecycleBin ? "on" : "off")
                 </MudChip>
             </MudTooltip>
-            <MudText Typo="Typo.caption" Class="nowrap">Closes after @ready.IdleMinutes min without use</MudText>
+            <MudText Typo="Typo.caption" Class="nowrap">Closes after @ready.IdleMinutes minutes without use.</MudText>
         }
         @if (_explore is not null)
         {
@@ -48,21 +48,21 @@ else if (_explore is null)
 {
     <MudPaper Class="pa-4" Elevation="1" Style="max-width:900px">
         <MudText Typo="Typo.h6" Class="section-title mb-1">Open the backup's directory</MudText>
-        <MudText Typo="Typo.body2" Class="mb-3">
+        <Hint Manual="active-directory#open-the-directory-of-a-backup" Class="mb-3">
             The restore point's AD database (ntds.dit and its logs) is copied into a folder on a domain controller of the domain that only SYSTEM and
             Administrators can open, and Windows' AD Database Mounting Tool (dsamain) serves it there read-only. The copy holds every password hash
             of the domain: it is deleted when you close it, after a time without use, and at the agent's next start.
-        </MudText>
+        </Hint>
         @if (_targets is { Count: 0 })
         {
-            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
-                No domain controller with the backdafuckup agent is known. Install the agent on a domain controller of @(_point.AdDomain ?? "the domain") under <MudLink Href="/infrastructure/agents">Guest agents</MudLink>.
-            </MudAlert>
+            <Hint Manual="guest-agents#install-the-agent-from-the-console" Class="mb-3">
+                No domain controller with the backdafuckup agent is known. Install the agent on a domain controller of @(_point.AdDomain ?? "the domain") under <MudLink Href="/infrastructure/agents">Guest Agents</MudLink>.
+            </Hint>
         }
         <MudGrid Spacing="2">
             <MudItem xs="12" md="6">
                 <MudSelect T="Guid?" @bind-Value="_agentId" Label="Domain controller" Variant="Variant.Outlined" Dense="true"
-                           HelperText="Best the DC the backup is from: a DC with a VM generation id cannot open the backup of a DC without one.">
+                           HelperText="Preferably the one the backup is from: a domain controller with a VM generation id cannot open the backup of one without.">
                     @foreach (var target in _targets ?? [])
                     {
                         <MudSelectItem T="Guid?" Value="@target.AgentId" Disabled="@(!target.Usable)">
@@ -81,7 +81,7 @@ else if (_explore is null)
                 </MudSelect>
                 @if (_credentials is { Count: 0 })
                 {
-                    <MudText Typo="Typo.caption">No Windows account yet: add one under <MudLink Href="/infrastructure/credentials" Typo="Typo.caption">Credentials</MudLink>.</MudText>
+                    <Hint Manual="credentials#windows-credentials" Class="mt-2">No Windows account yet. Add one under <MudLink Href="/infrastructure/credentials">Credentials</MudLink>.</Hint>
                 }
             </MudItem>
         </MudGrid>
@@ -203,8 +203,10 @@ else
         </MudTabPanel>
         <MudTabPanel Text="Group policies" Icon="@Icons.Material.Filled.Policy">
             <MudPaper Class="pa-2" Elevation="1">
+                <Hint Manual="active-directory#restore-group-policies" Class="mb-2">
+                    A restore brings back a policy's files in SYSVOL and its container, raises its version so that clients apply it again, and adds its links back if chosen.
+                </Hint>
                 <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap" Class="mb-2">
-                    <MudText Typo="Typo.body2">A restore brings back a policy's files in SYSVOL and its container, raises its version so that clients apply it again, and adds its links back if chosen.</MudText>
                     <MudSpacer />
                     <MudSwitch T="bool" @bind-Value="_gpoLinks" Color="Color.Primary" Label="Add the links back" />
                     <RoleGate Min="@UserRoles.RestoreOperator" On="@_point?.VmNativeId"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@AppIcons.Restore"
@@ -339,12 +341,12 @@ else
                     <MudItem xs="12" sm="4"><MudSwitch T="bool" @bind-Value="_memberships" Color="Color.Primary" Label="Add group memberships back" /></MudItem>
                     <MudItem xs="12" sm="4"><MudSwitch T="bool" @bind-Value="_moveBack" Color="Color.Primary" Label="Move moved objects back" /></MudItem>
                     <MudItem xs="12" sm="6">
-                        <MudTextField T="string" @bind-Value="_targetParent" Label="Container for objects whose container is gone (optional)" Variant="Variant.Outlined" Margin="Margin.Dense"
+                        <MudTextField T="string" @bind-Value="_targetParent" Label="Container for objects whose container is gone" Variant="Variant.Outlined" Margin="Margin.Dense"
                                       Placeholder="OU=Restored,DC=…" HelperText="Empty: such objects are skipped." />
                     </MudItem>
                     <MudItem xs="12" sm="6">
-                        <MudTextField T="string" @bind-Value="_password" Label="New password for accounts without one (optional)" Variant="Variant.Outlined" Margin="Margin.Dense"
-                                      InputType="@(_showPassword ? InputType.Text : InputType.Password)" Adornment="Adornment.End"
+                        <MudTextField T="string" @bind-Value="_password" Label="New password for accounts without one" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                      InputType="@(_showPassword ? InputType.Text : InputType.Password)" Adornment="Adornment.End" AdornmentAriaLabel="@(_showPassword ? "Hide password" : "Show password")"
                                       AdornmentIcon="@(_showPassword ? Icons.Material.Filled.VisibilityOff : Icons.Material.Filled.Visibility)" OnAdornmentClick="@(() => _showPassword = !_showPassword)"
                                       HelperText="Empty: they stay disabled and must change the password at the next logon. Never stored." />
                     </MudItem>

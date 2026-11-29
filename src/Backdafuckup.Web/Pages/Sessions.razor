@@ -4,7 +4,12 @@
 @inject LiveConnection Live
 
 <PageTitle>History – backdafuckup</PageTitle>
-<PageHeader Title="History" Description="Every backup, restore and maintenance session, newest first. Open one for its details and log.">
+<PageHeader Title="History">
+    <DescriptionContent>
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-1">
+            Every backup, restore and maintenance <Term Key="session">session</Term>, newest first: open one for its details and log.
+        </MudText>
+    </DescriptionContent>
     <Actions>
     <MudTextField @bind-Value="_search" Placeholder="Search" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" Immediate="true" Clearable="true"
                   Variant="Variant.Outlined" Margin="Margin.Dense" Style="width:220px" />

@@ -28,6 +28,7 @@ public sealed class InstantRecoveryPageTests : BunitContext
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddMudServices();
         Services.AddSingleton(new ApiClient(new HttpClient(_api) { BaseAddress = new Uri("https://backup.test/") }));
+        Services.AddScoped<HelpState>();
         TestAuth.SignedIn(Services);
         _api.Connections = [new(VcenterId, "VSphere", "Lab vCenter", "vcenter.corp.example", 443, null, null, null, null, "Connected", null, null, "backup", false, [])];
         _api.Inventory =
@@ -93,7 +94,7 @@ public sealed class InstantRecoveryPageTests : BunitContext
         Assert.Contains(Fmt.Bytes(12L << 30), cut.Markup, StringComparison.Ordinal);
 
         // Stop: what the VM wrote is lost, so its name has to be typed.
-        cut.Find("button[aria-label=Stop]").Click();
+        cut.Find("button[aria-label='Stop the instant recovery']").Click();
         cut.WaitForAssertion(() => Assert.Contains("What the VM wrote since it started is lost", cut.Markup, StringComparison.Ordinal));
         Assert.True(Button(cut, "Stop").HasAttribute("disabled"));
         cut.FindAll("input").Last().Input("app-template");
@@ -104,7 +105,7 @@ public sealed class InstantRecoveryPageTests : BunitContext
         cut.WaitForAssertion(() => Assert.Contains($"POST api/instant-recoveries/{SessionId}/stop", _api.Calls));
 
         // Migrate: the instant recovery's own datastores are not offered; thin by default.
-        cut.Find("button[aria-label=Migrate]").Click();
+        cut.Find("button[aria-label='Migrate to production storage']").Click();
         cut.WaitForAssertion(() => Assert.Contains("Migrate app-template (instant) to production storage", cut.Markup, StringComparison.Ordinal));
         var datastore = cut.FindComponents<MudSelect<string>>().Single(s => s.Instance.Label == "Datastore");
         Assert.DoesNotContain("bdfu-ir-", string.Join(" ", datastore.FindComponents<MudSelectItem<string>>().Select(i => i.Instance.Value)), StringComparison.Ordinal);

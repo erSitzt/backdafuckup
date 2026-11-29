@@ -5,9 +5,14 @@
 @* The restore of a Kubernetes namespace's restore point into a cluster (its own or another, with StorageClasses mapped): the
    whole namespace, apps and workloads with what they need, or single PVCs (also under new names); into the original namespace
    or another one. A preview shows each volume's way into the target and what to look at before anything is written. *@
-<PageTitle>Restore namespace – backdafuckup</PageTitle>
-<PageHeader Title="@($"Restore namespace {_details?.Namespace}")" Back="/backups"
-            Description="Objects and the data of volumes come back into the cluster they were backed up from or into another one, with its StorageClasses. PVCs with data are written to new volumes; objects that exist are left as they are unless you replace them." />
+<PageTitle>Restore Namespace – backdafuckup</PageTitle>
+<PageHeader Title="@($"Restore Namespace {_details?.Namespace}")" Back="/backups">
+    <DescriptionContent>
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-1">
+            The namespace's objects and the data of its <Term Key="pvc">PVCs</Term> come back into the cluster they were backed up from or into another one, with its StorageClasses.
+        </MudText>
+    </DescriptionContent>
+</PageHeader>
 
 @if (_error is not null && _details is null)
 {
@@ -41,7 +46,7 @@ else
             case WhatNamespace:
                 <MudText Typo="Typo.body2">
                     Every object of the namespace (@Summary(_details.Objects.Where(o => o.Namespace is not null && !o.Controlled).Select(o => o.Kind))) and the data of its PVCs.
-                    Objects made by controllers (@_details.Objects.Count(o => o.Controlled), e.g. the pods of a StatefulSet) are made again by their owners.
+                    Objects made by controllers (@_details.Objects.Count(o => o.Controlled), for example the pods of a StatefulSet) are made again by their owners.
                 </MudText>
                 break;
 
@@ -120,7 +125,7 @@ else
                 }
                 else
                 {
-                    <MudText Typo="Typo.caption" Class="help-text">A PVC is restored next to the original under a new name, or under its own name into another namespace. Its workload is not changed.</MudText>
+                    <Hint Manual="kubernetes-restore#what-to-restore" Class="mt-2">A PVC is restored next to the original under a new name, or under its own name into another namespace. Its workload is not changed.</Hint>
                 }
 
                 break;
@@ -142,14 +147,15 @@ else
             @if (_what != WhatClaims)
             {
                 <MudSwitch T="bool" @bind-Value="_replace" Color="Color.Primary" Class="mt-3"
-                           Label="Replace objects that exist with their state in the restore point (otherwise they are left as they are)" />
+                           Label="Replace objects that exist with their state in the restore point" />
+                <MudText Typo="Typo.caption" Class="d-block">Otherwise they are left as they are.</MudText>
             }
         </div>
         @if (_what != WhatClaims && _target.Trim() == _details.Namespace && Selected().Any() && _plan?.NamespaceExists == true)
         {
-            <MudAlert Severity="Severity.Info" Dense="true" Class="mt-3">
+            <Hint Manual="kubernetes-restore#what-comes-back-and-how" Class="mt-3">
                 PVCs with data must not exist in the target namespace: delete them (and stop their workloads) first, restore into another namespace, or restore single PVCs under new names.
-            </MudAlert>
+            </Hint>
         }
     </MudPaper>
 

@@ -7,10 +7,11 @@
 @inject IDialogService Dialogs
 @inject AuthState Auth
 
-<PageTitle>Restore SQL databases – backdafuckup</PageTitle>
+<PageTitle>Restore SQL Server Databases – backdafuckup</PageTitle>
 
 @if (_error is not null)
 {
+    <PageHeader Title="Restore SQL Server Databases" Back="/backups" />
     <MudAlert Severity="Severity.Error" Class="mb-3">@_error</MudAlert>
     @* Not open, so whose restore point it is is unknown here: a role on some group may open it, the server says whether it reaches it. *@
     <RoleGate Min="@UserRoles.RestoreOperator" Allow="@(Auth.Can(UserRoles.RestoreOperator) || Auth.HasScopedAtLeast(UserRoles.RestoreOperator))"
@@ -19,20 +20,21 @@
 }
 else if (_mount is null || _sql is null)
 {
-    <MudText Typo="Typo.h5" Class="mb-2">Restore SQL databases</MudText>
+    <PageHeader Title="Restore SQL Server Databases" Back="/backups" />
     <MudProgressLinear Color="Color.Primary" Indeterminate="true" Class="mb-2" />
     <MudText Typo="Typo.body2">Opening the restore point: reading partitions, file systems and the SQL Server configuration…</MudText>
 }
 else
 {
-    <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-3" Wrap="Wrap.Wrap">
-        <MudText Typo="Typo.h5">SQL Server: @_mount.VmName</MudText>
-        <MudChip T="string" Size="Size.Small" Color="Color.Default">@_mount.RestorePointCreatedUtc.ToLocalTime().ToString("g")</MudChip>
-        <ConsistencyChip Consistency="@_mount.Consistency" Reason="@_mount.ConsistencyReason" Warning="@_mount.ConsistencyWarning" />
-        <MudSpacer />
-        <MudText Typo="Typo.caption">Closes after @_mount.IdleTimeoutMinutes minutes without use.</MudText>
-        <RoleGate Min="@UserRoles.RestoreOperator" On="@_mount.VmNativeId"><MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="CloseAsync" StartIcon="@Icons.Material.Filled.Close">Close</MudButton></RoleGate>
-    </MudStack>
+    <PageHeader Title="Restore SQL Server Databases" Back="/backups" Description="@($"{_mount.VmName}, restore point of {_mount.RestorePointCreatedUtc.ToLocalTime():g}")">
+        <TitleContent>
+            <ConsistencyChip Consistency="@_mount.Consistency" Reason="@_mount.ConsistencyReason" Warning="@_mount.ConsistencyWarning" />
+        </TitleContent>
+        <Actions>
+            <MudText Typo="Typo.caption">Closes after @_mount.IdleTimeoutMinutes minutes without use.</MudText>
+            <RoleGate Min="@UserRoles.RestoreOperator" On="@_mount.VmNativeId"><MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="CloseAsync" StartIcon="@Icons.Material.Filled.Close">Close</MudButton></RoleGate>
+        </Actions>
+    </PageHeader>
 
     @foreach (var warning in _mount.Warnings.Concat(_sql.Warnings))
     {
@@ -41,10 +43,10 @@ else
 
     @if (_sql.Databases.Count == 0)
     {
-        <MudAlert Severity="Severity.Info" Class="mb-2">
+        <Hint Manual="sql-server#how-databases-get-into-the-backups" Class="mb-2">
             This restore point lists no SQL Server databases. They are recorded when the VM is backed up with guest processing
-            (backdafuckup agent in the VM) and SQL Server's VSS writer (service "SQL Server VSS Writer") is running.
-        </MudAlert>
+            (backdafuckup agent in the VM) and SQL Server's <Term Key="vss">VSS</Term> writer (service "SQL Server VSS Writer") is running.
+        </Hint>
     }
     else
     {
@@ -71,7 +73,7 @@ else
                             <MudText Typo="Typo.body2" Class="mud-text-secondary">@db.Instance@(instance?.Product is { } product ? $" · {product}" : "")</MudText>
                             <ConsistencyChip Consistency="@db.Consistency" Reason="@db.ConsistencyReason" />
                             <MudSpacer />
-                            <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher" Allow="@MayPublish"><MudTooltip Text="Attach the database from the backup to an instance, without copying it, e.g. to take tables or rows out of it. Unpublish removes it again.">
+                            <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher" Allow="@MayPublish"><MudTooltip Text="Attach the database from the backup to an instance, without copying it, for example to take tables or rows out of it. Unpublish removes it again.">
                                 <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Link"
                                            Disabled="@(!db.Restorable || !CanExport(db))" OnClick="@(() => OpenPublishAsync(db, restore: false))">Publish</MudButton>
                             </MudTooltip></RoleGate>
@@ -102,10 +104,10 @@ else
 
                         @if (db.Consistency != "application")
                         {
-                            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">
-                                The database files are crash-consistent@(db.ConsistencyReason is { } reason ? $" ({reason})" : "").
+                            <Hint Class="mb-2">
+                                The database files are <Term Key="crash-consistent">crash-consistent</Term>@(db.ConsistencyReason is { } reason ? $" ({reason})" : "").
                                 SQL Server recovers them when they are attached, like after a power failure.
-                            </MudAlert>
+                            </Hint>
                         }
 
                         <MudSimpleTable Dense="true" Hover="true" Elevation="0">
@@ -190,27 +192,27 @@ else
                 }
                 else
                 {
-                    <MudText Typo="Typo.body2">
+                    <Hint Manual="sql-server#restore-as-a-new-database">
                         The agent in the target VM writes the database files under new names (never over existing files), checks them
                         against the backup and attaches them to an instance there. The database in the backup and existing databases stay as they are.
-                    </MudText>
+                    </Hint>
                 }
             }
             else if (_exportMode)
             {
-                <MudText Typo="Typo.body2">
+                <Hint Manual="sql-server#export-a-bak-file">
                     The database is published on an instance in the target VM (read from the backup, nothing is copied), backed up there
                     copy-only with checksums into a .bak, verified with RESTORE VERIFYONLY, and unpublished again. Choose an instance of
                     the same or a newer SQL Server version; the original VM works too (the database gets the name <i>name</i>_bdfu_export if
                     its own name is taken there).
-                </MudText>
+                </Hint>
             }
             else
             {
-                <MudText Typo="Typo.body2">
+                <Hint Manual="sql-server#publish-a-database">
                     The agent in the target VM mounts the backup's volumes (read from the backup, nothing is copied) and attaches the
                     database to an instance there. Changes go to a temporary overlay in the VM and are discarded when it is unpublished.
-                </MudText>
+                </Hint>
             }
             <MudGrid Spacing="2">
                 <MudItem xs="12" md="6">
@@ -234,11 +236,11 @@ else
             </MudGrid>
             @if (_publishAgents.Count == 0)
             {
-                <MudAlert Severity="Severity.Info" Dense="true">No VM has an agent that can @(_restoreMode ? "restore" : "publish") SQL Server databases. Install the agent under Guest Agents; agents update themselves after a server update.</MudAlert>
+                <Hint Manual="guest-agents#install-the-agent-from-the-console">No VM has an agent that can @(_restoreMode ? "restore" : "publish") SQL Server databases. Install the agent under Guest Agents; agents update themselves after a server update.</Hint>
             }
             @if (_accounts.Count == 0)
             {
-                <MudAlert Severity="Severity.Info" Dense="true">No account yet. Add a Windows credential or a SQL Server login under <MudLink Href="/infrastructure/credentials">Credentials</MudLink>.</MudAlert>
+                <Hint Manual="sql-server#accounts-and-rights">No account yet. Add a Windows credential or a SQL Server login under <MudLink Href="/infrastructure/credentials">Credentials</MudLink>.</Hint>
             }
             <div>
                 <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher" Allow="@MayPublish"><MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.Cable" Disabled="@(_targetVm is null || _accountId is null || _checking)"
@@ -267,9 +269,9 @@ else
                     @if (_exportMode)
                     {
                         <MudItem xs="12" md="6">
-                            <MudTextField T="string" @bind-Value="_exportFolder" Label="Folder for the .bak (in the VM)" Variant="Variant.Outlined" Immediate="true" Margin="Margin.Dense"
+                            <MudTextField T="string" @bind-Value="_exportFolder" Label="Folder for the .bak" Variant="Variant.Outlined" Immediate="true" Margin="Margin.Dense"
                                           Placeholder="@(TargetInstance?.BackupFolder ?? "the instance's backup folder")"
-                                          HelperText="Empty: the instance's backup folder. SQL Server's service must be able to write there." />
+                                          HelperText="A folder in the target VM that SQL Server's service can write to. Empty: the instance's backup folder." />
                         </MudItem>
                     }
                     else
@@ -294,7 +296,7 @@ else
                 </MudGrid>
                 @if (_exportMode)
                 {
-                    <MudCheckBox T="bool" @bind-Value="_exportDownload" Color="Color.Primary" Label="Also keep it on the backup server for download (24 hours)" />
+                    <MudCheckBox T="bool" @bind-Value="_exportDownload" Color="Color.Primary" Label="Also keep it on the backup server for 24 hours to download" />
                 }
                 @if (_restoreMode && _overwrite)
                 {
@@ -308,7 +310,8 @@ else
                             }
                         </tbody>
                     </MudSimpleTable>
-                    <MudCheckBox T="bool" @bind-Value="_keepReplaced" Color="Color.Primary" Label="Keep the previous files (as *.bdfu-replaced beside the database's files)" />
+                    <MudCheckBox T="bool" @bind-Value="_keepReplaced" Color="Color.Primary" Label="Keep the previous files" />
+                    <MudText Typo="Typo.caption" Class="mt-n3">As *.bdfu-replaced beside the database's files.</MudText>
                 }
                 else if (_restoreMode)
                 {
@@ -326,7 +329,8 @@ else
                                 <MudTextField T="string" @bind-Value="_dataFolder" Label="Folder for the data files" Placeholder="D:\SQL\Data" Variant="Variant.Outlined" Immediate="true" Margin="Margin.Dense" />
                             </MudItem>
                             <MudItem xs="12" md="6">
-                                <MudTextField T="string" @bind-Value="_logFolder" Label="Folder for the log files" Placeholder="(the data folder)" Variant="Variant.Outlined" Immediate="true" Margin="Margin.Dense" />
+                                <MudTextField T="string" @bind-Value="_logFolder" Label="Folder for the log files" Variant="Variant.Outlined" Immediate="true" Margin="Margin.Dense"
+                                              HelperText="Empty: the folder for the data files." />
                             </MudItem>
                         </MudGrid>
                     }

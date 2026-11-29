@@ -5,16 +5,22 @@
 @inject ISnackbar Snackbar
 @inject NavigationManager Navigation
 
-<PageTitle>Instant recovery – backdafuckup</PageTitle>
-<PageHeader Title="Instant Recovery"
-            Description="A vSphere or XCP-ng VM, or a physical computer as a VM, runs straight from its restore point within minutes, from an NFS datastore (on XCP-ng an SR) this backup server serves. Move it to production storage while it runs (Migrate), or stop it." />
+<PageTitle>Instant Recovery – backdafuckup</PageTitle>
+<PageHeader Title="Instant Recovery">
+    <DescriptionContent>
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-1">
+            VMs and computers that run straight from a <Term Key="restore-point">restore point</Term>, from storage this backup server serves: migrate them to production
+            storage while they run, or stop them.
+        </MudText>
+    </DescriptionContent>
+</PageHeader>
 
 @if (_server is { Enabled: false })
 {
-    <MudAlert Severity="Severity.Warning" Class="mb-4">
-        Instant recovery is off on this backup server. Set <span class="mono">InstantRecovery:Enabled</span> to true in its configuration and restart the service, and let
-        the hosts' NFS addresses (ESXi VMkernel NICs, XCP-ng host interfaces) reach this server on TCP/UDP 111, TCP 2049 and TCP/UDP 20048 (admin guide, "The NFS server for instant recovery").
-    </MudAlert>
+    <Hint Manual="instant-recovery#before-the-first-instant-recovery" Class="mb-4">
+        Instant recovery is off on this backup server. An administrator turns on its NFS server in the server's configuration and lets the hosts reach this server
+        on TCP/UDP 111, TCP 2049 and TCP/UDP 20048.
+    </Hint>
 }
 else if (_server is { Listening: false })
 {
@@ -38,7 +44,7 @@ else if (_server is { Listening: false })
             </MudText>
             @if (IsComputer)
             {
-                <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+                <Hint Manual="instant-recovery#start-an-instant-recovery" Class="mb-3">
                     @if (Xen)
                     {
                         <span>
@@ -54,7 +60,7 @@ else if (_server is { Listening: false })
                             Windows is adapted to boot on that controller in the overlay before the VM starts; the backup is not changed. Each of its network adapters needs a network here.
                         </span>
                     }
-                </MudAlert>
+                </Hint>
             }
 
             <MudSelect T="Guid" Value="_connection" ValueChanged="OnConnectionChangedAsync" Label="vCenter or XCP-ng pool" Variant="Variant.Outlined" Class="mb-3"
@@ -73,7 +79,7 @@ else if (_server is { Listening: false })
             </MudSelect>
             @if (_hostCheck is { } check)
             {
-                <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+                <Hint Manual="instant-recovery#before-the-first-instant-recovery" Class="mb-3">
                     @if (Xen)
                     {
                         <span>
@@ -92,7 +98,7 @@ else if (_server is { Listening: false })
                                 : $"It has no swap datastore of its own, so the VM's swap file ({Fmt.Bytes(_point.MemoryBytes)}, its memory) goes into the instant recovery's datastore.")
                         </span>
                     }
-                </MudAlert>
+                </Hint>
             }
             <MudTextField @bind-Value="_name" Label="VM name" Variant="Variant.Outlined" Class="mb-3" Immediate="true"
                           HelperText="A new VM next to the original, which is not touched." />
@@ -119,7 +125,8 @@ else if (_server is { Listening: false })
             @foreach (var nic in _point.Nics)
             {
                 <MudSelect T="string" Value="@_networks.GetValueOrDefault(nic.Device)" ValueChanged="@(value => _networks[nic.Device] = value)"
-                           Label="@(IsComputer ? $"NIC {nic.NetworkName} ({nic.Mac})" : $"NIC {nic.Device} (was {nic.NetworkName}, {nic.Mac})")" Variant="Variant.Outlined" Class="mb-3" ToStringFunc="InventoryName">
+                           Label="@(IsComputer ? $"NIC {nic.NetworkName}" : $"NIC {nic.Device}")" Variant="Variant.Outlined" Class="mb-3" ToStringFunc="InventoryName"
+                           HelperText="@(IsComputer ? $"MAC address {nic.Mac}." : $"Was on {nic.NetworkName}, MAC address {nic.Mac}.")">
                     @foreach (var net in _inventory.Where(i => i.Kind == "Network").OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase))
                     {
                         <MudSelectItem T="string" Value="@net.NativeId">@net.Name</MudSelectItem>
@@ -177,7 +184,8 @@ else if (_server is { Listening: false })
 else if (_recoveries.Count == 0)
 {
     <MudAlert Severity="Severity.Info">
-        No instant recovery runs. Start one from the restore point of a vSphere or XCP-ng VM (Backups &amp; Restore → the VM → Restore → "Instant recovery"), or of a computer.
+        No instant recovery runs. Start one under Backups &amp; Restore: for a vSphere or XCP-ng VM, Restore → Entire VM, then Instant recovery in the wizard's first step;
+        for a computer, Restore → Instant recovery as a VM.
     </MudAlert>
 }
 else
@@ -228,11 +236,11 @@ else
                 <MudTd Style="white-space:nowrap; text-align:right">
                     @if (context.State == "Running")
                     {
-                        <MudTooltip Text="@(ControlNeeds ?? "Move the VM to production storage while it runs")">
-                            <MudIconButton Icon="@Icons.Material.Filled.DriveFileMove" aria-label="Migrate" Size="Size.Small" Color="Color.Primary" OnClick="@(() => OpenMigrateAsync(context))" Disabled="@(_busy || !CanControl)" />
+                        <MudTooltip Text="@(ControlNeeds ?? "Migrate to production storage")">
+                            <MudIconButton Icon="@Icons.Material.Filled.DriveFileMove" aria-label="Migrate to production storage" Size="Size.Small" Color="Color.Primary" OnClick="@(() => OpenMigrateAsync(context))" Disabled="@(_busy || !CanControl)" />
                         </MudTooltip>
-                        <MudTooltip Text="@(ControlNeeds ?? "Stop: power off and remove the VM, unmount the datastore")">
-                            <MudIconButton Icon="@Icons.Material.Filled.Stop" aria-label="Stop" Size="Size.Small" Color="Color.Error" OnClick="@(() => OpenStop(context))" Disabled="@(_busy || !CanControl)" />
+                        <MudTooltip Text="@(ControlNeeds ?? "Stop the instant recovery")">
+                            <MudIconButton Icon="@Icons.Material.Filled.Stop" aria-label="Stop the instant recovery" Size="Size.Small" Color="Color.Error" OnClick="@(() => OpenStop(context))" Disabled="@(_busy || !CanControl)" />
                         </MudTooltip>
                     }
                     <MudTooltip Text="Session log">

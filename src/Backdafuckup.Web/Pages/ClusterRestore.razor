@@ -5,9 +5,9 @@
 @* The restore of a whole-cluster job's run (spec 2026-11-11-1343, phase 2): its cluster-scoped objects, then the chosen
    namespaces, into the cluster backed up or another one, with its StorageClasses mapped. Each namespace is previewed
    the way the namespace restore previews it. *@
-<PageTitle>Restore cluster – backdafuckup</PageTitle>
-<PageHeader Title="@($"Restore cluster {_run?.Cluster}")" Back="/backups"
-            Description="The cluster-scoped objects of the run come first (CRDs, ClusterRoles and their bindings, classes), then the namespaces, each as a task of its own. Webhook configurations are listed, not created: their operators make them again." />
+<PageTitle>Restore Cluster – backdafuckup</PageTitle>
+<PageHeader Title="@($"Restore Cluster {_run?.Cluster}")" Back="/backups"
+            Description="A whole-cluster run comes back into the cluster it was backed up from or into another one: its cluster-scoped objects, then the namespaces you choose." />
 
 @if (_error is not null && _run is null)
 {
@@ -23,6 +23,10 @@ else
         <MudText Typo="Typo.body2">
             Run of <b>@Fmt.Time(_run.CreatedUtc)</b> (job @_run.JobName) · cluster @_run.Cluster · @_run.ClusterObjects cluster-scoped objects · @_run.Namespaces.Count namespace(s)
         </MudText>
+        <Hint Manual="kubernetes-restore#restore-a-whole-cluster" Class="mt-3">
+            The cluster-scoped objects of the run come first (CRDs, ClusterRoles and their bindings, classes), then the namespaces, each as a task of its own.
+            Webhook configurations are listed, not created: their operators make them again.
+        </Hint>
     </MudPaper>
 
     <MudPaper Class="pa-4 mb-4" Elevation="0" Outlined="true">
@@ -36,7 +40,8 @@ else
                 }
             </MudSelect>
             <MudSwitch T="bool" @bind-Value="_replace" Color="Color.Primary"
-                       Label="Replace objects that exist with their state in the run (otherwise they are left as they are)" />
+                       Label="Replace objects that exist with their state in the run" />
+            <MudText Typo="Typo.caption" Class="d-block">Otherwise they are left as they are.</MudText>
         </div>
 
         @if (SourceClasses().Any())

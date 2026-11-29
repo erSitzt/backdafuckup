@@ -46,7 +46,7 @@ public sealed class RestorePointTableTests : BunitContext
         Assert.Null(MenuItem(menus, "Entire VM").GetAttribute("title"));
 
         // Verify needs Operator, delete an administrator.
-        cut.FindAll("button[aria-label='More actions']")[0].Click();
+        cut.FindAll("button[aria-label='Verify or delete']")[0].Click();
         menus.WaitForAssertion(() => Assert.Contains("Verify all data", menus.Markup, StringComparison.Ordinal));
         Assert.True(Disabled(MenuItem(menus, "Verify all data")));
         Assert.Equal(OperateOn, MenuItem(menus, "Verify all data").GetAttribute("title"));

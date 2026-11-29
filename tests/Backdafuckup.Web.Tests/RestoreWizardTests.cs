@@ -28,6 +28,7 @@ public sealed class RestoreWizardTests : BunitContext
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddMudServices();
         Services.AddSingleton(new ApiClient(new HttpClient(_api) { BaseAddress = new Uri("https://backup.test/") }));
+        Services.AddScoped<HelpState>();
         TestAuth.SignedIn(Services);
         _api.Connections = [Connection(VcenterId, "VSphere", "Lab vCenter"), Connection(OtherVcenterId, "VSphere", "DR vCenter"), Connection(PoolId, "XenServer", "Lab pool")];
         _api.Inventory[VcenterId] =
@@ -84,11 +85,11 @@ public sealed class RestoreWizardTests : BunitContext
         Assert.Contains("Cluster/backdafuckup-test", values);
         Assert.Contains("alletra-ds1 (VMFS)", values);
         Assert.DoesNotContain(values, v => v is not null && (v.StartsWith("datastore-", StringComparison.Ordinal) || v.StartsWith("group-", StringComparison.Ordinal) || Guid.TryParse(v, out _)));
-        Assert.Contains("Was on alletra-ds1", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains(", was on alletra-ds1.", cut.Markup, StringComparison.Ordinal);
 
         // The network step: the NIC's network by its name.
         NextButton(cut).Click();
-        cut.WaitForAssertion(() => Assert.Contains("NIC 4000 (was VM Network, 00:50:56:aa:bb:01)", cut.Markup, StringComparison.Ordinal));
+        cut.WaitForAssertion(() => Assert.Contains("Was on VM Network, MAC address 00:50:56:aa:bb:01.", cut.Markup, StringComparison.Ordinal));
         Assert.Contains("VM Network", cut.FindAll("input").Select(i => i.GetAttribute("value")));
         Assert.DoesNotContain("network-101", cut.FindAll("input").Select(i => i.GetAttribute("value")));
     }
@@ -135,7 +136,7 @@ public sealed class RestoreWizardTests : BunitContext
         var values = cut.FindAll("input").Select(i => i.GetAttribute("value")).ToList();
         Assert.Contains("8", values);
         Assert.Contains("16", values);
-        Assert.Contains("Adapt Windows to boot on the VM's disk controller (recommended)", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("Adapt Windows to boot on the VM's disk controller", cut.Markup, StringComparison.Ordinal);
 
         // Pools and vCenters are both targets; the disk and the NIC need a place there.
         NextButton(cut).Click();

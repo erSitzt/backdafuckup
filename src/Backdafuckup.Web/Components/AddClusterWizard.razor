@@ -21,33 +21,33 @@
 
         @if (_throughAgent)
         {
-            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">
+            <Hint Manual="kubernetes#connect-a-cluster-through-an-agent" Class="mb-3">
                 The cluster gets a setup manifest with the agent: a Deployment in backdafuckup-system that runs the mover image and keeps a connection to this server open.
                 Through it the server reaches the API server; the agent sends the ServiceAccount's token and the cluster CA itself. The cluster's pods need to reach this
-                server's address (Guest agents → Settings) on port 9555, and the mover image has to be in a registry the cluster can pull from.
-            </MudText>
+                server's address (Guest Agents → Settings) on port 9555, and the mover image has to be in a registry the cluster can pull from.
+            </Hint>
             <div class="form-wide">
-                <MudTextField @bind-Value="_displayName" Label="Display name" Variant="Variant.Outlined" AutoFocus="true" HelperText="E.g. the cluster's name in your management tool (Rancher, OpenShift, a cloud console)." />
+                <MudTextField @bind-Value="_displayName" Label="Display name" Variant="Variant.Outlined" AutoFocus="true" HelperText="For example the cluster's name in your management tool (Rancher, OpenShift, a cloud console)." />
             </div>
         }
         else
         {
-            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-4">
+            <Hint Manual="kubernetes#connect-a-cluster-directly" Class="mb-4">
                 Apply the setup manifest in the cluster first. Its token secret holds both values below:
                 <span class="mono d-block mt-1">kubectl -n backdafuckup-system get secret backdafuckup-token -o jsonpath='{.data.token}' | base64 -d</span>
                 <span class="mono d-block">kubectl -n backdafuckup-system get secret backdafuckup-token -o jsonpath='{.data.ca\.crt}' | base64 -d</span>
-            </MudText>
+            </Hint>
             <div class="form-wide">
                 <div class="field-grid" style="grid-template-columns: minmax(0, 2fr) 140px minmax(0, 1fr)">
-                    <MudTextField @bind-Value="_address" Label="API server: host name or IP address" Variant="Variant.Outlined" AutoFocus="true"
-                                  HelperText="As in the kubeconfig's server URL, without https:// and port." />
+                    <MudTextField @bind-Value="_address" Label="API server" Variant="Variant.Outlined" AutoFocus="true"
+                                  HelperText="Host name or IP address, as in the kubeconfig's server URL, without https:// and port." />
                     <MudNumericField @bind-Value="_port" Label="Port" Variant="Variant.Outlined" />
                     <MudTextField @bind-Value="_displayName" Label="Display name" Variant="Variant.Outlined" />
                 </div>
                 <MudTextField @bind-Value="_token" Label="ServiceAccount token" InputType="InputType.Password" Variant="Variant.Outlined" Class="mt-3" />
-                <MudTextField @bind-Value="_ca" Label="Cluster CA certificate (PEM)" Variant="Variant.Outlined" Lines="5" Class="mt-3"
+                <MudTextField @bind-Value="_ca" Label="Cluster CA certificate" Variant="Variant.Outlined" Lines="5" Class="mt-3"
                               Placeholder="-----BEGIN CERTIFICATE-----" Style="font-family: ui-monospace, Consolas, monospace; font-size: .8rem"
-                              HelperText="The API servers are trusted when their certificate is signed by this CA (for the address above)." />
+                              HelperText="In PEM format. The API servers are trusted when their certificate is signed by this CA (for the address above)." />
             </div>
         }
     }
@@ -62,9 +62,9 @@
                 <RoleGate Min="@UserRoles.Administrator"><MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Download" Href="@($"api/kubernetes/setup.yaml?connectionId={_created.Id}&download=true")">Download</MudButton></RoleGate>
             }
         </div>
-        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
+        <Hint Manual="kubernetes#connect-a-cluster-through-an-agent" Class="mb-2">
             Apply it in the cluster (kubectl apply -f backdafuckup-setup.yaml, or through a GitOps tool such as Fleet or Argo CD). It holds the agent's connect token: keep it like a password.
-        </MudText>
+        </Hint>
         @if (_manifest is not null)
         {
             <pre class="mono" style="max-height: 300px; overflow: auto; background: var(--mud-palette-background-gray); padding: 12px; border-radius: 8px; margin: 0">@_manifest</pre>

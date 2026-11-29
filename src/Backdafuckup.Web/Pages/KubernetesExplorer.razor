@@ -4,9 +4,9 @@
 
 @* The objects of a namespace's restore point: compared with the live namespace (same, changed, deleted since, made
    since), each shown as stored and as it is now, and the chosen ones restored exactly as they are. *@
-<PageTitle>Kubernetes objects – backdafuckup</PageTitle>
+<PageTitle>Kubernetes Objects – backdafuckup</PageTitle>
 <PageHeader Title="@($"Objects of {_details?.Namespace}")" Back="/backups"
-            Description="Compare the restore point with the namespace as it is now, look at single objects, and restore the ones you pick, exactly as they were. Secrets show their keys, never their values.">
+            Description="Compare the restore point with the namespace as it is now and restore the objects you pick exactly as they were; Secrets show their keys, never their values.">
     <Actions>
         <RoleGate Min="@UserRoles.RestoreOperator"><MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.CompareArrows" Disabled="@(_comparing || _details is null)" OnClick="CompareAsync">
             Compare with the cluster
@@ -108,7 +108,9 @@ else
             <div class="d-flex align-center gap-2 mb-2">
                 <MudText Typo="Typo.subtitle1" Class="section-title">@_shown.Kind @_shown.Name</MudText>
                 <MudSpacer />
-                <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Close" aria-label="Close" OnClick="@(() => _shown = null)" />
+                <MudTooltip Text="Close">
+                    <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Close" aria-label="Close" OnClick="@(() => _shown = null)" />
+                </MudTooltip>
             </div>
             <div class="field-grid" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)">
                 <div>
@@ -131,10 +133,10 @@ else
                 Restore @_selected.Count object(s)
             </MudButton></RoleGate>
         </div>
-        <MudText Typo="Typo.caption" Class="help-text">
+        <Hint Manual="kubernetes-restore#compare-and-restore-single-objects" Class="mt-3">
             The selected objects come back exactly as chosen, into @_details.Namespace; PVCs with data only when they do not exist (otherwise use the restore of single PVCs).
             To bring a workload with everything it needs, use the namespace restore and its apps and workloads.
-        </MudText>
+        </Hint>
     </MudPaper>
 }
 
