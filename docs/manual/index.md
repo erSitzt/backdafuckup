@@ -11,10 +11,13 @@ This manual is written for the people who work with the console. Start where you
 
 | You are | You … | Start with |
 |---|---|---|
-| Administrator | set up sources, repositories, jobs and users | [Backup jobs](backup-jobs.md) |
+| Administrator | set up sources, repositories, jobs and users | [Getting started](getting-started.md) |
 | Operator | run and watch backups | [Run a job now](backup-jobs.md#run-a-job-now) |
 | Restore operator | bring machines, files and databases back | [Restore](restore.md) |
-| SQL publisher | publish copies of SQL Server databases | [SQL Server databases](restore.md#sql-server-databases) |
+| SQL publisher | publish copies of SQL Server databases | [Publishing SQL Server databases](sql-publishing.md) |
+
+New to backdafuckup? [How backdafuckup works](concepts.md) explains its parts in a few minutes, and
+[What your role can do](your-role.md) explains the roles.
 
 Every page of the console has its own help. Open it with **?** in the top bar, or press **F1**. It says what the page is
 for and what your role can do there.

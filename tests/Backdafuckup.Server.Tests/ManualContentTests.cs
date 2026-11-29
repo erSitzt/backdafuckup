@@ -16,7 +16,7 @@ public sealed partial class ManualContentTests
     private static readonly ManualContent Manual = ManualLibrary.FromAssembly().For(null);
 
     /// <summary>Public sites the manual may name; everything else that looks like a host name must be a documentation name.</summary>
-    private static readonly string[] PublicSites = ["github.com", "microsoft.com", "amazonaws.com", "kubernetes.io", "xcp-ng.org", "docker.io", "docker.com"];
+    private static readonly string[] PublicSites = ["github.com", "microsoft.com", "microsoftonline.com", "amazonaws.com", "kubernetes.io", "xcp-ng.org", "docker.io", "docker.com", "coreos.com", "prometheus.io", "velero.io", "asp.net", "vsphere.local"];
 
     [Fact]
     public void Every_file_of_docs_manual_is_embedded_and_the_manual_has_no_problems()
@@ -29,14 +29,20 @@ public sealed partial class ManualContentTests
         Assert.NotEmpty(Manual.Glossary);
     }
 
+    /// <summary>Pages without the help drawer: the status wall (no top bar) and the not-found page.</summary>
+    private static readonly string[] PagesWithoutHelp = ["/wall", "/not-found"];
+
     [Fact]
-    public void Page_help_names_only_routes_the_console_has()
+    public void Every_console_page_has_page_help_and_page_help_names_only_routes_the_console_has()
     {
         var routes = ConsoleRoutes();
         foreach (var page in Manual.Pages)
         {
             Assert.All(page.Routes, r => Assert.True(routes.Contains(r), $"pages/{page.Key}.md names the route {r}, which no console page has."));
         }
+
+        var covered = Manual.Pages.SelectMany(p => p.Routes).ToHashSet(StringComparer.Ordinal);
+        Assert.Empty(routes.Except(PagesWithoutHelp).Where(r => !covered.Contains(r)).Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -121,6 +127,6 @@ public sealed partial class ManualContentTests
     [GeneratedRegex(@"(?<![\d.])\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(?![\d.])")]
     private static partial Regex Ipv4Pattern();
 
-    [GeneratedRegex(@"\b(?:[a-z0-9-]+\.)+(?:com|net|org|de|local|lan|internal|corp|intra|io|eu|cloud)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(?:[a-z0-9-]+\.)+(?:com|net|org|de|local|lan|internal|corp|intra|io|eu|cloud)\b(?!\.[a-z0-9])", RegexOptions.IgnoreCase)]
     private static partial Regex HostPattern();
 }

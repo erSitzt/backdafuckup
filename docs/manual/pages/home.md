@@ -1,18 +1,19 @@
 ---
 routes: [/]
-manual: index
+manual: home#the-home-screen
 ---
 # Home
 
 What needs attention, what runs now and next, and how full the repositories are.
 
 ## Everyone
-- **Needs attention** lists failed and missed backups and other problems. Each entry leads to the page where you can act.
-- **Running now** and the timeline show sessions; select one to open its log.
-- **Customize** chooses the layout, the density and the cards for you.
+- **Needs attention** lists failures and warnings first. Each entry leads to the page where you can act.
+- **Running now** and the time line show sessions; select one to open its log.
+- **Customize** chooses the layout, the density and the cards for you. With the layout **Status wall**, **Full screen**
+  opens the board for a screen in the office.
 
 ## Operator
-- **Retry** in **Needs attention** runs a failed job again for the VMs that failed.
+- **Retry** in **Needs attention** runs a failed job again for just that VM.
 - **Run a job** opens **Backup Jobs**, where you start a job.
 
 ## Administrator

@@ -1,6 +1,6 @@
 # backdafuckup – Lab runbook
 
-Manual checks that need real VMs, a Windows file server or desktop clients, which the automated test suite cannot cover. The automated lab tests (backup/restore round trip, CBT, HTTP export) are described in the [administrator guide](admin-guide.md#lab-verification).
+Manual checks that need real VMs, a Windows file server or desktop clients, which the automated test suite cannot cover. The automated lab tests (backup/restore round trip, CBT, HTTP export) are described in the [administrator guide](internals.md#lab-verification).
 
 ## Rules
 
@@ -197,7 +197,7 @@ A Windows lab VM (e.g. `sql2`) in a job of its own, with *With memory* in the jo
 
 ### K. Kubernetes namespaces
 
-The test cluster only (`rke2-test`), never QA or production. A namespace `bdfu-spike` with a Redis StatefulSet `redis-test` (one replica, PVC `data-redis-test-0` on vSphere CSI, `fsGroup: 999`) and the pod annotation `pre.hook.backup.velero.io/command: '["redis-cli", "save"]'`. Fill it with test data before the backup, e.g. `redis-cli DEBUG POPULATE 1000`. The cluster is set up as in the [administrator guide](admin-guide.md#kubernetes-namespaces). The commands to see what backdafuckup left in the cluster:
+The test cluster only (`rke2-test`), never QA or production. A namespace `bdfu-spike` with a Redis StatefulSet `redis-test` (one replica, PVC `data-redis-test-0` on vSphere CSI, `fsGroup: 999`) and the pod annotation `pre.hook.backup.velero.io/command: '["redis-cli", "save"]'`. Fill it with test data before the backup, e.g. `redis-cli DEBUG POPULATE 1000`. The cluster is set up as in the [administrator guide](internals.md#kubernetes-namespaces). The commands to see what backdafuckup left in the cluster:
 
 ```sh
 kubectl get volumesnapshot,volumesnapshotcontent -A -l app.kubernetes.io/managed-by=backdafuckup

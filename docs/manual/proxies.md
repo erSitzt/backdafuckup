@@ -1,0 +1,250 @@
+---
+audience: [administrator]
+group: administration
+order: 20
+---
+# Backup proxies
+
+A [backup proxy](glossary.md#backup-proxy) is a machine with the backdafuckup proxy agent. It reads and writes disks for
+the backup server, close to the data. The agent connects out to the backup server; no port has to be opened on the proxy
+for that.
+
+This chapter is for administrators. You need the Administrator role to add, change and remove proxies. Everyone with a
+global role sees them under **Backup Infrastructure → Backup Proxies**.
+
+## What a proxy does
+
+| Task | Proxy | Read more |
+|---|---|---|
+| Back up and restore vSphere VMs | A Linux VM in the vCenter. The server attaches each disk of a VM's snapshot to it ([HotAdd](glossary.md#hotadd)). vSphere backups need at least one. | [VMware vSphere](vsphere.md) |
+| Read array snapshots for backups from storage snapshots | A Linux or Windows machine with iSCSI access to the storage array | [SAN access for storage snapshots](#san-access-for-storage-snapshots) |
+| Hold repositories | A Linux or Windows machine with a volume for backups | [Repositories on a proxy](#repositories-on-a-proxy) |
+| Serve tape drives attached to it | A Linux or Windows machine with the library attached | [Tape drives on a proxy](#tape-drives-on-a-proxy) |
+
+One proxy can do several of these. The **Can** column of the list shows what each proxy can do: **HotAdd**, **SAN**,
+**Repositories**, **Repository disks**, **Tape-capable** and others.
+
+## Requirements
+
+Every proxy:
+- reaches the backup server on TCP port 9555 (HTTPS), outbound;
+- is x64.
+
+A Linux proxy:
+- runs any distribution with systemd; the agent runs as root as the service `backdafuckup-proxy`;
+- for vSphere: is a VM in the vCenter with 2 vCPUs and 2 to 4 GB of memory, with the advanced setting
+  `disk.EnableUUID = TRUE`, and with a paravirtual SCSI controller that has free places for hot-added disks, ideally a
+  second controller (bus 1) besides the system disk's;
+- for vSphere: sees the datastores of the VMs it serves. Put a proxy on each host with local datastores, and one per
+  cluster for shared datastores.
+
+A Windows proxy:
+- runs Windows Server 2019 or later, with `curl.exe` (part of Windows since then);
+- is meant for backups from storage snapshots: a physical server that already reaches the arrays over iSCSI (with MPIO),
+  for example a backup proxy of another product. It does no HotAdd and writes no restored disks.
+
+## Add a Linux proxy
+
+1. Open **Backup Infrastructure → Backup Proxies** and select **Add proxy**.
+2. **Name:** shown in job logs, for example the proxy VM's name.
+3. Select **Create install token**.
+4. Keep **Linux** selected.
+5. Copy the command with the copy button and run it as root on the proxy machine.
+6. Select **Done**.
+
+The command downloads the agent, checks it, installs it with its systemd unit, enrolls it with the install token and
+starts it. The proxy shows as **Online** within seconds.
+
+- The install token is valid for 24 hours and shown only once. The console shows until when it is valid. If it is lost,
+  get a new one with the key button of the proxy (see [Renew the install token](#renew-the-install-token)).
+- Instead of the command, **download the same script** and run it on the proxy with
+  `sudo bash install-backdafuckup-proxy.sh`. **Install by hand instead** shows the single steps.
+- Running the command again, with a new token, replaces an installation.
+
+## Add a Windows proxy
+
+1. Open **Backup Infrastructure → Backup Proxies** and select **Add proxy**.
+2. **Name:** shown in job logs.
+3. Select **Create install token**.
+4. Select **Windows**.
+5. Copy the line and run it in a PowerShell started as administrator on that server.
+6. Select **Done**.
+
+The script downloads `backdafuckup-proxy.exe`, checks it, installs the program in `%ProgramFiles%\backdafuckup Proxy`,
+enrolls it and starts the service `backdafuckup-proxy`. Instead of the line, **download the same script** and run it with
+`powershell -ExecutionPolicy Bypass -File install-backdafuckup-proxy.ps1`.
+
+What the agent changes on the server:
+- iSCSI and MPIO: nothing. It uses the existing sessions and never logs in or out.
+- SAN policy: if the policy would bring new SAN disks online, the agent sets it to OfflineShared, as backup proxies
+  need, and writes this into its log.
+- Disks: it sets each snapshot disk offline and read-only before it reads it. Nothing is ever opened for writing.
+
+Its log is `%ProgramData%\backdafuckup-proxy\proxy.log`. To uninstall it, run `backdafuckup-proxy.exe uninstall` as
+administrator; it removes the service, the key, the log and the program.
+
+## SAN access for storage snapshots
+
+For [backups from storage snapshots](storage-snapshots.md), the proxy reads the array's snapshot LUNs over iSCSI.
+
+On Linux, install open-iscsi; the agent makes all other settings itself. It sets the iSCSI initiator name, keeps
+LVM from activating volume groups on snapshot LUNs, and stops multipathd and udisks2, and it writes what it changed into
+its log (`journalctl -u backdafuckup-proxy`).
+
+```bash
+sudo apt install open-iscsi                 # Debian, Ubuntu
+sudo dnf install iscsi-initiator-utils      # RHEL and similar
+```
+
+Until everything is in place, the proxy shows **SAN:** with the number of missing settings, and its row lists each one
+with what to do. A machine that uses multipath devices itself gets no SAN access.
+
+On Windows, connect the iSCSI sessions to the arrays as for their other LUNs.
+
+On every proxy with SAN access, the iSCSI initiator name shows under the proxy's row. Copy it into the proxy's host
+object on each array (see [Give the proxies access](storage-systems.md#give-the-proxies-access)), and let the proxy reach
+the array's iSCSI addresses (TCP 3260).
+
+## Repository disks
+
+A proxy can make a LUN of your storage into a disk for repositories, so that nobody has to log in to the proxy: a
+[repository disk](glossary.md#repository-disk). It works on Linux and Windows proxies that show **Repository disks** in
+their **Can** column. On a Linux proxy, install open-iscsi first.
+
+### Prepare a repository disk
+
+1. On your storage, create an iSCSI target with a blank LUN, and let only this proxy's initiator in. The initiator name
+   shows under the proxy's row.
+2. On **Backup Proxies**, select the proxy's **Repository disks** button.
+3. Preparing disks is off by default. Select **Allow**, read the message and select **Allow** again.
+4. Enter the **Target (IQN)** and the **Portal(s)** (an address, or address:port; several separated by commas).
+5. Select **List the target's LUNs**. The proxy logs in and lists the LUNs. Only a blank LUN can be chosen: no file
+   system or partition table, not in use, nothing in its first and last MiB. The others say why not.
+6. Choose the LUN.
+7. **Name:** up to 12 characters, a to z, 0 to 9 and hyphens.
+8. Select **Show what it will do**. The console lists every command and file; nothing is changed yet.
+9. Type the last 6 characters of the LUN's serial number and select **Prepare the disk**.
+
+The agent checks once more that the LUN is blank, prepares it and restarts (the proxy is away for about a minute).
+- On Linux, it logs in to the target at every boot, makes one partition with an XFS file system and mounts it under
+  `/srv/backdafuckup/<name>`.
+- On Windows, it keeps the session to the target over reboots, brings the disk online, makes one partition with ReFS
+  (NTFS on client editions and before Windows Server 2019) and gives it the highest free drive letter.
+
+Then add a repository on it: **Backup Infrastructure → Repositories**, **Add repository**, **On** the proxy, and select
+the disk's chip (see [Add a repository on a backup proxy](repositories.md#add-a-repository-on-a-backup-proxy)).
+
+If a preparation stops halfway, the LUN is no longer blank and is refused from then on. Wipe it on the storage (or with
+`sudo wipefs -a` on the proxy) before you try again.
+
+### When the storage is unreachable
+
+The proxy's row shows its repository disks in the **Can** column; the **Repository disks** panel shows each disk's
+mount point, size, free space and state.
+
+- While the LUN does not answer, reads and writes wait for up to 10 minutes: a NAS reboot or update only pauses a
+  backup.
+- After longer, the backup fails with an I/O error and the file system is shut down. The disk then shows the problem,
+  and its repositories are offline with the reason. The alert *BackdafuckupRepositoryDiskDown* fires after 10 minutes
+  (see [Monitoring with Prometheus](monitoring.md)).
+- Once the LUN answers again, a Linux proxy mounts the disk again by itself.
+
+### Remove a repository disk
+
+1. Remove the repositories on the disk first (see
+   [Remove a repository from the console](repositories.md#remove-a-repository-from-the-console)).
+2. In the proxy's **Repository disks** panel, select **Remove…** next to the disk.
+3. Select **Show what it will do** and read the steps.
+4. Type the disk's name and select **Remove the disk**.
+
+The disk is unmounted (on Windows: set offline) and no longer connected at boot. Nothing is written to the LUN: its data
+stays there, and the LUN counts as not blank if you prepare it again. **Do not allow preparing disks** turns the
+permission off again.
+
+## Repositories on a proxy
+
+A proxy that holds a repository writes the backups itself whenever it can read the disks: vSphere disks hot-added to it,
+disks on an array snapshot presented to it, and XCP-ng disks it reads over NBD. Their data does not pass the backup
+server; the session log says so. Otherwise the server reads the disks and sends only the data the repository lacks.
+
+Network ports for this:
+- XCP-ng disks over NBD: the proxy needs a route to the pool's NBD network, TCP 10809. If it reaches no host there,
+  another proxy or the server reads the disk.
+- From proxy to proxy: when one proxy reads a disk and another proxy holds the repository, the reading proxy writes
+  straight into the other proxy's data port, TCP 9556. The port is open only while the proxy holds repositories. On
+  Windows the agent adds a firewall rule for it; on Linux, let the port through the host firewall. If the port cannot be
+  reached, the data goes through the server.
+
+The proxy's agent updates itself only while none of its repositories is in use. Add repositories on a proxy as described
+in [Add a repository on a backup proxy](repositories.md#add-a-repository-on-a-backup-proxy).
+
+## Which proxy a job uses
+
+A job uses a connected proxy whose VM is powered on, has a free SCSI place and sees all datastores of the VM. It prefers
+the proxy that holds the job's repository, then one on the VM's host, then one in its cluster, then the one with the
+fewest disks attached. The session log names the proxy and why others were not used.
+
+To choose for a vSphere job, set **Backup proxies** in the job's **Transport and performance** section. With none chosen
+(**Automatic**), the job chooses as above; with a list, only those proxies read its disks.
+
+To keep a proxy for certain jobs only, select its **Only when named** button and confirm with **Only when named**. Jobs
+and restores that choose automatically then leave it out; it reads disks only for jobs that name it in their list.
+Repositories and tape drives it holds are served as before. The proxy shows "only when named". Select the button again
+to let automatic selection use it.
+
+## Tape drives on a proxy
+
+A library attached to a proxy's machine is served by the proxy agent; no tape agent is needed there.
+
+1. Select the proxy's **Tape on** button, read the message and select **Tape on**.
+2. Open **Storage Hardware → Tape**, select **Add library** and scan the proxy as the host.
+
+Tape is off by default; until it is on, the agent touches no tape device. A drive or changer that backdafuckup uses
+cannot be used by other software at the same time. On a Linux proxy with tape on, the **iSCSI tape library** button
+connects the targets of a virtual tape library or an iSCSI bridge. See [Tape](tape.md).
+
+## Updates
+
+After an update of the backup server, each proxy updates itself when it connects and has no disk open. The **Version**
+column shows the agent's version.
+
+On Linux, a changed systemd unit is not installed this way. When the release notes name one, copy it to the proxy, then
+run:
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl restart backdafuckup-proxy
+```
+
+## Renew the install token
+
+Use a new install token when you install the agent again (a new machine, a lost key) or when the token expired before
+it was used.
+
+1. Select the proxy's key button.
+2. For an enrolled proxy, confirm with **New token**. Its current key stops working at once, and the repositories it
+   holds are offline until it enrolls again.
+3. Run the new command on the proxy, as when you added it.
+
+## Remove a proxy
+
+1. Remove the repositories the proxy holds and the libraries that use it, and then its repository disks.
+2. Select the proxy's **Remove** button and confirm with **Remove**. Its agent can no longer connect. The console
+   refuses while the proxy has disks open for a running session.
+3. Uninstall the agent on the machine. On Windows, run `backdafuckup-proxy.exe uninstall`. On Linux:
+
+   ```bash
+   sudo systemctl disable --now backdafuckup-proxy
+   sudo rm -rf /opt/backdafuckup-proxy /etc/backdafuckup-proxy \
+     /etc/systemd/system/backdafuckup-proxy.service /etc/systemd/system/backdafuckup-proxy.service.d
+   sudo systemctl daemon-reload
+   ```
+
+## When a proxy is offline
+
+- Check the service on the proxy: `journalctl -u backdafuckup-proxy` on Linux, `%ProgramData%\backdafuckup-proxy\proxy.log`
+  on Windows. The log names the server address and the error.
+- Check that the proxy reaches the backup server on TCP 9555.
+- **Last contact** shows when and from which address the proxy last connected.
+
+vSphere backups that need the proxy use another one that sees the same datastores, or fail. See also
+[Troubleshooting](troubleshooting.md).

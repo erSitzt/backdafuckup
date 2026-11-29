@@ -1,0 +1,112 @@
+---
+audience: [administrator]
+group: administration
+order: 12
+---
+# S3 repositories
+
+A repository can be a folder of a bucket on S3-compatible object storage: AWS S3, a provider on the internet (Hetzner,
+IONOS, Wasabi, Backblaze B2 and others) as a second fire compartment, or a service of your own (RustFS, Ceph, the S3
+service of a NAS). It is a full [repository](glossary.md#repository): backup jobs write into it, copy jobs copy into and
+out of it, and restores, verify, cleanups and tape jobs read from it directly.
+
+This chapter is for administrators. You need the Administrator role, a bucket and an access key for it.
+
+> [!WARNING]
+> backdafuckup does not encrypt the data it stores in the bucket. Only TLS protects it on the way. The console marks
+> these repositories as **unencrypted at the provider**. Choose the provider and the bucket's access rules with that in
+> mind.
+
+## Before you start
+
+- The bucket exists. backdafuckup never creates or deletes a bucket. It works only below the folder you give it. A
+  folder that holds other objects is refused; use an empty folder, or the folder of an existing backdafuckup repository.
+- The access key may list, read, write and delete objects in that folder, and abort multipart uploads.
+- The endpoint is reached over HTTPS from the backup server, or from the backup proxy that holds the repository.
+  Its certificate is trusted by the system's certificate authorities, or you pin its key (a service with its own
+  certificate).
+- Local space for a cache. The server (or the proxy) keeps a cache of the repository's index and metadata on its own
+  disk: about 32 bytes per MiB of every disk of every restore point. Everything in it can be rebuilt from the bucket.
+- The provider's minimum storage time, if it bills one (for example 90 days): you enter it when you add the
+  repository, so that backdafuckup does not rewrite data earlier than that.
+
+## Settings for common providers
+
+| Service | Endpoint | Bucket in the path | Checksums only where S3 requires them | Notes |
+|---|---|---|---|---|
+| AWS S3 | `https://s3.<region>.amazonaws.com` | off or on | off or on | |
+| RustFS, Ceph and other services of your own | the service's HTTPS address | on | on | With its own certificate: pin its key. |
+| Hetzner, IONOS, Wasabi, Backblaze B2 | the provider's regional endpoint | on | on | Minimum storage time: see the provider (Wasabi: 90 days). |
+
+Services without regions accept any region; keep `us-east-1`.
+
+## Add an S3 repository
+
+1. Open **Backup Infrastructure → Repositories** and select **Add repository**.
+2. Choose **S3-compatible object storage**.
+3. **Name:** a name for the repository.
+4. **On:** **this backup server** talks to the bucket. Or choose a backup proxy, for example one in a DMZ with internet
+   access when the backup server has none. Only proxies that can hold S3 repositories are listed. The proxy gets the keys
+   from the server over its encrypted connection and keeps them in memory only.
+5. **Endpoint (https)**, **Region**, **Bucket** and **Folder in the bucket**, for example `backups/site1`.
+6. **Access key** and **Secret key**. The secret is stored encrypted and never shown again.
+7. **Bucket in the path (most S3-compatible services)** and **Checksums only where S3 requires them**: set them as in
+   the table above. Both are on by default.
+8. **Space it may use (GiB, empty: no limit)**: a quota. The console shows the free space against it, and the metrics
+   use it. Without it the console shows "no limit".
+9. **Repack packs only after (days)**: the provider's minimum storage time, or 0.
+10. **Repack a pack from (% unused)**: from which share of unused data a partly used pack file is rewritten (20 to 100,
+    50 by default). Each rewrite downloads and uploads the data again.
+11. Set **Block size**, **Compression level** and **Pack file size** as for a directory (see
+    [Block size, compression and pack size](repositories.md#block-size-compression-and-pack-size)).
+12. Select **Test** and read the result (see below).
+13. Select **Add**.
+
+When a proxy holds the repository, **Test** still runs from the backup server. If the server cannot reach the endpoint,
+the test fails; add the repository anyway: the proxy checks the bucket again when it creates or opens the repository.
+
+### What the test finds
+
+**Test** reads the endpoint's certificate and looks into the folder:
+
+| Result | What happens |
+|---|---|
+| The folder is empty | A new repository is created there. |
+| The folder holds a repository | It is added, and its restore points are imported. |
+| The folder holds other objects | It is refused. Choose another folder. |
+| The certificate is not trusted | Check the certificate the result shows, then select **Pin this key**. This turns on **Trust a pinned certificate key (own certificate)** and fills in **SHA-256 of the certificate's public key**. |
+| Another installation uses the repository | Tick **Take it over from …** only if that installation no longer uses it. |
+| The endpoint is unreachable, or access is denied | The message names the cause: address, certificate or keys. |
+
+Each backdafuckup installation renews a lease on its S3 repositories every minute. A repository whose lease is younger
+than ten minutes is refused unless you take it over on purpose. Two installations must never write into the same
+repository.
+
+## Change the settings of an S3 repository
+
+Use this for new keys, a new name of the endpoint, another certificate trust, the quota or the repacking rules, or when
+the repository's data was moved to another endpoint or bucket.
+
+1. Open the repository's menu (**⋮**) and select **Object storage settings…**.
+2. Change what you need. Leave **Secret key (empty: keep the stored one)** empty to keep the stored secret.
+3. Select **Test**, then **Save**.
+
+Endpoint, bucket and folder must hold this very repository. It is opened again with the new settings. When a proxy holds
+the repository, the new settings are kept only if the proxy can open the repository with them.
+
+## What to expect from object storage
+
+- Backups collect new data in pack files on the disk of the server (or of the proxy that holds the repository) and
+  upload each pack when it is full. A restore point is complete once its last part is uploaded.
+- Restores of whole VMs read large parts of a pack per request. Browsing files and instant recovery read piece by
+  piece. Over the internet both are slower than from a directory.
+- **Verify all data** downloads everything it checks. Some providers bill that as outgoing traffic.
+- Cleanups delete pack files that nothing uses any more right away. A pack that is still partly used is rewritten only
+  from the share of unused data you set, and only once it is older than the minimum storage time. At most 64 GiB are
+  rewritten per run; the rest follows in later runs.
+
+## Remove an S3 repository
+
+Removing an S3 repository from the console keeps its data in the bucket. Adding the same folder again imports it with
+its restore points. The steps are the same as for any repository:
+[Remove a repository from the console](repositories.md#remove-a-repository-from-the-console).

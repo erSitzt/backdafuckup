@@ -1,4 +1,9 @@
-# backdafuckup – Administrator Guide
+# backdafuckup – how it works inside
+
+> [!NOTE]
+> The user manual is in [`docs/manual`](manual/index.md) and in the console under **Help**. This document is the
+> developer reference: how backdafuckup works inside, with the technical detail the manual leaves out (formats, API calls,
+> internal behaviour, lab verification). For tasks, follow the manual.
 
 ## Requirements
 
@@ -260,11 +265,11 @@ Restore points show their consistency under *Backups & Restore*:
   - The provider only takes part in backdafuckup's own freeze. Other backup products keep using the Windows system provider.
 - **Server connection:** a long poll to the server (one open HTTPS request). The server only offers the commands *info, prepare, freeze, thaw, abort* and *restore files*. The agent runs no commands or scripts from the server; the only program it takes from the server is its own update (see *Self-update*).
   - *Restore files* writes the files that someone restores in the console into this VM, as Local System and with the permissions from the backup (see [File-level restore](#file-level-restore)). Only local fixed volumes are accepted, never the agent's own folder.
-  - So every console user can write files into each VM with the agent (all console users are administrators so far). Give console access accordingly. The same holds for Linux VMs and the stored Linux credentials.
+  - So every console user can write files into each VM with the agent (every user has one of four roles (see Users, roles and audit)). Give console access accordingly. The same holds for Linux VMs and the stored Linux credentials.
 - **Self-update:** after a server update the agent downloads the new files (SHA-256 checked) and restarts. This never happens during a backup.
 - **Remove:** `"%ProgramFiles%\backdafuckup Agent\backdafuckup-agent.exe" uninstall` removes the service, VSS provider and folder.
 
-**Endpoint protection:** a push installation looks like lateral movement to EDR products (file copied to an admin share, service created remotely). See [Microsoft Defender for Endpoint](defender.md).
+**Endpoint protection:** a push installation looks like lateral movement to EDR products (file copied to an admin share, service created remotely). See the manual, [Guest agents → Microsoft Defender for Endpoint](manual/guest-agents.md#microsoft-defender-for-endpoint).
 
 ## Computers (physical machines)
 
@@ -1680,7 +1685,7 @@ Only `backdafuckup-token` and, in *Create* mode, the pull secret `backdafuckup-r
 
 ## Tape libraries
 
-backdafuckup drives tape libraries and standalone drives itself, with the SCSI commands of the public standards (SPC, SSC, SMC). No vendor driver or tool is needed. This version adds libraries, drives, cartridges and the library actions; tape jobs follow.
+backdafuckup drives tape libraries and standalone drives itself, with the SCSI commands of the public standards (SPC, SSC, SMC). No vendor driver or tool is needed.
 
 ### Attach the devices
 

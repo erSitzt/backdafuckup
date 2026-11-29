@@ -39,11 +39,12 @@ dotnet test --solution backdafuckup.slnx                                  # unit
 dotnet test --solution backdafuckup.slnx --filter-not-trait "Category=Integration"   # unit only
 ```
 
-Lab tests against a real XCP-ng pool are described in `docs/admin-guide.md`.
+Lab tests against a real XCP-ng pool are described in `docs/internals.md` (Lab verification).
 
 ## Documentation
 
-- Administrator guide: `docs/admin-guide.md`
+- User manual: `docs/manual/` (also in the console under Help); how it is written: `docs/manual-style.md`
+- How it works inside (developer reference): `docs/internals.md`
 - Product: `agent-os/product/` (mission, roadmap, tech stack, integration policy)
 - Specs: `agent-os/specs/`
 

@@ -5,53 +5,308 @@ order: 20
 ---
 # Backup jobs
 
-A backup job says what is backed up, where to and when. Administrators create and change jobs; operators run them,
-pause them and watch their sessions.
+A [backup job](glossary.md#backup-job) says what is backed up, where to and when: VMs of one pool or vCenter,
+namespaces of one Kubernetes cluster, or computers; a repository; and a schedule. Administrators create and change jobs.
+Operators run them, pause them and watch their sessions.
 
 You need:
-- a source with VMs, namespaces or computers (**Sources**);
-- a repository (**Backup Infrastructure → Repositories**).
+- a source: a pool or vCenter (see [XCP-ng and XenServer pools](xcp-ng-pools.md) and [VMware vSphere](vsphere.md)), a
+  Kubernetes cluster (see [Kubernetes clusters](kubernetes.md)), or computers with the agent (see
+  [Physical computers](computers.md));
+- a repository under **Backup Infrastructure → Repositories** (see [Repositories](repositories.md)).
+
+This chapter describes jobs for VMs and computers. The steps that differ for Kubernetes namespaces are in
+[Kubernetes clusters](kubernetes.md).
 
 ## Create a backup job
 
 You need the Administrator role.
 
 1. Open **Backup Jobs** and select **New job**.
-2. **Name:** give the job a name and, if you like, a description. Choose what it backs up: **Virtual machines**,
-   **Kubernetes namespaces** or **Computers**. A saved job keeps this choice.
-3. **Virtual machines** (or **Namespaces**, **Computers**): pick the pool or vCenter (or cluster), then select what the
-   job backs up.
-4. **Storage and processing:** choose the **Backup repository** and how many **Restore points to keep**. Older restore
-   points are deleted after each run. **Weekly**, **Monthly** and **Yearly** keep additional restore points for longer.
-   The sections below are optional:
-   - **Transport and performance:** how many VMs and disks are read at the same time, retries, backup proxies and
-     backup from storage snapshots.
-   - **Guest processing:** [application-consistent](glossary.md#application-consistent) backups through the guest agent.
-   - **SQL Server backups (log chain):** log backups of SQL Server databases between the image backups.
-5. **Schedule:** **Run manually**, **Daily** or **On selected weekdays**, at a time in a time zone.
-6. **Summary:** check the settings and select **Create job**.
+2. In the step **Name**, name the job and choose what it backs up (see
+   [The name and what the job backs up](#the-name-and-what-the-job-backs-up)). Select **Next**.
+3. Select the VMs or computers (see [Virtual machines](#virtual-machines) or [Computers](#computers)). Select **Next**.
+4. In the step **Storage and processing**, choose the repository and how long restore points are kept, and check the
+   sections below them (see [Storage and processing](#storage-and-processing)). Select **Next**.
+5. Choose when the job runs (see [Schedule](#schedule)). Select **Next**.
+6. In the step **Summary**, check the settings. Leave **Job enabled** on, and select **Create job**.
 
-The first run of a job is a full backup. Later runs are [incremental](glossary.md#incremental).
+The dots at the top of the editor show the steps and, under each, what you chose there. Select a dot to move to its
+step. Moving forward checks every step in between: a missing name, no VM selected, no repository or a time that is not
+`HH:mm` stops at that step with a message. Nothing is saved before **Create job**; **Cancel** leaves without saving.
+
+The first run of a job is a full backup. Later runs are [incremental](glossary.md#incremental); every restore point is
+still complete on its own.
+
+### The name and what the job backs up
+
+- **Name:** how the job appears in lists, sessions and notifications.
+- **Description:** optional; what the job is for, or whom to ask about it.
+- **What the job backs up:** **Virtual machines**, **Kubernetes namespaces** or **Computers**.
+
+> [!NOTE]
+> A saved job keeps what it backs up. For another kind, create a new job.
+
+### Virtual machines
+
+1. Choose the **Pool or vCenter**. A job backs up VMs of one pool or vCenter.
+2. Select the VMs. **Filter VMs** narrows the list. The list shows each VM's power state and its disks with their size;
+   the counter at the top shows how many are selected.
+3. On XCP-ng, turn on **With memory** for a selected VM to take its snapshot with RAM. The VM pauses during the snapshot,
+   gets no guest processing, and every restore point holds its RAM; see
+   [Snapshots with memory](xcp-ng-pools.md#snapshots-with-memory). vSphere VMs have no such switch.
+
+The list shows the VMs as of the pool's last scan. After you create VMs, rescan the pool (see
+[Rescan a pool](xcp-ng-pools.md#rescan-a-pool)).
+
+### Computers
+
+Select the computers. **Filter computers** narrows the list, which shows each computer's operating system and the state
+of its agent. A computer is listed once its agent has registered (see [Physical computers](computers.md)).
+
+### Storage and processing
+
+- **Backup repository:** where the restore points go. The list shows each repository's free space. For a scale-out
+  repository, choose the scale-out repository itself; it places each VM on one of its extents.
+- **Restore points to keep:** how many restore points of each VM or computer the job keeps. Older ones are deleted after
+  each run.
+- **Keep longer:** **Weekly**, **Monthly** and **Yearly** keep additional restore points for longer (see
+  [Retention](#retention)).
+
+For VMs, three sections follow; each shows a summary of its settings in its title:
+- [Transport and performance](#transport-and-performance): how the disks are read, how many at a time, retries, backup
+  proxies and backup from storage snapshots;
+- [Guest processing](#guest-processing): application-consistent backups through the agent;
+- [SQL Server backups (log chain)](#sql-server-backups-log-chain): log backups of SQL Server databases between the image
+  backups.
+
+**Guest processing** and **SQL Server backups (log chain)** show **On** or **Off**. For computers, the settings of
+[Computer jobs](#computer-jobs) take their place.
+
+### Retention
+
+The [retention](glossary.md#retention) of a job counts for each VM or computer on its own:
+- The newest restore points, as many as **Restore points to keep**, always stay.
+- **Weekly:** besides them, the newest restore point of each of that many recent weeks stays. Weeks start on Monday.
+- **Monthly** and **Yearly:** the same for months and years.
+- 0 keeps none of that kind. The current week, month and year count. A week without a restore point does not count, so a
+  missed week does not cost a weekly point.
+- Weeks, months and years are counted in the time zone of the job's schedule.
+
+For example, a daily job with 14 restore points, 4 weekly and 12 monthly keeps the last two weeks of daily points, and
+besides them the newest point of each of the last 4 weeks and of the last 12 months.
+
+SQL Server log backups reach back only to the oldest of the newest restore points. A weekly, monthly or yearly point
+keeps its databases as they were in its snapshot.
+
+### Transport and performance
+
+For XCP-ng pools:
+- **Disk transport:** **Automatic (NBD, otherwise HTTP export)**, **NBD only** or **HTTP export only** (see
+  [Disk transport](xcp-ng-pools.md#disk-transport)).
+- **VMs in parallel:** how many VMs the job backs up at the same time. Default 2.
+- **Disks per VM in parallel:** how many disks of one VM are read at the same time. Each disk is its own stream. Default 2.
+- **NBD connections per disk:** default 4. Keep VMs × disks × connections at 16 or below, the number of NBD connections
+  XCP-ng allows.
+- **Retries for failed VMs:** how often the session tries the failed VMs again, after a short wait. Default 2.
+
+Parallel streams speed up the HTTP export, which is limited per stream, until the network is full: on a 1 Gbit/s link
+about two streams already reach the line rate.
+
+For vCenters, the disks are read through a backup proxy (see [VMware vSphere](vsphere.md)):
+- **VMs in parallel**, **Disks per VM in parallel** and **Retries for failed VMs** as above, and **Connections per
+  disk**.
+- **Backup proxies:** **Automatic** (none chosen) uses any proxy that sees the VM's datastores, the one that holds the
+  job's repository first. Chosen proxies: only those read the disks. See
+  [How a job chooses its proxy](vsphere.md#how-a-job-chooses-its-proxy).
+
+For both:
+- **Backup from storage snapshots (automatic):** VMs whose disks lie on turned-on volumes of a storage system are read
+  from a snapshot of the array. With it come **Limit VMs per array snapshot to** and **Failover to standard backup**. See
+  [Turn it on in a job](storage-snapshots.md#turn-it-on-in-a-job).
+
+### Guest processing
+
+Turn on **Application-consistent backups through the backdafuckup agent** for
+[application-consistent](glossary.md#application-consistent) backups of Windows VMs. Without it, backups are
+[crash-consistent](glossary.md#crash-consistent), like after a power failure. How it works and what the agent needs:
+[Guest agents](guest-agents.md).
+
+- **Method:**
+  - **VSS for every VM:** all VSS-aware applications (SQL Server, Active Directory, Exchange, files). Windows holds the
+    writes for at most 10 seconds; if the snapshot takes longer, the backup is crash-consistent.
+  - **SQL Server snapshot where SQL Server 2022+ runs, VSS for all other VMs:** in VMs with SQL Server 2022 or later, the
+    agent suspends the writes of the databases until the snapshot is taken, without the 10-second limit. All other VMs
+    use VSS.
+    See [The SQL Server snapshot](guest-agents.md#the-sql-server-snapshot).
+- **SQL Server account** (SQL Server snapshot only): a Windows account or SQL Server login that is `sysadmin` on the
+  instances (see [Credentials](credentials.md)).
+- **SQL Server backup type** (SQL Server snapshot only): **Full backup (in the backup chain)** or **Copy-only backup
+  (outside the backup chain)** (see [SQL Server backup type](guest-agents.md#sql-server-backup-type)).
+- **If the guest cannot be frozen:** **Back up crash-consistently and warn** (the default) or **Fail the VM**. A failed VM
+  is tried again with the job's retries.
+- **Install the agent where it is missing, with:** a Windows administrator account; the job installs the agent over SMB
+  during the run. Leave it empty to install agents yourself.
+
+In vSphere VMs without the agent, VMware Tools quiesce the snapshot instead: VSS in Windows, frozen file systems in Linux
+(only file-system-consistent). VMs with **With memory** get no guest processing.
+
+### SQL Server backups (log chain)
+
+Turn on **Log, full and system database backups through the agent in the VMs** to back up the transaction logs of the
+SQL Server databases in the job's VMs. Databases can then be restored to any second (see
+[SQL Server databases](sql-server.md)). The agent backs up the logs of every database in FULL or BULK_LOGGED recovery,
+sends the files to the repository and deletes them in the VM afterwards.
+
+> [!IMPORTANT]
+> Exactly one tool may take log backups of a database. Turn off the log backups of maintenance plans, Ola Hallengren
+> jobs and other backup products, including the log truncation of other image backup products. Their full backups do no
+> harm as long as they are copy-only. The session warns about backups of other tools.
+
+The settings:
+- **SQL Server account:** a Windows account or SQL Server login that is `sysadmin` on the instances. With the SQL Server
+  snapshot as guest processing method, the account chosen there is used.
+- **Log backups:** **Every** 5, 15, 30 or 60 minutes, or **Longer (minutes)** from 60 to 1440. The interval is the most
+  data a restore can lose. The runs start at fixed times from midnight in the job's time zone: every 15 minutes means
+  :00, :15, :30 and :45.
+- **Full backups of the databases:** a native full backup (verified) on a **Schedule**: **Never**, **Daily** or **On
+  selected weekdays**, at a **Time (HH:mm)**. It is the base of the log chain where there is no SQL Server snapshot: SQL
+  Server before 2022, or VSS as method. Restores need the newest full backup before the point in time and every log
+  backup after it.
+  - **Also for databases whose base is the SQL Server snapshot of the image backup:** take the full backups for every
+    database.
+  - **Start a missing or broken log chain with a full backup at once** (on by default): for new databases, after a switch
+    to SIMPLE recovery and back, or after another tool's log backup. Without it, the chain starts again only with the
+    next scheduled full or image backup.
+- **System databases (master, msdb, model):** **Full backups** on their own schedule, daily by default.
+- **Databases and files:** **Leave out databases (comma-separated)**, and the **Folder in the VM for the backup files
+  until they are sent**. Empty: a subfolder `backdafuckup` in the instance's backup folder. SQL Server's service must be
+  able to write there.
+
+Log backups run on their interval, independent of the job's schedule. **Backup Jobs** lists them under **SQL Server
+backups** with the next log, full and system backup of each VM. All runs of a day form one session.
+
+What is backed up and what is not:
+- Databases in SIMPLE recovery get no log backups; they restore only to the times of their full backups.
+- Database snapshots, read-only, offline and restoring databases, and availability group replicas are left out.
+- If the backup server is unreachable, the log backups pause and the log grows in the VM. Files whose upload failed wait
+  in the VM and are sent first with the next run.
+- There are no differential backups, and no support for availability groups or failover cluster instances.
+
+### Computer jobs
+
+For a job that backs up computers, the step **Storage and processing** has these settings instead of the three sections.
+
+**What is backed up:**
+- **The whole computer: every fixed disk as an image**, the default. A restore point holds every fixed disk; you restore
+  it as files or as a VM.
+- **Folders, file by file (restore as files)**. Then enter:
+  - **Folders, one per line:** absolute paths on each computer, for example `C:\Users` and `D:\Data`. A folder that a
+    computer does not have is left out with a warning.
+  - **Leave out, one per line:** names or path ends, with the wildcards `*` and `?`, for example `*.tmp`, or
+    `AppData\Local\Temp` for that folder in every profile.
+
+**On the computers:**
+- **VSS copy-only (other backup tools and SQL Server log chains stay as they are):** on by default. Off makes it a full
+  VSS backup, so that writers such as SQL Server and Exchange record it.
+- **Leave out USB disks:** on by default.
+- **Read at background priority (the user keeps working undisturbed):** on by default.
+- **Back up a computer that was off when it is online again (until the next run):** on by default (see
+  [Computers that are off](computers.md#computers-that-are-off)).
+- **Upload limit per computer (Mbit/s, 0: none)**: how much each computer may send; 0 sends at full speed.
+- **Wait for a computer that is off (minutes):** how long a run waits for a computer to come online. Default 10.
+- **Computers in parallel:** default 2.
+- **Retries:** default 2.
+
+Computer backups take their VSS shadow copies with all writers, so they need no guest processing. How a run works:
+[How a run works](computers.md#how-a-run-works).
+
+### Schedule
+
+Choose one:
+- **Run manually:** the job runs only when someone starts it under **Backup Jobs** or through the API.
+- **Daily:** every day at the **Time (HH:mm)**.
+- **On selected weekdays:** choose the **Weekdays** (Monday to Friday are preselected) and the **Time (HH:mm)**.
+
+**Time zone (IANA, e.g. Europe/Berlin)** is the time zone of the schedule, as an IANA name such as `America/New_York`.
+Check it: it also counts for the weekly, monthly and yearly restore points and for the times of SQL Server log backups.
+New jobs run daily at 22:00.
+
+### Summary
+
+The summary shows the job, what it backs up, the storage and retention, and the consistency and SQL Server settings.
+Check them, then:
+- **Job enabled:** on by default. A job that is not enabled is saved but does not run on its schedule.
+- Select **Create job** (or **Save job** for a job you changed).
+
+> [!NOTE]
+> The first backup turns on change tracking on the VMs' disks. While it is on, an XCP-ng disk cannot be moved to other
+> storage while its VM runs (see [Changed block tracking (CBT)](xcp-ng-pools.md#changed-block-tracking-cbt)).
 
 ## Run a job now
 
+You need the Operator role, globally or on object groups that hold every VM of the job.
+
+1. Open **Backup Jobs**.
+2. Select the play button of the job (**Run now (incremental)**).
+
+The session of the run opens. The run is incremental. You can also run a job that is disabled. A job that is already
+queued or running cannot be started again.
+
+While a job runs, its eye button (**Open running session**) opens the session. **Last result** and **Last run** show how
+the latest run went; **History** lists every session with its log (see [History and sessions](history.md)).
+
+### Run an active full
+
+Open the job's menu (**⋮**) and select **Run an active full**. The job reads every disk completely instead of only what
+changed ([active full](glossary.md#active-full)). Use it for a new start of a chain, for example after a disk failed or
+change tracking was reset.
+
+## Stop a running job
+
 You need the Operator role.
 
-On **Backup Jobs**, select the play button of the job. It runs an incremental backup. To read every disk completely,
-open the job's menu (**⋮**) and select **Run an active full** ([active full](glossary.md#active-full)).
-
-While a job runs, the eye button opens its session.
+1. Open the running session: the eye button of the job, or **History**.
+2. Select **Stop**.
 
 ## Pause a job
 
-You need the Operator role.
+You need the Operator role, globally or on object groups that hold every VM of the job.
 
-Open the job's menu (**⋮**) and select **Disable**. A disabled job does not run on its schedule; you can still run it
-by hand. **Enable** starts the schedule again.
+Open the job's menu (**⋮**) and select **Disable**. A disabled job does not run on its schedule, and its SQL Server log
+and full backups pause too. The list marks it **disabled**. You can still run it by hand. **Enable** in the same menu
+starts the schedule again.
 
-## Change or delete a job
+## Change a job
 
 You need the Administrator role.
 
-Select the job's name to change its settings; the steps are the same as when you created it. To delete a job, open its
-menu (**⋮**) and select **Delete**. Its restore points stay available for restores.
+1. Open **Backup Jobs**.
+2. Select the job's name, or **Edit** in its menu (**⋮**).
+3. Change the settings; the steps are the same as when you created the job.
+4. In the step **Summary**, select **Save job**.
+
+What the job backs up (VMs, namespaces or computers) cannot be changed. Users without the Administrator role see
+**Settings** in the menu instead of **Edit**: they can look at the settings, but not save them.
+
+## Delete a job
+
+You need the Administrator role.
+
+1. Open the job's menu (**⋮**) and select **Delete**.
+2. Confirm with **Delete**.
+
+A running job cannot be deleted; stop it first. Its restore points stay available for restores, and its SQL Server
+backups stop.
+
+## The Backup Jobs page
+
+**Backup Jobs** lists every backup job with what it backs up, its repository, its schedule, the last result, the last
+and the next run. Below the backup jobs follow, where there are any:
+- **SQL Server backups:** the log, full and system database backups of the jobs' VMs, with their next runs;
+- **Copy jobs:** see [Backup copy jobs](copy-jobs.md);
+- **Tape jobs:** see [Tape](tape.md).
+
+With a role on object groups only, you see the jobs that back up VMs or computers of your groups. A job that also backs
+up VMs of other teams says so ("and 2 more of other teams"); you can run or pause such a job only with the global
+Operator role.

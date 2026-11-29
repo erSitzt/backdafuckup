@@ -1,0 +1,128 @@
+---
+audience: [administrator, operator]
+group: back-up
+order: 16
+---
+# Physical computers
+
+The backdafuckup agent also backs up the Windows computer it runs on: physical workstations and servers, or a VM on a
+hypervisor that this server does not back up directly (Hyper-V, Proxmox and the like). It stores every fixed disk as an
+image, so a restore point holds the whole computer. Or it backs up chosen folders, file by file.
+
+You need the Administrator role to install agents, add computers and create computer jobs. Operators run the jobs and
+watch them. The computers need:
+- Windows Server 2016 or later, or Windows 10 or 11 (older systems need .NET Framework 4.8, see
+  [What the agent needs](guest-agents.md#what-the-agent-needs));
+- a network path to the backup server on TCP 9555 (see [Requirements and network ports](requirements.md));
+- for the installation from the console: SMB (port 445) and the admin share `ADMIN$` open to the backup server, and a
+  Windows administrator account under **Administration → Credentials**.
+
+## Install the agent on computers
+
+1. Open **Sources → Computers**.
+2. Under **Install the agent on computers**, enter the **Host names or addresses**, separated by commas or spaces, for
+   example `pc-017, fs02.example.com`.
+3. Choose the **Windows administrator**.
+4. Select **Install**. The session of the installation opens.
+
+The session copies the agent over SMB and waits until each agent reports to the server. A local administrator account
+needs `LocalAccountTokenFilterPolicy` on the computer (see
+[Accounts for the push installation](guest-agents.md#accounts-for-the-push-installation)).
+
+Instead of the push installation, you can install the agent with the setup package, by group policy or software
+distribution: see [Install with the setup package](guest-agents.md#install-with-the-setup-package). Endpoint protection
+may report the push installation; see [Microsoft Defender for Endpoint](guest-agents.md#microsoft-defender-for-endpoint).
+
+A computer appears in the list at its agent's first contact, marked "discovered". An agent in a VM of a connected pool or
+vCenter is a guest agent; it is not listed here unless you add it.
+
+## Add an agent's machine as a computer
+
+Add an agent's machine by hand when its VM runs on a hypervisor that is not connected, or to test computer backups with a
+VM.
+
+1. Open **Sources → Computers**.
+2. Under **Add an agent's machine as a computer**, choose the **Agent**.
+3. Select **Add**.
+
+The section appears only when there is an agent that is not a computer yet. A VM of a connected pool is still backed up
+as a VM by its VM jobs.
+
+## The list of computers
+
+**Sources → Computers** lists each computer with its operating system, hardware, agent and last backup, and whether it
+was discovered or added by hand.
+
+- The agent is **online** or **offline**, with the time it was last seen. "updating" means the agent updates itself from
+  the server; until then it cannot back up its computer.
+- A computer stays the same when the agent is installed again or the computer is renamed: backdafuckup recognizes the
+  Windows installation, so its restore points stay one chain.
+- A computer without a backup has **New job for it** in its row.
+
+## Back up computers
+
+1. On **Sources → Computers**, select **New computer job**, or **New job for it** in a computer's row.
+2. The job editor opens with **Computers** chosen. Follow [Create a backup job](backup-jobs.md#create-a-backup-job).
+3. Under **Storage and processing**, choose what is backed up and how the computers are treated (see
+   [Computer jobs](backup-jobs.md#computer-jobs)).
+
+You can also create a computer job under **Backup Jobs** with **New job**, and choose **Computers** as what the job
+backs up.
+
+The sessions of computer jobs run beside those of VM jobs, so a run that waits for computers does not hold back the VM
+jobs. How many computer sessions run at once is set in the [configuration reference](configuration.md).
+
+### How a run works
+
+1. The server asks the agent for a backup. The agent takes shadow copies of the computer's volumes with all VSS writers
+   (SQL Server, Active Directory, the registry and others).
+2. For each disk it reads the partition table, and each volume from its shadow copy. It reads only clusters in use;
+   free clusters and the page, swap and hibernation files are stored as zeros.
+3. It computes a hash of every chunk and offers the chunks to the server. The server asks only for chunks the repository
+   does not have yet; the agent compresses and sends just those.
+4. Once the restore point is saved, the agent completes the VSS backup and drops the shadow copies.
+
+Every run therefore reads all data in use on the computer, but sends only what changed. The session log says "read in
+full and compared by hash with the previous restore point". The agent reads one disk after the other.
+
+A folder backup takes shadow copies of only the folders' volumes and reads the folders file by file. A file unchanged
+since the last run is not read again. Junctions and symbolic links are recorded with their target, not followed.
+File permissions, attributes and alternate data streams are not kept.
+
+### Computers that are off
+
+A run waits a while for a computer that is off (**Wait for a computer that is off (minutes)**); after that, the
+computer's task ends with a warning ("offline"). With **Back up a computer that was off when it is online again (until
+the next run)**, backdafuckup backs it up as soon as its agent is online again, until the next scheduled run, at most the
+job's retries plus one more time. Such a run is a session of its own, started by "Catch-up". A computer switched off
+just before the run counts as off too.
+
+## Consistency
+
+A computer's restore point is application-consistent when every VSS writer reports success. A failed writer makes it
+crash-consistent with a warning; the session log names the writer. In a folder backup, a writer whose data also lies on
+other volumes (SQL Server, for example) notes that in the log, and its files in the chosen folders are crash-consistent.
+
+> [!WARNING]
+> A BitLocker volume is read through the unlocked volume, so its data lies in the repository unencrypted. Protect the
+> repository accordingly.
+
+## Restore a computer
+
+Open **Backups & Restore**, find the computer, and select **Restore** (see
+[Find a restore point](restore.md#find-a-restore-point)):
+- **Files and folders:** each volume appears as its drive, for example `C:\`. Download files, or write them back onto
+  the computer through its agent. See [Files and folders](file-restore.md).
+- **As a VM (XCP-ng or vSphere):** a new VM in a pool or vCenter, built from the computer's hardware; the computer itself
+  is not touched. See [Restore an entire VM](restore-vm.md).
+- **Instant recovery as a VM (vSphere or XCP-ng):** the computer runs as a VM straight from the backup. See
+  [Instant recovery](instant-recovery.md).
+
+A folder backup restores as files only. Restoring a computer as a VM needs the Restore operator role for everything; with
+the role on an object group only, its files come back through **Files and folders**.
+
+## Limits
+
+- Windows only.
+- Dynamic disks, Storage Spaces, removable media and mounted virtual disks are always left out, with a note in the log.
+  USB disks are left out unless the job says otherwise.

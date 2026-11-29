@@ -5,41 +5,125 @@ order: 10
 ---
 # Restore
 
-You restore from a [restore point](glossary.md#restore-point): a whole VM, files and folders, SQL Server databases or
-Active Directory objects. You need the Restore operator role, globally or on an object group that holds the VM.
+You restore from a [restore point](glossary.md#restore-point): the state of a VM, computer or Kubernetes namespace at
+the time of one backup. From one restore point you can bring back the whole machine, single files and folders, SQL
+Server databases or Active Directory objects. This chapter shows how to find a restore point, what you can restore from
+it, and how to verify or delete restore points.
+
+You need the Restore operator role, for everything or on an object group that holds the VM or computer. SQL publishers
+work on the **SQL Server** page only; see [Publishing SQL Server databases](sql-publishing.md).
+
+## What your role allows
+
+| Role | What you can restore |
+|---|---|
+| Restore operator | Everything: whole VMs, computers as VMs, files and folders (download, into a VM, onto a share), SQL Server databases, Active Directory objects, Kubernetes namespaces, from tape, instant recovery. |
+| Restore operator on an object group | The VMs and computers of the group: a VM over itself or as a new VM into the pool or vCenter it was backed up from; files as a download or back into a VM or computer of the group through its agent; SQL Server databases from and onto the group's VMs; Active Directory objects when the backed-up and the live domain controller are both in your groups; instant recovery of the group's VMs. |
+| SQL publisher (on an object group) | Publish copies of SQL Server databases onto the instances of the group, and export .bak files. |
+| Operator | Also verify restore points. |
+| Administrator | Also delete restore points. |
+
+A Restore operator on an object group cannot restore a computer as a VM, Kubernetes namespaces, or anything from tape,
+and cannot restore files onto a share or over SSH. An action your role does not allow is greyed out; hover over it to
+see which role it needs. See [What your role can do](your-role.md).
 
 ## Find a restore point
 
-1. Open **Backups & Restore**.
-2. Show the backups **By job** or **By VM**, and narrow the list with the search and the filters.
-3. Expand a VM to see all its restore points.
+1. Open **Restore → Backups & Restore**. With a role only on object groups, **Backups & Restore** is directly in the
+   menu.
+2. Choose **By job** or **By VM** at the top (**By VM or namespace** once there are Kubernetes namespaces). **By job**
+   shows one block per backup job; **By VM** shows each VM once, with all its jobs.
+3. Narrow the list with the search box and the filters: **Jobs**, **Repository**, **Contains**, **Consistency**,
+   **State**, **Newest point** and **Sort**. On a phone, select **Filters** first.
+4. Select a row to expand it. It shows all restore points of the VM in that job, newest first.
 
-**Restore** on a VM's row restores from its newest restore point. **Restore** on a restore point in the expanded list
-restores from that one. Both open a menu of what can be restored from it.
+The row of a VM shows its newest restore point and how many it has. The chips tell you what a restore point holds:
 
-## Restore an entire VM
+| Chip | Meaning |
+|---|---|
+| **application-consistent** | The applications in the guest had written everything to disk ([application-consistent](glossary.md#application-consistent)). |
+| **crash-consistent** | Like after a power failure ([crash-consistent](glossary.md#crash-consistent)). Orange with a warning when it was meant to be application-consistent. |
+| **RAM** | A snapshot with memory: the VM can resume where it was. |
+| **SQL-consistent** | SQL Server databases, all application-consistent. A chip SQL with a number counts databases without that information; an orange chip such as SQL 2/3 consistent means some are only crash-consistent. |
+| **AD** | A domain controller: its Active Directory database is in the restore point. |
+| **copy** | A copy made by a [copy job](copy-jobs.md). Restore from it like from any restore point. |
+| **on tape** | A copy is also on [tape](tape.md). |
 
-Select **Restore** and then **Entire VM**. The wizard asks where the VM goes, onto which storage and into which networks,
-and shows a summary before it starts.
+A row marked **missed a run** has no restore point since the job's last scheduled run. **no restore point** means the VM
+is in the job but every run failed for it, or it was added recently. Restore points of deleted jobs are listed under
+**Without job**.
 
-## Files and folders
+To restore, select **Restore**:
+- **Restore** on the row of a VM restores from its newest restore point.
+- **Restore** on a restore point in the expanded list restores from that one.
 
-Select **Restore** and then **Files and folders**. Browse the VM's disks, select files and folders, then download them
-or restore them into the VM or onto a share.
+Both open a menu of what you can restore from that restore point.
+
+> [!TIP]
+> Filters, grouping and sort are part of the page address. Bookmark a filtered view, for example every VM that missed a
+> run, to open it again later.
+
+## What you can restore
+
+The menu shows only what the restore point holds.
+
+| Menu item | What it does | Read more |
+|---|---|---|
+| **Entire VM** | Restores the VM to where it was or as a new VM. The wizard also leads to instant recovery. | [Restore an entire VM](restore-vm.md) |
+| **As a VM (XCP-ng or vSphere)** | Restores a physical computer as a new VM. | [Restore a computer as a VM](restore-vm.md#restore-a-computer-as-a-vm) |
+| **Instant recovery as a VM (vSphere or XCP-ng)** | Runs a computer as a VM straight from the backup, within minutes. | [Instant recovery](instant-recovery.md) |
+| **Files and folders** | Opens the restore point in a file browser: download files, or restore them into the VM or onto a share. | [Files and folders](file-restore.md) |
+| **SQL Server databases** | Restores, publishes or exports the databases of the restore point. | [SQL Server databases](sql-server.md) |
+| **Active Directory objects** | Compares the backup of a domain controller with the live directory and restores objects and group policies. | [Active Directory](active-directory.md) |
+| **Namespace, apps or PVCs**, **Files and folders of a PVC**, **Objects: compare and pick** | Restores a Kubernetes namespace or parts of it. | [Restore Kubernetes namespaces](kubernetes-restore.md) |
+| **Whole cluster from this run** | Restores a whole Kubernetes cluster from one backup run: its cluster-wide objects, then its namespaces. | [Restore Kubernetes namespaces](kubernetes-restore.md) |
+
+A restore point that exists only on tape is restored from **Storage Hardware → Tape**, tab **On tape**. See
+[Restore a VM from tape](restore-vm.md#restore-a-vm-from-tape).
+
+Every restore runs as a [session](glossary.md#session). When you start one, its page opens with the progress and the
+log; you find it later under **History**.
 
 ## SQL Server databases
 
-Select **Restore** and then **SQL Server databases**. You can restore a database, publish a copy of it on an instance
-for a while, or export it as a backup file. SQL publishers can publish and export on the instances of their object
-groups.
+There are two ways to SQL Server databases:
+- **Restore** → **SQL Server databases** on a restore point opens the databases of that restore point. You restore a
+  database as a new one or over the original, publish it for a while, or export it.
+- **Restore → SQL Server** lists every database in the catalog with its log chain. Open one to restore it to any second
+  the log backups cover.
 
-## Active Directory objects
+Both are described in [SQL Server databases](sql-server.md).
 
-Select **Restore** and then **Active Directory objects** on a restore point of a domain controller. Compare the backup
-with the directory as it is now and restore single objects or attributes.
+SQL publishers use the **SQL Server** page only. They publish copies of databases onto the instances of their object
+groups and export .bak files, but restore nothing over a database. See
+[Publishing SQL Server databases](sql-publishing.md).
 
 ## Verify a restore point
 
-You need the Operator role. Open a restore point's menu (**⋮**) and select **Verify all data**. backdafuckup reads every
-block of the restore point from the repository and checks it. When it is done, a message says that all blocks are
-intact or lists the problems it found.
+Verifying reads every block of a restore point from the repository and checks it. You need the Operator role, or
+Operator on an object group that holds the VM or computer. Restore points of Kubernetes namespaces need the global role.
+
+1. Open **Restore → Backups & Restore**.
+2. Select the row of the VM to expand it.
+3. Open the restore point's menu (**⋮**).
+4. Select **Verify all data**.
+
+A message says that the check started. When it is done, a second message says that all blocks are intact, or lists the
+first problems it found. If it finds problems, restore from another restore point and ask an administrator to check the
+repository.
+
+## Delete a restore point
+
+You need the Administrator role. A deleted restore point cannot be restored or brought back.
+
+1. Open **Restore → Backups & Restore**.
+2. Select the row of the VM to expand it.
+3. Open the restore point's menu (**⋮**).
+4. Select **Delete restore point**.
+5. Confirm with **Delete**.
+
+You rarely need this: each job deletes its older restore points itself after every run, by its retention (see
+[Backup jobs](backup-jobs.md)). Deleting a job keeps its restore points under **Without job** until you delete them.
+
+> [!NOTE]
+> A restore point that an open file browser or a running instant recovery uses is kept until they end.

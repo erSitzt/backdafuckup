@@ -1,0 +1,188 @@
+---
+audience: [restore-operator]
+group: restore
+order: 60
+---
+# Active Directory
+
+This chapter is for restore operators who bring back single users, groups, computers, OUs and group policies from the
+backup of a domain controller, without restoring the VM. You compare the backup with the live directory, see what was
+deleted or changed, and restore exactly that.
+
+You need:
+- the Restore operator role, or Restore operator on an object group that holds both the backed-up domain controller and
+  the live one you open the backup on;
+- a restore point of a domain controller with the chip **AD** (backed up with guest processing);
+- a domain controller of the same domain with the backdafuckup agent, online, with the AD DS tools installed, and with
+  the same Windows version as the backed-up one or a newer one;
+- a domain admin of the domain (member of Domain Admins or Enterprise Admins) as a Windows credential under
+  **Administration → Credentials**.
+
+## Back up domain controllers
+
+This is for administrators who set up the backup jobs.
+
+- Back up domain controllers with guest processing and the method **VSS for every VM**. With the SQL Server snapshot
+  method the directory is only crash-consistent, and the session warns.
+- Before each snapshot, the agent makes a consistent copy of the directory with Windows' own tools, so the restore point
+  holds a clean directory and Active Directory records the backup. This needs free space on the system volume for one
+  more copy of the directory database plus 1 GiB; without it the backup goes on without the copy, with a warning.
+- A domain controller gets a full VSS backup; all other VMs get copy-only backups.
+- A domain controller with SQL Server databases in a job with SQL Server log backups stays copy-only, with a warning.
+  Back such a VM up in a job without log backups.
+
+The restore point then carries the chip **AD**. The filter **Contains → Active Directory** on **Restore → Backups &
+Restore** finds all of them.
+
+## Open the directory of a backup
+
+1. [Find the restore point](restore.md#find-a-restore-point) of the domain controller and select **Restore**.
+2. Select **Active Directory objects**. The page **Active Directory objects** opens.
+3. Choose the **Domain controller** to open the backup on. The best choice is the one marked "the backup is from this
+   DC". Domain controllers that cannot be used say why.
+4. Choose the **Windows account of the domain**: a domain admin.
+5. Select **Open**.
+
+The page shows the progress while the backup's directory database is copied to that domain controller and opened there.
+When it is ready, the top of the page names the domain controller and shows whether the Recycle Bin is on. The tabs
+**Objects** and **Group policies** list what is in the backup.
+
+What you should know:
+- The copy goes into a folder on the domain controller that only SYSTEM and Administrators can open. It needs free space
+  for the database and its logs plus 10 %, at least 1 GiB more.
+- The copy is served read-only on four free ports from 50000. It answers only to Domain Admins and Enterprise Admins.
+  If other machines could reach the domain controller on 50000–50999, block these ports in its Windows Firewall.
+- A domain controller with a VM generation id cannot open the backup of a domain controller without one. Choose the
+  domain controller the backup is from.
+- The directory stays open when you leave the page. Opening the page again for the same restore point continues it.
+- Only a few directories can be open at the same time.
+
+> [!WARNING]
+> The copy holds every password hash of the domain. Close it when you are done (see
+> [Close the directory](#close-the-directory)).
+
+## Find objects
+
+The tab **Objects** first lists what was deleted or is gone since the backup.
+
+1. Type a **Name, account or UPN**, or leave it empty.
+2. Choose the **Kind**: User, Group, Computer, Contact or OU.
+3. Choose the **State**: **Deleted or gone since the backup**, **Changed since the backup**, or **All**.
+4. Select **Search**.
+
+The search goes through the backup page by page. **Search further** continues where it stopped. Select a container in
+the tree on the left to list only that container; **Whole domain** searches the whole domain again.
+
+Each object of the backup has a state in the live directory:
+
+| State | Meaning |
+|---|---|
+| unchanged | The live object is as in the backup. |
+| changed | Attributes differ, or the object was moved or renamed. |
+| deleted | The object was deleted and is in Deleted Objects: with all attributes if the Recycle Bin is on, as a tombstone if not. |
+| recycled | Deleted, and past the deleted-object lifetime of the Recycle Bin. |
+| gone | Removed from the directory completely, after the tombstone lifetime. |
+
+Attributes that the domain controllers keep up themselves (logons, replication data) do not count as changes. Links
+such as `manager` or `member` are compared by the object they point to. A move shows as a different container; renaming
+an OU changes nothing below it.
+
+## Compare an object
+
+Select an object in the list. Its view shows every attribute in the backup and live, the group memberships in the backup
+and live, and for each attribute whether a restore can write it, with the reason if not. **Only differences** hides the
+attributes that are the same.
+
+For a changed object, tick the attributes to write back, then select **Restore…**.
+
+## Restore objects
+
+1. Tick the objects in the list (or open one and tick its attributes).
+2. Select **Restore…**.
+3. Choose the options:
+   - **Re-create objects that are gone**: creates objects that are gone anew from the backup.
+   - **Add group memberships back**.
+   - **Move moved objects back**: moves and renames an object back into its old place.
+   - **Container for objects whose container is gone (optional)**: empty skips such objects.
+   - **New password for accounts without one (optional)**: empty leaves restored accounts disabled, and they must change
+     the password at the next logon. It is never stored.
+4. Read the **Preview**. It lists every write with the object, the old and the new values; nothing is written yet.
+   After you change an option, select **Update**.
+5. Type the live domain's name into the confirmation field.
+6. Select **Restore**.
+
+The restore runs as a session of the kind AD restore, with one task per object and every write in its log. A message
+with **Show session** confirms the start. Search again when it has finished to see the new states.
+
+## What a restore does
+
+- Deleted, Recycle Bin on: the object comes back with its objectGUID and SID, its attributes, links and password.
+- Deleted without the Recycle Bin, or recycled: the object comes back with its objectGUID and SID. The attributes the
+  tombstone lost are written from the backup, and it is added back to its groups. An account gets the password you
+  entered and is enabled as in the backup; without a password it stays disabled.
+- Gone: with **Re-create objects that are gone**, the object is created anew with its attributes and memberships. It
+  gets a new objectGUID and SID: permissions on other objects and references from other domains do not follow. A
+  re-created computer must join the domain again. The preview and the log say so.
+- Changed: the chosen attributes are written back. A link to an object that does not exist live is skipped with a
+  warning.
+- Parents are restored before their children, and links can point to objects restored in the same run.
+
+A restore never:
+- deletes a live object;
+- writes passwords or SID history from the backup;
+- writes security descriptors of objects (except those of group policies);
+- writes links with binary data;
+- touches the configuration partition (sites), DNS zones or other domains of the forest.
+
+The restore writes as the account you opened the directory with, so the domain's own permissions and auditing apply.
+
+## Restore group policies
+
+1. Open the tab **Group policies**.
+2. Tick the policies to restore.
+3. Leave **Add the links back** on to add the links the backup had on the domain and the OUs where they are missing.
+4. Select **Restore…**.
+5. Read the **Preview**.
+6. Type the live domain's name into the confirmation field.
+7. Select **Restore**.
+
+A restore brings back the policy's files in SYSVOL and its container in the directory, with its permissions from the
+backup. The current files are kept aside until the restore is done and come back if it fails. The policy's version goes
+up, so the clients apply it again and DFS Replication replicates it. A policy that is gone is created again with the
+same id. Links on sites and WMI filters are not restored.
+
+## Close the directory
+
+Select **Close** at the top of the page. The copy on the domain controller is deleted.
+
+It is also deleted:
+- after 60 minutes without use (by default);
+- when the backup server restarts;
+- when the agent on the domain controller starts again.
+
+The session of the kind AD explore under **History** logs who opened what, every object someone viewed, and the closing.
+**Stop** on that session closes the directory too. If a folder cannot be deleted, the agent's log names its path; an
+administrator deletes it by hand.
+
+## Restore a whole domain controller
+
+Restore the VM like any other ([Restore an entire VM](restore-vm.md)). Keep these points in mind:
+
+- A new VM generation id: the restored VM gets a new VM generation id. At its first start, Windows restores Active
+  Directory non-authoritatively: it gets a new invocation id, drops its RID pool and takes the newer changes from the
+  other domain controllers. Objects deleted since the backup do not come back this way; restore them as objects.
+- The session checks it: the restore session logs the old and the new id. If the id is missing or unchanged, it
+  warns: start the VM without network and handle it by hand.
+- A VM without a generation id: a VM created from a template without one has none, and its restored copies get none
+  either. Every backup of such a domain controller ends with a warning, and the restore wizard warns. Create domain
+  controllers from a template with a VM generation id; XCP-ng's Windows templates have one. On XCP-ng an administrator
+  checks a VM with `xe vm-param-get uuid=<vm> param-name=generation_id`.
+- A copy next to the original has the same name, addresses and computer account. Connect it only to an isolated
+  network; the wizard and the session warn when it is powered on.
+- Not for domain controllers: quick rollback on vSphere and resuming with memory. Both would let the domain
+  controller go back in time without Active Directory noticing.
+
+Not done by backdafuckup:
+- An authoritative restore, for example of a deleted OU with everything below it on all domain controllers. Do it with
+  `ntdsutil` in Directory Services Restore Mode, on a domain controller restored to an isolated network.
+- The recovery of a whole forest. Follow Microsoft's Active Directory Forest Recovery guide.

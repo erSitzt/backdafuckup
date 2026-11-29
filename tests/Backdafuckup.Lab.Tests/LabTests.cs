@@ -16,7 +16,7 @@ using Backdafuckup.Xen.Xapi;
 namespace Backdafuckup.Lab.Tests;
 
 /// <summary>
-/// Opt-in tests against a real XCP-ng / XenServer pool (environment variables BDFU_LAB_*; see docs/admin-guide.md).
+/// Opt-in tests against a real XCP-ng / XenServer pool (environment variables BDFU_LAB_*; see docs/internals.md, Lab verification).
 /// They create and remove snapshots and a restored copy of the test VM.
 /// </summary>
 [Trait("Category", "Lab")]

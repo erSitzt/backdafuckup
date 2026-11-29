@@ -10,7 +10,7 @@ This folder contains:
 | `prometheusrule.yaml` | The same rules as a `PrometheusRule` for the Prometheus Operator (kube-prometheus-stack), generated from the rule group |
 | `grafana-dashboard.json` | A Grafana dashboard: backups, VM snapshots, disks and transports, pool storage, server, scale-out repositories, backup proxies, backup from storage snapshots, instant recovery |
 
-The metric names and their meaning are listed in the admin guide (`docs/admin-guide.md`, *Monitoring with Prometheus*).
+The metric names and their meaning are listed in the manual (`docs/manual/monitoring.md`) and in `docs/internals.md` (*Monitoring with Prometheus*).
 
 ## 1. Create the metrics token
 

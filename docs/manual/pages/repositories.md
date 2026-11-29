@@ -1,0 +1,24 @@
+---
+routes: [/infrastructure/repositories]
+manual: repositories#add-a-directory-repository
+---
+# Backup Repositories
+
+Where the backups are stored: directories on the backup server or on backup proxies, S3 buckets and scale-out
+repositories, with their space and restore points.
+
+## Everyone
+- The filter buttons show one kind of repository; **Needs attention** shows those that are offline, 80 % full or more,
+  in maintenance, or still store one file per chunk.
+- **Space** shows the free space of each repository's volume, or its quota on S3.
+
+## Operator
+- **Import restore points missing in the catalog** in a repository's menu (**⋮**) adds restore points that are in the
+  repository but not in the console, for example after the database was restored.
+
+## Administrator
+- **Add repository** adds a directory of this server or of a backup proxy, or a folder of an S3 bucket. A directory that
+  already holds a repository is imported with its restore points.
+- **Add extent (makes it a scale-out repository)…** spreads a repository over several volumes.
+- **Remove unreferenced data now** frees the space of deleted restore points at once.
+- **Remove from the console (data is kept)** forgets a repository; add the same path again to import it.
