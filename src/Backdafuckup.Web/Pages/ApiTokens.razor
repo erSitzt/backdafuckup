@@ -34,7 +34,9 @@ else if (_tokens is null)
 }
 else if (_tokens.Count == 0)
 {
-    <Hint Manual="api#create-an-api-token" Class="mb-3">No tokens yet. Create one for each script or tool, so you can delete it on its own.</Hint>
+    <EmptyState Title="No API token yet." Text="Create one for each script or tool, so that you can delete it on its own." Icon="@AppIcons.ApiToken" Manual="api#create-an-api-token" Class="mb-3">
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" OnClick="OpenNew">New token</MudButton>
+    </EmptyState>
 }
 else
 {

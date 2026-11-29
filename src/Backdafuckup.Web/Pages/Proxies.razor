@@ -154,9 +154,9 @@
 }
 else if (_proxies.Count == 0 && !_adding && _install is null)
 {
-    <Hint Manual="proxies#what-a-proxy-does">
-        No backup proxy yet. vSphere VMs are backed up and restored through a proxy: add one, then install its agent on a Linux VM in the vCenter.
-    </Hint>
+    <EmptyState Title="No backup proxy yet." Text="vSphere VMs are backed up and restored through a proxy, and a proxy can keep backup data off this server: add one, then install its agent." Icon="@AppIcons.Proxy" Manual="proxies#what-a-proxy-does">
+        <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" OnClick="@(() => _adding = true)">Add proxy</MudButton></RoleGate>
+    </EmptyState>
 }
 else if (_proxies.Count > 0)
 {

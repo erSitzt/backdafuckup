@@ -55,10 +55,7 @@ else if (_databases is null)
 }
 else if (_databases.Count == 0)
 {
-    <MudAlert Severity="Severity.Info">
-        No SQL Server databases in the catalog yet. They appear with the first image backup with the SQL Server snapshot or the first
-        SQL Server backup run of a job.
-    </MudAlert>
+    <EmptyState Title="No SQL Server database yet." Text="Databases appear with the first image backup with the SQL Server snapshot, or with the first SQL Server backup run of a job." Icon="@AppIcons.Database" Manual="sql-server#how-databases-get-into-the-backups" />
 }
 else
 {

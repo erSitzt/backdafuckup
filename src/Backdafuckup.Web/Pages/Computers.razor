@@ -25,10 +25,9 @@ else
     <MudPaper Elevation="1" Class="pa-3 mb-4">
         @if (_computers.Count == 0)
         {
-            <MudText Typo="Typo.body2" Color="Color.Secondary">
-                No computer yet. Install the agent on a physical computer; it appears here at its first contact. An agent in a VM of a hypervisor that is not connected
-                (or one for tests) can be added below.
-            </MudText>
+            <EmptyState Title="No computer yet." Text="Install the agent on a physical computer; it appears here at its first contact. An agent in a VM of a hypervisor that is not connected can be added below." Icon="@AppIcons.PhysicalComputer" Manual="computers#install-the-agent-on-computers">
+                <MudButton Variant="Variant.Outlined" Size="Size.Small" Href="/infrastructure/agents">Guest Agents</MudButton>
+            </EmptyState>
         }
         else
         {

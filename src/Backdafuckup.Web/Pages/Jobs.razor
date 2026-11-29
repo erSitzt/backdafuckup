@@ -79,7 +79,7 @@ else
                 </div>
             </MudTd>
         </RowTemplate>
-        <NoRecordsContent><MudText>No backup job yet.</MudText></NoRecordsContent>
+        <NoRecordsContent><EmptyState Title="No backup job yet." Text="A backup job says what is backed up, where to and when." Icon="@AppIcons.Job" Manual="backup-jobs#create-a-backup-job"><RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" Href="/jobs/new">New job</MudButton></RoleGate></EmptyState></NoRecordsContent>
     </MudTable>
     </div>
 

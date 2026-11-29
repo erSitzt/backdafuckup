@@ -136,7 +136,9 @@ else
         <MudTabPanel Text="Libraries & drives">
             @if (_libraries.Count == 0)
             {
-                <MudText>No tape library yet. <em>Add library</em> scans this server for changers and drives.</MudText>
+                <EmptyState Title="No tape library yet." Text="Add library scans this server for changers and drives; a library on another host needs a tape agent or a backup proxy." Icon="@AppIcons.Tape" Manual="tape#add-a-library">
+                    <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" OnClick="StartAddingAsync">Add library</MudButton></RoleGate>
+                </EmptyState>
             }
             @foreach (var library in _libraries)
             {

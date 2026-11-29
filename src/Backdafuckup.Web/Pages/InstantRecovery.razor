@@ -183,10 +183,9 @@ else if (_server is { Listening: false })
 }
 else if (_recoveries.Count == 0)
 {
-    <MudAlert Severity="Severity.Info">
-        No instant recovery runs. Start one under Backups &amp; Restore: for a vSphere or XCP-ng VM, Restore → Entire VM, then Instant recovery in the wizard's first step;
-        for a computer, Restore → Instant recovery as a VM.
-    </MudAlert>
+    <EmptyState Title="No instant recovery runs." Text="Start one under Backups & Restore: for a vSphere or XCP-ng VM, Restore → Entire VM, then Instant recovery in the wizard's first step; for a computer, Restore → Instant recovery as a VM." Icon="@Icons.Material.Filled.Bolt" Manual="instant-recovery#start-an-instant-recovery">
+        <MudButton Variant="Variant.Outlined" Size="Size.Small" Href="/backups">Backups &amp; Restore</MudButton>
+    </EmptyState>
 }
 else
 {

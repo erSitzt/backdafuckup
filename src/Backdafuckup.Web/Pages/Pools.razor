@@ -19,7 +19,9 @@
 }
 else if (_pools.Count == 0 && !_adding)
 {
-    <MudAlert Severity="Severity.Info">No XCP-ng / XenServer pool or VMware vCenter has been added yet.</MudAlert>
+    <EmptyState Title="No pool or vCenter yet." Text="Connect an XCP-ng or XenServer pool or a VMware vCenter; its VMs can then be backed up." Icon="@AppIcons.Pool" Manual="xcp-ng-pools#add-an-xcp-ng-pool">
+        <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" OnClick="@(() => _adding = true)">Add pool or vCenter</MudButton></RoleGate>
+    </EmptyState>
 }
 else
 {

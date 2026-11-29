@@ -172,7 +172,16 @@
 }
 else if (_vms.Count == 0 || Groups().Count == 0)
 {
-    <MudAlert Severity="Severity.Info">@(Filtered ? "Nothing matches the filters." : "No restore points yet: run a backup job.")</MudAlert>
+    @if (Filtered)
+    {
+        <MudAlert Severity="Severity.Info">Nothing matches the filters.</MudAlert>
+    }
+    else
+    {
+        <EmptyState Title="No restore point yet." Text="Every run of a backup job leaves a restore point per VM, computer or namespace; they appear here." Icon="@AppIcons.Backups" Manual="backup-jobs#run-a-job-now">
+            <MudButton Variant="Variant.Outlined" Size="Size.Small" Href="/jobs">Backup Jobs</MudButton>
+        </EmptyState>
+    }
 }
 else
 {

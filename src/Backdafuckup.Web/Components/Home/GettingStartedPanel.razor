@@ -1,0 +1,80 @@
+@* The first steps of a new installation (spec 2026-11-29-1617), above the cards on Home for administrators until the
+   steps that matter are done or an administrator hides it. A step is done from the catalog; one without a sign there is
+   marked by hand. *@
+@inject ApiClient Api
+@inject AuthState Auth
+@inject HelpState Help
+
+@if (_state is { Hidden: false, Complete: false } state)
+{
+    <MudPaper Class="getting-started pa-4 mb-4" Elevation="1">
+        <div class="d-flex align-center flex-wrap gap-2 mb-2">
+            <MudIcon Icon="@Icons.Material.Filled.Flag" Color="Color.Primary" />
+            <MudText Typo="Typo.h6">Getting started</MudText>
+            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Class="ma-0">@state.DoneCount of @state.Steps.Count done</MudChip>
+            <MudSpacer />
+            <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Filled.Tour" OnClick="Help.RequestTour">Take the tour</MudButton>
+            <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Filled.VisibilityOff" OnClick="HideAsync">Hide</MudButton>
+        </div>
+        <ol class="getting-started-steps">
+            @foreach (var step in state.Steps)
+            {
+                <li class="@(step.Done ? "done" : null)">
+                    <MudIcon Icon="@(step.Done ? Icons.Material.Filled.CheckCircle : Icons.Material.Outlined.Circle)" Color="@(step.Done ? Color.Success : Color.Default)" Size="Size.Small" />
+                    <div class="getting-started-step">
+                        <div>
+                            <MudLink Href="@step.Href" Typo="Typo.body1">@step.Title</MudLink>
+                            @if (step.Optional)
+                            {
+                                <span class="getting-started-optional">optional</span>
+                            }
+                        </div>
+                        <MudText Typo="Typo.body2" Color="Color.Secondary">
+                            @step.Text <ManualLink To="@step.Manual" />
+                        </MudText>
+                    </div>
+                    @if (!step.Checked)
+                    {
+                        <MudButton Variant="Variant.Text" Size="Size.Small" Class="ml-auto" OnClick="@(() => MarkAsync(step.Id, !step.Marked))">@(step.Marked ? "Not done" : "Mark as done")</MudButton>
+                    }
+                </li>
+            }
+        </ol>
+    </MudPaper>
+}
+
+@code {
+    private GettingStartedDto? _state;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Auth.Can(UserRoles.Administrator))
+        {
+            return;
+        }
+
+        try
+        {
+            _state = await Api.GetAsync<GettingStartedDto>("api/help/getting-started");
+        }
+        catch (ApiException)
+        {
+            // The card is a convenience: without it, Home works as before.
+        }
+    }
+
+    private Task HideAsync() => UpdateAsync(new GettingStartedUpdateDto(Hidden: true));
+
+    private Task MarkAsync(string step, bool marked) => UpdateAsync(new GettingStartedUpdateDto(Step: step, Marked: marked));
+
+    private async Task UpdateAsync(GettingStartedUpdateDto update)
+    {
+        try
+        {
+            _state = await Api.PutAsync<GettingStartedDto>("api/help/getting-started", update);
+        }
+        catch (ApiException)
+        {
+        }
+    }
+}

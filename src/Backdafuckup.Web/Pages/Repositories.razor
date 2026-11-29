@@ -170,9 +170,15 @@ else
     </div>
 
     var shown = top.Where(Shows).ToList();
-    @if (shown.Count == 0)
+    @if (top.Count == 0)
     {
-        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">@(top.Count == 0 ? "No repository yet." : "Nothing to show for this filter.")</MudText>
+        <EmptyState Title="No repository yet." Text="A repository holds the backups: a directory on this server or on a backup proxy, an S3 bucket, or a scale-out repository." Icon="@AppIcons.Repository" Manual="repositories#add-a-directory-repository" Class="mb-3">
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" OnClick="StartAddingAsync">Add repository</MudButton></RoleGate>
+        </EmptyState>
+    }
+    else if (shown.Count == 0)
+    {
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">Nothing to show for this filter.</MudText>
     }
 
     var onServer = shown.Where(r => KindOf(r) == "server").ToList();

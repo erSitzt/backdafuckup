@@ -81,7 +81,9 @@ else if (_mover is { UpToDate: false } && _clusters is { Count: > 0 })
 }
 else if (_clusters.Count == 0 && !_adding)
 {
-    <MudAlert Severity="Severity.Info">No Kubernetes cluster has been added yet. Apply the setup manifest in the cluster, then add it with its token.</MudAlert>
+    <EmptyState Title="No Kubernetes cluster yet." Text="Apply the setup manifest in the cluster, then add the cluster with its token." Icon="@AppIcons.Kubernetes" Manual="kubernetes#connect-a-cluster">
+        <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" OnClick="ToggleSetupAsync">Setup manifest</MudButton></RoleGate>
+    </EmptyState>
 }
 else if (_clusters.Count > 0)
 {

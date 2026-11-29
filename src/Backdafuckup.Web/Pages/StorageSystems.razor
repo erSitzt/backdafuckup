@@ -76,11 +76,9 @@
 }
 else if (_systems.Count == 0 && _step is null)
 {
-    <Hint>
-        No storage system yet. Add an HPE Alletra MP to back up VMs on its volumes from <Term Key="array-snapshot">array snapshots</Term>: XCP-ng LVM storage
-        over iSCSI or FC, and vSphere VMFS6 datastores. It also needs a backup proxy with SAN access.
-        <ManualLink To="storage-snapshots#what-you-need" />
-    </Hint>
+    <EmptyState Title="No storage system yet." Text="Add an HPE Alletra MP to back up VMs on its volumes (XCP-ng LVM storage over iSCSI or FC, vSphere VMFS6 datastores) from array snapshots; it also needs a backup proxy with SAN access." Icon="@AppIcons.StorageSystem" Manual="storage-snapshots#what-you-need">
+        <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" OnClick="StartAdding">Add storage system</MudButton></RoleGate>
+    </EmptyState>
 }
 else
 {

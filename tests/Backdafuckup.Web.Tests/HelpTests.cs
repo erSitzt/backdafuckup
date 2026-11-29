@@ -130,6 +130,34 @@ public sealed class HelpTests : BunitContext
     }
 
     [Fact]
+    public void Getting_started_shows_the_steps_to_administrators_until_they_are_done_or_hidden()
+    {
+        GettingStartedStepDto Step(string id, bool done, bool optional = false, bool isChecked = true) =>
+            new(id, $"Step {id}", "What to do.", "/x", "backup-jobs#run-a-job-now", done, optional, isChecked, false);
+        _api.Answers["api/help/getting-started"] = new GettingStartedDto([Step("repository", true), Step("job", false), Step("users", false, optional: true), Step("key", false, isChecked: false)], false);
+        TestAuth.SignedIn(Services, UserRoles.Administrator);
+        var cut = Render<Backdafuckup.Web.Components.Home.GettingStartedPanel>();
+        cut.WaitForAssertion(() => Assert.Contains("1 of 4 done", cut.Markup, StringComparison.Ordinal));
+        Assert.Contains("optional", cut.Markup, StringComparison.Ordinal);
+        // Only the step without a sign in the catalog can be marked by hand.
+        Assert.Single(cut.FindAll("button"), b => b.TextContent.Contains("Mark as done", StringComparison.Ordinal));
+        Assert.Equal(4, cut.FindAll("a.manual-link").Count);
+    }
+
+    [Theory]
+    [InlineData(UserRoles.Operator, false, false)]
+    [InlineData(UserRoles.Administrator, true, false)]
+    [InlineData(UserRoles.Administrator, false, true)]
+    public void Getting_started_stays_away_for_others_when_hidden_and_when_complete(string role, bool hidden, bool complete)
+    {
+        _api.Answers["api/help/getting-started"] = new GettingStartedDto(
+            [new GettingStartedStepDto("repository", "Add a repository", "x", "/x", "repositories", complete, false, true, false)], hidden);
+        TestAuth.SignedIn(Services, role);
+        var cut = Render<Backdafuckup.Web.Components.Home.GettingStartedPanel>();
+        Assert.DoesNotContain("Getting started", cut.Markup, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_term_has_its_glossary_summary_as_tooltip_and_opens_its_entry()
     {
         TestAuth.SignedIn(Services, UserRoles.ReadOnly);
