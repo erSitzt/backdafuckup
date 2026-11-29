@@ -5,10 +5,17 @@ window.bdfuTour = (() => {
     let steps = [], labels = {}, index = 0, mask = null, bubble = null, shield = null, owner = null;
 
     const element = step => (step.selector ? document.querySelector(step.selector) : null);
+    // Visible means: rendered, and no ancestor is collapsed to nothing (a folded menu group keeps its entries in the page).
     const visible = step => {
         if (!step.selector) return true;
         const el = element(step);
-        return !!el && el.getClientRects().length > 0;
+        if (!el || el.getClientRects().length === 0) return false;
+        for (let node = el; node && node !== document.body; node = node.parentElement) {
+            const r = node.getBoundingClientRect();
+            const style = getComputedStyle(node);
+            if (r.width < 1 || r.height < 1 || style.visibility === 'hidden' || style.display === 'none') return false;
+        }
+        return true;
     };
 
     function close(finished) {
