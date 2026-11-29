@@ -174,7 +174,7 @@ public sealed class AdExplores(
             if (_explores.Values.Count(e => e.State is AdExploreStates.Opening or AdExploreStates.Ready) >= options.Value.MaxOpen)
             {
                 throw new InvalidOperationException(
-                    $"{options.Value.MaxOpen} Active Directory explore sessions are open already. Close one under Sessions, or wait until one closes after {options.Value.IdleTimeout.TotalMinutes:0} minutes without use.");
+                    $"{options.Value.MaxOpen} Active Directory explore sessions are open already. Close one under History, or wait until one closes after {options.Value.IdleTimeout.TotalMinutes:0} minutes without use.");
             }
 
             RestorePointEntity point;

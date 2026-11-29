@@ -51,7 +51,7 @@ public sealed class FileRestoreMounts(
             if (_mounts.Count >= options.Value.MaxMounts)
             {
                 throw new MountLimitException(
-                    $"{options.Value.MaxMounts} file browsers are open already. Close one under Sessions, or wait until one closes after {options.Value.IdleTimeout.TotalMinutes:0} minutes without use.");
+                    $"{options.Value.MaxMounts} file browsers are open already. Close one under History, or wait until one closes after {options.Value.IdleTimeout.TotalMinutes:0} minutes without use.");
             }
 
             return await OpenNewAsync(restorePointId, user, cancellationToken).ConfigureAwait(false);

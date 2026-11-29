@@ -81,5 +81,6 @@ What is backed up, where to and when.
 - **Notes and warnings** that a reader must not miss are GitHub alerts: a blockquote starting with `[!NOTE]`,
   `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]`.
 - **The tour** (`tour.md`): each `## Heading` is a stop; its id (the heading in lower case, spaces as hyphens) is the
-  `data-tour` value of the element it points at. Its text is plain: no lists, no links.
+  `data-tour` value of the element it points at. The first and the last stop point at nothing and are shown in the
+  middle. Its text is plain: no lists, no links. A test checks that every menu entry has a stop, in menu order.
 - **The glossary:** keep the first paragraph of an entry to one or two sentences; it is the tooltip of the term.

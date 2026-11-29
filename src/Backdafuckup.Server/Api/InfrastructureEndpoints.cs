@@ -657,7 +657,7 @@ public static class InfrastructureEndpoints
 
             if (mounts.HasMounts(id))
             {
-                return Results.Problem("File browsers are open on restore points of this repository; close them under Sessions first.", statusCode: StatusCodes.Status409Conflict);
+                return Results.Problem("File browsers are open on restore points of this repository; close them under History first.", statusCode: StatusCodes.Status409Conflict);
             }
 
             if (entity.HostProxyId is { } holder)
