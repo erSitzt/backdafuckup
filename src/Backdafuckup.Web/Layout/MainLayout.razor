@@ -3,6 +3,8 @@
 @inject AuthState Auth
 @inject NavigationManager Navigation
 @inject ApiClient Api
+@inject HelpState Help
+@inject IJSRuntime JS
 
 <MudThemeProvider Theme="_theme" />
 <MudPopoverProvider />
@@ -35,6 +37,9 @@ else
             <MudIconButton Icon="@Icons.Material.Filled.Menu" Color="Color.Inherit" Edge="Edge.Start" OnClick="@(() => _drawerOpen = !_drawerOpen)" />
             <a href="/" class="ml-1" title="Dashboard"><img src="img/backdafuckup-banner-512x128.png" alt="backdafuckup" class="appbar-logo" /></a>
             <MudSpacer />
+            <MudTooltip Text="Help for this page (F1)">
+                <MudIconButton Icon="@Icons.Material.Filled.HelpOutline" Color="Color.Inherit" Class="mr-2" aria-label="Help for this page" OnClick="Help.Toggle" data-tour="help" />
+            </MudTooltip>
             @if (_about is { } about)
             {
                 <MudTooltip Text="@($"backdafuckup {about.Version}{(about.Commit is null ? "" : $", commit {about.Commit}")}{(about.BuildUtc is { } built ? $", built {built.ToLocalTime():g}" : "")}")">
@@ -48,6 +53,12 @@ else
         </MudAppBar>
         <MudDrawer @bind-Open="_drawerOpen" ClipMode="DrawerClipMode.Always" Elevation="1" Variant="DrawerVariant.Responsive">
             <NavMenu />
+        </MudDrawer>
+        <MudDrawer Open="Help.Open" OpenChanged="OnHelpOpenChanged" Anchor="Anchor.End" ClipMode="DrawerClipMode.Always" Elevation="1" Variant="DrawerVariant.Persistent" Width="400px">
+            @if (Help.Open)
+            {
+                <HelpDrawer />
+            }
         </MudDrawer>
         <MudMainContent>
             <MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="py-4">
@@ -85,11 +96,46 @@ else
         LayoutProperties = new LayoutProperties { DefaultBorderRadius = "8px" },
     };
 
+    private DotNetObjectReference<MainLayout>? _self;
+
     protected override async Task OnInitializedAsync()
     {
         Navigation.LocationChanged += OnLocationChanged;
         Auth.Changed += OnAuthChanged;
+        Help.Changed += OnHelpChanged;
         await Auth.InitializeAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // F1 and ? open the help, links in the drawer's manual text stay in the drawer (once signed in, outside the wall).
+        if (_self is null && Auth.User is not null && !Bare)
+        {
+            _self = DotNetObjectReference.Create(this);
+            try
+            {
+                await JS.InvokeVoidAsync("bdfuHelp.listen", _self);
+            }
+            catch (JSException)
+            {
+            }
+        }
+    }
+
+    [JSInvokable]
+    public void ToggleHelp() => InvokeAsync(Help.Toggle);
+
+    [JSInvokable]
+    public void ShowHelpSection(string address) => InvokeAsync(() => Help.ShowSection(address));
+
+    private void OnHelpChanged() => InvokeAsync(StateHasChanged);
+
+    private void OnHelpOpenChanged(bool open)
+    {
+        if (!open)
+        {
+            Help.Close();
+        }
     }
 
     private void OnAuthChanged() => InvokeAsync(async () =>
@@ -131,6 +177,8 @@ else
     public void Dispose()
     {
         Auth.Changed -= OnAuthChanged;
+        Help.Changed -= OnHelpChanged;
         Navigation.LocationChanged -= OnLocationChanged;
+        _self?.Dispose();
     }
 }

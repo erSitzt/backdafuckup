@@ -1,0 +1,218 @@
+@* The help drawer (spec 2026-11-29-1617): the open page's help with the tips of the reader's roles, a manual section, a glossary entry or search hits. *@
+@implements IDisposable
+@inject HelpState Help
+@inject NavigationManager Navigation
+
+<div class="help-drawer">
+    <div class="help-drawer-head">
+        @if (Help.View != HelpView.Page)
+        {
+            <MudTooltip Text="Back to the help of this page">
+                <MudIconButton Icon="@Icons.Material.Filled.ArrowBack" Size="Size.Small" aria-label="Back to the help of this page" OnClick="Help.ShowPage" />
+            </MudTooltip>
+        }
+        else
+        {
+            <MudIcon Icon="@Icons.Material.Filled.HelpOutline" Color="Color.Primary" />
+        }
+        <MudText Typo="Typo.h6" Class="help-drawer-title">@Heading</MudText>
+        <MudTooltip Text="Close">
+            <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" aria-label="Close the help" OnClick="Help.Close" />
+        </MudTooltip>
+    </div>
+
+    <MudTextField T="string" @bind-Value="_query" Placeholder="Search the manual" Variant="Variant.Outlined" Margin="Margin.Dense"
+                  Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" Clearable="true" Class="mb-3"
+                  OnKeyUp="OnSearchKeyAsync" aria-label="Search the manual" />
+
+    @if (Help.Bundle is null)
+    {
+        <MudProgressLinear Indeterminate="true" />
+    }
+    else
+    {
+        switch (Help.View)
+        {
+            case HelpView.Page:
+                @if (_topic is { } topic)
+                {
+                    <div class="manual help-intro">@((MarkupString)topic.IntroHtml)</div>
+                    @foreach (var tips in Help.TipsFor(topic))
+                    {
+                        @if (tips.Audience != HelpAudiences.Everyone)
+                        {
+                            <div class="help-audience">As @HelpAudiences.Display(tips.Audience).ToLowerInvariant()</div>
+                        }
+                        <ul class="manual help-tips">
+                            @foreach (var tip in tips.Html)
+                            {
+                                <li>@((MarkupString)tip)</li>
+                            }
+                        </ul>
+                    }
+                    @if (topic.Manual is { } manual)
+                    {
+                        <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.MenuBook" Class="mt-2" OnClick="@(() => Help.ShowSection(manual))">Read more</MudButton>
+                    }
+                }
+                else
+                {
+                    <MudText Typo="Typo.body2" Class="mb-2">This page has no help of its own yet. Search the manual, or open it.</MudText>
+                }
+                <MudDivider Class="my-4" />
+                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">Hover over a symbol to see what it does; most fields explain themselves in the line below them.</MudText>
+                <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Filled.LibraryBooks" OnClick="@(() => Open("/help"))">Open the manual</MudButton>
+                break;
+
+            case HelpView.Section:
+                @if (_loading)
+                {
+                    <MudProgressLinear Indeterminate="true" />
+                }
+                else if (_chapter is { } chapter)
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">@chapter.Title</MudText>
+                    <div class="manual">@((MarkupString)chapter.Html)</div>
+                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Filled.OpenInFull" Class="mt-3" OnClick="@(() => Open(HelpState.Address(Help.Target ?? "index")))">Open full page</MudButton>
+                }
+                else
+                {
+                    <MudText Typo="Typo.body2">The manual has no section '@Help.Target'.</MudText>
+                }
+                break;
+
+            case HelpView.Term:
+                @if (Help.TermId is { } id && Help.Term(id) is { } term)
+                {
+                    <div class="manual">@((MarkupString)term.Html)</div>
+                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Filled.MenuBook" Class="mt-3" OnClick="@(() => Open("/help/glossary#" + id))">Glossary</MudButton>
+                }
+                else
+                {
+                    <MudText Typo="Typo.body2">The glossary has no entry '@Help.TermId'.</MudText>
+                }
+                break;
+
+            case HelpView.Search:
+                @if (_loading)
+                {
+                    <MudProgressLinear Indeterminate="true" />
+                }
+                else if (_hits.Count == 0)
+                {
+                    <MudText Typo="Typo.body2">Nothing in the manual contains all of "@Help.Query".</MudText>
+                }
+                else
+                {
+                    <div class="help-hits">
+                        @foreach (var hit in _hits)
+                        {
+                            <button type="button" class="help-hit" @onclick="@(() => Help.ShowSection(hit.Anchor is null ? hit.Slug : $"{hit.Slug}#{hit.Anchor}"))">
+                                <span class="help-hit-title">@hit.Title</span>
+                                @if (hit.Title != hit.ChapterTitle)
+                                {
+                                    <span class="help-hit-chapter">@hit.ChapterTitle</span>
+                                }
+                                <span class="help-hit-snippet">@hit.Snippet</span>
+                            </button>
+                        }
+                    </div>
+                }
+                break;
+        }
+    }
+</div>
+
+@code {
+    private string? _query;
+    private HelpPageTopicDto? _topic;
+    private HelpChapterDto? _chapter;
+    private IReadOnlyList<HelpSearchHitDto> _hits = [];
+    private bool _loading;
+    private string? _shown;
+
+    private string Heading => Help.View switch
+    {
+        HelpView.Page => _topic?.Title ?? "Help",
+        HelpView.Section => _chapter?.Section is not null ? _chapter.Headings.FirstOrDefault(h => h.Id == _chapter.Section)?.Text ?? _chapter.Title : _chapter?.Title ?? "Manual",
+        HelpView.Term => Help.TermId is { } id ? Help.Term(id)?.Term ?? "Glossary" : "Glossary",
+        _ => "Search",
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        Help.Changed += OnChanged;
+        Navigation.LocationChanged += OnLocationChanged;
+        await Help.LoadAsync();
+        await RefreshAsync();
+    }
+
+    private void OnChanged() => InvokeAsync(async () =>
+    {
+        await RefreshAsync();
+        StateHasChanged();
+    });
+
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
+    {
+        Help.Navigated();
+        InvokeAsync(async () =>
+        {
+            await RefreshAsync();
+            StateHasChanged();
+        });
+    }
+
+    /// <summary>Fetches what the view needs (a section, search hits) once per change of view.</summary>
+    private async Task RefreshAsync()
+    {
+        _topic = Help.TopicFor(Navigation.ToBaseRelativePath(Navigation.Uri));
+        var key = Help.View switch
+        {
+            HelpView.Section => "s:" + Help.Target,
+            HelpView.Search => "q:" + Help.Query,
+            _ => null,
+        };
+        if (key is null || key == _shown)
+        {
+            return;
+        }
+
+        _shown = key;
+        _loading = true;
+        StateHasChanged();
+        if (Help.View == HelpView.Section && Help.Target is { } target)
+        {
+            _chapter = await Help.ChapterAsync(target);
+        }
+        else if (Help.View == HelpView.Search)
+        {
+            _hits = await Help.SearchAsync(Help.Query ?? "");
+        }
+
+        _loading = false;
+    }
+
+    private Task OnSearchKeyAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !string.IsNullOrWhiteSpace(_query))
+        {
+            _shown = null;
+            Help.ShowSearch(_query.Trim());
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private void Open(string address)
+    {
+        Help.Close();
+        Navigation.NavigateTo(address);
+    }
+
+    public void Dispose()
+    {
+        Help.Changed -= OnChanged;
+        Navigation.LocationChanged -= OnLocationChanged;
+    }
+}

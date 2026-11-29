@@ -1,0 +1,33 @@
+@* A term a user may not know: underlined, its glossary entry's first paragraph as the tooltip, a click opens the entry in the help drawer (spec 2026-11-29-1617). Key is a heading id of docs/manual/glossary.md; a content test checks it. *@
+@implements IDisposable
+@inject HelpState Help
+
+<MudTooltip Text="@(Help.Term(Key)?.Summary)" Arrow="true" Placement="Placement.Top">
+    <span class="term" role="button" tabindex="0" @onclick="Show" @onkeydown="OnKey">@(ChildContent ?? (b => b.AddContent(0, Help.Term(Key)?.Term ?? Key)))</span>
+</MudTooltip>
+
+@code {
+    [Parameter, EditorRequired] public string Key { get; set; } = string.Empty;
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Help.Changed += OnChanged;
+        await Help.LoadAsync();
+    }
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    private void Show() => Help.ShowTerm(Key);
+
+    private void OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key is "Enter" or " ")
+        {
+            Show();
+        }
+    }
+
+    public void Dispose() => Help.Changed -= OnChanged;
+}

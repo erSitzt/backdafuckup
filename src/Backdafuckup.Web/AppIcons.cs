@@ -50,6 +50,8 @@ public static class AppIcons
 
     public const string About = Icons.Material.Filled.Info;
 
+    public const string Help = Icons.Material.Filled.MenuBook;
+
     // ---- Things ----
 
     /// <summary>A Kubernetes cluster.</summary>

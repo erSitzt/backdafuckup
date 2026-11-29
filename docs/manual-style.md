@@ -17,19 +17,20 @@ glossary and the tour.
 A translation goes into `docs/manual/<language>/` with the same file names (for example `docs/manual/de/backup-jobs.md`);
 what is missing there falls back to English.
 
-## Front matter
+## Front matter and title
 
-Every file starts with front matter. Values are plain text; lists are written `[a, b]`.
+Chapters and page help start with front matter; values are plain text, lists are written `[a, b]`. Then comes the title
+as the only `#` heading at the top (it is also the title on GitHub).
 
 Chapter:
 
 ```
 ---
-title: Back up virtual machines
 audience: [operator, administrator]
 group: back-up
 order: 20
 ---
+# Back up virtual machines
 ```
 
 - `audience`: `everyone`, `administrator`, `operator`, `restore-operator`, `sql-publisher` (one or more).
@@ -40,10 +41,11 @@ Page help:
 
 ```
 ---
-title: Backup Jobs
 routes: [/jobs]
 manual: backup-jobs#create-a-backup-job
 ---
+# Backup Jobs
+
 What is backed up, where to and when.
 
 ## Everyone
@@ -76,4 +78,8 @@ What is backed up, where to and when.
 - **Examples** use documentation addresses (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`) and documentation names
   (`example.com`, `*.example`, `backup01.example.com`). Never real names or addresses. A test checks this.
 - **No raw HTML.** The server renders Markdown without it.
-- **Warnings** that a reader must not miss are a blockquote starting with **Warning:** or **Note:**.
+- **Notes and warnings** that a reader must not miss are GitHub alerts: a blockquote starting with `[!NOTE]`,
+  `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]`.
+- **The tour** (`tour.md`): each `## Heading` is a stop; its id (the heading in lower case, spaces as hyphens) is the
+  `data-tour` value of the element it points at. Its text is plain: no lists, no links.
+- **The glossary:** keep the first paragraph of an entry to one or two sentences; it is the tooltip of the term.

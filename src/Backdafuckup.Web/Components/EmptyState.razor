@@ -1,0 +1,38 @@
+@* An empty list (spec 2026-11-29-1617): what would be here, what to do next (actions only for roles that may act; wrap them in RoleGate), and where the manual explains it. *@
+
+<div class="empty-state @Class">
+    <MudIcon Icon="@Icon" Class="empty-state-icon" />
+    <div class="empty-state-body">
+        <MudText Typo="Typo.subtitle1">@Title</MudText>
+        @if (Text is not null)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary">@Text</MudText>
+        }
+        @if (ChildContent is not null || Manual is not null)
+        {
+            <div class="empty-state-actions">
+                @ChildContent
+                @if (Manual is not null)
+                {
+                    <ManualLink To="@Manual" />
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+
+    [Parameter] public string? Text { get; set; }
+
+    [Parameter] public string Icon { get; set; } = Icons.Material.Outlined.Inbox;
+
+    /// <summary>A manual section: <c>chapter</c> or <c>chapter#anchor</c>.</summary>
+    [Parameter] public string? Manual { get; set; }
+
+    [Parameter] public string? Class { get; set; }
+
+    /// <summary>Actions, such as an "Add …" button behind a RoleGate.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

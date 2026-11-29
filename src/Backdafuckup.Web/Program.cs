@@ -17,6 +17,7 @@ builder.Services.AddScoped(_ =>
 });
 builder.Services.AddScoped<ApiClient>();
 builder.Services.AddScoped<AuthState>();
+builder.Services.AddScoped<HelpState>();
 builder.Services.AddScoped<LiveConnection>();
 
 await builder.Build().RunAsync();

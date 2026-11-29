@@ -1,0 +1,20 @@
+@* A note about a whole step, dialog or section (spec 2026-11-29-1617): an Info alert, optionally with a link into the manual. Risks use a Warning alert instead. *@
+
+<MudAlert Severity="@Severity" Dense="true" Class="@($"hint {Class}".Trim())">
+    @ChildContent
+    @if (Manual is not null)
+    {
+        <ManualLink To="@Manual" />
+    }
+</MudAlert>
+
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>A manual section: <c>chapter</c> or <c>chapter#anchor</c>.</summary>
+    [Parameter] public string? Manual { get; set; }
+
+    [Parameter] public Severity Severity { get; set; } = Severity.Info;
+
+    [Parameter] public string? Class { get; set; }
+}

@@ -1,0 +1,183 @@
+@page "/help"
+@page "/help/{Slug}"
+@implements IDisposable
+@inject HelpState Help
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+
+<PageTitle>@(_chapter?.Title ?? "Help") – backdafuckup</PageTitle>
+
+<div class="help-page">
+    <nav class="help-toc" aria-label="Contents of the manual">
+        <MudTextField T="string" @bind-Value="_query" Placeholder="Search the manual" Variant="Variant.Outlined" Margin="Margin.Dense"
+                      Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" Clearable="true" Immediate="true"
+                      DebounceInterval="300" OnDebounceIntervalElapsed="SearchAsync" OnClearButtonClick="ClearSearch" Class="mb-3" aria-label="Search the manual" />
+        @if (Help.Bundle is { } bundle)
+        {
+            <a href="/help" class="help-toc-link @(IsCurrent("index") ? "current" : null)">@bundle.Index.Title</a>
+            var mine = bundle.Chapters.Where(ForMe).ToList();
+            @if (mine.Count > 0 && mine.Count < bundle.Chapters.Count)
+            {
+                <div class="help-toc-group">For you</div>
+                @foreach (var chapter in mine)
+                {
+                    <a href="@HelpState.Address(chapter.Slug)" class="help-toc-link @(IsCurrent(chapter.Slug) ? "current" : null)">@chapter.Title</a>
+                }
+            }
+            @foreach (var group in bundle.Chapters.GroupBy(c => c.Group))
+            {
+                <div class="help-toc-group">@HelpGroups.Display(group.Key)</div>
+                @foreach (var chapter in group)
+                {
+                    <a href="@HelpState.Address(chapter.Slug)" class="help-toc-link @(IsCurrent(chapter.Slug) ? "current" : null)">@chapter.Title</a>
+                }
+            }
+        }
+    </nav>
+
+    <article class="help-article">
+        @if (_hits is not null)
+        {
+            <PageHeader Title="Search" Description="@($"Sections of the manual that contain all of \"{_query}\".")" />
+            @if (_hits.Count == 0)
+            {
+                <MudText Typo="Typo.body1">Nothing found. Try fewer or other words.</MudText>
+            }
+            <div class="help-hits">
+                @foreach (var hit in _hits)
+                {
+                    <a class="help-hit" href="@HelpState.Address(hit.Anchor is null ? hit.Slug : $"{hit.Slug}#{hit.Anchor}")" @onclick="ClearSearch">
+                        <span class="help-hit-title">@hit.Title</span>
+                        @if (hit.Title != hit.ChapterTitle)
+                        {
+                            <span class="help-hit-chapter">@hit.ChapterTitle</span>
+                        }
+                        <span class="help-hit-snippet">@hit.Snippet</span>
+                    </a>
+                }
+            </div>
+        }
+        else if (_missing)
+        {
+            <PageHeader Title="Not in the manual" Back="/help" />
+            <MudText Typo="Typo.body1">The manual has no chapter '@Slug'.</MudText>
+        }
+        else if (_chapter is { } chapter)
+        {
+            <PageHeader Title="@chapter.Title">
+                <TitleContent>
+                    @if (chapter.Slug != "index")
+                    {
+                        @foreach (var audience in chapter.Audience)
+                        {
+                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Class="ma-0">@HelpAudiences.Display(audience)</MudChip>
+                        }
+                    }
+                </TitleContent>
+            </PageHeader>
+            var sections = chapter.Headings.Where(h => h.Level == 2).ToList();
+            @if (sections.Count > 2 && chapter.Slug != "glossary")
+            {
+                <nav class="help-on-this-page" aria-label="On this page">
+                    <span class="help-on-this-page-title">On this page</span>
+                    @foreach (var heading in sections)
+                    {
+                        <a href="@HelpState.Address($"{chapter.Slug}#{heading.Id}")">@heading.Text</a>
+                    }
+                </nav>
+            }
+            <div class="manual">@((MarkupString)chapter.Html)</div>
+        }
+        else
+        {
+            <MudProgressLinear Indeterminate="true" />
+        }
+    </article>
+</div>
+
+@code {
+    [Parameter] public string? Slug { get; set; }
+
+    private HelpChapterDto? _chapter;
+    private bool _missing;
+    private string? _query;
+    private IReadOnlyList<HelpSearchHitDto>? _hits;
+    private string? _scrollTo;
+
+    protected override void OnInitialized()
+    {
+        Help.Changed += OnChanged;
+        Navigation.LocationChanged += OnLocationChanged;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await Help.LoadAsync();
+        var slug = string.IsNullOrEmpty(Slug) ? "index" : Slug;
+        if (_chapter?.Slug != slug)
+        {
+            _chapter = null;
+            _missing = false;
+            _chapter = await Help.ChapterAsync(slug);
+            _missing = _chapter is null;
+        }
+
+        _scrollTo = Fragment();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_chapter is not null && _scrollTo is { } id)
+        {
+            _scrollTo = null;
+            try
+            {
+                await JS.InvokeVoidAsync("bdfuHelp.scrollTo", id);
+            }
+            catch (JSException)
+            {
+            }
+        }
+    }
+
+    private bool ForMe(HelpChapterInfoDto chapter)
+    {
+        var audiences = Help.Audiences;
+        return chapter.Audience.Any(a => a != HelpAudiences.Everyone && audiences.Contains(a));
+    }
+
+    private bool IsCurrent(string slug) => (string.IsNullOrEmpty(Slug) ? "index" : Slug) == slug;
+
+    private string? Fragment()
+    {
+        var uri = new Uri(Navigation.Uri);
+        return uri.Fragment.Length > 1 ? Uri.UnescapeDataString(uri.Fragment[1..]) : null;
+    }
+
+    private async Task SearchAsync(string query)
+    {
+        _hits = string.IsNullOrWhiteSpace(query) ? null : await Help.SearchAsync(query);
+        StateHasChanged();
+    }
+
+    private void ClearSearch()
+    {
+        _query = null;
+        _hits = null;
+    }
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    /// <summary>A link to another section of the same chapter only changes the fragment: scroll there.</summary>
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) => InvokeAsync(() =>
+    {
+        _scrollTo = Fragment();
+        StateHasChanged();
+    });
+
+    public void Dispose()
+    {
+        Help.Changed -= OnChanged;
+        Navigation.LocationChanged -= OnLocationChanged;
+    }
+}

@@ -1,0 +1,158 @@
+using System.Net;
+using System.Net.Http.Json;
+using Backdafuckup.Contracts;
+using Backdafuckup.Web.Components;
+using Backdafuckup.Web.Services;
+using Bunit;
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
+using MudBlazor;
+using MudBlazor.Services;
+
+namespace Backdafuckup.Web.Tests;
+
+/// <summary>The help drawer, manual links, terms and empty states (spec 2026-11-29-1617).</summary>
+public sealed class HelpTests : BunitContext
+{
+    private static readonly HelpPageTopicDto JobsTopic = new("jobs", "Backup Jobs", ["/jobs"], "<p>What is backed up.</p>",
+    [
+        new(HelpAudiences.Everyone, ["See <strong>Last result</strong>."]),
+        new(HelpAudiences.RestoreOperator, ["Restore tip."]),
+        new(HelpAudiences.Operator, ["The play button runs a job."]),
+        new(HelpAudiences.Administrator, ["<strong>New job</strong> creates one."]),
+    ], "backup-jobs#run-a-job-now");
+
+    private static readonly HelpPageTopicDto EditorTopic = new("job-editor", "Backup job", ["/jobs/new", "/jobs/{Id:guid}"], "<p>The steps.</p>", [], null);
+
+    private static readonly HelpBundleDto Bundle = new("en",
+        new HelpChapterInfoDto("index", "Manual", [HelpAudiences.Everyone], HelpGroups.Start, 0, []),
+        [new HelpChapterInfoDto("backup-jobs", "Backup jobs", [HelpAudiences.Administrator, HelpAudiences.Operator], HelpGroups.BackUp, 20, [new("run-a-job-now", "Run a job now", 2)])],
+        [JobsTopic, EditorTopic],
+        [new HelpTermDto("cbt", "CBT", "Changed block tracking: the hypervisor notes what changed.", "<p>Changed block tracking.</p>")],
+        []);
+
+    private readonly FakeApi _api = new();
+
+    public HelpTests()
+    {
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        Services.AddMudServices();
+        Services.AddSingleton(new ApiClient(new HttpClient(_api) { BaseAddress = new Uri("https://localhost/") }));
+        Services.AddScoped<HelpState>();
+        _api.Answers["api/help/bundle"] = Bundle;
+        _api.Answers["api/help/chapters/backup-jobs?section=run-a-job-now"] = new HelpChapterDto("backup-jobs", "Backup jobs", [HelpAudiences.Operator], HelpGroups.BackUp,
+            "<h2 id=\"run-a-job-now\">Run a job now</h2><p>The play button.</p>", [new("run-a-job-now", "Run a job now", 2)], "run-a-job-now");
+    }
+
+    [Theory]
+    [InlineData("/jobs", "jobs")]
+    [InlineData("jobs?x=1", "jobs")]
+    [InlineData("/jobs/new", "job-editor")]
+    [InlineData("/jobs/0195f3a4-2a7b-7c1e-9d4f-3b2a1c0d9e8f", "job-editor")]
+    [InlineData("/jobs/not-a-guid", null)]
+    [InlineData("/backups", null)]
+    public void Page_help_is_found_by_the_routes_of_the_page(string path, string? key) =>
+        Assert.Equal(key, HelpRoutes.Match(Bundle.Pages, path)?.Key);
+
+    [Theory]
+    [InlineData("/help/backup-jobs#run", "backup-jobs#run")]
+    [InlineData("/help#start", "index#start")]
+    [InlineData("/help", "index")]
+    [InlineData("glossary#cbt", "glossary#cbt")]
+    public void Help_addresses_and_targets_convert_both_ways(string address, string target)
+    {
+        Assert.Equal(target, HelpState.Normalize(address));
+        Assert.Equal(address.StartsWith('/') ? address : "/help/" + address, HelpState.Address(target));
+    }
+
+    [Theory]
+    [InlineData(UserRoles.ReadOnly, new[] { HelpAudiences.Everyone })]
+    [InlineData(UserRoles.Operator, new[] { HelpAudiences.Everyone, HelpAudiences.RestoreOperator, HelpAudiences.Operator })]
+    [InlineData(UserRoles.Administrator, new[] { HelpAudiences.Everyone, HelpAudiences.RestoreOperator, HelpAudiences.Operator, HelpAudiences.Administrator })]
+    public void The_drawer_shows_the_page_help_with_the_tips_of_the_readers_roles(string role, string[] audiences)
+    {
+        TestAuth.SignedIn(Services, role);
+        Services.GetRequiredService<NavigationManager>().NavigateTo("/jobs");
+        var help = Services.GetRequiredService<HelpState>();
+        help.ShowPage();
+        var cut = Render<HelpDrawer>();
+        cut.WaitForAssertion(() => Assert.Contains("What is backed up.", cut.Markup, StringComparison.Ordinal));
+        Assert.Equal("Backup Jobs", cut.Find(".help-drawer-title").TextContent);
+        Assert.Equal(audiences, help.TipsFor(JobsTopic).Select(t => t.Audience));
+        Assert.Contains("Last result", cut.Markup, StringComparison.Ordinal);
+        Assert.Equal(audiences.Contains(HelpAudiences.Operator), cut.Markup.Contains("The play button runs a job.", StringComparison.Ordinal));
+        Assert.Equal(audiences.Contains(HelpAudiences.Administrator), cut.Markup.Contains("New job", StringComparison.Ordinal));
+        Assert.Equal(audiences.Contains(HelpAudiences.Operator), cut.Markup.Contains("As operator", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_sql_publisher_on_groups_reads_the_sql_publisher_tips_only()
+    {
+        TestAuth.SignedIn(Services, UserRoles.None, UserRoles.SqlPublisher);
+        var help = Services.GetRequiredService<HelpState>();
+        Assert.Equal([HelpAudiences.Everyone, HelpAudiences.SqlPublisher], help.Audiences.OrderBy(a => HelpAudiences.Ascending.ToList().IndexOf(a)));
+    }
+
+    [Fact]
+    public void Read_more_shows_the_manual_section_in_the_drawer_and_navigation_brings_the_page_help_back()
+    {
+        TestAuth.SignedIn(Services, UserRoles.Operator);
+        var navigation = Services.GetRequiredService<NavigationManager>();
+        navigation.NavigateTo("/jobs");
+        var help = Services.GetRequiredService<HelpState>();
+        help.ShowPage();
+        var cut = Render<HelpDrawer>();
+        cut.WaitForAssertion(() => cut.FindAll("button").First(b => b.TextContent.Contains("Read more", StringComparison.Ordinal)).Click());
+        cut.WaitForAssertion(() => Assert.Contains("The play button.", cut.Markup, StringComparison.Ordinal));
+        Assert.Equal(HelpView.Section, help.View);
+        Assert.Equal("Run a job now", cut.Find(".help-drawer-title").TextContent);
+
+        navigation.NavigateTo("/jobs/new");
+        cut.WaitForAssertion(() => Assert.Equal("Backup job", cut.Find(".help-drawer-title").TextContent));
+        Assert.Equal(HelpView.Page, help.View);
+    }
+
+    [Fact]
+    public void A_term_has_its_glossary_summary_as_tooltip_and_opens_its_entry()
+    {
+        TestAuth.SignedIn(Services, UserRoles.ReadOnly);
+        var cut = Render<Term>(p => p.Add(t => t.Key, "cbt"));
+        cut.WaitForAssertion(() => Assert.Equal("Changed block tracking: the hypervisor notes what changed.", cut.FindComponent<MudTooltip>().Instance.Text));
+        Assert.Equal("CBT", cut.Find(".term").TextContent);
+        cut.Find(".term").Click();
+        var help = Services.GetRequiredService<HelpState>();
+        Assert.True(help.Open);
+        Assert.Equal((HelpView.Term, "cbt"), (help.View, help.TermId));
+    }
+
+    [Fact]
+    public void An_empty_state_says_what_to_do_and_links_into_the_manual()
+    {
+        TestAuth.SignedIn(Services, UserRoles.ReadOnly);
+        var cut = Render<EmptyState>(p => p
+            .Add(e => e.Title, "No backup job yet.")
+            .Add(e => e.Text, "A job says what is backed up, where to and when.")
+            .Add(e => e.Manual, "backup-jobs#create-a-backup-job")
+            .AddChildContent("<button>New job</button>"));
+        Assert.Contains("No backup job yet.", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("New job", cut.Markup, StringComparison.Ordinal);
+        var link = cut.Find("a.manual-link");
+        Assert.Equal("/help/backup-jobs#create-a-backup-job", link.GetAttribute("href"));
+        link.Click();
+        var help = Services.GetRequiredService<HelpState>();
+        Assert.Equal((HelpView.Section, "backup-jobs#create-a-backup-job"), (help.View, help.Target));
+    }
+
+    private sealed class FakeApi : HttpMessageHandler
+    {
+        public Dictionary<string, object> Answers { get; } = new(StringComparer.Ordinal);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var path = Uri.UnescapeDataString(request.RequestUri!.PathAndQuery.TrimStart('/'));
+            return Task.FromResult(Answers.TryGetValue(path, out var answer)
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(answer, answer.GetType()) }
+                : new HttpResponseMessage(HttpStatusCode.NotFound));
+        }
+    }
+}

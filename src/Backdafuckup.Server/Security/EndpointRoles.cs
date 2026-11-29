@@ -83,6 +83,12 @@ public static class EndpointRoles
         ["GET /api/file-restore/mounts/{id:guid}/sql"] = Security.Policies.ScopedRestore,
         ["POST /api/file-restore/mounts/{id:guid}/sql/downloads"] = Security.Policies.ScopedRestore, // database files from a restore point
         ["POST /api/file-restore/restores"] = Security.Policies.ScopedRestore,
+        // help: the manual and the console's context help (no data of the installation)
+        ["GET /api/help/bundle"] = Security.Policies.SignedIn,
+        ["GET /api/help/chapters/{slug}"] = Security.Policies.SignedIn,
+        ["GET /api/help/search"] = Security.Policies.SignedIn,
+        ["GET /api/help/tour"] = Security.Policies.SignedIn, // the caller's own tour flag
+        ["PUT /api/help/tour"] = Security.Policies.SignedIn, // the caller's own tour flag
         // home
         ["GET /api/home"] = Security.Policies.ReadOnly, // the home screen's cards (every VM and job; roles on groups only get their own pages)
         ["DELETE /api/home/layout"] = Security.Policies.SignedIn, // the caller's own home screen

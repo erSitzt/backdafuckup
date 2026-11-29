@@ -1,0 +1,14 @@
+@* "Learn more": opens the help drawer at a manual section (spec 2026-11-29-1617). To is "chapter" or "chapter#anchor"; a content test checks it resolves. *@
+@inject HelpState Help
+
+<a href="@HelpState.Address(To)" class="manual-link" @onclick="Show" @onclick:preventDefault="true">
+    <MudIcon Icon="@Icons.Material.Filled.MenuBook" Size="Size.Small" />@(ChildContent ?? (b => b.AddContent(0, "Learn more")))
+</a>
+
+@code {
+    [Parameter, EditorRequired] public string To { get; set; } = string.Empty;
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private void Show() => Help.ShowSection(To);
+}

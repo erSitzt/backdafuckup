@@ -53,7 +53,7 @@ public sealed class NavMenuTests : BunitContext
         SignIn(UserRoles.None, UserRoles.SqlPublisher);
         var cut = Render<NavMenu>();
         Assert.Empty(cut.FindComponents<MudNavGroup>());
-        Assert.Equal(["SQL Server", "API Tokens", "About"], cut.FindComponents<MudNavLink>().Select(l => l.Find("a").TextContent.Trim()));
+        Assert.Equal(["SQL Server", "API Tokens", "Help", "About"], cut.FindComponents<MudNavLink>().Select(l => l.Find("a").TextContent.Trim()));
     }
 
     [Fact]
@@ -62,7 +62,7 @@ public sealed class NavMenuTests : BunitContext
         SignIn(UserRoles.None, UserRoles.RestoreOperator);
         var cut = Render<NavMenu>();
         Assert.Empty(cut.FindComponents<MudNavGroup>());
-        Assert.Equal(["Backup Jobs", "History", "Backups & Restore", "Instant Recovery", "SQL Server", "API Tokens", "About"],
+        Assert.Equal(["Backup Jobs", "History", "Backups & Restore", "Instant Recovery", "SQL Server", "API Tokens", "Help", "About"],
             cut.FindComponents<MudNavLink>().Select(l => l.Find("a").TextContent.Trim()));
     }
 
@@ -72,7 +72,7 @@ public sealed class NavMenuTests : BunitContext
         SignIn(UserRoles.None, UserRoles.ReadOnly, UserRoles.SqlPublisher);
         var cut = Render<NavMenu>();
         Assert.Empty(cut.FindComponents<MudNavGroup>());
-        Assert.Equal(["Backup Jobs", "History", "Backups & Restore", "SQL Server", "API Tokens", "About"],
+        Assert.Equal(["Backup Jobs", "History", "Backups & Restore", "SQL Server", "API Tokens", "Help", "About"],
             cut.FindComponents<MudNavLink>().Select(l => l.Find("a").TextContent.Trim()));
     }
 

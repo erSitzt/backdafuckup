@@ -260,6 +260,7 @@ try
     app.MapTapeCatalogEndpoints();
     app.MapCopyJobEndpoints();
     app.MapHomeEndpoints();
+    app.MapHelpEndpoints();
     Backdafuckup.Server.Computers.ComputerEndpoints.MapComputerEndpoints(app);
     Backdafuckup.Server.Computers.MachineBackupEndpoints.MapMachineBackupEndpoints(app);
     app.MapHub<LiveHub>("/hubs/live").RequireAuthorization(Policies.ScopedRead);
