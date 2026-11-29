@@ -1,0 +1,79 @@
+# How the manual is written
+
+The user manual lives in `docs/manual/` as Markdown and is built into the server, which shows it in the console under
+**Help** and in the help drawer of every page. These rules keep it uniform. They apply to chapters, page help, the
+glossary and the tour.
+
+## Files
+
+| File | What it holds |
+|---|---|
+| `docs/manual/index.md` | The start page of the manual. |
+| `docs/manual/<slug>.md` | A chapter. The slug is the file name and the address: `/help/<slug>`. |
+| `docs/manual/glossary.md` | One `## Term` per entry. Its first paragraph is the tooltip; the rest is detail. |
+| `docs/manual/pages/<key>.md` | The help of one console page, shown in the help drawer. |
+| `docs/manual/tour.md` | The guided tour: one `## Step` per stop, in order. |
+
+A translation goes into `docs/manual/<language>/` with the same file names (for example `docs/manual/de/backup-jobs.md`);
+what is missing there falls back to English.
+
+## Front matter
+
+Every file starts with front matter. Values are plain text; lists are written `[a, b]`.
+
+Chapter:
+
+```
+---
+title: Back up virtual machines
+audience: [operator, administrator]
+group: back-up
+order: 20
+---
+```
+
+- `audience`: `everyone`, `administrator`, `operator`, `restore-operator`, `sql-publisher` (one or more).
+- `group`: `start`, `back-up`, `restore`, `sql-publishing`, `administration`, `reference`.
+- `order`: the place in its group.
+
+Page help:
+
+```
+---
+title: Backup Jobs
+routes: [/jobs]
+manual: backup-jobs#create-a-backup-job
+---
+What is backed up, where to and when.
+
+## Everyone
+- …
+
+## Operator
+- …
+```
+
+- `routes`: the page's `@page` templates, written exactly as in the Razor file.
+- `manual`: the chapter section that "Read more" opens.
+- The text before the first heading is the intro. Then one section per audience, each a bullet list: `Everyone`,
+  `Restore operator`, `Operator`, `Administrator`, `SQL publisher`. The drawer shows Everyone and the sections of the
+  roles the reader has (a role includes the ones below it).
+
+## Writing
+
+- **For the reader's task.** Start a chapter with who it is for and what they need ("You need the Operator role and a
+  repository."), then the steps. Explain how something works only as far as the reader needs it to decide or to fix a
+  problem.
+- **Steps** are a numbered list, one action per step. Name the menu path and the controls in bold exactly as the console
+  shows them: **Backup Infrastructure → Repositories**, **Add repository**.
+- **Short sentences**, active voice, second person or imperative. One idea per sentence.
+- **One name per thing**, the one the console uses. Terms a reader may not know are in the glossary; link to them on
+  first use: `[CBT](glossary.md#cbt)`.
+- **Links** between files are relative Markdown links with an anchor: `[copy jobs](copy-jobs.md#create-a-copy-job)`.
+  They work on GitHub and in the console. Do not link into console pages; give the menu path instead.
+- **No internals:** no API calls of the hypervisors, no class or file names of the source, no spec ids, no lab results,
+  no "before this version". Configuration keys belong in the configuration reference chapter only.
+- **Examples** use documentation addresses (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`) and documentation names
+  (`example.com`, `*.example`, `backup01.example.com`). Never real names or addresses. A test checks this.
+- **No raw HTML.** The server renders Markdown without it.
+- **Warnings** that a reader must not miss are a blockquote starting with **Warning:** or **Note:**.

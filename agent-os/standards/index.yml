@@ -1,2 +1,9 @@
 # Agent OS Standards Index
 
+console:
+  help-and-hints:
+    description: Where each kind of explanation goes in the console (field hints, notes, terms, empty states, page help) and how it is worded
+
+docs:
+  manual-style:
+    description: How the user manual in docs/manual/ is written (files, front matter, audiences, placeholders); the file is docs/manual-style.md
