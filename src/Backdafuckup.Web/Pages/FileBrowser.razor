@@ -209,7 +209,7 @@ else
                                   HelperText="From the PVC's root. The selected items go directly into this folder. Missing folders are created." />
                 }
                 <MudCheckBox T="bool" @bind-Value="_restorePermissions" Color="Color.Primary" Label="Restore owner and group from the backup" />
-                <MudText Typo="Typo.caption" Class="mt-n3">Otherwise each item gets those of the folder it goes into.</MudText>
+                <FieldNote>Otherwise each item gets those of the folder it goes into.</FieldNote>
             }
             else
             {
@@ -255,7 +255,7 @@ else
                 }
                 <MudCheckBox T="bool" @bind-Value="_restorePermissions" Color="Color.Primary"
                              Label="@(_volume?.Family == "unix" ? "Restore owner and group from the backup" : "Restore owner and permissions from the backup")" />
-                <MudText Typo="Typo.caption" Class="mt-n3">@(_volume?.Family == "unix" ? "Otherwise each item gets those of the restore folder." : "Otherwise they are inherited from the target folder.")</MudText>
+                <FieldNote>@(_volume?.Family == "unix" ? "Otherwise each item gets those of the restore folder." : "Otherwise they are inherited from the target folder.")</FieldNote>
             }
             <MudRadioGroup T="FileRestoreModeDto" @bind-Value="_restoreMode">
                 <MudRadio T="FileRestoreModeDto" Value="FileRestoreModeDto.Overwrite" Color="Color.Primary">Replace existing files</MudRadio>

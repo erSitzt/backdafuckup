@@ -262,7 +262,7 @@ else
                 else if (_overwrite)
                 {
                     <MudCheckBox T="bool" @bind-Value="_keepReplaced" Color="Color.Primary" Label="Keep the previous files" />
-                    <MudText Typo="Typo.caption" Class="mt-n3">As *.bdfu-replaced beside the database's files.</MudText>
+                    <FieldNote>As *.bdfu-replaced beside the database's files.</FieldNote>
                 }
                 else if (!_publish)
                 {

@@ -2,7 +2,7 @@
 routes: [/jobs/new, /jobs/{Id:guid}]
 manual: backup-jobs#create-a-backup-job
 ---
-# Backup job
+# Backup Job
 
 The steps of a backup job: its name and what it backs up, the VMs or computers, the repository and retention, the
 schedule and a summary.

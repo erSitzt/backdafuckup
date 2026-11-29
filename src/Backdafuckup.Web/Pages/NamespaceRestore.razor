@@ -148,7 +148,7 @@ else
             {
                 <MudSwitch T="bool" @bind-Value="_replace" Color="Color.Primary" Class="mt-3"
                            Label="Replace objects that exist with their state in the restore point" />
-                <MudText Typo="Typo.caption" Class="d-block">Otherwise they are left as they are.</MudText>
+                <FieldNote>Otherwise they are left as they are.</FieldNote>
             }
         </div>
         @if (_what != WhatClaims && _target.Trim() == _details.Namespace && Selected().Any() && _plan?.NamespaceExists == true)

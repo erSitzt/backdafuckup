@@ -37,7 +37,7 @@ Restore** finds all of them.
 ## Open the directory of a backup
 
 1. [Find the restore point](restore.md#find-a-restore-point) of the domain controller and select **Restore**.
-2. Select **Active Directory objects**. The page **Active Directory objects** opens.
+2. Select **Active Directory objects**. The page **Active Directory Objects** opens.
 3. Choose the **Domain controller** to open the backup on. The best choice is the one marked "the backup is from this
    DC". Domain controllers that cannot be used say why.
 4. Choose the **Windows account of the domain**: a domain admin.
@@ -103,8 +103,8 @@ For a changed object, tick the attributes to write back, then select **Restoreâ€
    - **Re-create objects that are gone**: creates objects that are gone anew from the backup.
    - **Add group memberships back**.
    - **Move moved objects back**: moves and renames an object back into its old place.
-   - **Container for objects whose container is gone (optional)**: empty skips such objects.
-   - **New password for accounts without one (optional)**: empty leaves restored accounts disabled, and they must change
+   - **Container for objects whose container is gone**: empty skips such objects.
+   - **New password for accounts without one**: empty leaves restored accounts disabled, and they must change
      the password at the next logon. It is never stored.
 4. Read the **Preview**. It lists every write with the object, the old and the new values; nothing is written yet.
    After you change an option, select **Update**.

@@ -2,7 +2,7 @@
 routes: [/infrastructure/repositories]
 manual: repositories#add-a-directory-repository
 ---
-# Backup Repositories
+# Repositories
 
 Where the backups are stored: directories on the backup server or on backup proxies, S3 buckets and scale-out
 repositories, with their space and restore points.

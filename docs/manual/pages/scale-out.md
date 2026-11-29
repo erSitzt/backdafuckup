@@ -2,7 +2,7 @@
 routes: [/infrastructure/repositories/{Id:guid}]
 manual: scale-out#the-scale-out-page
 ---
-# Scale-out repository
+# Scale-out Repository
 
 The extents of a scale-out repository, the chains on them, and where new chains go.
 

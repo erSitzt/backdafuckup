@@ -44,7 +44,7 @@ Users of Active Directory or an identity provider appear here after their first 
 
 1. Open **Administration → Users & Roles**.
 2. Select **Add user**.
-3. Enter a **User name** and, if you like, a **Display name (optional)**.
+3. Enter a **User name** and, if you like, a **Display name**.
 4. Enter a **Password**. At least 12 characters.
 5. Choose the **Role**.
 6. Select **Add**.
@@ -117,7 +117,7 @@ The audit log records it. The name of an Active Directory or identity provider u
 
 ### Change your own password
 
-1. Select your name in the top bar. The page **Your account** opens.
+1. Select your name in the top bar. The page **Your Account** opens.
 2. Enter your **Current password**.
 3. Enter the **New password** and the **New password again**. At least 12 characters.
 4. Select **Change password**.
@@ -135,9 +135,9 @@ test instances.
 
 1. Open **Administration → Users & Roles**. The groups are under **Object groups**, below the users.
 2. Select **New group**.
-3. Enter a **Name** and, if you like, a **Description (optional)**.
+3. Enter a **Name** and, if you like, a **Description**.
 4. Under **Chosen by hand**, type a name into **Find a VM or computer to add** and select a match to add it.
-5. To limit a member to one SQL Server instance, enter the instance in **Only this SQL instance (optional)**.
+5. To limit a member to one SQL Server instance, enter the instance in **Only this SQL instance**.
 6. Under **Rules**, select **Add a rule** and choose the **Rule** (see below).
 7. Select **Preview**. The console rescans the connections and lists what the group holds now, and why.
 8. Select **Save**.
@@ -252,16 +252,16 @@ To set it up:
 
 1. Open **Administration → Settings** and the tab **Active Directory sign-in**.
 2. Enter the **Domain**, for example `corp.example.com`.
-3. Enter the **Domain controllers (in order)**, for example `dc1.corp.example.com, dc2.corp.example.com`. Empty: the domain
+3. Enter the **Domain controllers**, for example `dc1.corp.example.com, dc2.corp.example.com`. Empty: the domain
    name. Each is a host name, or host:port.
 4. Choose the **Encryption**: **LDAPS (636)** or **StartTLS (389)**.
-5. Enter a **Base DN (optional)** if users and groups should be searched below one place only.
-6. Choose the **Lookup account (optional)**.
+5. Enter a **Base DN** if users and groups should be searched below one place only.
+6. Choose the **Lookup account**.
 7. Enter the distinguished name of a group in each role's field, from **Group for Read-only (DN)** to **Group for
    Administrator (DN)**, for example `CN=bdfu-operators,OU=Groups,DC=corp,DC=example,DC=com`. Leave a field empty if the
    directory should not give that role.
 8. To give roles on object groups, select **Add a directory group** under **Roles on object groups**.
-9. Under **Test**, enter a **Test user (optional)** and its **Password**, and select **Test**. Without a test user, the
+9. Under **Test**, enter a **Test user** and its **Password**, and select **Test**. Without a test user, the
    lookup account is used. The result has a line for each domain controller and shows each one's certificate.
 10. Turn the switch **On** and select **Save**.
 
@@ -314,10 +314,10 @@ To set it up:
 2. Register the console at your provider with that callback URL (see [Entra ID](#entra-id) and
    [Keycloak](#keycloak)).
 3. Enter the **Button text: Sign in with …**, for example `Entra ID`.
-4. Enter the **Authority (issuer URL)**, the **Client (application) id** and the **Client secret**. A stored secret is
+4. Enter the **Authority**, the **Client id** and the **Client secret**. A stored secret is
    kept when you leave the field empty.
 5. Enter the **Role claim**: `roles` for Entra ID app roles, `groups` or `roles` for Keycloak.
-6. Enter a **User name claim (optional)** if the user name should come from another claim than the default.
+6. Enter a **User name claim** if the user name should come from another claim than the default.
 7. Enter the claim value for each role, from **Value for Read-only** to **Value for Administrator**. Leave a field empty
    if the provider should not give that role.
 8. To give roles on object groups, select **Add a value** under **Roles on object groups**.

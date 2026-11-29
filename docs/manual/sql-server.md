@@ -50,7 +50,7 @@ You need the Administrator role.
    are taken only for databases without the SQL Server snapshot (SQL Server before 2022, or the method VSS).
 9. Leave **Start a missing or broken log chain with a full backup at once** on.
 10. Under **System databases (master, msdb, model)**, choose when their **Full backups** run.
-11. Under **Databases and files**, optionally fill in **Leave out databases (comma-separated)** and the **Folder in the
+11. Under **Databases and files**, optionally fill in **Leave out databases** and the **Folder in the
     VM for the backup files until they are sent**.
 12. Select **Save job**.
 
@@ -156,7 +156,7 @@ Existing files are never replaced: if a file of that name exists, the restore st
 3. Choose an **Account** that is `sysadmin`.
 4. Select **Connect**.
 5. Check the table of files: each file of the database now and in the backup.
-6. Optionally tick **Keep the previous files (as \*.bdfu-replaced beside the database's files)**.
+6. Optionally tick **Keep the previous files**: they stay as `*.bdfu-replaced` beside the database's files.
 7. Select **Overwrite**.
 8. Confirm with **Overwrite**.
 
@@ -207,9 +207,9 @@ anywhere with `RESTORE DATABASE`.
 3. Choose an **Account** that is `sysadmin`.
 4. Select **Connect**.
 5. Choose the **Instance**: one of the same or a newer SQL Server version.
-6. Optionally enter a **Folder for the .bak (in the VM)**. Empty: the instance's backup folder. SQL Server's service
+6. Optionally enter a **Folder for the .bak**. Empty: the instance's backup folder. SQL Server's service
    must be able to write there.
-7. Leave **Also keep it on the backup server for download (24 hours)** on to download it later.
+7. Leave **Also keep it on the backup server for 24 hours to download** on to download it later.
 8. Select **Export**.
 
 The database is published on that instance, backed up copy-only with checksums, verified, and unpublished again. When
@@ -238,7 +238,7 @@ This needs log backups ([Turn on log backups](#turn-on-log-backups)).
 3. Under **Restore to a point in time**, look at the timeline: green is restorable, orange is not covered, dark marks
    are the ends of full backups (tall) and log backups (short), and red is the chosen time.
 4. Choose the time. The latest is chosen first. Drag the slider, use the buttons for the oldest point, the previous
-   backup, the next backup and the latest point, or type the **Exact time (yyyy-MM-dd HH:mm:ss, local)** and select
+   backup, the next backup and the latest point, or type the **Exact time** and select
    **Use**.
 5. Read the line below: which full backup and how many log backups the restore uses, and the state it reaches.
 6. Select **Restore as a new database**, **Overwrite the original**, **Publish** or **Export .bak**.

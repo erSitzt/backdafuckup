@@ -2,7 +2,7 @@
 routes: [/copy-jobs/new, /copy-jobs/{Id:guid}]
 manual: copy-jobs#create-a-copy-job
 ---
-# Copy job
+# Copy Job
 
 Copies the restore points of backup jobs into another repository, with a retention of its own.
 

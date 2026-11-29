@@ -31,14 +31,14 @@ pool or vCenter, or to change the storage and networks.
 4. Select **Next**.
 5. Choose the **Target pool** (for a vSphere VM, the **Target vCenter**).
 6. Check the **VM name**. It is the original name with `_restored` added.
-7. Optionally choose a **Host (optional)** to run the VM on.
+7. Optionally choose a **Host** to run the VM on.
 8. For a vSphere VM, choose the **VM folder** and the **Resource pool**. They are those of the original VM if it is in
    this vCenter.
 9. Under **Storage per disk** (vSphere: **Datastore per disk (new disks are thin)**), choose where each disk goes.
 10. Select **Next**.
 11. In the step **Network**, choose a network for each NIC. A NIC keeps its network if the target has one of the same
     name.
-12. Leave **Generate new MAC addresses (recommended when the original VM still exists)** on while the original exists.
+12. Leave **Generate new MAC addresses** on while the original exists.
 13. For a vSphere VM, choose the **Network connection at the first start**: **Automatic** keeps the NICs disconnected
     while the original VM exists.
 14. Optionally tick **Power on the VM after the restore**.
@@ -63,8 +63,8 @@ keeps its network settings (static addresses, DHCP reservations).
 2. Select **Entire VM**.
 3. In the step **Mode**, select **Restore to the original location**. The text below says whether the VM still exists
    there.
-4. If it still exists, tick **Replace the existing VM if it still exists (it is shut down and renamed; its jobs then
-   back up the restored VM)**.
+4. If it still exists, tick **Replace the existing VM if it still exists**. The old VM is shut down and renamed, and its
+   jobs then back up the restored VM.
 5. Only if you do not want to keep the old VM, tick **Delete the replaced VM and its disks after a successful restore**.
 6. Select **Next**. The step **Target** shows the original storage; you cannot change it here.
 7. Select **Next**. The VM keeps its networks and MAC addresses.
@@ -95,7 +95,7 @@ ransomware, not for damaged storage.
 
 1. In the step **Mode**, select **Restore to the original location**.
 2. Tick **Quick rollback: write back into the existing VM only what changed since the restore point**.
-3. Optionally tick **Keep the safety snapshot (the VM as it was before the rollback) instead of removing it**.
+3. Optionally tick **Keep the safety snapshot instead of removing it**.
 4. Select **Next** until you reach the **Summary**.
 5. Select **Restore**.
 
@@ -117,7 +117,7 @@ backup, with its programs, sessions and caches, instead of booting.
 
 1. In the step **Mode**, under **Memory**, select **Resume with memory: the VM continues where it was at the backup**.
 2. Go on as for the original or a new location.
-3. In the step **Network**, tick **Resume the VM after the restore (otherwise it stays suspended)**. Without it, the VM
+3. In the step **Network**, tick **Resume the VM after the restore**. Without it, the VM
    stays suspended and you can resume it later in Xen Orchestra.
 
 Keep in mind:
@@ -142,13 +142,13 @@ group, restore the computer's files instead ([Files and folders](file-restore.md
 1. [Find the restore point](restore.md#find-a-restore-point) of the computer and select **Restore**.
 2. Select **As a VM (XCP-ng or vSphere)**. The wizard **Restore Computer as VM** opens.
 3. In the step **Hardware**, check **CPUs** and **Memory (GiB)**. They are the computer's.
-4. For a vCenter as the target, choose the **Disk controller (vSphere)** and the **Network adapter (vSphere)**. The
+4. For a vCenter as the target, choose the **Disk controller** and the **Network adapter**. The
    automatic choices are drivers Windows already has.
-5. Leave **Adapt Windows to boot on the VM's disk controller (recommended)** on.
+5. Leave **Adapt Windows to boot on the VM's disk controller** on.
 6. Select **Next**.
 7. Choose the **Target pool or vCenter**.
 8. Check the **VM name**. It is the computer's name with `-vm` added.
-9. Optionally choose a **Host (optional)**.
+9. Optionally choose a **Host**.
 10. For a vCenter, choose the **VM folder** and the **Resource pool**.
 11. Choose the storage for each disk.
 12. Select **Next**.

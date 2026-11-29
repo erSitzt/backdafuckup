@@ -504,7 +504,7 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
             {
                 var reasons = refused.Concat(notSeeing).ToList();
                 throw new InvalidOperationException(reasons.Count == 0
-                    ? $"No proxy is connected to read the disks of {VmInfo.Name} (Infrastructure → Proxies)."
+                    ? $"No proxy is connected to read the disks of {VmInfo.Name} (Backup Infrastructure → Backup Proxies)."
                     : $"No proxy can read the disks of {VmInfo.Name}: {string.Join("; ", reasons)}.");
             }
 

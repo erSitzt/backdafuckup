@@ -2,7 +2,7 @@
 routes: [/restore-namespace/{Id:guid}]
 manual: kubernetes-restore#restore-a-namespace-apps-or-pvcs
 ---
-# Restore namespace
+# Restore Namespace
 
 Bring a namespace's objects and the data of its volumes back, into the cluster it was backed up from or another one.
 

@@ -34,7 +34,7 @@ To add a Windows account:
 1. Open **Administration → Credentials**.
 2. Under **Windows credentials**, select **Add credentials**.
 3. Enter the **User name** and the **Password**.
-4. Optionally, enter a **Description (optional)**, for example what the account is for.
+4. Optionally, enter a **Description**, for example what the account is for.
 5. Select **Save**.
 
 ## Linux credentials
@@ -45,10 +45,10 @@ Linux accounts are used to restore files into Linux VMs over SSH (port 22). Use 
 1. Open **Administration → Credentials**.
 2. Under **Linux credentials**, select **Add credentials**.
 3. Enter the **User name**.
-4. Enter the **Password (or a key below)**, or paste a **Private key (optional)** in OpenSSH or PEM format. If the key has
-   a passphrase, enter it in **Key passphrase (optional)**.
-5. If `sudo` asks for a password, enter it in **sudo password (optional)**. It is usually the same as the login password.
-6. Optionally, enter a **Description (optional)**.
+4. Enter the **Password**, or paste a **Private key** in OpenSSH or PEM format. If the key has
+   a passphrase, enter it in **Key passphrase**.
+5. If `sudo` asks for a password, enter it in **sudo password**. It is usually the same as the login password.
+6. Optionally, enter a **Description**.
 7. Select **Save**.
 
 The list shows for each account whether it logs on with a password or a private key, and whether it has a sudo password.
@@ -67,7 +67,7 @@ To add a login:
 1. Open **Administration → Credentials**.
 2. Under **SQL Server logins**, select **Add login**.
 3. Enter the **Login name** and the **Password**.
-4. Optionally, enter a **Description (optional)**.
+4. Optionally, enter a **Description**.
 5. Select **Save**.
 
 ## Known SSH hosts

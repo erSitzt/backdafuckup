@@ -2,7 +2,7 @@
 routes: [/ad/{RestorePointId:guid}]
 manual: active-directory#open-the-directory-of-a-backup
 ---
-# Active Directory objects
+# Active Directory Objects
 
 The directory in the backup of a domain controller, compared with the live directory. Restore single objects,
 attributes or group policies.

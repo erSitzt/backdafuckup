@@ -18,8 +18,8 @@ and the NFS server for instant recovery, are in its configuration file (see the
 The tab **Active Directory sign-in** lets accounts of your domain sign in with their Windows password, and gives them
 their roles from directory groups. The tab says **(on)** while this sign-in is on.
 
-It holds the **Domain**, the **Domain controllers (in order)**, the **Encryption**, a **Base DN (optional)**, a
-**Lookup account (optional)**, one group for each role, the directory groups that give **Roles on object groups**, the
+It holds the **Domain**, the **Domain controllers**, the **Encryption**, a **Base DN**, a
+**Lookup account**, one group for each role, the directory groups that give **Roles on object groups**, the
 pinned keys of domain controllers, and a **Test** of all of it.
 
 The steps are in [Sign-in through Active Directory](users-and-roles.md#sign-in-through-active-directory).
@@ -30,8 +30,8 @@ The tab **Identity provider sign-in** adds a **Sign in with …** button to the 
 such as Entra ID or Keycloak, and gives the users their roles from a claim. The tab says **(on)** while this sign-in is
 on.
 
-It shows the callback URL to register at the provider, and holds the button text, the **Authority (issuer URL)**, the
-**Client (application) id** and **Client secret**, the **Role claim**, one claim value for each role, the values that
+It shows the callback URL to register at the provider, and holds the button text, the **Authority**, the
+**Client id** and **Client secret**, the **Role claim**, one claim value for each role, the values that
 give **Roles on object groups**, and a **Test**.
 
 The steps are in [Sign-in through an identity provider](users-and-roles.md#sign-in-through-an-identity-provider).
@@ -64,5 +64,5 @@ Some settings of the whole server are on the pages they belong to:
 | The registry and the mover image for Kubernetes clusters | **Sources → Kubernetes Clusters**, **Mover image** |
 | Accounts the server uses in VMs and for SQL Server | **Administration → Credentials** |
 | The home layout of every user who has none of their own | **Home**, **Customize**, **Default for everyone (users who have no layout of their own)** |
-| Your own password | Your name in the top bar, **Your account** |
+| Your own password | Your name in the top bar, **Your Account** |
 | Ports, the server's certificate, limits of parallel sessions, the NFS server for instant recovery | The configuration file (see the [configuration reference](configuration.md)) |

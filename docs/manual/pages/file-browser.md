@@ -2,7 +2,7 @@
 routes: [/files/{RestorePointId:guid}]
 manual: file-restore#open-a-restore-point
 ---
-# Restore files
+# Restore Files
 
 The volumes and folders of a restore point, read straight from the backup. Download files, or restore them into the VM
 or onto a network share.

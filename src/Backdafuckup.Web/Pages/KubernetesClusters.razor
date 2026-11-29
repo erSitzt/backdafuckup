@@ -40,7 +40,7 @@
         </Hint>
         <MudSwitch T="bool" Value="_withRestore" ValueChanged="OnRestoreChangedAsync" Color="Color.Primary"
                    Label="With the restore role: create and change objects in any namespace" />
-        <MudText Typo="Typo.caption" Class="d-block mb-2">Leave it off for an account that only backs up.</MudText>
+        <FieldNote>Leave it off for an account that only backs up.</FieldNote>
         <MudSwitch T="bool" Value="_withNodeAgent" ValueChanged="OnNodeAgentChangedAsync" Color="Color.Primary" Class="mb-2"
                    Label="With the node agent: reads pod volumes, CSI volumes without snapshots that pods have mounted, and the kubelets' usage numbers on every node" />
         @if (_withNodeAgent)

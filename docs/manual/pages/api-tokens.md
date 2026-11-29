@@ -2,7 +2,7 @@
 routes: [/api-tokens]
 manual: api#create-an-api-token
 ---
-# API tokens
+# API Tokens
 
 Tokens that scripts and tools use instead of your password. A token acts as you, with your role.
 

@@ -50,9 +50,9 @@ Services without regions accept any region; keep `us-east-1`.
    from the server over its encrypted connection and keeps them in memory only.
 5. **Endpoint (https)**, **Region**, **Bucket** and **Folder in the bucket**, for example `backups/site1`.
 6. **Access key** and **Secret key**. The secret is stored encrypted and never shown again.
-7. **Bucket in the path (most S3-compatible services)** and **Checksums only where S3 requires them**: set them as in
+7. **Bucket in the path** and **Checksums only where S3 requires them**: set them as in
    the table above. Both are on by default.
-8. **Space it may use (GiB, empty: no limit)**: a quota. The console shows the free space against it, and the metrics
+8. **Space it may use (GiB)**: a quota. The console shows the free space against it, and the metrics
    use it. Without it the console shows "no limit".
 9. **Repack packs only after (days)**: the provider's minimum storage time, or 0.
 10. **Repack a pack from (% unused)**: from which share of unused data a partly used pack file is rewritten (20 to 100,
@@ -74,7 +74,7 @@ the test fails; add the repository anyway: the proxy checks the bucket again whe
 | The folder is empty | A new repository is created there. |
 | The folder holds a repository | It is added, and its restore points are imported. |
 | The folder holds other objects | It is refused. Choose another folder. |
-| The certificate is not trusted | Check the certificate the result shows, then select **Pin this key**. This turns on **Trust a pinned certificate key (own certificate)** and fills in **SHA-256 of the certificate's public key**. |
+| The certificate is not trusted | Check the certificate the result shows, then select **Pin this key**. This turns on **Trust a pinned certificate key** and fills in **SHA-256 of the certificate's public key**. |
 | Another installation uses the repository | Tick **Take it over from …** only if that installation no longer uses it. |
 | The endpoint is unreachable, or access is denied | The message names the cause: address, certificate or keys. |
 
@@ -88,7 +88,7 @@ Use this for new keys, a new name of the endpoint, another certificate trust, th
 the repository's data was moved to another endpoint or bucket.
 
 1. Open the repository's menu (**⋮**) and select **Object storage settings…**.
-2. Change what you need. Leave **Secret key (empty: keep the stored one)** empty to keep the stored secret.
+2. Change what you need. Leave **Secret key** empty to keep the stored secret.
 3. Select **Test**, then **Save**.
 
 Endpoint, bucket and folder must hold this very repository. It is opened again with the new settings. When a proxy holds

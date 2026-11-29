@@ -17,7 +17,7 @@ administrator adds (see [Credentials](credentials.md)).
 ## Open a restore point
 
 1. [Find the restore point](restore.md#find-a-restore-point) and select **Restore**.
-2. Select **Files and folders**. The page **Restore files** opens the restore point. This takes a moment: the server
+2. Select **Files and folders**. The page **Restore Files** opens the restore point. This takes a moment: the server
    reads the partitions and file systems.
 3. Select a volume on the left. The list on the right shows its content.
 4. Select a folder in the list or in the tree to open it. The arrow and the path above the list lead back up.
@@ -93,7 +93,7 @@ The files go back through the guest agent in the VM or on the computer of the re
 3. Select **Back into the VM** (the option ends with "(guest agent)"). A line below says whether the agent is online.
 4. Choose **Original location** (the folder the files came from), or **Another folder in the VM** and enter the
    **Folder in the VM**, for example `D:\Restore`.
-5. Decide on **Restore owner and permissions from the backup (otherwise they are inherited from the target folder)**. It
+5. Decide on **Restore owner and permissions from the backup**. It
    is on for the original location and off for another folder, where local accounts and inheritance may not fit.
 6. Choose **Replace existing files**, or **Keep existing files and restore as RESTORED-\<name\>**.
 7. Select **Restore**.
@@ -123,7 +123,7 @@ sudo password in the credential if sudo asks for one).
 5. Choose the **Linux account**.
 6. Choose **Original location** (the mount point from the backup plus the folder), or **Another folder in the VM** and
    enter the **Folder in the VM**, for example `/srv/restore`.
-7. Decide on **Restore owner and group from the backup (otherwise those of the restore folder)**.
+7. Decide on **Restore owner and group from the backup**.
 8. Choose **Replace existing files**, or **Keep existing files and restore as RESTORED-\<name\>**.
 9. Select **Restore**.
 

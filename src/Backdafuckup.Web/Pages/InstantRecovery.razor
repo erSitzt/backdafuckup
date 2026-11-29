@@ -134,13 +134,13 @@ else if (_server is { Listening: false })
                 </MudSelect>
             }
             <MudCheckBox @bind-Value="_connectNics" Label="Connect the NICs at power-on" />
-            <MudText Typo="Typo.caption" Class="d-block mb-3">
+            <FieldNote>
                 @(_connectNics
                     ? "The VM comes up on its networks with its own settings (IP addresses, host name). Only if the original is off or gone, or the network is isolated."
                     : Xen
                         ? "The NICs pass no traffic (new MAC addresses, locking mode 'disabled'): the original may still run with the same addresses. Switch them on in Xen Orchestra once that is sorted out."
                         : "The NICs start disconnected (new MAC addresses): the original may still run with the same addresses. Connect them in vCenter once that is sorted out.")
-            </MudText>
+            </FieldNote>
             <MudNumericField T="int?" @bind-Value="_overlayLimitGiB" Label="Limit for what the VM writes (GiB)" Variant="Variant.Outlined" Min="1" Clearable="true" Class="mb-3"
                              HelperText="Empty: the free space of this server's overlay volume. Beyond the limit the VM's writes fail with &quot;no space&quot;." />
 

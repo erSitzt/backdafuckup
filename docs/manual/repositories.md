@@ -166,7 +166,8 @@ You need the Operator role.
 
 backdafuckup reads the repository (each extent of a scale-out repository, except those in maintenance) and adds every
 restore point and SQL Server backup that is missing. Copies of restore points that the catalog already knows in another
-repository are left out. The message "Rescan finished." says it is done.
+repository are left out. A message says how many were imported, or that nothing was missing, and how many copies were
+left out.
 
 ## Remove unreferenced data now
 

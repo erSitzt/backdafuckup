@@ -157,7 +157,7 @@ Without `-NfsClients`, the rules allow any address. The NFS server itself stays 
    or [use your own certificate](#the-servers-certificate).
 3. The console shows **Welcome to backdafuckup**. Enter the **Setup token**.
 4. Enter the **Administrator user name**; it suggests `admin`.
-5. Enter a **Password (at least 12 characters)** and the same again under **Repeat password**.
+5. Enter a **Password** and the same again under **Repeat password**.
 6. Select **Create administrator**. You are signed in.
 
 The setup token is printed in the server log and stored in the file `setup-token` in the server's data directory

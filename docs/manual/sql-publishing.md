@@ -34,7 +34,7 @@ or once its job backs up its transaction logs. If a database you need is missing
 2. Find the database: type part of the VM, instance or database name into **Filter (VM, instance, database)**.
 3. Select the row of the database. Its page opens.
 4. Under **Restore to a point in time**, choose the time the database should have. The latest is chosen first. Drag the
-   slider, use the buttons beside the chosen time, or type the **Exact time (yyyy-MM-dd HH:mm:ss, local)** and select
+   slider, use the buttons beside the chosen time, or type the **Exact time** and select
    **Use**.
 5. Select **Publish**.
 6. Choose the **Target VM**. The list shows the VMs of your groups whose agent can publish.

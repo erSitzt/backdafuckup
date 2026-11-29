@@ -110,8 +110,6 @@ html, body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helveti
 .field-grid.repo-row { grid-template-columns: minmax(0, 2fr) minmax(160px, 1fr); max-width: 960px; margin-bottom: 24px; }
 .field-grid.schedule-row { grid-template-columns: 180px minmax(0, 1fr); }
 @media (max-width: 599.98px) { .field-grid.repo-row, .field-grid.schedule-row, .field-grid.cols-fixed { grid-template-columns: minmax(0, 1fr); } }
-.help-text { display: block; max-width: 100ch; margin: 6px 0 20px; line-height: 1.5; color: var(--mud-palette-text-secondary); }
-.check-stack .help-text { margin: -6px 0 12px 42px; }
 .form-subhead { margin: 8px 0 14px; padding-top: 18px; border-top: 1px solid var(--mud-palette-lines-default); font-size: .75rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--mud-palette-text-secondary); }
 .field-label { margin-bottom: 6px; font-size: .8rem; color: var(--mud-palette-text-secondary); }
 .form-note { display: flex; gap: 10px; align-items: flex-start; max-width: 110ch; padding: 10px 14px; border-radius: var(--mud-default-borderradius); background: var(--mud-palette-background-gray); color: var(--mud-palette-text-secondary); font-size: .8rem; line-height: 1.5; }
@@ -407,3 +405,4 @@ html, body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helveti
 .tour-actions { display: flex; gap: 8px; }
 .tour-actions button { padding: 6px 12px; border: 1px solid var(--mud-palette-lines-default); border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .tour-actions .tour-primary { border-color: var(--mud-palette-primary); background: var(--mud-palette-primary); color: var(--mud-palette-primary-text); }
+.field-note { margin: -6px 0 12px 42px; font-size: .75rem; line-height: 1.45; color: var(--mud-palette-text-secondary); }

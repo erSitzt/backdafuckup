@@ -2,7 +2,7 @@
 routes: [/k8s-objects/{Id:guid}]
 manual: kubernetes-restore#compare-and-restore-single-objects
 ---
-# Kubernetes objects
+# Kubernetes Objects
 
 The objects of a namespace's restore point: compare them with the namespace as it is now, look at single objects, and
 restore the ones you pick exactly as they were.

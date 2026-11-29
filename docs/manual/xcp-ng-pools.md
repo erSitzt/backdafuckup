@@ -32,8 +32,8 @@ The pool needs:
 
 6. If both match, select **Trust certificate**.
 7. Check the **Display name**. It is the name the pool has in lists, jobs and sessions; the address is suggested.
-8. Enter the **User name (pool admin)** and the **Password**. The user name is `root` unless you change it.
-9. Leave **Allow unencrypted NBD (networks with purpose insecure_nbd)** off, unless the pool is an isolated test lab
+8. Enter the **User name** and the **Password**. The user name is `root` unless you change it.
+9. Leave **Allow unencrypted NBD on networks with the purpose insecure_nbd** off, unless the pool is an isolated test lab
    whose NBD network has no encryption.
 10. Select **Connect and add**.
 

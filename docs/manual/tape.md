@@ -77,7 +77,7 @@ use the proxy; remove them first.
 
 An iSCSI library on a Linux proxy (a virtual tape library or an iSCSI bridge):
 1. With tape on, select **iSCSI tape library** on the proxy's row.
-2. Enter the **Portal (address, or address:port)**, for example `192.0.2.40`, and select **List targets**.
+2. Enter the **Portal**, for example `192.0.2.40`, and select **List targets**.
 3. Select the library's changer and drives.
 4. Select **Show commands**, check them, then select **Connect**. The proxy logs in and does so again at every boot.
 5. Scan the proxy under **Add library**.
@@ -194,7 +194,7 @@ fingerprint. Every set gets its own key from it, and every tape's label names th
 To create a key (Administrator role):
 
 1. Open the tab **Media pools**. Under **Keys**, choose **New key**.
-2. Enter a **Key name**, the passphrase under **Passphrase (12 characters or more)** and again under **Again**.
+2. Enter a **Key name**, the passphrase under **Passphrase** and again under **Again**.
 3. Select **Create key**.
 4. Select **Key file (once)** and keep the file apart from the tapes. The console offers it only once.
 

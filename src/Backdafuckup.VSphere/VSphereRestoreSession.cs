@@ -637,7 +637,7 @@ internal sealed partial class VSphereRestoreSession : IVmRestoreSession
         {
             var reasons = refused.Concat(notSeeing).ToList();
             throw new InvalidOperationException(reasons.Count == 0
-                ? $"No proxy is connected to write the disks of {_plan.VmName} (Infrastructure → Proxies)."
+                ? $"No proxy is connected to write the disks of {_plan.VmName} (Backup Infrastructure → Backup Proxies)."
                 : $"No proxy can write the disks of {_plan.VmName}: {string.Join("; ", reasons)}.");
         }
 

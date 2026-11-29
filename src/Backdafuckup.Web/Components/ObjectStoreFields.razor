@@ -15,12 +15,12 @@
     </MudItem>
     <MudItem xs="12" md="4">
         <MudSwitch T="bool" @bind-Value="Form.PathStyle" Label="Bucket in the path" Color="Color.Primary" />
-        <div class="mud-input-helper-text">On for most S3-compatible services.</div>
+        <FieldNote>On for most S3-compatible services.</FieldNote>
     </MudItem>
     <MudItem xs="12" md="4"><MudSwitch T="bool" @bind-Value="Form.ChecksumsWhenRequired" Label="Checksums only where S3 requires them" Color="Color.Primary" /></MudItem>
     <MudItem xs="12" md="4">
         <MudSwitch T="bool" @bind-Value="Form.Pinned" Label="Trust a pinned certificate key" Color="Color.Primary" />
-        <div class="mud-input-helper-text">For a service with a certificate of its own.</div>
+        <FieldNote>For a service with a certificate of its own.</FieldNote>
     </MudItem>
     @if (Form.Pinned)
     {

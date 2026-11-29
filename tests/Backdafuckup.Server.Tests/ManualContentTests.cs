@@ -55,7 +55,7 @@ public sealed partial class ManualContentTests
             foreach (Match link in ManualLinkPattern().Matches(text))
             {
                 var (slug, anchor) = ManualContent.SplitTarget(link.Groups[1].Value);
-                Assert.True(Manual.Resolves(slug, anchor), $"{Path.GetFileName(file)}: ManualLink to '{link.Groups[1].Value}', which the manual does not have.");
+                Assert.True(Manual.Resolves(slug, anchor), $"{Path.GetFileName(file)}: a link into the manual (ManualLink, Hint or EmptyState) to '{link.Groups[1].Value}', which the manual does not have.");
             }
 
             foreach (Match term in TermPattern().Matches(text))
@@ -99,6 +99,26 @@ public sealed partial class ManualContentTests
         // The full menu's stops come in the tour in the order of the menu.
         var inMenu = DataTourPattern().Matches(full).Select(m => m.Groups[1].Value).Distinct().ToList();
         Assert.Equal(inMenu, stops.Where(inMenu.Contains).ToList());
+    }
+
+    [Fact]
+    public void Console_labels_carry_a_name_and_a_unit_only_and_notes_use_the_shared_components()
+    {
+        var web = Path.Combine(RepositoryRoot, "src", "Backdafuckup.Web");
+        foreach (var file in Directory.GetFiles(web, "*.razor", SearchOption.AllDirectories).Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)))
+        {
+            var text = File.ReadAllText(file);
+            var name = Path.GetFileName(file);
+            foreach (Match label in LabelPattern().Matches(text))
+            {
+                var value = label.Groups[1].Value;
+                Assert.False(LabelHintPattern().IsMatch(value),
+                    $"{name}: the label \"{value}\" carries a hint; put examples, empty and zero meanings and \"optional\" into HelperText (agent-os/standards/console/help-and-hints.md).");
+            }
+
+            Assert.False(text.Contains("help-text", StringComparison.Ordinal), $"{name}: uses the old help-text caption; use HelperText, FieldNote or Hint.");
+            Assert.False(text.Contains("mud-input-helper-text", StringComparison.Ordinal), $"{name}: builds a helper text by hand; use FieldNote.");
+        }
     }
 
     [Fact]
@@ -154,11 +174,17 @@ public sealed partial class ManualContentTests
         throw new InvalidOperationException($"backdafuckup.slnx not found above {here}.");
     }
 
-    [GeneratedRegex("<ManualLink[^>]*\\bTo=\"([^\"@]+)\"")]
+    [GeneratedRegex("<(?:ManualLink[^>]*\\bTo|Hint[^>]*\\bManual|EmptyState[^>]*\\bManual)=\"([^\"@]+)\"")]
     private static partial Regex ManualLinkPattern();
 
     [GeneratedRegex("<Term[^>]*\\bKey=\"([^\"@]+)\"")]
     private static partial Regex TermPattern();
+
+    [GeneratedRegex("\\bLabel=\"([^\"]*)\"")]
+    private static partial Regex LabelPattern();
+
+    [GeneratedRegex(@"e\.g\.|\b0 =|\b0:|\(optional|\bempty:", RegexOptions.IgnoreCase)]
+    private static partial Regex LabelHintPattern();
 
     [GeneratedRegex("<MudNavGroup Title=\"Administration\".*?</MudNavGroup>", RegexOptions.Singleline)]
     private static partial Regex AdministrationGroupPattern();

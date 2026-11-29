@@ -41,8 +41,7 @@ into the scale-out repository from then on.
    extent.
 4. **Name of the new extent:** a name for the second extent.
 5. **On:** **this backup server**, or a backup proxy that can hold repositories.
-6. **Path on another volume** (or **Path on the proxy, on another volume**): a directory on a volume that no other
-   extent uses. A proxy's repository disks show as chips below the field.
+6. **Path** (or **Path on the proxy**): a directory on another volume, one that no other extent uses. A proxy's repository disks show as chips below the field.
 7. Select **Add extent**.
 
 The scale-out repository appears under **Scale-out** on the Repositories page, with a bar per extent.
@@ -148,14 +147,14 @@ Open the **Settings** tab, change the values and select **Save**.
 | Setting | What it does | Default |
 |---|---|---|
 | **Keep free for new chains (%)** | New chains go only to extents with at least this share free. Moves keep it free too. | 5 |
-| **Chain on an extent in maintenance or offline: new full on another extent (off: skip the VM with a warning)** | What the next backup of such a chain does. | on |
+| **Chain on an extent in maintenance or offline: new full on another extent** | What the next backup of such a chain does. | on |
 | **Move chains by itself in the window when an extent runs low or the extents are too unequal** | Automatic rebalance. | off |
-| **Window from (HH:mm)**, **to (HH:mm, next day if earlier)**, **Time zone** and the days | When the automatic rebalance may run. A run that reaches the end of the window pauses and continues in the next one. | 22:00 to 06:00 UTC, every day |
+| **Window from (HH:mm)**, **to (HH:mm)** (the next day if earlier), **Time zone** and the days | When the automatic rebalance may run. A run that reaches the end of the window pauses and continues in the next one. | 22:00 to 06:00 UTC, every day |
 | **Low free space (%)** | An active extent with less free space starts an automatic rebalance. | 10 |
 | **Imbalance (% points)** | When the extents' use differs by more percentage points, an automatic rebalance starts. | 15 |
-| **At most GiB per run** | Caps an automatic rebalance run. 0: no limit. | 0 |
+| **At most per run (GiB)** | Caps an automatic rebalance run. 0: no limit. | 0 |
 | **Rest after a move (days)** | A moved chain does not move again before this. | 7 |
-| **Move at most MB/s** | Keeps moves from slowing down backups on the same disks. 0: no limit. | 0 |
+| **Move at most (MB/s)** | Keeps moves from slowing down backups on the same disks. 0: no limit. | 0 |
 | **Wait for its backup (min)** | How long the switch of a move waits for a running backup of the chain; then the chain waits for its next run. | 360 |
 
 ## Move a repository to a new volume

@@ -2,7 +2,7 @@
 routes: [/restore-cluster/{SessionId:guid}]
 manual: kubernetes-restore#restore-a-whole-cluster
 ---
-# Restore cluster
+# Restore Cluster
 
 The cluster-scoped objects of a whole-cluster job's run first, then the namespaces you choose, into the cluster that was
 backed up or another one.

@@ -121,7 +121,7 @@ For vCenters, the disks are read through a backup proxy (see [VMware vSphere](vs
   [How a job chooses its proxy](vsphere.md#how-a-job-chooses-its-proxy).
 
 For both:
-- **Backup from storage snapshots (automatic):** VMs whose disks lie on turned-on volumes of a storage system are read
+- **Backup from storage snapshots:** VMs whose disks lie on turned-on volumes of a storage system are read
   from a snapshot of the array. With it come **Limit VMs per array snapshot to** and **Failover to standard backup**. See
   [Turn it on in a job](storage-snapshots.md#turn-it-on-in-a-job).
 
@@ -179,7 +179,7 @@ The settings:
     to SIMPLE recovery and back, or after another tool's log backup. Without it, the chain starts again only with the
     next scheduled full or image backup.
 - **System databases (master, msdb, model):** **Full backups** on their own schedule, daily by default.
-- **Databases and files:** **Leave out databases (comma-separated)**, and the **Folder in the VM for the backup files
+- **Databases and files:** **Leave out databases**, and the **Folder in the VM for the backup files
   until they are sent**. Empty: a subfolder `backdafuckup` in the instance's backup folder. SQL Server's service must be
   able to write there.
 
@@ -200,20 +200,20 @@ For a job that backs up computers, the step **Storage and processing** has these
 **What is backed up:**
 - **The whole computer: every fixed disk as an image**, the default. A restore point holds every fixed disk; you restore
   it as files or as a VM.
-- **Folders, file by file (restore as files)**. Then enter:
+- **Folders, file by file, restored as files**. Then enter:
   - **Folders, one per line:** absolute paths on each computer, for example `C:\Users` and `D:\Data`. A folder that a
     computer does not have is left out with a warning.
   - **Leave out, one per line:** names or path ends, with the wildcards `*` and `?`, for example `*.tmp`, or
     `AppData\Local\Temp` for that folder in every profile.
 
 **On the computers:**
-- **VSS copy-only (other backup tools and SQL Server log chains stay as they are):** on by default. Off makes it a full
+- **VSS copy-only:** on by default. Off makes it a full
   VSS backup, so that writers such as SQL Server and Exchange record it.
 - **Leave out USB disks:** on by default.
-- **Read at background priority (the user keeps working undisturbed):** on by default.
-- **Back up a computer that was off when it is online again (until the next run):** on by default (see
+- **Read at background priority, so the user keeps working undisturbed** on by default.
+- **Back up a computer that was off as soon as it is online, until the next run** on by default (see
   [Computers that are off](computers.md#computers-that-are-off)).
-- **Upload limit per computer (Mbit/s, 0: none)**: how much each computer may send; 0 sends at full speed.
+- **Upload limit per computer (Mbit/s)**: how much each computer may send; 0 sends at full speed.
 - **Wait for a computer that is off (minutes):** how long a run waits for a computer to come online. Default 10.
 - **Computers in parallel:** default 2.
 - **Retries:** default 2.
@@ -228,7 +228,7 @@ Choose one:
 - **Daily:** every day at the **Time (HH:mm)**.
 - **On selected weekdays:** choose the **Weekdays** (Monday to Friday are preselected) and the **Time (HH:mm)**.
 
-**Time zone (IANA, e.g. Europe/Berlin)** is the time zone of the schedule, as an IANA name such as `America/New_York`.
+**Time zone** is the time zone of the schedule, as an IANA name such as `America/New_York`.
 Check it: it also counts for the weekly, monthly and yearly restore points and for the times of SQL Server log backups.
 New jobs run daily at 22:00.
 

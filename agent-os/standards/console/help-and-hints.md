@@ -8,6 +8,7 @@ glossary and the tour lives in Markdown under `docs/manual/` (see `docs/manual-s
 | What | How |
 |---|---|
 | A form field that is not self-explanatory | One `HelperText` sentence under the field. |
+| A switch or checkbox that needs a word more | `<FieldNote>` right below it (they have no HelperText); the label stays short. |
 | The unit of a field | In the label, in parentheses: "Upload limit (Mbit/s)". Nothing else goes in parentheses. |
 | Empty or zero means something | In the HelperText, written "Empty: …" and "0: …" ("0: no limit"). Never "0 =" and never "e.g." in a label. |
 | A note about a whole step, dialog or section | `<Hint>` (an Info alert), optionally with a `ManualLink`. |
@@ -32,4 +33,5 @@ glossary and the tour lives in Markdown under `docs/manual/` (see `docs/manual-s
 - `ManualLink` keys, `Term` keys and the `manual:` entries of page help must resolve to a chapter, anchor or glossary
   heading (a content test scans the Razor files).
 - Every routable page has page help.
-- Labels carry no "0 =", "0:" or "e.g."; the old `help-text` captions are gone.
+- Labels carry no "e.g.", "0 =", "0:", "empty:" or "(optional"; no `help-text` captions and no hand-made helper texts
+  (`ManualContentTests`).

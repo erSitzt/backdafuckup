@@ -2,7 +2,7 @@
 routes: [/sql/databases]
 manual: sql-server#watch-the-log-chains
 ---
-# SQL Server databases
+# SQL Server
 
 The databases of the backed-up SQL Server instances: what their backups cover and whether their log chain is intact.
 Open one to restore or publish it as it was at any second of that time.

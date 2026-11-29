@@ -68,7 +68,7 @@ mover always matches the server.
 5. Leave **User-Agent** empty unless a proxy in front of the registry needs something else. The default looks like the
    Docker client, because such proxies often let only Docker clients through.
 6. Under **Pull secret**, choose how the nodes log in to pull the image:
-   - **backdafuckup creates it (backdafuckup-registry)**: from a read-only **Pull user (optional)** and
+   - **backdafuckup creates it (backdafuckup-registry)**: from a read-only **Pull user** and
      **Pull password**, or else from the push user;
    - **An existing secret**: a docker-registry Secret in `backdafuckup-system` that you name under **Secret name**, for
      example one that a reflector copies there;
@@ -119,9 +119,9 @@ Which permissions each role grants is listed in [Accounts and permissions](permi
    ```
 
 6. Select **Add cluster** and choose **Directly: this server reaches the cluster's API server**.
-7. **API server: host name or IP address:** as in the kubeconfig's server URL, without `https://` and port, for example
+7. **API server:** as in the kubeconfig's server URL, without `https://` and port, for example
    `k8s-api.example.com`. Enter the **Port** (6443 by default) and a **Display name**.
-8. Paste the **ServiceAccount token** and the **Cluster CA certificate (PEM)**.
+8. Paste the **ServiceAccount token** and the **Cluster CA certificate**.
 9. Select **Connect and add**.
 
 backdafuckup trusts every API server whose certificate that CA signed for the address. This also covers several API
@@ -243,7 +243,7 @@ Ask for pod volumes in one of two ways:
 | Where | Effect |
 |---|---|
 | Pod annotation `backup.velero.io/backup-volumes` | The pod's volumes to back up, comma-separated, for example `cache,uploads`. |
-| Job switch **Back up every pod volume that is not a PVC (emptyDir and the like)** | Every pod volume of the job's namespaces, except those named in the pod annotation `backup.velero.io/backup-volumes-excludes`. |
+| Job switch **Back up every pod volume that is not a PVC** | Every pod volume of the job's namespaces, except those named in the pod annotation `backup.velero.io/backup-volumes-excludes`. |
 
 These are Velero's annotations, so existing annotations keep working.
 
@@ -274,11 +274,11 @@ To add a Prometheus:
 2. Select **Add Prometheus**.
 3. **Prometheus URL:** the address of its API without `/api/v1`, for example `https://prometheus.example.com:9090`.
    Thanos, Mimir and VictoriaMetrics answer the same queries.
-4. For basic authentication, enter **User (optional)** and the password under **Password or token (optional)**. For a
+4. For basic authentication, enter **User** and the password under **Password or token**. For a
    bearer token, leave the user empty and enter the token.
-5. **Label filter (optional):** for a Prometheus of several clusters, the label matchers that every query gets, for
+5. **Label filter:** for a Prometheus of several clusters, the label matchers that every query gets, for
    example `cluster="prod"`.
-6. **CA certificate (optional, PEM):** a CA to trust instead of the system's CAs.
+6. **CA certificate:** a CA to trust instead of the system's CAs.
 7. Select **Test**. It names how many series each query found, or what failed. If the server's certificate is not
    trusted, check it and select **Trust this certificate** to pin it.
 8. Select **Save**. The cluster is scanned again and shows the sizes.
@@ -351,10 +351,10 @@ You need the Administrator role.
 2. **Name:** give the job a name and choose **Kubernetes namespaces**.
 3. **Namespaces:** choose the **Cluster**. Then do one of these:
    - select the namespaces in the list;
-   - enter a label selector under **And every namespace with these labels (optional)**, see
+   - enter a label selector under **And every namespace with these labels**, see
      [Choose namespaces by their labels](#choose-namespaces-by-their-labels);
    - turn on **Back up the whole cluster**, see [Back up the whole cluster](#back-up-the-whole-cluster).
-4. If you want pod volumes, turn on **Back up every pod volume that is not a PVC (emptyDir and the like)** (see
+4. If you want pod volumes, turn on **Back up every pod volume that is not a PVC** (see
    [Pod volumes and container file systems](#pod-volumes-and-container-file-systems)).
 5. **Storage and processing:** choose the **Backup repository** and the **Restore points to keep**. Under
    **Transport and performance** you can set **Namespaces in parallel**, **Volumes per namespace in parallel** and
@@ -367,7 +367,7 @@ Guest processing does not apply to namespaces. For application-consistent volume
 
 ### Choose namespaces by their labels
 
-**And every namespace with these labels (optional)** takes a label selector as `kubectl -l` does:
+**And every namespace with these labels** takes a label selector as `kubectl -l` does:
 
 | Requirement | Meaning |
 |---|---|

@@ -16,11 +16,11 @@ a second repository besides the one the backup jobs write to (see [Repositories]
 ## Create a copy job
 
 1. Open **Backup Jobs** and, under **Copy jobs**, select **New copy job**.
-2. Enter a **Name** and, if you like, a **Description (optional)**.
+2. Enter a **Name** and, if you like, a **Description**.
 3. In **Copy the restore points of**, choose one or more backup jobs. VMs, computers and Kubernetes namespaces work
    alike.
 4. In **Into repository**, choose the target (see [The target repository](#the-target-repository)).
-5. Leave **With their SQL Server backups (log and full backups), for point-in-time restores from the copies** on, so that
+5. Leave **With their SQL Server log and full backups, for point-in-time restores from the copies** on, so that
    point-in-time restores of SQL Server databases also work from the copies.
 6. Choose when it copies (see [When a copy job runs](#when-a-copy-job-runs)).
 7. Set what it keeps: **Restore points**, and **Weekly**, **Monthly** and **Yearly** (see
@@ -46,14 +46,14 @@ Under **When**, choose:
 A copy job with work left, because its target was offline or a copy failed, starts again on its own every hour. The
 intervals are set in the [configuration reference](configuration.md).
 
-**Only in a time window (e.g. at night over a slow link):** copies run only in the hours **From (HH:mm)** to
+**Only in a time window:** copies run only in the hours **From (HH:mm)** to
 **To (HH:mm)** on the chosen days. An end before the start means the next day. Outside the window, a copy job waits.
 At the end of the window, a running copy pauses; the next start of the window continues it without sending again what
 already arrived.
 
-**Time zone (IANA, e.g. Europe/Berlin)** counts for the schedule, the window, and the weekly, monthly and yearly copies.
+**Time zone** counts for the schedule, the window, and the weekly, monthly and yearly copies.
 
-**At most MB/s (empty: no limit)** limits the bandwidth of the copy job's session. It counts the data as stored, that is
+**Speed limit (MB/s)** limits the bandwidth of the copy job's session. It counts the data as stored, that is
 compressed.
 
 ## What a copy job keeps
@@ -69,7 +69,7 @@ with 30 restore points copies the newest 7 (and the weekly, monthly and yearly o
 A restore point that the backup job deletes stays as a copy. One that was deleted before it could be copied is named in
 the session log.
 
-With **With their SQL Server backups (log and full backups), for point-in-time restores from the copies**, the copy job
+With **With their SQL Server log and full backups, for point-in-time restores from the copies**, the copy job
 also copies the SQL Server backups that the copies' point-in-time window needs: from the oldest of the newest copies on,
 plus the full backup before it. A point-in-time restore takes each backup from the original while it exists, otherwise
 from a copy. It still works after the backup job has deleted the originals.

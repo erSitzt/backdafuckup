@@ -2,13 +2,13 @@
 routes: [/sql/databases/{Id:guid}]
 manual: sql-server#restore-to-a-point-in-time
 ---
-# SQL Server database
+# SQL Server Database
 
 One database: the times its backups cover, and a restore, publish or export to any second of them.
 
 ## Everyone
 - On the timeline, green is restorable and orange is not covered; the red line is the chosen time.
-- Drag the slider, use the buttons beside the chosen time, or type the **Exact time (yyyy-MM-dd HH:mm:ss, local)** and
+- Drag the slider, use the buttons beside the chosen time, or type the **Exact time** and
   select **Use**. The line below says which backups the restore uses.
 
 ## SQL publisher

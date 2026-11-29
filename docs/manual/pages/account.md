@@ -2,7 +2,7 @@
 routes: [/account]
 manual: users-and-roles#change-your-own-password
 ---
-# Your account
+# Your Account
 
 Your user name and role, and your password.
 

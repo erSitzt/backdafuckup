@@ -167,7 +167,7 @@ else
                         <MudItem xs="12" md="6"><MudNumericField @bind-Value="_newChainMin" Label="Keep free for new chains (%)" Min="0" Max="50" Variant="Variant.Outlined" HelperText="New chains go only to extents with at least this much free." /></MudItem>
                         <MudItem xs="12" md="6">
                             <MudSwitch @bind-Value="_fullWhenUnavailable" Color="Color.Primary" Label="Chain on an extent in maintenance or offline: new full on another extent" />
-                            <div class="mud-input-helper-text">Off: the VM is skipped with a warning.</div>
+                            <FieldNote>Off: the VM is skipped with a warning.</FieldNote>
                         </MudItem>
                     </MudGrid>
                     <MudText Typo="Typo.subtitle1" Class="mt-4 mb-2">Automatic rebalance</MudText>

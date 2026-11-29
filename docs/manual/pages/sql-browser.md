@@ -2,7 +2,7 @@
 routes: [/sql/{RestorePointId:guid}]
 manual: sql-server#restore-from-a-restore-point
 ---
-# Restore SQL databases
+# Restore SQL Server Databases
 
 The SQL Server instances and databases of one restore point. Restore a database, publish it for a while, or export it.
 

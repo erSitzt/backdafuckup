@@ -2,7 +2,7 @@
 routes: [/home/customize]
 manual: home#customize-home
 ---
-# Customize home
+# Customize Home
 
 Pick the layout, the density and the cards in their order; the preview shows the result.
 

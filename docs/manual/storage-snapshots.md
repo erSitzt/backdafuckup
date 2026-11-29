@@ -46,7 +46,7 @@ read from its VM snapshot as usual, and the log says why.
 
 1. Open **Backup Jobs** and select the job's name.
 2. Go to the step **Storage and processing** and open the section **Transport and performance**.
-3. Turn on **Backup from storage snapshots (automatic)**.
+3. Turn on **Backup from storage snapshots**.
 4. To keep groups small, tick **Limit VMs per array snapshot to** and enter the number of VMs.
 5. Decide on **Failover to standard backup** (on by default).
 6. In the step **Summary**, select **Save job**.

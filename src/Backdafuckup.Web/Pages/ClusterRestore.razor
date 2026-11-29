@@ -41,7 +41,7 @@ else
             </MudSelect>
             <MudSwitch T="bool" @bind-Value="_replace" Color="Color.Primary"
                        Label="Replace objects that exist with their state in the run" />
-            <MudText Typo="Typo.caption" Class="d-block">Otherwise they are left as they are.</MudText>
+            <FieldNote>Otherwise they are left as they are.</FieldNote>
         </div>
 
         @if (SourceClasses().Any())

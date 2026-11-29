@@ -85,10 +85,10 @@ else
                         <MudSelectItem T="string" Value="@("vmxnet3")">VMXNET3 (needs VMware Tools in the VM)</MudSelectItem>
                     </MudSelect>
                     <MudCheckBox @bind-Value="_bootFixups" Label="Adapt Windows to boot on the VM's disk controller" Class="mt-2" />
-                    <MudText Typo="Typo.caption">
+                    <FieldNote>
                         Recommended. The restored disk's SYSTEM hive starts the inbox drivers of virtual controllers at boot; the backup itself is not changed. Without it, Windows that only
                         knew its own controller (NVMe, RAID) stops with INACCESSIBLE_BOOT_DEVICE.
-                    </MudText>
+                    </FieldNote>
                     @if (_point.DomainController)
                     {
                         <Hint Manual="restore-vm#domain-controllers" Class="mt-2">
@@ -160,13 +160,13 @@ else
                             those are written back. If anything fails, the VM goes back to the safety snapshot. For damaged storage, restore the VM fully instead.
                         </Hint>
                         <MudCheckBox @bind-Value="_keepSafetySnapshot" Label="Keep the safety snapshot instead of removing it" />
-                        <MudText Typo="Typo.caption">The snapshot holds the VM as it was before the rollback.</MudText>
+                        <FieldNote>The snapshot holds the VM as it was before the rollback.</FieldNote>
                     }
                 }
                 @if (_mode == RestoreModeDto.OriginalLocation && !QuickRollback)
                 {
                     <MudCheckBox @bind-Value="_replace" Label="Replace the existing VM if it still exists" Class="mt-2" />
-                    <MudText Typo="Typo.caption">It is shut down and renamed; its jobs then back up the restored VM.</MudText>
+                    <FieldNote>It is shut down and renamed; its jobs then back up the restored VM.</FieldNote>
                     @if (_replace)
                     {
                         <MudCheckBox @bind-Value="_deleteReplaced" Label="Delete the replaced VM and its disks after a successful restore" Color="Color.Error" />
@@ -277,15 +277,15 @@ else
                     @if (IsComputer)
                     {
                         <MudCheckBox @bind-Value="_connectComputer" Label="Connect the network at the first start" />
-                        <MudText Typo="Typo.caption">
+                        <FieldNote>
                             Off by default: the VM comes up with the computer's name and addresses, so keep it off the network while the computer runs
                             (@(TargetIsVsphere ? "connect the NICs in vCenter later" : "the NICs pass no traffic until set to 'network default' in Xen Orchestra")). The VM gets new MAC addresses.
-                        </MudText>
+                        </FieldNote>
                     }
                     else
                     {
                     <MudCheckBox @bind-Value="_regenerateMacs" Label="Generate new MAC addresses" />
-                    <MudText Typo="Typo.caption">Recommended while the original VM still exists.</MudText>
+                    <FieldNote>Recommended while the original VM still exists.</FieldNote>
                     }
                     @if (TargetIsVsphere && !IsComputer)
                     {
@@ -304,7 +304,7 @@ else
                 <MudCheckBox @bind-Value="_powerOn" Label="@(_resume ? "Resume the VM after the restore" : "Power on the VM after the restore")" Class="mt-2" />
                 @if (_resume)
                 {
-                    <MudText Typo="Typo.caption">Otherwise it stays suspended.</MudText>
+                    <FieldNote>Otherwise it stays suspended.</FieldNote>
                 }
                 @if (_point.DomainController && _mode == RestoreModeDto.AlternateLocation && _powerOn)
                 {
