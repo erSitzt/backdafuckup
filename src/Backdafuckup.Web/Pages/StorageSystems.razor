@@ -5,7 +5,7 @@
 @inject IJSRuntime JS
 @inject AuthState Auth
 
-<PageTitle>Storage systems – backdafuckup</PageTitle>
+<PageTitle>Storage Systems – backdafuckup</PageTitle>
 <PageHeader Title="Storage Systems" Description="Storage arrays whose snapshots backups read from: the VM snapshot exists only for seconds, the disks are read from a snapshot of the array through a proxy with SAN access.">
     <Actions><RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="StartAdding" Disabled="@(_step is not null)">Add storage system</MudButton></RoleGate></Actions>
 </PageHeader>
@@ -16,7 +16,7 @@
         <MudText Typo="Typo.h6" Class="mb-3">Add HPE Alletra MP</MudText>
         @if (_step == Step.Address)
         {
-            <MudText Typo="Typo.body2" Class="mb-3">The array's management address (its WSAPI, port 443). The certificate is shown for confirmation next.</MudText>
+            <Hint Manual="storage-systems#add-a-storage-system" Class="mb-3">The array's management address (its WSAPI, port 443). The certificate is shown for confirmation next.</Hint>
             <MudStack Row="true" AlignItems="AlignItems.Start">
                 <MudTextField @bind-Value="_address" Label="Host name or IP address" Variant="Variant.Outlined" AutoFocus="true" />
                 <MudNumericField @bind-Value="_port" Label="Port" Variant="Variant.Outlined" Style="max-width:120px" />
@@ -35,10 +35,10 @@
                 <MudTextField @bind-Value="_name" Label="Name" Variant="Variant.Outlined" />
                 <MudTextField @bind-Value="_userName" Label="WSAPI user" Variant="Variant.Outlined" />
                 <MudTextField @bind-Value="_password" Label="Password" InputType="InputType.Password" Variant="Variant.Outlined" />
-                <MudText Typo="Typo.caption">
+                <Hint Manual="storage-systems#what-the-array-needs">
                     A user with the role <i>edit</i> in the domain that holds the volumes is enough. The server takes snapshots only of volumes you turn on below,
                     names them <span class="mono">bdfu-…</span> with its own id in the comment, and never changes or deletes anything else on the array.
-                </MudText>
+                </Hint>
             </MudStack>
         }
 
@@ -76,10 +76,11 @@
 }
 else if (_systems.Count == 0 && _step is null)
 {
-    <MudAlert Severity="Severity.Info">
-        No storage system yet. Add an HPE Alletra MP to back up VMs on its volumes from array snapshots (so far XCP-ng LVM storage over iSCSI or FC).
-        It also needs a backup proxy with SAN access; see the admin guide, "Backup from storage snapshots".
-    </MudAlert>
+    <Hint>
+        No storage system yet. Add an HPE Alletra MP to back up VMs on its volumes from <Term Key="array-snapshot">array snapshots</Term>: XCP-ng LVM storage
+        over iSCSI or FC, and vSphere VMFS6 datastores. It also needs a backup proxy with SAN access.
+        <ManualLink To="storage-snapshots#what-you-need" />
+    </Hint>
 }
 else
 {
@@ -93,10 +94,12 @@ else
                 <MudSpacer />
                 <RoleGate Min="@UserRoles.Operator"><MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.NetworkCheck" Disabled="_busy" OnClick="@(() => TestAsync(system))">Test</MudButton></RoleGate>
                 <RoleGate Min="@UserRoles.Operator"><MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" Disabled="_busy" OnClick="@(() => RefreshAsync(system))">Refresh mapping</MudButton></RoleGate>
-                <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="Edit name, account or address">
+                <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="Edit">
                     <MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" Disabled="_busy" aria-label="Edit" OnClick="@(() => StartEditing(system))" />
                 </MudTooltip></RoleGate>
-                <RoleGate Min="@UserRoles.Administrator"><MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" Disabled="_busy" aria-label="Remove" OnClick="@(() => RemoveAsync(system))" /></RoleGate>
+                <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="Remove">
+                    <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" Disabled="_busy" aria-label="Remove" OnClick="@(() => RemoveAsync(system))" />
+                </MudTooltip></RoleGate>
             </div>
             <MudText Typo="Typo.body2" Class="mt-1">
                 @system.Address:@system.Port · user @system.UserName
@@ -189,13 +192,13 @@ else
             }
 
             <MudText Typo="Typo.subtitle2" Class="mt-4">Proxy access (iSCSI)</MudText>
-            <MudText Typo="Typo.caption" Class="help-text d-block">
-                Backups read each array snapshot through a backup proxy with SAN access. The array presents a snapshot only to a host object, so for each proxy
-                it needs one that lists the proxy's iSCSI initiator name (IQN), with the persona Generic-ALUA (Linux). backdafuckup presents each snapshot to that
-                host object during the backup and removes the presentation afterwards; it never changes or removes the host object itself. Create it on the array
-                yourself, or here: every change is shown first, with the CLI line that makes it by hand. The proxy also has to reach the array's iSCSI addresses
-                (TCP port 3260).
-            </MudText>
+            <Hint Manual="storage-systems#give-the-proxies-access" Class="mt-1">
+                Backups read each array snapshot through a backup proxy with SAN access. The array presents a snapshot only to a
+                <Term Key="host-object">host object</Term>, so for each proxy it needs one that lists the proxy's iSCSI initiator name (IQN), with the persona
+                Generic-ALUA (Linux). backdafuckup presents each snapshot to that host object during the backup and removes the presentation afterwards; it never
+                changes or removes the host object itself. Create it on the array yourself, or here: every change is shown first, with the CLI line that makes it
+                by hand. The proxy also has to reach the array's iSCSI addresses (TCP port 3260).
+            </Hint>
             @if (_access.GetValueOrDefault(system.Id) is not { } access)
             {
                 <MudProgressLinear Indeterminate="true" Class="mt-2" />
@@ -208,10 +211,10 @@ else
                 }
                 @if (access.Replicated)
                 {
-                    <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">
+                    <Hint Manual="storage-systems#replicated-volumes" Class="mt-2">
                         Volumes of this array are replicated (Peer Persistence). Snapshots are taken on the array that holds a volume's primary side, and that side
                         can move: give each proxy a host object on both arrays (add the other array as a storage system too, and create it there as well).
-                    </MudAlert>
+                    </Hint>
                 }
                 @if (access.Proxies.Count == 0)
                 {
@@ -296,7 +299,7 @@ else
                         <MudNumericField @bind-Value="options.ExpiryHours" Label="Snapshot expiry (hours)" Min="1" Max="72" Variant="Variant.Outlined"
                                          HelperText="The array removes a forgotten snapshot by itself after this time." />
                         <MudNumericField @bind-Value="options.BatchWindowSeconds" Label="Batch window (s)" Min="0" Max="600" Variant="Variant.Outlined"
-                                         HelperText="How long a group of VMs waits for the snapshot of its next VM (0: each VM its own array snapshot)." />
+                                         HelperText="How long a group of VMs waits for the snapshot of its next VM. 0: each VM gets its own array snapshot." />
                         <MudNumericField @bind-Value="options.ProbationRuns" Label="Verify runs" Min="0" Max="50" Variant="Variant.Outlined"
                                          HelperText="The first backups per reader also compare a sample with the VM snapshot." />
                         <MudNumericField @bind-Value="options.MinSecondsAfterVmSnapshot" Label="Gap after VM snapshot (s)" Min="0" Max="60" Variant="Variant.Outlined"
@@ -304,21 +307,18 @@ else
                     </div>
                     <MudSwitch T="bool" @bind-Value="options.ExperimentalReaders" Color="Color.Primary" Class="mt-2"
                                Label="Experimental readers: XCP-ng LVM storage (LVHD) and vSphere VMFS6 datastores" />
-                    <ul class="help-text caption pl-5 mt-1 mb-1">
-                        <li><b>Off:</b> backups do not use this array. Every way to read a snapshot LUN is one of these readers so far, so VMs on its volumes are read
-                            from their VM snapshots as usual (NBD on XCP-ng, HotAdd on vSphere), whatever is turned on above.</li>
-                        <li><b>On:</b> for jobs with <i>Backup from storage snapshots</i>, a VM whose disks all lie on turned-on volumes is backed up like this: VM snapshot
-                            (with guest processing), a read-only array snapshot of the volume, the VM snapshot removed again within seconds, then the disks read from the
-                            array snapshot through a backup proxy with SAN access. Afterwards the array snapshot is deleted; its expiry removes it if a backup is
-                            interrupted.</li>
-                    </ul>
-                    <MudText Typo="Typo.caption" Class="help-text">
-                        Experimental, because backdafuckup reads the layout on the LUN itself: read-only, without activating or mounting anything. Each disk is checked
-                        against what XCP-ng or vCenter reports before the VM snapshot is removed, and every incremental compares regions that change tracking reports
-                        unchanged with the previous restore point. In verify mode (the first backups per reader, set by "Verify runs", and again after the on-disk
-                        format changed) a sample of each disk is also compared with the VM snapshot before it is removed. Any difference switches the reader off
-                        for this storage system, and its VMs go the usual way again.
-                    </MudText>
+                    <Hint Manual="storage-systems#options" Class="mt-1 mb-1">
+                        <div>
+                            <b>Off:</b> backups do not use this array: VMs on its volumes are read from their VM snapshots as usual (NBD on XCP-ng, HotAdd on vSphere),
+                            whatever is turned on above. <b>On:</b> for jobs with <i>Backup from storage snapshots</i>, a VM whose disks all lie on turned-on volumes
+                            is read from a read-only array snapshot through a backup proxy with SAN access; its VM snapshot is removed again within seconds.
+                        </div>
+                        <div class="mt-1">
+                            Experimental, because backdafuckup reads the layout on the LUN itself, read-only. Each disk is checked against what XCP-ng or vCenter
+                            reports, and in verify mode (the first backups per reader, set by <b>Verify runs</b>) a sample is also compared with the VM snapshot. Any
+                            difference switches the reader off for this storage system, and its VMs go the usual way again.
+                        </div>
+                    </Hint>
                     @foreach (var reader in system.Readers ?? [])
                     {
                         <MudText Typo="Typo.caption" Class="d-block mt-1">
@@ -366,22 +366,22 @@ else
         }
         else
         {
-            <MudText Typo="Typo.body2" Class="mb-3">
+            <Hint Manual="storage-systems#create-a-host-object" Class="mb-3">
                 Nothing is changed on the array until you click "Create on the array". This is what would happen, as the call backdafuckup sends to the array's
                 REST API, and as the line for the array's CLI if you would rather make the change yourself (as an array administrator).
-            </MudText>
+            </Hint>
             <div class="field-grid cols-2">
                 <MudTextField T="string" @bind-Value="_hostName" Label="Host object name" Variant="Variant.Outlined" Immediate="true" MaxLength="31"
                               HelperText="Up to 31 letters, digits, '.', '-' or '_'." />
                 <MudTextField T="string" @bind-Value="_hostDomain" Label="Domain" Variant="Variant.Outlined" Immediate="true"
-                              HelperText="The domain of the volumes; empty: none." />
+                              HelperText="The domain of the volumes. Empty: none." />
             </div>
             @if (HostPlanStale)
             {
                 <div class="d-flex mt-1"><MudSpacer /><RoleGate Min="@UserRoles.Administrator"><MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="_planning" OnClick="ReplanHostAsync">Show the changes for this name and domain</MudButton></RoleGate></div>
             }
             <MudText Typo="Typo.subtitle2" Class="mt-3">Checked on the array</MudText>
-            <ul class="help-text pl-5 mb-2">
+            <ul class="caption pl-5 mt-1 mb-2">
                 <li>Proxy @plan.ProxyName, iSCSI initiator <span class="mono">@(plan.InitiatorName ?? "–")</span></li>
                 @foreach (var check in plan.Checks)
                 {
@@ -404,7 +404,7 @@ else
                     <MudText Typo="Typo.caption" Class="d-block">Or by hand in the array's CLI (the same change):</MudText>
                     <div class="d-flex align-center gap-1">
                         <pre class="code-block mono flex-grow-1">@change.Cli</pre>
-                        <MudIconButton Icon="@Icons.Material.Filled.ContentCopy" Size="Size.Small" aria-label="Copy the CLI line" OnClick="@(() => CopyAsync(change.Cli))" />
+                        <MudTooltip Text="Copy the CLI line"><MudIconButton Icon="@Icons.Material.Filled.ContentCopy" Size="Size.Small" aria-label="Copy the CLI line" OnClick="@(() => CopyAsync(change.Cli))" /></MudTooltip>
                     </div>
                     <MudText Typo="Typo.caption" Class="d-block">
                         To remove it later: <span class="mono">@change.UndoCli</span> (after no backup uses it). backdafuckup never changes or removes host objects.
@@ -446,15 +446,15 @@ else
                 }
                 else
                 {
-                    <MudAlert Severity="Severity.Info" Dense="true">
+                    <Hint>
                         A new address: its certificate is shown for confirmation first. It has to be the same array (the serial number is compared); another array is a storage system of its own.
-                    </MudAlert>
+                    </Hint>
                 }
             }
-            <MudText Typo="Typo.caption">
+            <Hint Manual="storage-systems#change-or-remove-a-storage-system">
                 Saving signs in with these settings first; if that fails, or the address leads to another array, nothing is changed. The volumes turned on,
                 the options and the objects of this server on the array stay as they are.
-            </MudText>
+            </Hint>
             @if (_editError is not null)
             {
                 <MudAlert Severity="Severity.Error" Dense="true">@_editError</MudAlert>

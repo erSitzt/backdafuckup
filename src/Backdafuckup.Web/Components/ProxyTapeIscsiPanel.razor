@@ -6,16 +6,16 @@
     <div class="d-flex align-center mb-2">
         <MudText Typo="Typo.h6">iSCSI tape library on @Proxy.Name</MudText>
         <MudSpacer />
-        <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="Closed" aria-label="Close" />
+        <MudTooltip Text="Close"><MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="Closed" aria-label="Close" /></MudTooltip>
     </div>
-    <MudText Typo="Typo.body2" Class="mb-3">
+    <Hint Manual="tape#libraries-on-a-backup-proxy" Class="mb-3">
         A library that publishes its changer and drives as iSCSI targets: the proxy logs in to the targets you choose, also at every boot, and they become tape
         devices of its machine. Then scan the proxy under <em>Tape → Add library</em>. Allow only this proxy's initiator on the library's targets; a library
         connected to two hosts at once is used by both.
-    </MudText>
-    <div class="d-flex flex-wrap align-center gap-2 mb-3">
-        <MudTextField @bind-Value="_portal" Label="Portal (address, or address:port)" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:320px" />
-        <MudButton Variant="Variant.Outlined" Disabled="@(_busy || string.IsNullOrWhiteSpace(_portal))" OnClick="DiscoverAsync">List targets</MudButton>
+    </Hint>
+    <div class="d-flex flex-wrap align-start gap-2 mb-3">
+        <MudTextField @bind-Value="_portal" Label="Portal" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:320px" HelperText="An address, or address:port." />
+        <MudButton Variant="Variant.Outlined" Class="mt-2" Disabled="@(_busy || string.IsNullOrWhiteSpace(_portal))" OnClick="DiscoverAsync">List targets</MudButton>
     </div>
 
     @if (_targets is { } targets)

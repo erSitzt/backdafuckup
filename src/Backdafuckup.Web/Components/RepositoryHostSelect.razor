@@ -1,7 +1,7 @@
 @* Where a repository or an extent lives: this backup server, or a backup proxy that can hold repositories. *@
 <MudSelect T="Guid?" Value="Value" ValueChanged="ValueChanged" Label="On" Variant="Variant.Outlined"
            ToStringFunc="@(id => id is null ? "this backup server" : $"proxy {Hosts.FirstOrDefault(p => p.Id == id)?.Name}")"
-           HelperText="@(Value is null ? (ObjectStore ? "This server talks to the bucket." : "A volume of this server.") : ObjectStore ? "That proxy talks to the bucket (e.g. one with internet access); it gets the keys from this server." : "A path on that proxy's machine; its agent creates the repository there (or finds one).")">
+           HelperText="@(Value is null ? (ObjectStore ? "This server talks to the bucket." : "A volume of this server.") : ObjectStore ? "That proxy talks to the bucket, for example one with internet access. It gets the keys from this server." : "A path on that proxy's machine. Its agent creates the repository there, or finds the one there.")">
     <MudSelectItem T="Guid?" Value="@((Guid?)null)">this backup server</MudSelectItem>
     @foreach (var proxy in Hosts)
     {

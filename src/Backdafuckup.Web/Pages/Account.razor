@@ -3,8 +3,8 @@
 @inject AuthState Auth
 @inject ISnackbar Snackbar
 
-<PageTitle>Your account – backdafuckup</PageTitle>
-<PageHeader Title="Your account" Description="@($"Signed in as {Auth.User?.UserName} with the role {UserRoles.Display(Auth.Role)}.")" />
+<PageTitle>Your Account – backdafuckup</PageTitle>
+<PageHeader Title="Your Account"Description="@($"Signed in as {Auth.User?.UserName} with the role {UserRoles.Display(Auth.Role)}.")" />
 
 <MudPaper Class="pa-4" Elevation="1" Style="max-width:520px">
     <MudText Typo="Typo.h6" Class="mb-2">Change your password</MudText>
@@ -12,7 +12,7 @@
     <MudTextField @bind-Value="_new" Label="New password" InputType="InputType.Password" Variant="Variant.Outlined" Class="mb-3" Immediate="true" HelperText="At least 12 characters." />
     <MudTextField @bind-Value="_repeat" Label="New password again" InputType="InputType.Password" Variant="Variant.Outlined" Class="mb-3" Immediate="true"
                   Error="@(_repeat is { Length: > 0 } && _repeat != _new)" ErrorText="The two new passwords differ." />
-    <MudText Typo="Typo.caption" Class="d-block mb-3">Your other sign-ins end; this one goes on. Users of Active Directory or an identity provider change their password there.</MudText>
+    <Hint Manual="users-and-roles#change-your-own-password" Class="mb-3">Your other sign-ins end; this one goes on. Users of Active Directory or an identity provider change their password there.</Hint>
     <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrEmpty(_current) || string.IsNullOrEmpty(_new) || _new != _repeat)" OnClick="ChangeAsync">Change password</MudButton>
 </MudPaper>
 

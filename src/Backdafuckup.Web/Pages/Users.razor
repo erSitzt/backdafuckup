@@ -4,9 +4,16 @@
 @inject ISnackbar Snackbar
 @inject IDialogService Dialogs
 
-<PageTitle>Users &amp; roles – backdafuckup</PageTitle>
-<PageHeader Title="Users &amp; Roles"
-            Description="Who signs in, and with which role: Read-only sees everything that is not a secret or restored data, a Restore operator also restores, an Operator also runs jobs, an Administrator also changes everything. Roles on object groups add to that: Read-only, Restore operator and Operator on a group hold on its VMs and computers only, a SQL publisher publishes and exports databases onto the instances of its groups.">
+<PageTitle>Users &amp; Roles – backdafuckup</PageTitle>
+<PageHeader Title="Users &amp; Roles">
+    <DescriptionContent>
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-1">
+            Who signs in, and with which role: Read-only sees everything that is not a secret or restored data, a Restore operator also restores, an Operator
+            also runs jobs, an Administrator also changes everything. Roles on <Term Key="object-group">object groups</Term> add to that: Read-only, Restore
+            operator and Operator on a group hold on its VMs and computers only, a SQL publisher publishes and exports databases onto the instances of its groups.
+            <ManualLink To="users-and-roles#how-roles-work" />
+        </MudText>
+    </DescriptionContent>
     <Actions>
         <RoleGate Min="@UserRoles.Administrator">
             <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PersonAdd" OnClick="@(() => _adding = true)" Disabled="_adding">Add user</MudButton>
@@ -20,7 +27,7 @@
         <MudText Typo="Typo.h6" Class="mb-2">New local user</MudText>
         <div class="d-flex flex-wrap" style="gap:12px">
             <MudTextField @bind-Value="_name" Label="User name" Variant="Variant.Outlined" Immediate="true" Style="min-width:220px" />
-            <MudTextField @bind-Value="_display" Label="Display name (optional)" Variant="Variant.Outlined" Style="min-width:220px" />
+            <MudTextField @bind-Value="_display" Label="Display name" Variant="Variant.Outlined" Style="min-width:220px" HelperText="Optional." />
             <MudTextField @bind-Value="_password" Label="Password" InputType="InputType.Password" Variant="Variant.Outlined" Immediate="true" Style="min-width:220px"
                           HelperText="At least 12 characters." />
             <MudSelect T="string" @bind-Value="_role" Label="Role" Variant="Variant.Outlined" Style="min-width:200px" ToStringFunc="UserRoles.Display">
@@ -140,7 +147,7 @@ else
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _scopedGroup is null)"
                            OnClick="@(() => SetScopedAsync(assigning, [.. Manual(assigning), new ScopedRoleDto(_scopedRole, _scopedGroup!.Value)]))">Give</MudButton>
             </div>
-            <MudText Typo="Typo.body2" Class="mt-2">
+            <Hint Manual="@(_scopedRole == UserRoles.SqlPublisher ? "users-and-roles#sql-publishers" : "users-and-roles#what-a-role-on-a-group-allows")" Class="mt-2">
                 @if (_scopedRole == UserRoles.SqlPublisher)
                 {
                     <span>
@@ -156,15 +163,15 @@ else
                         sessions that hold them. @ScopedRoleText(_scopedRole)
                     </span>
                 }
-            </MudText>
+            </Hint>
         </MudPaper>
     }
-    <MudText Typo="Typo.caption">
+    <Hint Manual="users-and-roles#the-last-local-administrator">
         The last local Administrator that can sign in cannot lose that role, be locked or be deleted: it is the way in when a directory is down. If every
         administrator is lost, <span class="mono">backdafuckup reset-admin &lt;name&gt;</span> on the server host makes one with a new password.
         Accounts of Active Directory or an identity provider appear here after their first sign-in; how they sign in is set under
-        <MudLink Href="/administration/settings" Typo="Typo.caption">Settings</MudLink>.
-    </MudText>
+        <MudLink Href="/administration/settings" Typo="Typo.body2">Settings</MudLink>.
+    </Hint>
 }
 
 @if (_users is not null)

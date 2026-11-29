@@ -4,7 +4,7 @@
 
 <PageTitle>Settings – backdafuckup</PageTitle>
 <PageHeader Title="Settings"
-            Description="Settings of the whole server. Sign-in: besides local users, accounts of Active Directory or of an identity provider (OpenID Connect) sign in, and their groups give the roles. The users themselves, their roles and the object groups are under Users &amp; Roles." />
+            Description="Settings of the whole server: sign-in through Active Directory or an identity provider, whose groups give the roles, and the data path numbers of sessions. Users, roles and object groups are under Users &amp; Roles." />
 
 @if (_error is not null)
 {
@@ -24,22 +24,24 @@ else
                     <MudSpacer />
                     <MudSwitch T="bool" @bind-Value="_adEnabled" Color="Color.Primary" Label="On" />
                 </div>
-                <MudText Typo="Typo.body2" Class="mb-3">
+                <Hint Manual="users-and-roles#sign-in-through-active-directory" Class="mb-3">
                     Directory accounts sign in on the sign-in page with their Windows password (<span class="mono">user</span>, <span class="mono">user@domain</span> or
                     <span class="mono">DOMAIN\user</span>). The server binds as the user over LDAPS or StartTLS, never in plain text, and takes the role from the groups below
                     (nested groups count; the highest role wins). A domain controller's certificate must be trusted by this server or its key pinned.
                     With a lookup account, directory users are re-checked every 15 minutes and may have API tokens.
-                </MudText>
+                </Hint>
                 <div class="d-flex flex-wrap" style="gap:12px">
                     <MudTextField @bind-Value="_adDomain" Label="Domain" Placeholder="corp.example" Variant="Variant.Outlined" Style="min-width:min(220px,100%)" />
-                    <MudTextField @bind-Value="_adControllers" Label="Domain controllers (in order)" Placeholder="dc1.corp.example, dc2.corp.example" Variant="Variant.Outlined" Style="min-width:min(360px,100%)"
-                                  HelperText="Empty: the domain name. host or host:port." />
+                    <MudTextField @bind-Value="_adControllers" Label="Domain controllers" Placeholder="dc1.corp.example, dc2.corp.example" Variant="Variant.Outlined" Style="min-width:min(360px,100%)"
+                                  HelperText="Tried in this order; host or host:port. Empty: the domain name." />
                     <MudSelect T="bool" @bind-Value="_adStartTls" Label="Encryption" Variant="Variant.Outlined" Style="min-width:min(200px,100%)" ToStringFunc="@(s => s ? "StartTLS (389)" : "LDAPS (636)")">
                         <MudSelectItem T="bool" Value="false">LDAPS (636)</MudSelectItem>
                         <MudSelectItem T="bool" Value="true">StartTLS (389)</MudSelectItem>
                     </MudSelect>
-                    <MudTextField @bind-Value="_adBaseDn" Label="Base DN (optional)" Placeholder="DC=corp,DC=example" Variant="Variant.Outlined" Style="min-width:min(260px,100%)" />
-                    <MudSelect T="Guid?" @bind-Value="_adLookup" Label="Lookup account (optional)" Variant="Variant.Outlined" Style="min-width:min(260px,100%)" Clearable="true"
+                    <MudTextField @bind-Value="_adBaseDn" Label="Base DN" Placeholder="DC=corp,DC=example" Variant="Variant.Outlined" Style="min-width:min(260px,100%)"
+                                  HelperText="Optional: users and groups are searched below it only." />
+                    <MudSelect T="Guid?" @bind-Value="_adLookup" Label="Lookup account" Variant="Variant.Outlined" Style="min-width:min(260px,100%)" Clearable="true"
+                               HelperText="Optional, recommended: a Windows credential that may read the directory."
                                ToStringFunc="@(id => _windowsCredentials.FirstOrDefault(c => c.Id == id)?.UserName ?? string.Empty)">
                         @foreach (var c in _windowsCredentials)
                         {
@@ -72,7 +74,7 @@ else
                                 <MudSelectItem T="Guid?" Value="@g.Id">@g.Name</MudSelectItem>
                             }
                         </MudSelect>
-                        <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="@(() => _adScoped.Remove(row))" aria-label="Remove the directory group" />
+                        <MudTooltip Text="Remove the directory group"><MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="@(() => _adScoped.Remove(row))" aria-label="Remove the directory group" /></MudTooltip>
                     </div>
                 }
                 <MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" Disabled="@(_groups.Count == 0)" OnClick="@(() => _adScoped.Add(new ScopedValueRow()))">
@@ -85,15 +87,15 @@ else
                     {
                         <div class="d-flex align-center" style="gap:8px">
                             <span class="mono">@pin</span>
-                            <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="@(() => _adPins.Remove(pin))" aria-label="Remove the pinned key" />
+                            <MudTooltip Text="Remove the pinned key"><MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="@(() => _adPins.Remove(pin))" aria-label="Remove the pinned key" /></MudTooltip>
                         </div>
                     }
                 }
                 <MudText Typo="Typo.subtitle2" Class="mt-4 mb-1">Test</MudText>
-                <div class="d-flex flex-wrap align-center" style="gap:12px">
-                    <MudTextField @bind-Value="_adTestUser" Label="Test user (optional)" Placeholder="the lookup account if empty" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width:min(240px,100%)" />
+                <div class="d-flex flex-wrap align-start" style="gap:12px">
+                    <MudTextField @bind-Value="_adTestUser" Label="Test user" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width:min(240px,100%)" HelperText="Empty: the lookup account." />
                     <MudTextField @bind-Value="_adTestPassword" Label="Password" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width:min(200px,100%)" />
-                    <MudButton Variant="Variant.Outlined" Disabled="_busy" OnClick="TestAdAsync">Test</MudButton>
+                    <MudButton Variant="Variant.Outlined" Class="mt-1" Disabled="_busy" OnClick="TestAdAsync">Test</MudButton>
                 </div>
                 @if (_adTest is { } adTest)
                 {
@@ -136,22 +138,23 @@ else
                     <MudSpacer />
                     <MudSwitch T="bool" @bind-Value="_oidcEnabled" Color="Color.Primary" Label="On" />
                 </div>
-                <MudText Typo="Typo.body2" Class="mb-3">
+                <Hint Manual="users-and-roles#sign-in-through-an-identity-provider" Class="mb-3">
                     OpenID Connect (Entra ID, Keycloak), code flow with PKCE. Register this callback URL at the provider: <span class="mono">@_oidc.CallbackUrl</span>.
                     The role comes from a claim: with Entra ID, app roles assigned to groups (claim <span class="mono">roles</span>); with Keycloak, groups (claim <span class="mono">groups</span>).
                     A user with none of the values below cannot sign in this way; with several, the highest role counts.
-                    Values can also give a role on an object group (e.g. <span class="mono">backdafuckup.SqlPublisher</span> → SQL publisher on dev-sql): it is set again at each
-                    sign-in. Such a value alone signs in without a global role: a SQL publisher then sees the SQL area and its own sessions only.
-                </MudText>
+                    Values can also give a role on an <Term Key="object-group">object group</Term> (for example <span class="mono">backdafuckup.SqlPublisher</span> → SQL publisher
+                    on dev-sql): it is set again at each sign-in. Such a value alone signs in without a global role: a SQL publisher then sees the SQL area and its own
+                    sessions only.
+                </Hint>
                 <div class="d-flex flex-wrap" style="gap:12px">
                     <MudTextField @bind-Value="_oidcName" Label="Button text: Sign in with …" Variant="Variant.Outlined" Style="min-width:min(220px,100%)" />
-                    <MudTextField @bind-Value="_oidcAuthority" Label="Authority (issuer URL)" Variant="Variant.Outlined" Style="min-width:min(420px,100%)"
-                                  Placeholder="https://login.microsoftonline.com/<tenant id>/v2.0" />
-                    <MudTextField @bind-Value="_oidcClient" Label="Client (application) id" Variant="Variant.Outlined" Style="min-width:min(320px,100%)" />
+                    <MudTextField @bind-Value="_oidcAuthority" Label="Authority" Variant="Variant.Outlined" Style="min-width:min(420px,100%)"
+                                  Placeholder="https://login.microsoftonline.com/<tenant id>/v2.0" HelperText="The provider's issuer URL, over HTTPS." />
+                    <MudTextField @bind-Value="_oidcClient" Label="Client id" Variant="Variant.Outlined" Style="min-width:min(320px,100%)" HelperText="With Entra ID: the application (client) ID." />
                     <MudTextField @bind-Value="_oidcSecret" Label="Client secret" InputType="InputType.Password" Variant="Variant.Outlined" Style="min-width:min(260px,100%)"
-                                  HelperText="@(_oidc.HasClientSecret ? "Stored; leave empty to keep it." : "Needed.")" />
-                    <MudTextField @bind-Value="_oidcClaim" Label="Role claim" Variant="Variant.Outlined" Style="min-width:min(140px,100%)" />
-                    <MudTextField @bind-Value="_oidcUserClaim" Label="User name claim (optional)" Variant="Variant.Outlined" Style="min-width:min(200px,100%)" HelperText="Default: preferred_username, email, upn." />
+                                  HelperText="@(_oidc.HasClientSecret ? "Stored. Empty: keep it." : "Needed.")" />
+                    <MudTextField @bind-Value="_oidcClaim" Label="Role claim" Variant="Variant.Outlined" Style="min-width:min(140px,100%)" HelperText="Entra ID: roles. Keycloak: groups or roles." />
+                    <MudTextField @bind-Value="_oidcUserClaim" Label="User name claim" Variant="Variant.Outlined" Style="min-width:min(200px,100%)" HelperText="Empty: preferred_username, email or upn." />
                 </div>
                 <div class="d-flex flex-wrap mt-2" style="gap:12px">
                     @foreach (var role in UserRoles.Ascending)
@@ -178,7 +181,7 @@ else
                                 <MudSelectItem T="Guid?" Value="@g.Id">@g.Name</MudSelectItem>
                             }
                         </MudSelect>
-                        <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="@(() => _oidcScoped.Remove(row))" aria-label="Remove the value" />
+                        <MudTooltip Text="Remove the value"><MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="@(() => _oidcScoped.Remove(row))" aria-label="Remove the value" /></MudTooltip>
                     </div>
                 }
                 <MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" Disabled="@(_groups.Count == 0)" OnClick="@(() => _oidcScoped.Add(new ScopedValueRow()))">
@@ -202,13 +205,13 @@ else
                     <MudSpacer />
                     <MudSwitch T="bool" Value="_dataPath" ValueChanged="SetDataPathAsync" Disabled="_busy" Color="Color.Primary" Label="Recorded" />
                 </div>
-                <MudText Typo="Typo.body2">
-                    A running session shows the way of its data: sources, proxies, this server, repositories, buckets and drives, with the bytes and
-                    the average throughput of every hop and the network interfaces it uses. The numbers come from counters the sessions keep anyway;
+                <Hint Manual="settings#data-path-numbers">
+                    A running <Term Key="session">session</Term> shows the way of its data: sources, proxies, this server, repositories, buckets and drives, with the
+                    bytes and the average throughput of every hop and the network interfaces it uses. The numbers come from counters the sessions keep anyway;
                     one update every 30 seconds for all sessions, sent only to consoles that have the session open. Its cost is exported as the
                     metric <span class="mono">bdfu_data_path_tick_seconds</span>. Switched off, sessions that start from then on show their path
                     without numbers: nothing is counted, timed, looked up or sent.
-                </MudText>
+                </Hint>
             </MudPaper>
         </MudTabPanel>
     </MudTabs>

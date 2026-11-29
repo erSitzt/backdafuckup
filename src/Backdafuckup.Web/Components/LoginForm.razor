@@ -7,15 +7,12 @@
     <MudPaper Elevation="3" Class="pa-8" Style="width:380px;max-width:100%">
         <MudText Typo="Typo.h6" Class="mb-6">Sign in to the backup console</MudText>
         <EditForm Model="this" OnValidSubmit="LoginAsync">
-            <MudTextField @bind-Value="_userName" Label="User name" Variant="Variant.Outlined" AutoFocus="true" Class="mb-3" />
+            <MudTextField @bind-Value="_userName" Label="User name" Variant="Variant.Outlined" AutoFocus="true" Class="mb-3"
+                          HelperText="@(_sources?.DirectoryDomain is { } domain ? $"Accounts of {domain} sign in with their Windows password." : null)" />
             <MudTextField @bind-Value="_password" Label="Password" InputType="InputType.Password" Variant="Variant.Outlined" Class="mb-3" />
             @if (_error is not null)
             {
                 <MudAlert Severity="Severity.Error" Dense="true" Class="mb-3">@_error</MudAlert>
-            }
-            @if (_sources?.DirectoryDomain is { } domain)
-            {
-                <MudText Typo="Typo.caption" Class="mb-3" Style="display:block">Accounts of @domain sign in with their Windows password.</MudText>
             }
             <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="_busy">Sign in</MudButton>
         </EditForm>

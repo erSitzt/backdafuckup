@@ -133,12 +133,12 @@ public sealed class ProxyAgents(
         if (proxy?.InstallTokenHash is not { } expected || !CryptographicOperations.FixedTimeEquals(expected, Hash(request.Token ?? string.Empty)))
         {
             logger.LogWarning("Proxy enrollment from {Remote} for {Proxy} refused: unknown proxy or wrong install token.", remote, request.ProxyId);
-            throw new ProxyRequestException("Unknown proxy or wrong install token (create a new one under Infrastructure → Proxies).", StatusCodes.Status401Unauthorized);
+            throw new ProxyRequestException("Unknown proxy or wrong install token (create a new one under Backup Infrastructure → Backup Proxies).", StatusCodes.Status401Unauthorized);
         }
 
         if (proxy.InstallTokenExpiresUtc is { } expiry && expiry < time.GetUtcNow())
         {
-            throw new ProxyRequestException($"The install token of proxy {proxy.Name} expired at {expiry:u}; renew it under Infrastructure → Proxies.", StatusCodes.Status401Unauthorized);
+            throw new ProxyRequestException($"The install token of proxy {proxy.Name} expired at {expiry:u}; renew it under Backup Infrastructure → Backup Proxies.", StatusCodes.Status401Unauthorized);
         }
 
         var key = NewSecret("bdfupk_");

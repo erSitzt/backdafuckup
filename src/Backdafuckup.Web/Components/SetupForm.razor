@@ -5,14 +5,12 @@
     <img class="logo" src="img/backdafuckup-main-logo.png" alt="backdafuckup" />
     <MudPaper Elevation="3" Class="pa-8" Style="width:480px;max-width:100%">
         <MudText Typo="Typo.h5" Class="mb-1">Welcome to backdafuckup</MudText>
-        <MudText Typo="Typo.body2" Class="mb-4">
-            Create the first administrator. The setup token is printed in the server log and stored in the file
-            <span class="mono">setup-token</span> in the server's data directory.
-        </MudText>
+        <MudText Typo="Typo.body2" Class="mb-4">Create the first administrator.</MudText>
         <EditForm Model="this" OnValidSubmit="SubmitAsync">
-            <MudTextField @bind-Value="_token" Label="Setup token" Variant="Variant.Outlined" Class="mb-3" AutoFocus="true" />
+            <MudTextField @bind-Value="_token" Label="Setup token" Variant="Variant.Outlined" Class="mb-3" AutoFocus="true"
+                          HelperText="Printed in the server log and stored in the file setup-token in the server's data directory." />
             <MudTextField @bind-Value="_userName" Label="Administrator user name" Variant="Variant.Outlined" Class="mb-3" />
-            <MudTextField @bind-Value="_password" Label="Password (at least 12 characters)" InputType="InputType.Password" Variant="Variant.Outlined" Class="mb-3" />
+            <MudTextField @bind-Value="_password" Label="Password" InputType="InputType.Password" Variant="Variant.Outlined" Class="mb-3" HelperText="At least 12 characters." />
             <MudTextField @bind-Value="_repeat" Label="Repeat password" InputType="InputType.Password" Variant="Variant.Outlined" Class="mb-3" />
             @if (_error is not null)
             {

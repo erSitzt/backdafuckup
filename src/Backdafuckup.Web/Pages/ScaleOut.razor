@@ -7,7 +7,13 @@
 @inject AuthState Auth
 
 <PageTitle>@(_scaleOut?.Name ?? "Scale-out repository") – backdafuckup</PageTitle>
-<PageHeader Title="@(_scaleOut?.Name ?? "Scale-out repository")" Description="Extents on different volumes form one repository: each chain (a job's restore points of one VM or namespace) lives on one extent.">
+<PageHeader Title="@(_scaleOut?.Name ?? "Scale-out repository")">
+    <DescriptionContent>
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-1">
+            <Term Key="extent">Extents</Term> on different volumes form one repository: each <Term Key="chain">chain</Term> (a job's restore points of one VM
+            or namespace) lives on one extent.
+        </MudText>
+    </DescriptionContent>
     <Actions>
         <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack" Href="/infrastructure/repositories">Repositories</MudButton>
         <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Balance" OnClick="PlanAsync" Disabled="_planning">Rebalance…</MudButton></RoleGate>
@@ -19,11 +25,15 @@
 {
     <MudPaper Class="pa-4 mb-4" Elevation="2">
         <MudText Typo="Typo.h6" Class="mb-2">Add extent</MudText>
-        <MudText Typo="Typo.body2" Class="mb-3">A directory on another volume, of this server or of a backup proxy. New chains go to the extent with the most room; existing chains stay where they are until they are moved.</MudText>
+        <Hint Manual="scale-out#add-an-extent" Class="mb-3">
+            A directory on another volume, of this server or of a backup proxy. New chains go to the extent with the most room; existing chains stay where
+            they are until they are moved.
+        </Hint>
         <MudGrid>
             <MudItem xs="12" md="4"><MudTextField @bind-Value="_extentName" Label="Name" Variant="Variant.Outlined" /></MudItem>
             <MudItem xs="12" md="4"><RepositoryHostSelect @bind-Value="_extentHost" Hosts="_hosts" /></MudItem>
-            <MudItem xs="12" md="4"><MudTextField @bind-Value="_extentPath" Label="@(_extentHost is null ? "Path (e.g. E:\\backup or /mnt/lun2/repo)" : "Path on the proxy (e.g. /srv/backup/extent2 or R:\\extent2)")" Variant="Variant.Outlined" /></MudItem>
+            <MudItem xs="12" md="4"><MudTextField @bind-Value="_extentPath" Label="@(_extentHost is null ? "Path" : "Path on the proxy")" Variant="Variant.Outlined"
+                                                  HelperText="@(_extentHost is null ? "On a volume no other extent uses, for example E:\\backup or /mnt/lun2/repo." : "On a volume no other extent uses, for example /srv/backup/extent2 or R:\\extent2.")" /></MudItem>
             @if (_extentHost is { } extentHost)
             {
                 <MudItem xs="12"><RepositoryDiskChips Proxy="@_hosts.FirstOrDefault(p => p.Id == extentHost)" Picked="@(path => _extentPath = path)" /></MudItem>
@@ -41,7 +51,10 @@
 {
     <MudPaper Class="pa-4 mb-4" Elevation="2">
         <MudText Typo="Typo.h6" Class="mb-1">Rebalance</MudText>
-        <MudText Typo="Typo.body2" Class="mb-3">@_plan.Note Each planned chain is measured: it takes all its chunks to the target, also those it shares with other chains (dedupe), while its extent gets back only about its own new data. Each chain keeps its restore point ids.</MudText>
+        <Hint Manual="scale-out#rebalance-the-extents" Class="mb-3">
+            @_plan.Note Each planned chain is measured: it takes all its data to the target, also what it shares with other chains (deduplicated), while
+            its extent gets back only about its own new data. Each chain keeps its restore point ids.
+        </Hint>
         <MudSimpleTable Dense="true" Elevation="0" Class="mb-3">
             <thead><tr><th>Extent</th><th>Free now</th><th>Free after</th></tr></thead>
             <tbody>
@@ -152,14 +165,17 @@ else
                     <MudText Typo="Typo.subtitle1" Class="mb-2">Placement</MudText>
                     <MudGrid>
                         <MudItem xs="12" md="6"><MudNumericField @bind-Value="_newChainMin" Label="Keep free for new chains (%)" Min="0" Max="50" Variant="Variant.Outlined" HelperText="New chains go only to extents with at least this much free." /></MudItem>
-                        <MudItem xs="12" md="6"><MudSwitch @bind-Value="_fullWhenUnavailable" Color="Color.Primary" Label="Chain on an extent in maintenance or offline: new full on another extent (off: skip the VM with a warning)" /></MudItem>
+                        <MudItem xs="12" md="6">
+                            <MudSwitch @bind-Value="_fullWhenUnavailable" Color="Color.Primary" Label="Chain on an extent in maintenance or offline: new full on another extent" />
+                            <div class="mud-input-helper-text">Off: the VM is skipped with a warning.</div>
+                        </MudItem>
                     </MudGrid>
                     <MudText Typo="Typo.subtitle1" Class="mt-4 mb-2">Automatic rebalance</MudText>
                     <MudGrid>
                         <MudItem xs="12"><MudSwitch @bind-Value="_auto" Color="Color.Primary" Label="Move chains by itself in the window when an extent runs low or the extents are too unequal" /></MudItem>
                         <MudItem xs="6" md="3"><MudTextField @bind-Value="_windowStart" Label="Window from (HH:mm)" Variant="Variant.Outlined" /></MudItem>
-                        <MudItem xs="6" md="3"><MudTextField @bind-Value="_windowEnd" Label="to (HH:mm, next day if earlier)" Variant="Variant.Outlined" /></MudItem>
-                        <MudItem xs="12" md="6"><MudTextField @bind-Value="_timeZone" Label="Time zone" Variant="Variant.Outlined" /></MudItem>
+                        <MudItem xs="6" md="3"><MudTextField @bind-Value="_windowEnd" Label="to (HH:mm)" Variant="Variant.Outlined" HelperText="The next day if earlier." /></MudItem>
+                        <MudItem xs="12" md="6"><MudTextField @bind-Value="_timeZone" Label="Time zone" Variant="Variant.Outlined" HelperText="Of the window, for example UTC or Europe/Berlin." /></MudItem>
                         <MudItem xs="12">
                             <MudChipSet T="DayOfWeek" @bind-SelectedValues="_days" SelectionMode="SelectionMode.MultiSelection" CheckMark="true">
                                 @foreach (var day in new[] { DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday })
@@ -168,12 +184,12 @@ else
                                 }
                             </MudChipSet>
                         </MudItem>
-                        <MudItem xs="6" md="3"><MudNumericField @bind-Value="_lowFree" Label="Low free space (%)" Min="1" Max="50" Variant="Variant.Outlined" /></MudItem>
-                        <MudItem xs="6" md="3"><MudNumericField @bind-Value="_imbalance" Label="Imbalance (% points)" Min="1" Max="100" Variant="Variant.Outlined" /></MudItem>
-                        <MudItem xs="6" md="3"><MudNumericField @bind-Value="_maxGiB" Label="At most GiB per run" Min="0" Variant="Variant.Outlined" HelperText="0 = no limit" /></MudItem>
-                        <MudItem xs="6" md="3"><MudNumericField @bind-Value="_cooldown" Label="Rest after a move (days)" Min="0" Max="365" Variant="Variant.Outlined" HelperText="before a moved chain moves again" /></MudItem>
-                        <MudItem xs="6" md="3"><MudNumericField @bind-Value="_maxMBps" Label="Move at most MB/s" Min="0" Variant="Variant.Outlined" HelperText="0 = no limit" /></MudItem>
-                        <MudItem xs="6" md="3"><MudNumericField @bind-Value="_switchWait" Label="Wait for its backup (min)" Min="1" Max="1440" Variant="Variant.Outlined" HelperText="before the switch; then the chain waits for the next run" /></MudItem>
+                        <MudItem xs="6" md="3"><MudNumericField @bind-Value="_lowFree" Label="Low free space (%)" Min="1" Max="50" Variant="Variant.Outlined" HelperText="An active extent with less free space starts a rebalance." /></MudItem>
+                        <MudItem xs="6" md="3"><MudNumericField @bind-Value="_imbalance" Label="Imbalance (% points)" Min="1" Max="100" Variant="Variant.Outlined" HelperText="Extents whose use differs by more start a rebalance." /></MudItem>
+                        <MudItem xs="6" md="3"><MudNumericField @bind-Value="_maxGiB" Label="At most per run (GiB)" Min="0" Variant="Variant.Outlined" HelperText="0: no limit." /></MudItem>
+                        <MudItem xs="6" md="3"><MudNumericField @bind-Value="_cooldown" Label="Rest after a move (days)" Min="0" Max="365" Variant="Variant.Outlined" HelperText="Before a moved chain moves again." /></MudItem>
+                        <MudItem xs="6" md="3"><MudNumericField @bind-Value="_maxMBps" Label="Move at most (MB/s)" Min="0" Variant="Variant.Outlined" HelperText="0: no limit." /></MudItem>
+                        <MudItem xs="6" md="3"><MudNumericField @bind-Value="_switchWait" Label="Wait for its backup (min)" Min="1" Max="1440" Variant="Variant.Outlined" HelperText="Before the switch; then the chain waits for its next run." /></MudItem>
                     </MudGrid>
                     <div class="d-flex mt-4"><MudSpacer /><RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="SaveSettingsAsync">Save</MudButton></RoleGate></div>
                 </MudPaper>

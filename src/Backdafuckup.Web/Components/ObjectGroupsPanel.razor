@@ -10,12 +10,12 @@
         <MudSpacer />
         <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" Disabled="@(_editing is not null)" OnClick="@(() => EditAsync(null))">New group</MudButton>
     </div>
-    <MudText Typo="Typo.body2" Class="mb-3">
+    <Hint Manual="users-and-roles#object-groups" Class="mb-3">
         VMs, computers and SQL instances that a role on a group holds on: Read-only, Restore operator and Operator hold on its VMs and computers
         (a member for a single SQL instance counts for publishing only), a SQL publisher publishes onto the instances of its groups only.
         Members are chosen by hand or found by rules (name pattern, XCP-ng tag, vSphere folder, every VM of a connection, every computer),
-        which match the inventory as the Infrastructure page shows it.
-    </MudText>
+        which match the inventory as the Inventory page shows it.
+    </Hint>
     @if (Groups.Count > 0)
     {
         <MudSimpleTable Dense="true" Elevation="0">
@@ -28,10 +28,12 @@
                         <td>@Holds(g)</td>
                         <td class="c-560">@(g.UsedBy.Count == 0 ? "none" : string.Join(", ", g.UsedBy))</td>
                         <td style="text-align:right; white-space:nowrap">
-                            <MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" Disabled="@(_editing is not null)" OnClick="@(() => EditAsync(g))" aria-label="@($"Edit {g.Name}")" />
-                            <span title="@(g.UsedBy.Count > 0 ? "In use: take the roles on it away first" : $"Delete {g.Name}")">
+                            <MudTooltip Text="@($"Edit {g.Name}")">
+                                <MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" Disabled="@(_editing is not null)" OnClick="@(() => EditAsync(g))" aria-label="@($"Edit {g.Name}")" />
+                            </MudTooltip>
+                            <MudTooltip Text="@(g.UsedBy.Count > 0 ? "In use: take the roles on it away first" : $"Delete {g.Name}")">
                                 <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" Disabled="@(g.UsedBy.Count > 0 || _busy)" OnClick="@(() => DeleteAsync(g))" aria-label="@($"Delete {g.Name}")" />
-                            </span>
+                            </MudTooltip>
                         </td>
                     </tr>
                 }
@@ -49,7 +51,7 @@
             <MudText Typo="Typo.subtitle1" Class="mb-2">@(e.Id is null ? "New group" : $"Edit {e.OriginalName}")</MudText>
             <div class="d-flex flex-wrap" style="gap:12px">
                 <MudTextField @bind-Value="e.Name" Label="Name" Variant="Variant.Outlined" Immediate="true" Style="min-width:220px" MaxLength="100" />
-                <MudTextField @bind-Value="e.Description" Label="Description (optional)" Variant="Variant.Outlined" Style="min-width:320px" MaxLength="500" />
+                <MudTextField @bind-Value="e.Description" Label="Description" Variant="Variant.Outlined" Style="min-width:320px" MaxLength="500" HelperText="Optional." />
             </div>
 
             <MudText Typo="Typo.subtitle2" Class="mt-4 mb-1">Chosen by hand</MudText>
@@ -61,8 +63,9 @@
             {
                 <div class="d-flex align-center flex-wrap" style="gap:12px">
                     <span style="min-width:260px"><b>@m.Name</b><span class="cell-sub">@(Candidate(m.NativeId)?.Connection ?? m.NativeId)</span></span>
-                    <MudTextField @bind-Value="m.Instance" Label="Only this SQL instance (optional)" Placeholder="all instances" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:260px" />
-                    <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="@(() => e.Members.Remove(m))" aria-label="@($"Remove {m.Name}")" />
+                    <MudTextField @bind-Value="m.Instance" Label="Only this SQL instance" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:260px"
+                                  HelperText="Empty: all instances. One instance counts for publishing only." />
+                    <MudTooltip Text="@($"Remove {m.Name}")"><MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="@(() => e.Members.Remove(m))" aria-label="@($"Remove {m.Name}")" /></MudTooltip>
                 </div>
             }
             <div class="d-flex align-center flex-wrap mt-1" style="gap:12px">
@@ -105,9 +108,10 @@
                     }
                     else if (r.Kind != ObjectGroupRuleKinds.Computers)
                     {
-                        <MudTextField @bind-Value="r.Value" Label="@RuleValueLabel(r.Kind)" Placeholder="@RulePlaceholder(r.Kind)" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:320px" />
+                        <MudTextField @bind-Value="r.Value" Label="@RuleValueLabel(r.Kind)" Placeholder="@RulePlaceholder(r.Kind)" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:320px"
+                                      HelperText="@RuleValueHelp(r.Kind)" />
                     }
-                    <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="@(() => e.Rules.Remove(r))" aria-label="Remove the rule" />
+                    <MudTooltip Text="Remove the rule"><MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="@(() => e.Rules.Remove(r))" aria-label="Remove the rule" /></MudTooltip>
                 </div>
             }
             <MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" Class="mt-1" OnClick="@(() => e.Rules.Add(new RuleRow { Kind = ObjectGroupRuleKinds.Name }))">Add a rule</MudButton>
@@ -315,10 +319,17 @@
 
     private static string RuleValueLabel(string kind) => kind switch
     {
-        ObjectGroupRuleKinds.Name => "Pattern (* and ?)",
+        ObjectGroupRuleKinds.Name => "Pattern",
         ObjectGroupRuleKinds.XenTag => "Tag",
-        ObjectGroupRuleKinds.VSphereFolder => "Folder path (with its subfolders)",
+        ObjectGroupRuleKinds.VSphereFolder => "Folder path",
         _ => "Value",
+    };
+
+    private static string? RuleValueHelp(string kind) => kind switch
+    {
+        ObjectGroupRuleKinds.Name => "A name with * and ? as wildcards.",
+        ObjectGroupRuleKinds.VSphereFolder => "With its subfolders.",
+        _ => null,
     };
 
     private static string RulePlaceholder(string kind) => kind switch

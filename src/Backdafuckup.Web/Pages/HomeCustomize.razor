@@ -2,8 +2,8 @@
 @inject ApiClient Api
 @inject ISnackbar Snackbar
 
-<PageTitle>Customize home – backdafuckup</PageTitle>
-<PageHeader Title="Customize home" Back="/" Description="Pick the layout, the density and the cards in their order; save them for you or, as an administrator, for everyone." />
+<PageTitle>Customize Home – backdafuckup</PageTitle>
+<PageHeader Title="Customize Home"Back="/" Description="Pick the layout, the density and the cards in their order; save them for you or, as an administrator, for everyone." />
 
 @if (_state is null)
 {
@@ -83,8 +83,12 @@ else
                                     <div style="font-size: 14px; font-weight: 500">@HomeCards.Title(card.Id)</div>
                                     <div class="home-muted" style="font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">@HomeCards.Description(card.Id)</div>
                                 </div>
-                                <MudIconButton Icon="@Icons.Material.Filled.KeyboardArrowUp" Size="Size.Small" Disabled="@(index == 0)" aria-label="@($"Move {HomeCards.Title(card.Id)} up")" OnClick="@(() => Move(index, -1))" />
-                                <MudIconButton Icon="@Icons.Material.Filled.KeyboardArrowDown" Size="Size.Small" Disabled="@(index == _cards.Count - 1)" aria-label="@($"Move {HomeCards.Title(card.Id)} down")" OnClick="@(() => Move(index, 1))" />
+                                <MudTooltip Text="@($"Move {HomeCards.Title(card.Id)} up")">
+                                    <MudIconButton Icon="@Icons.Material.Filled.KeyboardArrowUp" Size="Size.Small" Disabled="@(index == 0)" aria-label="@($"Move {HomeCards.Title(card.Id)} up")" OnClick="@(() => Move(index, -1))" />
+                                </MudTooltip>
+                                <MudTooltip Text="@($"Move {HomeCards.Title(card.Id)} down")">
+                                    <MudIconButton Icon="@Icons.Material.Filled.KeyboardArrowDown" Size="Size.Small" Disabled="@(index == _cards.Count - 1)" aria-label="@($"Move {HomeCards.Title(card.Id)} down")" OnClick="@(() => Move(index, 1))" />
+                                </MudTooltip>
                             </div>
                         }
                     </div>

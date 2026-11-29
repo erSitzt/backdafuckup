@@ -86,7 +86,7 @@ public static class ApiTokens
             if (directory.Current.LookupCredentialId is null && await db.Users.AnyAsync(u => u.Id == userId && u.Source == UserSources.ActiveDirectory, ct))
             {
                 return Results.Problem(
-                    "Directory users get API tokens only when a lookup account re-checks their groups (Users & Roles → Active Directory); ask an administrator.",
+                    "Directory users get API tokens only when a lookup account re-checks their groups (Administration → Settings → Active Directory sign-in); ask an administrator.",
                     statusCode: StatusCodes.Status400BadRequest);
             }
 

@@ -7,10 +7,11 @@
     <div class="d-flex align-center mb-2">
         <MudText Typo="Typo.h6">Repository disks on @Proxy.Name</MudText>
         <MudSpacer />
-        <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="Closed" aria-label="Close" />
+        <MudTooltip Text="Close"><MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="Closed" aria-label="Close" /></MudTooltip>
     </div>
-    <MudText Typo="Typo.body2" Class="mb-3">
-        A LUN of your storage (e.g. a Synology or MSA iSCSI target that allows only this proxy) becomes a disk for repositories on the proxy:
+    <Hint Manual="proxies#repository-disks" Class="mb-3">
+        A LUN of your storage (for example a Synology or MSA iSCSI target that allows only this proxy) becomes a
+        <Term Key="repository-disk">repository disk</Term> on the proxy:
         @if (Windows)
         {
             <span>the agent keeps the session to the target over reboots, brings the disk online, makes one partition with ReFS (64K clusters; NTFS on
@@ -23,14 +24,14 @@
         }
         Only a blank LUN is used: no file system or partition table, not in use, nothing in its first and last MiB. Add repositories on it under
         <em>Repositories → Add repository → On: proxy @Proxy.Name</em>.
-    </MudText>
+    </Hint>
 
     @if (!Proxy.RepositoryDisksEnabled)
     {
-        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+        <Hint Class="mb-3">
             Preparing repository disks is off for @Proxy.Name: the proxy logs in to no target and formats nothing.
             <RoleGate Min="@UserRoles.Administrator"><MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" Class="ml-2" Disabled="_busy" OnClick="@(() => AllowAsync(true))">Allow</MudButton></RoleGate>
-        </MudAlert>
+        </Hint>
     }
 
     @if (_disks is { Count: > 0 })

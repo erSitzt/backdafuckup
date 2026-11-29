@@ -16,10 +16,10 @@
 {
     <MudPaper Class="pa-4 mb-4" Elevation="2">
         <MudText Typo="Typo.h6" Class="mb-2">Add library</MudText>
-        <MudText Typo="Typo.body2" Class="mb-3">
+        <Hint Manual="tape#add-a-library" Class="mb-3">
             Changers and drives attached to the host (SAS, Fibre Channel or iSCSI, logged in already). They are known by their
             serial numbers, so renumbered devices are found again. No vendor driver is needed.
-        </MudText>
+        </Hint>
         <div class="d-flex gap-2 align-center flex-wrap">
             <MudSelect T="string" @bind-Value="_host" Label="Host" Variant="Variant.Outlined" Dense="true" Style="min-width:240px">
                 @foreach (var host in _hosts ?? [])
@@ -239,7 +239,7 @@ else
                         </div>
                         <div class="slot-legend mt-2">
                             <span><span class="slot data"></span>Data</span>
-                            <span><span class="slot worm"></span>WORM</span>
+                            <span><span class="slot worm"></span><Term Key="worm">WORM</Term></span>
                             <span><span class="slot cleaning"></span>Cleaning</span>
                             <span><span class="slot empty"></span>Empty</span>
                         </div>
@@ -279,7 +279,7 @@ else
                                     {
                                         <RoleGate Min="@UserRoles.Operator"><MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Outbox" OnClick="@(() => ActAsync(library, new TapeActionDto(TapeActions.Export, chosen.Barcode), $"Export {chosen.Barcode}"))">Export to a mail slot</MudButton></RoleGate>
                                     }
-                                    <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" aria-label="Close" OnClick="@(() => _selected = null)" />
+                                    <MudTooltip Text="Close"><MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" aria-label="Close" OnClick="@(() => _selected = null)" /></MudTooltip>
                                 </div>
                             </MudPaper>
                         }
@@ -372,10 +372,11 @@ else
         </MudTabPanel>
 
         <MudTabPanel Text="Media pools">
-            <MudText Typo="Typo.body2" Class="mb-3">
-                A pool is the tapes of one library used for one purpose. Copies go into sets: chunks are written once per set, a new set
-                starts by the pool's rule, and a set is kept for the pool's retention after it closed. Tapes are labelled when they are first used.
-            </MudText>
+            <Hint Manual="tape#media-pools-and-sets" Class="mb-3">
+                A <Term Key="media-pool">pool</Term> is the tapes of one library used for one purpose. Copies go into <Term Key="media-set">sets</Term>: chunks
+                are written once per set, a new set starts by the pool's rule, and a set is kept for the pool's retention after it closed. Tapes are labelled
+                when they are first used.
+            </Hint>
             <div class="cq mb-3">
                 <MudTable Items="_pools ?? []" Hover="true" Dense="true" Elevation="1" Breakpoint="Breakpoint.None">
                     <HeaderContent>
@@ -418,7 +419,7 @@ else
                             </MudSelect>
                         </MudItem>
                         <MudItem xs="12" md="4">
-                            <MudSelect T="string" @bind-Value="pf.NewSet" Label="New set" Variant="Variant.Outlined" HelperText="Chunks are stored once per set; a restore needs only tapes of one set.">
+                            <MudSelect T="string" @bind-Value="pf.NewSet" Label="New set" Variant="Variant.Outlined" HelperText="A restore needs only the tapes of one set. Days start at 00:00 UTC, weeks on Monday.">
                                 <MudSelectItem T="string" Value="@("EveryRun")">every run</MudSelectItem>
                                 <MudSelectItem T="string" Value="@("Daily")">daily</MudSelectItem>
                                 <MudSelectItem T="string" Value="@("Weekly")">weekly (recommended)</MudSelectItem>
@@ -426,7 +427,7 @@ else
                                 <MudSelectItem T="string" Value="@("Never")">never (one growing set)</MudSelectItem>
                             </MudSelect>
                         </MudItem>
-                        <MudItem xs="12" md="4"><MudNumericField T="int?" @bind-Value="pf.RetentionDays" Label="Keep a set for (days after it closed; empty: for ever)" Min="0" Variant="Variant.Outlined" /></MudItem>
+                        <MudItem xs="12" md="4"><MudNumericField T="int?" @bind-Value="pf.RetentionDays" Label="Keep a set for (days)" Min="0" Variant="Variant.Outlined" HelperText="Counted from when the set closed. Empty: for ever." /></MudItem>
                         <MudItem xs="12" md="4">
                             <MudSelect T="string" @bind-Value="pf.Encryption" Label="Encryption" Variant="Variant.Outlined">
                                 <MudSelectItem T="string" Value="@("None")">none</MudSelectItem>
@@ -474,10 +475,11 @@ else
             }
 
             <MudText Typo="Typo.subtitle1" Class="mt-2 mb-1">Keys</MudText>
-            <MudText Typo="Typo.body2" Class="mb-2">
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">
                 A key comes from a passphrase, which is never stored. Without the passphrase or the key file, encrypted tapes cannot be read,
                 not even by backdafuckup. Download the key file once and keep it apart from the tapes.
-            </MudText>
+                <ManualLink To="tape#encryption-and-keys" />
+            </MudAlert>
             <MudSimpleTable Dense="true" Elevation="0" Class="mb-2">
                 <tbody>
                     @foreach (var key in _keys ?? [])
@@ -490,7 +492,9 @@ else
                                 {
                                     <RoleGate Min="@UserRoles.Administrator"><MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.Download" OnClick="@(() => DownloadKeyAsync(key))">Key file (once)</MudButton></RoleGate>
                                 }
-                                <RoleGate Min="@UserRoles.Administrator"><MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" aria-label="@($"Remove key {key.Name}")" OnClick="@(() => DeleteAsync($"api/tape/keys/{key.Id}", $"Remove key {key.Name}? Tapes encrypted with it can then only be read with its passphrase or key file."))" /></RoleGate>
+                                <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="@($"Remove key {key.Name}")">
+                                    <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" aria-label="@($"Remove key {key.Name}")" OnClick="@(() => DeleteAsync($"api/tape/keys/{key.Id}", $"Remove key {key.Name}? Tapes encrypted with it can then only be read with its passphrase or key file."))" />
+                                </MudTooltip></RoleGate>
                             </td>
                         </tr>
                     }
@@ -502,19 +506,20 @@ else
             </MudRadioGroup>
             @if (!_existingKey)
             {
-                <div class="d-flex gap-2 align-center flex-wrap">
+                <div class="d-flex gap-2 align-start flex-wrap">
                     <MudTextField @bind-Value="_keyName" Label="Key name" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:220px" />
-                    <MudTextField @bind-Value="_passphrase" Label="Passphrase (12 characters or more)" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:280px" />
+                    <MudTextField @bind-Value="_passphrase" Label="Passphrase" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:280px"
+                                  HelperText="At least 12 characters." />
                     <MudTextField @bind-Value="_passphrase2" Label="Again" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:200px" />
-                    <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Key" Disabled="@(_busy || string.IsNullOrWhiteSpace(_keyName) || _passphrase.Length < 12 || _passphrase != _passphrase2)" OnClick="CreateKeyAsync">Create key</MudButton></RoleGate>
+                    <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Key" Class="mt-1" Disabled="@(_busy || string.IsNullOrWhiteSpace(_keyName) || _passphrase.Length < 12 || _passphrase != _passphrase2)" OnClick="CreateKeyAsync">Create key</MudButton></RoleGate>
                 </div>
             }
             else
             {
-                <MudText Typo="Typo.body2" Class="mb-2">
+                <Hint Manual="tape#encryption-and-keys" Class="mb-2">
                     With its key file: paste the file's content. With its passphrase: the tapes' labels must have been read here first
                     (<i>Rebuild the catalog</i>, or <i>Read its label</i>), so the server knows how the key was made.
-                </MudText>
+                </Hint>
                 <div class="d-flex gap-2 align-start flex-wrap">
                     <MudTextField @bind-Value="_keyName" Label="Key name" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:220px" />
                     <MudTextField @bind-Value="_passphrase" Label="Passphrase" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:240px" Disabled="@(_keyFile.Length > 0)" />
@@ -591,7 +596,7 @@ else
                         </MudItem>
                         @if (jf.ScheduleKind != "None")
                         {
-                            <MudItem xs="12" md="4"><MudTextField @bind-Value="jf.Time" Label="At (HH:mm, the server's time zone)" Variant="Variant.Outlined" /></MudItem>
+                            <MudItem xs="12" md="4"><MudTextField @bind-Value="jf.Time" Label="At (HH:mm)" Variant="Variant.Outlined" HelperText="In UTC, not in the server's time zone." /></MudItem>
                             @if (jf.ScheduleKind == "Weekly")
                             {
                                 <MudItem xs="12" md="4">
@@ -651,10 +656,10 @@ else
             {
                 <MudPaper Class="pa-4 mt-3" Elevation="2">
                     <MudText Typo="Typo.h6" Class="mb-2">Bring @copy.VmName (@Fmt.Time(copy.CreatedUtc)) back into a repository</MudText>
-                    <MudText Typo="Typo.body2" Class="mb-3">
+                    <Hint Manual="tape#bring-a-copy-back" Class="mb-3">
                         It becomes a restore point of its own, belonging to no job (job retention never deletes it); from there it is restored like
                         any other. The VM's SQL Server backups on tape from this restore point on come with it. Tapes needed: @string.Join(", ", copy.Tapes.Select(t => $"{t.Barcode} ({(t.Location == "Offline" ? "offline: import it first" : t.Library)})")).
-                    </MudText>
+                    </Hint>
                     <div class="d-flex gap-2 align-center flex-wrap">
                         <MudSelect T="Guid?" @bind-Value="_restoreRepository" Label="Into repository" Variant="Variant.Outlined" Style="min-width:280px">
                             @foreach (var repository in _repositories ?? [])
@@ -671,10 +676,10 @@ else
         </MudTabPanel>
 
         <MudTabPanel Text="@($"Tape agents ({_agents?.Count ?? 0})")">
-            <MudText Typo="Typo.body2" Class="mb-3">
+            <Hint Manual="tape#libraries-on-another-host-tape-agents" Class="mb-3">
                 A tape agent runs on a Linux host whose tape drives and changers the backup server cannot reach itself (SAS or FC on
                 another server). It forwards their SCSI commands; its libraries then work like the server's own.
-            </MudText>
+            </Hint>
             @if (_agentSecret is { } secret)
             {
                 <MudAlert Severity="Severity.Warning" Class="mb-3">
@@ -693,9 +698,9 @@ else
                     <pre class="mono" style="white-space:pre-wrap; word-break:break-all; margin:0">@secret.EnvironmentFile</pre>
                 </MudPaper>
             }
-            <div class="d-flex gap-2 align-center flex-wrap mb-3">
-                <MudTextField @bind-Value="_agentName" Label="Name of a new agent (e.g. its host)" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:320px" />
-                <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" Disabled="@(string.IsNullOrWhiteSpace(_agentName) || _busy)" OnClick="AddAgentAsync">Add tape agent</MudButton></RoleGate>
+            <div class="d-flex gap-2 align-start flex-wrap mb-3">
+                <MudTextField @bind-Value="_agentName" Label="Name of a new agent" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:320px" HelperText="For example the name of its host." />
+                <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" Class="mt-1" Disabled="@(string.IsNullOrWhiteSpace(_agentName) || _busy)" OnClick="AddAgentAsync">Add tape agent</MudButton></RoleGate>
             </div>
             <div class="cq">
                 <MudTable Items="_agents ?? []" Hover="true" Dense="true" Elevation="1" Breakpoint="Breakpoint.None">

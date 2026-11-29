@@ -6,41 +6,50 @@
 </MudAlert>
 <MudGrid>
     <MudItem xs="12" md="6"><MudTextField @bind-Value="Form.Endpoint" Label="Endpoint (https)" Placeholder="https://s3.eu-central-1.amazonaws.com" Variant="Variant.Outlined" /></MudItem>
-    <MudItem xs="12" md="2"><MudTextField @bind-Value="Form.Region" Label="Region" Variant="Variant.Outlined" /></MudItem>
+    <MudItem xs="12" md="2"><MudTextField @bind-Value="Form.Region" Label="Region" Variant="Variant.Outlined" HelperText="Services without regions: us-east-1." /></MudItem>
     <MudItem xs="12" md="2"><MudTextField @bind-Value="Form.Bucket" Label="Bucket" Variant="Variant.Outlined" /></MudItem>
-    <MudItem xs="12" md="2"><MudTextField @bind-Value="Form.Prefix" Label="Folder in the bucket" Placeholder="backups/site1" Variant="Variant.Outlined" /></MudItem>
+    <MudItem xs="12" md="2"><MudTextField @bind-Value="Form.Prefix" Label="Folder in the bucket" Placeholder="backups/site1" Variant="Variant.Outlined" HelperText="Empty, or a repository's folder." /></MudItem>
     <MudItem xs="12" md="6"><MudTextField @bind-Value="Form.AccessKey" Label="Access key" Variant="Variant.Outlined" /></MudItem>
     <MudItem xs="12" md="6">
-        <MudTextField @bind-Value="Form.SecretKey" Label="@(Editing ? "Secret key (empty: keep the stored one)" : "Secret key")" InputType="InputType.Password" Variant="Variant.Outlined" />
+        <MudTextField @bind-Value="Form.SecretKey" Label="Secret key" InputType="InputType.Password" Variant="Variant.Outlined" HelperText="@(Editing ? "Empty: keep the stored one." : null)" />
     </MudItem>
-    <MudItem xs="12" md="4"><MudSwitch T="bool" @bind-Value="Form.PathStyle" Label="Bucket in the path (most S3-compatible services)" Color="Color.Primary" /></MudItem>
+    <MudItem xs="12" md="4">
+        <MudSwitch T="bool" @bind-Value="Form.PathStyle" Label="Bucket in the path" Color="Color.Primary" />
+        <div class="mud-input-helper-text">On for most S3-compatible services.</div>
+    </MudItem>
     <MudItem xs="12" md="4"><MudSwitch T="bool" @bind-Value="Form.ChecksumsWhenRequired" Label="Checksums only where S3 requires them" Color="Color.Primary" /></MudItem>
-    <MudItem xs="12" md="4"><MudSwitch T="bool" @bind-Value="Form.Pinned" Label="Trust a pinned certificate key (own certificate)" Color="Color.Primary" /></MudItem>
+    <MudItem xs="12" md="4">
+        <MudSwitch T="bool" @bind-Value="Form.Pinned" Label="Trust a pinned certificate key" Color="Color.Primary" />
+        <div class="mud-input-helper-text">For a service with a certificate of its own.</div>
+    </MudItem>
     @if (Form.Pinned)
     {
         <MudItem xs="12"><MudTextField @bind-Value="Form.Pin" Label="SHA-256 of the certificate's public key" Variant="Variant.Outlined" Class="mono" HelperText="Use 'Test' to read it from the endpoint." /></MudItem>
     }
-    <MudItem xs="12" md="4"><MudNumericField T="long?" @bind-Value="Form.QuotaGiB" Label="Space it may use (GiB, empty: no limit)" Min="1" Variant="Variant.Outlined" Clearable="true" /></MudItem>
+    <MudItem xs="12" md="4"><MudNumericField T="long?" @bind-Value="Form.QuotaGiB" Label="Space it may use (GiB)" Min="1" Variant="Variant.Outlined" Clearable="true"
+                                             HelperText="A quota for the free space shown. Empty: no limit." /></MudItem>
     <MudItem xs="12" md="4">
         <MudNumericField T="int" @bind-Value="Form.MinRepackAgeDays" Label="Repack packs only after (days)" Min="0" Max="3650" Variant="Variant.Outlined"
-                         HelperText="The provider's minimum storage time, e.g. 90; 0: none." />
+                         HelperText="The provider's minimum storage time, for example 90. 0: none." />
     </MudItem>
     <MudItem xs="12" md="4">
         <MudNumericField T="int" @bind-Value="Form.RepackUnusedPercent" Label="Repack a pack from (% unused)" Min="20" Max="100" Variant="Variant.Outlined"
-                         HelperText="Repacking downloads and uploads again." />
+                         HelperText="Repacking downloads and uploads the data again." />
     </MudItem>
 </MudGrid>
 <div class="d-flex align-center gap-2 mt-3">
     <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.NetworkCheck" OnClick="TestAsync" Disabled="_testing">Test</MudButton>
-    @if (HeldByProxy)
-    {
-        <MudText Typo="Typo.caption" Class="help-text">The test runs from this server; the proxy checks the bucket again when it opens the repository.</MudText>
-    }
     @if (_testing)
     {
         <MudProgressCircular Size="Size.Small" Indeterminate="true" />
     }
 </div>
+@if (HeldByProxy)
+{
+    <Hint Manual="s3-repositories#add-an-s3-repository" Class="mt-2">
+        The test runs from this server; the proxy checks the bucket again when it opens the repository.
+    </Hint>
+}
 @if (_probe is { } probe)
 {
     <MudAlert Severity="@(probe.State is "Empty" or "Repository" ? Severity.Success : probe.State == "Untrusted" ? Severity.Warning : Severity.Error)" Class="mt-3">

@@ -25,6 +25,7 @@ public sealed class RepositoriesPageTests : BunitContext
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddMudServices();
         Services.AddSingleton(new ApiClient(new HttpClient(_api) { BaseAddress = new Uri("https://backup.test/") }));
+        Services.AddScoped<HelpState>();
         _api.Answers["api/proxies"] = new List<ProxyDto>();
         _api.Answers["api/repositories"] = new List<RepositoryDto>
         {

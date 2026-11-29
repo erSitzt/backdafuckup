@@ -24,6 +24,7 @@ public sealed class ProxyRepositoryDisksPanelTests : BunitContext
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddMudServices();
         Services.AddSingleton(new ApiClient(new HttpClient(_api) { BaseAddress = new Uri("https://backup.test/") }));
+        Services.AddScoped<HelpState>();
         TestAuth.SignedIn(Services);
     }
 

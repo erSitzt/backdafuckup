@@ -6,7 +6,7 @@
 @inject AuthState Auth
 
 <PageTitle>Repositories – backdafuckup</PageTitle>
-<PageHeader Title="Backup Repositories" Description="Where the backups are stored: deduplicated and compressed, every restore point complete on its own.">
+<PageHeader Title="Repositories"Description="Where the backups are stored: deduplicated and compressed, every restore point complete on its own.">
     <Actions><RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="StartAddingAsync" Disabled="_adding">Add repository</MudButton></RoleGate></Actions>
 </PageHeader>
 
@@ -14,12 +14,12 @@
 {
     <MudPaper Class="pa-4 mb-4" Elevation="2">
         <MudText Typo="Typo.h6" Class="mb-2">Add repository</MudText>
-        <MudText Typo="Typo.body2" Class="mb-3">
-            A directory on a volume mounted on the backup server (e.g. an iSCSI LUN), or on a backup proxy: the proxy's agent then
-            holds the repository, and the server reaches it through the proxy. Or a bucket on S3-compatible object storage (a
+        <Hint Manual="repositories#kinds-of-repositories" Class="mb-3">
+            A directory on a volume mounted on the backup server (for example an iSCSI LUN), or on a <Term Key="backup-proxy">backup proxy</Term>: the proxy's
+            agent then holds the repository, and the server reaches it through the proxy. Or a bucket on S3-compatible object storage (a
             provider on the internet, or a service of your own). If the directory or the bucket's folder already contains a
-            backdafuckup repository, it is imported together with its restore points.
-        </MudText>
+            backdafuckup repository, it is imported together with its <Term Key="restore-point">restore points</Term>.
+        </Hint>
         <MudRadioGroup T="bool" @bind-Value="_onObjectStore" Class="mb-2">
             <MudRadio T="bool" Value="false" Color="Color.Primary">Directory</MudRadio>
             <MudRadio T="bool" Value="true" Color="Color.Primary">S3-compatible object storage</MudRadio>
@@ -29,7 +29,8 @@
             @if (!_onObjectStore)
             {
                 <MudItem xs="12" md="4"><RepositoryHostSelect @bind-Value="_hostProxyId" Hosts="_hosts" /></MudItem>
-                <MudItem xs="12" md="4"><MudTextField @bind-Value="_path" Label="@(_hostProxyId is null ? "Path (e.g. /mnt/backup/repo1)" : "Path on the proxy (e.g. /srv/backup/repo1 or R:\\repo1)")" Variant="Variant.Outlined" /></MudItem>
+                <MudItem xs="12" md="4"><MudTextField @bind-Value="_path" Label="@(_hostProxyId is null ? "Path" : "Path on the proxy")" Variant="Variant.Outlined"
+                                                       HelperText="@(_hostProxyId is null ? "The full path, for example /mnt/backup/repo1. Created if it does not exist." : "The full path on the proxy's machine, for example /srv/backup/repo1 or R:\\repo1.")" /></MudItem>
                 @if (_hostProxyId is { } hostProxy)
                 {
                     <MudItem xs="12"><RepositoryDiskChips Proxy="@_hosts.FirstOrDefault(p => p.Id == hostProxy)" Picked="@(path => _path = path)" /></MudItem>
@@ -41,13 +42,13 @@
                 <MudItem xs="12"><ObjectStoreFields Form="_objectStore" HeldByProxy="@(_s3Host is not null)" /></MudItem>
             }
             <MudItem xs="12" md="4">
-                <MudSelect T="int" @bind-Value="_chunkKiB" Label="Block size" Variant="Variant.Outlined">
+                <MudSelect T="int" @bind-Value="_chunkKiB" Label="Block size" Variant="Variant.Outlined" HelperText="Fixed when the repository is created. Use the same size in all repositories.">
                     <MudSelectItem T="int" Value="1024">1 MiB (recommended)</MudSelectItem>
                     <MudSelectItem T="int" Value="4096">4 MiB (large, rarely changing disks)</MudSelectItem>
                     <MudSelectItem T="int" Value="512">512 KiB (more deduplication)</MudSelectItem>
                 </MudSelect>
             </MudItem>
-            <MudItem xs="12" md="4"><MudNumericField @bind-Value="_compression" Label="Compression level (0 = off)" Min="0" Max="19" Variant="Variant.Outlined" /></MudItem>
+            <MudItem xs="12" md="4"><MudNumericField @bind-Value="_compression" Label="Compression level" Min="0" Max="19" Variant="Variant.Outlined" HelperText="1 (fast) to 19 (small). 0: off." /></MudItem>
             <MudItem xs="12" md="4"><MudNumericField @bind-Value="_maxTasks" Label="Max concurrent tasks" Min="1" Max="32" Variant="Variant.Outlined" /></MudItem>
             <MudItem xs="12" md="4">
                 <MudSelect T="int" @bind-Value="_packMiB" Label="Pack file size" Variant="Variant.Outlined" HelperText="Chunks are stored in files of this size.">
@@ -69,10 +70,10 @@
 {
     <MudPaper Class="pa-4 mb-4" Elevation="2">
         <MudText Typo="Typo.h6" Class="mb-2">Object storage of @edited.Name</MudText>
-        <MudText Typo="Typo.body2" Class="mb-3">
+        <Hint Manual="s3-repositories#change-the-settings-of-an-s3-repository" Class="mb-3">
             New keys, a new endpoint name, another trust, quota or repacking. Endpoint, bucket and folder must hold this very repository
-            (e.g. after its data was moved); it is opened again with the new settings.
-        </MudText>
+            (for example after its data was moved); it is opened again with the new settings.
+        </Hint>
         <ObjectStoreFields Form="_editForm" RepositoryId="edited.Id" Editing="true" HeldByProxy="@(edited.HostProxyId is not null)" />
         <div class="d-flex gap-2 mt-4">
             <MudButton OnClick="@(() => _editingStore = null)">Cancel</MudButton>
@@ -86,17 +87,21 @@
 {
     <MudPaper Class="pa-4 mb-4" Elevation="2">
         <MudText Typo="Typo.h6" Class="mb-2">@(owner.Kind == "ScaleOut" ? $"Add an extent to {owner.Name}" : $"Add an extent to {owner.Name}: make it a scale-out repository")</MudText>
-        <MudText Typo="Typo.body2" Class="mb-3">
-            @if (owner.Kind == "ScaleOut")
-            {
-                <span>A directory on another volume. New chains go to the extent with the most room; existing chains stay where they are until they are moved.</span>
-            }
-            else
-            {
-                <span>@owner.Name becomes the first extent of a new scale-out repository; its jobs write to the scale-out from then on, and its restore points stay where they are.
-                Each chain (a job's restore points of one VM) lives on one extent; new chains go where there is most room.</span>
-            }
-        </MudText>
+        @if (owner.Kind == "ScaleOut")
+        {
+            <Hint Manual="scale-out#add-an-extent" Class="mb-3">
+                A directory on another volume. New <Term Key="chain">chains</Term> go to the <Term Key="extent">extent</Term> with the most room; existing
+                chains stay where they are until they are moved.
+            </Hint>
+        }
+        else
+        {
+            <Hint Manual="scale-out#make-a-repository-a-scale-out-repository" Class="mb-3">
+                @owner.Name becomes the first <Term Key="extent">extent</Term> of a new <Term Key="scale-out-repository">scale-out repository</Term>; its jobs
+                write to the scale-out from then on, and its restore points stay where they are. Each <Term Key="chain">chain</Term> (a job's restore points
+                of one VM) lives on one extent; new chains go where there is most room.
+            </Hint>
+        }
         <MudGrid>
             @if (owner.Kind != "ScaleOut")
             {
@@ -104,7 +109,8 @@
             }
             <MudItem xs="12" md="4"><MudTextField @bind-Value="_extentName" Label="Name of the new extent" Variant="Variant.Outlined" /></MudItem>
             <MudItem xs="12" md="4"><RepositoryHostSelect @bind-Value="_extentHost" Hosts="_hosts" /></MudItem>
-            <MudItem xs="12" md="@(owner.Kind == "ScaleOut" ? 4 : 12)"><MudTextField @bind-Value="_extentPath" Label="@(_extentHost is null ? "Path on another volume" : "Path on the proxy, on another volume")" Variant="Variant.Outlined" /></MudItem>
+            <MudItem xs="12" md="@(owner.Kind == "ScaleOut" ? 4 : 12)"><MudTextField @bind-Value="_extentPath" Label="@(_extentHost is null ? "Path" : "Path on the proxy")" Variant="Variant.Outlined"
+                                                                                               HelperText="@(_extentHost is null ? "On a volume no other extent uses, for example /mnt/lun2/repo." : "On a volume no other extent uses, for example /srv/backup/extent2 or R:\\extent2.")" /></MudItem>
             @if (_extentHost is { } extentHost)
             {
                 <MudItem xs="12"><RepositoryDiskChips Proxy="@_hosts.FirstOrDefault(p => p.Id == extentHost)" Picked="@(path => _extentPath = path)" /></MudItem>
@@ -583,8 +589,11 @@ else
     {
         try
         {
-            await Api.PostAsync($"api/repositories/{repository.Id}/rescan");
-            Snackbar.Add("Rescan finished.", Severity.Success);
+            var result = await Api.PostAsync<RescanResult>($"api/repositories/{repository.Id}/rescan");
+            var imported = result.Imported == 0
+                ? $"Nothing was missing in the catalog of {repository.Name}."
+                : $"{result.Imported} restore point(s) or SQL Server backup(s) of {repository.Name} imported.";
+            Snackbar.Add(result.Elsewhere > 0 ? $"{imported} {result.Elsewhere} left out: the catalog has them in another repository." : imported, Severity.Success);
             await LoadAsync();
         }
         catch (ApiException ex)
@@ -592,6 +601,9 @@ else
             Snackbar.Add(ex.Message, Severity.Error);
         }
     }
+
+    /// <summary>What the import of missing restore points found (the rescan endpoint's answer).</summary>
+    private sealed record RescanResult(int Imported, int Elsewhere);
 
     private async Task RemoveAsync(RepositoryDto repository)
     {

@@ -4,8 +4,14 @@
 @inject IDialogService Dialogs
 @inject IJSRuntime JS
 
-<PageTitle>Backup proxies – backdafuckup</PageTitle>
-<PageHeader Title="Backup Proxies" Description="Machines that read disks for the server: a Linux proxy VM gets vSphere disks hot-added (HotAdd); a Linux or Windows server with SAN access reads array snapshots.">
+<PageTitle>Backup Proxies – backdafuckup</PageTitle>
+<PageHeader Title="Backup Proxies">
+    <DescriptionContent>
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-1">
+            Machines that read disks for the server: a Linux proxy VM gets vSphere disks hot-added (<Term Key="hotadd">HotAdd</Term>); a Linux or Windows
+            server with SAN access reads <Term Key="array-snapshot">array snapshots</Term>.
+        </MudText>
+    </DescriptionContent>
     <Actions><RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="@(() => _adding = true)" Disabled="_adding">Add proxy</MudButton></RoleGate></Actions>
 </PageHeader>
 
@@ -13,7 +19,7 @@
 {
     <MudPaper Class="pa-4 mb-4" Elevation="2">
         <MudText Typo="Typo.h6" Class="mb-3">Add proxy</MudText>
-        <MudTextField @bind-Value="_name" Label="Name" Variant="Variant.Outlined" AutoFocus="true" HelperText="Shown in job logs, e.g. the proxy VM's name." />
+        <MudTextField @bind-Value="_name" Label="Name" Variant="Variant.Outlined" AutoFocus="true" HelperText="Shown in job logs, for example the proxy VM's name." />
         <div class="d-flex gap-2 mt-4">
             <MudButton Variant="Variant.Text" OnClick="@(() => _adding = false)">Cancel</MudButton>
             <MudSpacer />
@@ -55,7 +61,7 @@
                 <MudText Typo="Typo.subtitle2">Run this in a PowerShell started as administrator on that server:</MudText>
                 <div class="d-flex align-start gap-2 mt-1 mb-2">
                     <MudTextField Value="@windowsLine" ReadOnly="true" Variant="Variant.Outlined" Class="mono" Lines="3" FullWidth="true" />
-                    <MudTooltip Text="Copy"><MudIconButton Icon="@Icons.Material.Filled.ContentCopy" OnClick="@(() => CopyAsync(windowsLine))" /></MudTooltip>
+                    <MudTooltip Text="Copy"><MudIconButton Icon="@Icons.Material.Filled.ContentCopy" OnClick="@(() => CopyAsync(windowsLine))" aria-label="Copy" /></MudTooltip>
                 </div>
                 <MudText Typo="Typo.body2" Class="mb-2">
                     It downloads the agent with curl.exe (this server's key pinned, its SHA-256 checked) and runs its install: the program goes to
@@ -104,7 +110,7 @@
                 <MudText Typo="Typo.subtitle2">Run this as root on the proxy machine (or with sudo, as shown):</MudText>
                 <div class="d-flex align-start gap-2 mt-1 mb-2">
                     <MudTextField Value="@oneLiner" ReadOnly="true" Variant="Variant.Outlined" Class="mono" Lines="3" FullWidth="true" />
-                    <MudTooltip Text="Copy"><MudIconButton Icon="@Icons.Material.Filled.ContentCopy" OnClick="@(() => CopyAsync(oneLiner))" /></MudTooltip>
+                    <MudTooltip Text="Copy"><MudIconButton Icon="@Icons.Material.Filled.ContentCopy" OnClick="@(() => CopyAsync(oneLiner))" aria-label="Copy" /></MudTooltip>
                 </div>
                 <MudText Typo="Typo.body2" Class="mb-2">
                     It downloads the agent (its SHA-256 checked, this server's key pinned), installs it with its systemd unit, enrolls it and starts it; the proxy shows as
@@ -148,9 +154,9 @@
 }
 else if (_proxies.Count == 0 && !_adding && _install is null)
 {
-    <MudAlert Severity="Severity.Info">
+    <Hint Manual="proxies#what-a-proxy-does">
         No backup proxy yet. vSphere VMs are backed up and restored through a proxy: add one, then install its agent on a Linux VM in the vCenter.
-    </MudAlert>
+    </Hint>
 }
 else if (_proxies.Count > 0)
 {
@@ -174,7 +180,7 @@ else if (_proxies.Count > 0)
             <MudTd Class="nowrap">
                 @foreach (var capability in context.Capabilities)
                 {
-                    <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="@(capability == "san-v1" ? Color.Success : Color.Default)">@Capability(capability)</MudChip>
+                    <MudTooltip Text="@capability"><MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="@(capability == "san-v1" ? Color.Success : Color.Default)">@Capability(capability)</MudChip></MudTooltip>
                 }
                 @if (context.Online && context.SanRefusal is { } refusal)
                 {
@@ -213,33 +219,33 @@ else if (_proxies.Count > 0)
                 }
             </MudTd>
             <MudTd Style="text-align:right; white-space:nowrap">
-                <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="@(context.ExcludeFromAutomatic ? "Automatic selection may pick it again" : "Leave it out of automatic proxy selection: only jobs that name it use it")">
+                <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="@AutomaticAction(context)">
                     <MudIconButton Icon="@(context.ExcludeFromAutomatic ? Icons.Material.Filled.PanToolAlt : Icons.Material.Outlined.PanToolAlt)" Size="Size.Small"
                                    Color="@(context.ExcludeFromAutomatic ? Color.Primary : Color.Default)" OnClick="@(() => SetAutomaticAsync(context))" Disabled="_busy"
-                                   aria-label="@(context.ExcludeFromAutomatic ? "Automatic selection on" : "Only when named")" />
+                                   aria-label="@AutomaticAction(context)" />
                 </MudTooltip></RoleGate>
-                <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="@(context.TapeEnabled ? "Tape off: the proxy no longer serves tape devices" : "Tape on: the proxy's tape drives and changers become a tape host")">
+                <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="@TapeAction(context)">
                     <MudIconButton Icon="@AppIcons.Tape" Size="Size.Small" Color="@(context.TapeEnabled ? Color.Primary : Color.Default)" OnClick="@(() => SetTapeAsync(context))" Disabled="_busy"
-                                   aria-label="@(context.TapeEnabled ? "Tape off" : "Tape on")" />
+                                   aria-label="@TapeAction(context)" />
                 </MudTooltip></RoleGate>
                 @if (context.TapeEnabled && context.Capabilities.Contains("tape-iscsi-v1"))
                 {
-                    <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="iSCSI tape library: connect the targets of a VTL or iSCSI bridge on this proxy">
-                        <MudIconButton Icon="@Icons.Material.Filled.SettingsEthernet" Size="Size.Small" OnClick="@(() => _iscsiFor = context)" Disabled="_busy" aria-label="iSCSI tape library" />
+                    <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="@IscsiAction">
+                        <MudIconButton Icon="@Icons.Material.Filled.SettingsEthernet" Size="Size.Small" OnClick="@(() => _iscsiFor = context)" Disabled="_busy" aria-label="@IscsiAction" />
                     </MudTooltip></RoleGate>
                 }
                 @if (context.Capabilities.Contains("repository-disks-v1"))
                 {
-                    <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="Repository disks: make a blank LUN of your storage a disk for repositories on this proxy">
+                    <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="@DisksAction">
                         <MudIconButton Icon="@Icons.Material.Filled.Storage" Size="Size.Small" Color="@(context.RepositoryDisksEnabled ? Color.Primary : Color.Default)"
-                                       OnClick="@(() => _disksFor = context)" Disabled="_busy" aria-label="Repository disks" />
+                                       OnClick="@(() => _disksFor = context)" Disabled="_busy" aria-label="@DisksAction" />
                     </MudTooltip></RoleGate>
                 }
-                <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="A new install token; the proxy's current key stops working until it enrolls again.">
-                    <MudIconButton Icon="@Icons.Material.Filled.Key" Size="Size.Small" OnClick="@(() => RenewAsync(context))" Disabled="_busy" />
+                <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="New install token">
+                    <MudIconButton Icon="@Icons.Material.Filled.Key" Size="Size.Small" OnClick="@(() => RenewAsync(context))" Disabled="_busy" aria-label="New install token" />
                 </MudTooltip></RoleGate>
-                <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="Remove">
-                    <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" OnClick="@(() => RemoveAsync(context))" Disabled="_busy" />
+                <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="Remove proxy">
+                    <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" OnClick="@(() => RemoveAsync(context))" Disabled="_busy" aria-label="Remove proxy" />
                 </MudTooltip></RoleGate>
             </MudTd>
         </RowTemplate>
@@ -254,7 +260,7 @@ else if (_proxies.Count > 0)
                                 <div class="d-flex align-center gap-1">
                                     <span class="caption">iSCSI initiator name (list it in the proxy's host object on each array):</span>
                                     <span class="mono">@iqn</span>
-                                    <MudTooltip Text="Copy"><MudIconButton Icon="@Icons.Material.Filled.ContentCopy" Size="Size.Small" OnClick="@(() => CopyAsync(iqn))" /></MudTooltip>
+                                    <MudTooltip Text="Copy"><MudIconButton Icon="@Icons.Material.Filled.ContentCopy" Size="Size.Small" OnClick="@(() => CopyAsync(iqn))" aria-label="Copy" /></MudTooltip>
                                 </div>
                             }
                             @if (context.SanRefusal is { } missing)
@@ -277,10 +283,11 @@ else if (_proxies.Count > 0)
         </ChildRowContent>
     </MudTable>
     </div>
-    <MudText Typo="Typo.caption" Class="help-text mt-2">
-        A job uses a connected proxy whose VM is powered on, has a free SCSI place and sees all datastores of the VM: one on the VM's host first, then one in
-        its cluster, then the one with the fewest disks attached. The session log names the proxy, and why others were not used.
-    </MudText>
+    <Hint Manual="proxies#which-proxy-a-job-uses" Class="mt-2">
+        A job uses a connected proxy whose VM is powered on, has a free SCSI place and sees all datastores of the VM: the proxy that holds the job's
+        repository first, then one on the VM's host, then one in its cluster, then the one with the fewest disks attached. The session log names the
+        proxy, and why others were not used.
+    </Hint>
 }
 
 @code {
@@ -343,16 +350,35 @@ else if (_proxies.Count > 0)
     private static string Missing(string refusal) =>
         refusal.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length is var count && count == 1 ? "1 setting missing" : $"{count} settings missing";
 
+    /// <summary>A capability as the Can column names it; the raw name is the chip's tooltip.</summary>
     private static string Capability(string capability) => capability switch
     {
         "hotadd-v1" => "HotAdd",
         "nbd-v1" => "NBD",
         "san-v1" => "SAN",
         "tape-v1" => "Tape-capable",
+        "tape-iscsi-v1" => "iSCSI tape",
         "repository-v1" => "Repositories",
         "repository-disks-v1" => "Repository disks",
+        "repository-s3-v1" => "S3 repositories",
+        "direct-sources-v1" => "Direct backups",
+        "proxy-to-proxy-v1" => "Proxy to proxy",
+        "copy-local-v1" => "Local copies",
+        "copy-push-v1" => "Copies to proxies",
         _ => capability,
     };
+
+    private const string IscsiAction = "iSCSI tape library: connect the targets of a VTL or iSCSI bridge on this proxy";
+
+    private const string DisksAction = "Repository disks: make a blank LUN of your storage a disk for repositories on this proxy";
+
+    /// <summary>The automatic-selection button's action, as its tooltip and its accessible name.</summary>
+    private static string AutomaticAction(ProxyDto proxy) =>
+        proxy.ExcludeFromAutomatic ? "Automatic selection on: jobs may pick it again" : "Only when named: only jobs that name it use it";
+
+    /// <summary>The tape button's action, as its tooltip and its accessible name.</summary>
+    private static string TapeAction(ProxyDto proxy) =>
+        proxy.TapeEnabled ? "Tape off: the proxy no longer serves tape devices" : "Tape on: the proxy's tape drives and changers become a tape host";
 
     private async Task CreateAsync()
     {

@@ -5,8 +5,8 @@
 @inject IJSRuntime JS
 @inject NavigationManager Navigation
 
-<PageTitle>API tokens – backdafuckup</PageTitle>
-<PageHeader Title="API tokens"
+<PageTitle>API Tokens – backdafuckup</PageTitle>
+<PageHeader Title="API Tokens"
             Description="Scripts call the API with a token instead of a password and act as you; a metrics token lets Prometheus read /metrics and nothing else. Only a hash of each token is stored: copy it when you create it.">
     <Actions>
         <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="OpenNew">New token</MudButton>
@@ -34,7 +34,7 @@ else if (_tokens is null)
 }
 else if (_tokens.Count == 0)
 {
-    <MudAlert Severity="Severity.Info" Class="mb-3">No tokens yet. Create one for each script or tool, so you can delete it on its own.</MudAlert>
+    <Hint Manual="api#create-an-api-token" Class="mb-3">No tokens yet. Create one for each script or tool, so you can delete it on its own.</Hint>
 }
 else
 {
@@ -71,7 +71,7 @@ else
             </MudTd>
             <MudTd Class="c-760">@(context.LastUsedUtc is { } used ? $"{Fmt.Time(used)}{(context.LastUsedFrom is { } from ? $" from {from}" : "")}" : "not yet")</MudTd>
             <MudTd Style="text-align:right">
-                <MudTooltip Text="Delete: scripts with this token get 401 at once">
+                <MudTooltip Text="Delete token">
                     <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" OnClick="@(() => DeleteAsync(context))" aria-label="Delete token" />
                 </MudTooltip>
             </MudTd>
@@ -85,6 +85,7 @@ else
     <MudText Typo="Typo.body2" Class="mb-2">
         Send it in the Authorization header. Requests with a token need no <code>X-BDFU-Request</code> header. Tokens are created here only, signed in
         with your password; a token cannot create tokens. The <MudLink Href="/api-docs" Target="_blank">API reference</MudLink> lists the endpoints.
+        <ManualLink To="api#use-a-token" />
     </MudText>
     <pre class="session-log" style="white-space:pre-wrap;margin:0">curl -H "Authorization: Bearer bdfu_…" @(Navigation.BaseUri)api/jobs
 curl -X POST -H "Authorization: Bearer bdfu_…" -H "Content-Type: application/json" -d '{}' @(Navigation.BaseUri)api/jobs/&lt;job id&gt;/run
@@ -96,7 +97,10 @@ curl -H "Authorization: Bearer bdfu_…" @(Navigation.BaseUri)metrics</pre>
     <DialogContent>
         <MudStack Spacing="2">
             <MudTextField T="string" @bind-Value="_name" Label="Name" HelperText="What uses it, e.g. lab scripts or monitoring." Variant="Variant.Outlined" Immediate="true" MaxLength="100" />
-            <MudSelect T="string" @bind-Value="_scope" Label="Access" Variant="Variant.Outlined" Dense="true">
+            <MudSelect T="string" @bind-Value="_scope" Label="Access" Variant="Variant.Outlined" Dense="true"
+                       HelperText="@(_scope == ApiTokenScopes.Metrics
+                           ? "It reads /metrics and nothing else: put it into Prometheus' scrape configuration. Metrics name VMs, jobs, pools and storages."
+                           : "It can do everything you can in the console, until it expires or you delete it.")">
                 <MudSelectItem T="string" Value="@ApiTokenScopes.Full">Full API access (acts as you)</MudSelectItem>
                 <MudSelectItem T="string" Value="@ApiTokenScopes.Metrics">Metrics only (Prometheus reads /metrics)</MudSelectItem>
             </MudSelect>
@@ -106,11 +110,6 @@ curl -H "Authorization: Bearer bdfu_…" @(Navigation.BaseUri)metrics</pre>
                 <MudSelectItem T="int?" Value="365">after a year</MudSelectItem>
                 <MudSelectItem T="int?" Value="null">never</MudSelectItem>
             </MudSelect>
-            <MudText Typo="Typo.caption" Color="Color.Secondary">
-                @(_scope == ApiTokenScopes.Metrics
-                    ? "The token can read /metrics and nothing else: put it into Prometheus' scrape configuration. Metrics name VMs, jobs, pools and storages."
-                    : "The token can do everything you can in the console, until it expires or you delete it.")
-            </MudText>
         </MudStack>
     </DialogContent>
     <DialogActions>
