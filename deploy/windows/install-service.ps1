@@ -11,19 +11,20 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-Copy-Item -Path (Join-Path $PSScriptRoot "*") -Destination $InstallDir -Recurse -Force -Exclude "install-service.ps1"
-New-Item -ItemType Directory -Force -Path "$env:ProgramData\backdafuckup" | Out-Null
-
 $exe = Join-Path $InstallDir "backdafuckup.exe"
+# An update: stop the running service first, or its files are locked and the copy fails.
 if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
     Stop-Service -Name $ServiceName -Force
     sc.exe delete $ServiceName | Out-Null
     Start-Sleep -Seconds 2
 }
 
+New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+Copy-Item -Path (Join-Path $PSScriptRoot "*") -Destination $InstallDir -Recurse -Force -Exclude "install-service.ps1"
+New-Item -ItemType Directory -Force -Path "$env:ProgramData\backdafuckup" | Out-Null
+
 sc.exe create $ServiceName binPath= "`"$exe`"" start= delayed-auto DisplayName= "backdafuckup backup server" | Out-Null
-sc.exe description $ServiceName "Open-source VM backup for XCP-ng / XenServer" | Out-Null
+sc.exe description $ServiceName "Open-source backup of VMs (XCP-ng, XenServer, vSphere), Kubernetes namespaces and physical computers" | Out-Null
 sc.exe failure $ServiceName reset= 86400 actions= restart/10000/restart/60000/restart/300000 | Out-Null
 if ($InstantRecoveryFirewall) {
     $remote = if ($NfsClients.Count -gt 0) { $NfsClients } else { @("Any") }

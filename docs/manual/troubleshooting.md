@@ -24,7 +24,7 @@ fixes change the setup and need the Administrator role.
 |---|---|---|
 | The service does not start; its log says that the catalog database is not reachable yet. | PostgreSQL is not running, or the server cannot reach it. The server waits up to 3 minutes for it. | Start PostgreSQL and check the host and port in the connection string (see [Catalog database](configuration.md#catalog-database)). |
 | The service stops at once with a database error. | A wrong password or database name in the connection string. | Correct the connection string and restart the service. |
-| Linux: the service does not start, and systemd reports a namespace error. | A path in `ReadWritePaths` of the service unit does not exist. | Create the directory, or remove it from the unit; then `sudo systemctl daemon-reload` and start the service. |
+| Linux: the service does not start, and systemd reports a namespace error. | A path in `ReadWritePaths` of the service unit does not exist. | Create the directory, remove it from the unit, or write a `-` before it (`-/mnt/backup`); then `sudo systemctl daemon-reload` and start the service. |
 | The console asks for a setup token. | No user exists yet. | Read the token from the server log or the file `setup-token` in the data directory (see [First sign-in](installation.md#first-sign-in)). |
 | The browser warns about the server's certificate. | The server uses its own self-signed certificate. | Check the address and accept it, or give the server a certificate of your certificate authority (see the [configuration reference](configuration.md#web-server-port-and-certificate)). |
 | An action is greyed out. | Your role does not allow it. | Hover over it: the tooltip names the role it needs. Ask an administrator. |

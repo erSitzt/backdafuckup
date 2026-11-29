@@ -72,8 +72,9 @@ On Windows, create the same with pgAdmin or `psql`: a login role `backdafuckup` 
    ```
 
 7. Open `/etc/systemd/system/backdafuckup.service` and list every directory that will hold a repository in
-   `ReadWritePaths`, for example `/mnt/backup`. The service may write only to its own directories and to these. Every
-   path listed there must exist, or the service does not start: remove `/mnt/backup` if you do not have it.
+   `ReadWritePaths`, for example `/mnt/backup`. The service may write only to its own directories and to these. Write a
+   `-` before a path that may not exist yet (`-/mnt/backup`); without it, systemd does not start the service while the
+   path is missing.
 8. Start the service:
 
    ```bash

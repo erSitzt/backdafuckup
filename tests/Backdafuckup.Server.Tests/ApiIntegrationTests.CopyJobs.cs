@@ -37,6 +37,11 @@ public sealed partial class ApiIntegrationTests
         Assert.Equal((1, "Files"), (job.Pending, Assert.Single(job.SourceJobs)));
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/api/copy-jobs", new CopyJobRequestDto("Offsite", [first.JobId!.Value], copies.Id), Ct)).StatusCode);
 
+        // The copy job's target cannot be removed from the console while the copy job writes into it, and the answer says why.
+        var remove = await client.DeleteAsync($"/api/repositories/{copies.Id}", Ct);
+        Assert.Equal(HttpStatusCode.Conflict, remove.StatusCode);
+        Assert.Contains("target of the copy job Offsite", await remove.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+
         // The first copy: a new restore point in the copy repository, of no backup job, from the same time.
         var run = await WaitForSessionAsync(client, (await Read<StartedDto>(client.PostAsync($"/api/copy-jobs/{job.Id}/run", null, Ct))).SessionId);
         Assert.True(run.Session.State == "Succeeded", run.Session.Summary);

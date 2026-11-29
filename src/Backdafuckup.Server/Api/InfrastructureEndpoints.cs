@@ -610,12 +610,18 @@ public static class InfrastructureEndpoints
                          (s.State == SessionState.Queued || s.State == SessionState.Running || s.State == SessionState.Stopping),
                     ct))
             {
-                return Results.Problem("SQL Server databases from this repository are published, being restored or exported; unpublish or stop them under Sessions first.", statusCode: StatusCodes.Status409Conflict);
+                return Results.Problem("SQL Server databases from this repository are published, being restored or exported; unpublish or stop them under History first.", statusCode: StatusCodes.Status409Conflict);
             }
 
             if (await db.Jobs.AnyAsync(j => j.RepositoryId == id, ct))
             {
                 return Results.Problem("The repository is still used by backup jobs.", statusCode: StatusCodes.Status409Conflict);
+            }
+
+            // A copy job's target: the catalog refuses the delete anyway, so say why instead of failing on the foreign key.
+            if (await db.CopyJobs.Where(c => c.TargetRepositoryId == id).Select(c => c.Name).ToListAsync(ct) is { Count: > 0 } copyJobs)
+            {
+                return Results.Problem($"The repository is the target of the copy job{(copyJobs.Count == 1 ? "" : "s")} {string.Join(", ", copyJobs)}; change or delete {(copyJobs.Count == 1 ? "it" : "them")} first.", statusCode: StatusCodes.Status409Conflict);
             }
 
             if (await db.Repositories.FindAsync([id], ct) is not { } entity)

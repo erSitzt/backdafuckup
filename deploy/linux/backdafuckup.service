@@ -29,7 +29,8 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 # Add every repository mount point here, e.g. /mnt/backup
-ReadWritePaths=/var/lib/backdafuckup /var/log/backdafuckup /mnt/backup
+# A leading "-" ignores a directory that does not exist (systemd would refuse to start otherwise).
+ReadWritePaths=/var/lib/backdafuckup /var/log/backdafuckup -/mnt/backup
 
 [Install]
 WantedBy=multi-user.target
