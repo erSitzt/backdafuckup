@@ -48,4 +48,35 @@ public sealed partial class ApiIntegrationTests
         await Ok(admin.PutAsJsonAsync("/api/help/tour", new HelpTourStateDto(false), Ct));
         Assert.False((await Read<HelpTourStateDto>(admin.GetAsync("/api/help/tour", Ct))).Seen);
     }
+
+    [Fact]
+    public async Task Getting_started_follows_the_catalog_and_keeps_marks_and_hidden_for_everyone()
+    {
+        var admin = await SignedInClientAsync();
+        var start = await Read<GettingStartedDto>(admin.GetAsync("/api/help/getting-started", Ct));
+        Assert.Equal(["repository", "source", "credentials", "job", "backup", "restore", "users", "key"], start.Steps.Select(s => s.Id));
+        Assert.False(start.Hidden);
+        Assert.False(start.Complete);
+        Assert.All(start.Steps, s => Assert.False(s.Done));
+        Assert.False(start.Steps.Single(s => s.Id == "key").Checked);
+
+        // A repository and a pool: their steps are done by the catalog.
+        await Read<RepositoryDto>(admin.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "Local", Path = Path.Combine(_root, "gs-repo") }, Ct));
+        await Read<ConnectionDto>(admin.PostAsJsonAsync("/api/connections", new CreateConnectionDto { DisplayName = "Lab pool", Address = "xcp1", UserName = "root", Password = "secret" }, Ct));
+        var now = await Read<GettingStartedDto>(admin.GetAsync("/api/help/getting-started", Ct));
+        Assert.True(now.Steps.Single(s => s.Id == "repository").Done);
+        Assert.True(now.Steps.Single(s => s.Id == "source").Done);
+        Assert.Equal(2, now.DoneCount);
+
+        // The key ring has no sign in the catalog: it is marked by hand, and the mark can be taken back.
+        var marked = await Read<GettingStartedDto>(admin.PutAsJsonAsync("/api/help/getting-started", new GettingStartedUpdateDto(Step: "key", Marked: true), Ct));
+        Assert.True(marked.Steps.Single(s => s.Id == "key") is { Done: true, Marked: true });
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/help/getting-started", new GettingStartedUpdateDto(Step: "nope", Marked: true), Ct)).StatusCode);
+        var hidden = await Read<GettingStartedDto>(admin.PutAsJsonAsync("/api/help/getting-started", new GettingStartedUpdateDto(Hidden: true), Ct));
+        Assert.True(hidden.Hidden);
+        Assert.True(hidden.Steps.Single(s => s.Id == "key").Marked);
+        var unmarked = await Read<GettingStartedDto>(admin.PutAsJsonAsync("/api/help/getting-started", new GettingStartedUpdateDto(Step: "key", Marked: false), Ct));
+        Assert.False(unmarked.Steps.Single(s => s.Id == "key").Done);
+        Assert.True(unmarked.Hidden);
+    }
 }

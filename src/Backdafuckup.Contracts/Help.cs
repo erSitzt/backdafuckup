@@ -107,3 +107,22 @@ public sealed record HelpSearchHitDto(string Slug, string ChapterTitle, string? 
 
 /// <summary>Whether the signed-in user has seen (or closed) the guided tour.</summary>
 public sealed record HelpTourStateDto(bool Seen);
+
+/// <summary>The getting-started card on Home: the first steps of a new installation, for administrators.</summary>
+/// <param name="Hidden">An administrator hid the card (it stays hidden for everyone).</param>
+public sealed record GettingStartedDto(IReadOnlyList<GettingStartedStepDto> Steps, bool Hidden)
+{
+    public int DoneCount => Steps.Count(s => s.Done);
+
+    /// <summary>Every step that is not optional is done: the card goes away by itself.</summary>
+    public bool Complete => Steps.All(s => s.Done || s.Optional);
+}
+
+/// <param name="Href">The console page where the step is done.</param>
+/// <param name="Manual">The manual section that explains it (<c>chapter#anchor</c>).</param>
+/// <param name="Checked">The catalog says whether it is done; otherwise an administrator marks it done by hand.</param>
+/// <param name="Marked">Marked done by hand.</param>
+public sealed record GettingStartedStepDto(string Id, string Title, string Text, string Href, string Manual, bool Done, bool Optional, bool Checked, bool Marked);
+
+/// <summary>Changes of the getting-started card: hide or show it, mark a step done by hand or take the mark back.</summary>
+public sealed record GettingStartedUpdateDto(bool? Hidden = null, string? Step = null, bool? Marked = null);

@@ -28,6 +28,21 @@ public static class HelpEndpoints
         help.MapGet("/search", (string? q, string? lang, ManualLibrary manual) => Results.Ok(manual.For(lang).Search(q)))
             .WithDescription("Sections of the manual and glossary entries that contain every word of q, the best first (at most 20).");
 
+        help.MapGet("/getting-started", async (GettingStarted steps, CancellationToken ct) => Results.Ok(await steps.GetAsync(ct)))
+            .WithDescription("The first steps of a new installation with what is done (from the catalog, or marked by hand), for the getting-started card on Home.");
+
+        help.MapPut("/getting-started", async (GettingStartedUpdateDto update, GettingStarted steps, CancellationToken ct) =>
+        {
+            try
+            {
+                return Results.Ok(await steps.UpdateAsync(update, ct));
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        }).WithDescription("Hides or shows the getting-started card for everyone, or marks a step done by hand (Step and Marked).");
+
         help.MapGet("/tour", async (HttpContext http, UserManager<AppUser> users, IDbContextFactory<AppDbContext> dbFactory, CancellationToken ct) =>
         {
             if (await users.GetUserAsync(http.User) is not { } user)

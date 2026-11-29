@@ -16,7 +16,8 @@
         {
             <a href="/help" class="help-toc-link @(IsCurrent("index") ? "current" : null)">@bundle.Index.Title</a>
             var mine = bundle.Chapters.Where(ForMe).ToList();
-            @if (mine.Count > 0 && mine.Count < bundle.Chapters.Count)
+            @* Administrators read nearly every chapter: for them the groups below are the list. *@
+            @if (mine.Count > 0 && !Help.Audiences.Contains(HelpAudiences.Administrator))
             {
                 <div class="help-toc-group">For you</div>
                 @foreach (var chapter in mine)

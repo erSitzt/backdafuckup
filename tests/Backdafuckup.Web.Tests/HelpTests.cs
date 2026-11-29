@@ -29,7 +29,7 @@ public sealed class HelpTests : BunitContext
         [new HelpChapterInfoDto("backup-jobs", "Backup jobs", [HelpAudiences.Administrator, HelpAudiences.Operator], HelpGroups.BackUp, 20, [new("run-a-job-now", "Run a job now", 2)])],
         [JobsTopic, EditorTopic],
         [new HelpTermDto("cbt", "CBT", "Changed block tracking: the hypervisor notes what changed.", "<p>Changed block tracking.</p>")],
-        []);
+        [new HelpTourStepDto("welcome", "Welcome", "This tour."), new HelpTourStepDto("home", "Home", "What needs attention."), new HelpTourStepDto("ready", "Ready", "That is it.")]);
 
     private readonly FakeApi _api = new();
 
@@ -110,6 +110,23 @@ public sealed class HelpTests : BunitContext
         navigation.NavigateTo("/jobs/new");
         cut.WaitForAssertion(() => Assert.Equal("Backup job", cut.Find(".help-drawer-title").TextContent));
         Assert.Equal(HelpView.Page, help.View);
+    }
+
+    [Fact]
+    public async Task The_tour_points_at_its_elements_and_shows_the_first_and_last_stop_in_the_middle()
+    {
+        TestAuth.SignedIn(Services, UserRoles.ReadOnly);
+        var help = Services.GetRequiredService<HelpState>();
+        var requested = 0;
+        help.TourRequested += () => requested++;
+        await help.LoadAsync();
+        Assert.Equal([null, "[data-tour=\"home\"]", null], help.TourStops().Select(s => s.Selector));
+        Assert.Equal("What needs attention.", help.TourStops()[1].Text);
+
+        help.ShowPage();
+        help.RequestTour();
+        Assert.False(help.Open);
+        Assert.Equal(1, requested);
     }
 
     [Fact]

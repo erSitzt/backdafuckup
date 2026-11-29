@@ -66,6 +66,42 @@ public sealed partial class ManualContentTests
     }
 
     [Fact]
+    public void Every_getting_started_step_links_to_a_manual_section()
+    {
+        Assert.All(GettingStarted.Steps, s =>
+        {
+            var (slug, anchor) = ManualContent.SplitTarget(s.Manual);
+            Assert.True(Manual.Resolves(slug, anchor), $"getting-started step {s.Id} links to '{s.Manual}', which the manual does not have.");
+        });
+    }
+
+    [Fact]
+    public void Every_menu_entry_has_a_tour_stop_in_menu_order_and_every_stop_has_its_element()
+    {
+        var web = Path.Combine(RepositoryRoot, "src", "Backdafuckup.Web");
+        var menu = File.ReadAllText(Path.Combine(web, "Layout", "NavMenu.razor"));
+        var layout = File.ReadAllText(Path.Combine(web, "Layout", "MainLayout.razor"));
+
+        // Every entry of the full menu outside the Administration group points at a stop (the group itself is one stop).
+        var full = menu[menu.LastIndexOf("<MudNavMenu", StringComparison.Ordinal)..];
+        var withoutAdministration = AdministrationGroupPattern().Replace(full, "");
+        foreach (Match link in NavLinkPattern().Matches(withoutAdministration))
+        {
+            Assert.True(link.Value.Contains("data-tour=", StringComparison.Ordinal), $"The menu entry {link.Value} has no data-tour.");
+        }
+
+        var stops = Manual.Tour.Select(s => s.Id).ToList();
+        Assert.True(stops.Count >= 3, "The tour needs a first and a last stop and stops between them.");
+        var targets = DataTourPattern().Matches(layout + menu).Select(m => m.Groups[1].Value).Distinct().ToList();
+        Assert.All(targets, t => Assert.True(stops.Contains(t), $"data-tour=\"{t}\" has no stop in docs/manual/tour.md."));
+        Assert.All(stops.Skip(1).SkipLast(1), s => Assert.True(targets.Contains(s), $"The tour stop '{s}' has no element with data-tour=\"{s}\"."));
+
+        // The full menu's stops come in the tour in the order of the menu.
+        var inMenu = DataTourPattern().Matches(full).Select(m => m.Groups[1].Value).Distinct().ToList();
+        Assert.Equal(inMenu, stops.Where(inMenu.Contains).ToList());
+    }
+
+    [Fact]
     public void Examples_use_documentation_addresses_and_names_only()
     {
         foreach (var file in Directory.GetFiles(ManualFolder, "*.md", SearchOption.AllDirectories))
@@ -123,6 +159,15 @@ public sealed partial class ManualContentTests
 
     [GeneratedRegex("<Term[^>]*\\bKey=\"([^\"@]+)\"")]
     private static partial Regex TermPattern();
+
+    [GeneratedRegex("<MudNavGroup Title=\"Administration\".*?</MudNavGroup>", RegexOptions.Singleline)]
+    private static partial Regex AdministrationGroupPattern();
+
+    [GeneratedRegex("<MudNavLink [^>]*>")]
+    private static partial Regex NavLinkPattern();
+
+    [GeneratedRegex("data-tour=\"([^\"]+)\"")]
+    private static partial Regex DataTourPattern();
 
     [GeneratedRegex(@"(?<![\d.])\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(?![\d.])")]
     private static partial Regex Ipv4Pattern();

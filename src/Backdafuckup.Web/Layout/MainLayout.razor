@@ -38,7 +38,7 @@ else
             <a href="/" class="ml-1" title="Dashboard"><img src="img/backdafuckup-banner-512x128.png" alt="backdafuckup" class="appbar-logo" /></a>
             <MudSpacer />
             <MudTooltip Text="Help for this page (F1)">
-                <MudIconButton Icon="@Icons.Material.Filled.HelpOutline" Color="Color.Inherit" Class="mr-2" aria-label="Help for this page" OnClick="Help.Toggle" data-tour="help" />
+                <MudIconButton Icon="@Icons.Material.Filled.HelpOutline" Color="Color.Inherit" Class="mr-2" aria-label="Help for this page" OnClick="Help.Toggle" data-tour="help-for-this-page" />
             </MudTooltip>
             @if (_about is { } about)
             {
@@ -103,6 +103,7 @@ else
         Navigation.LocationChanged += OnLocationChanged;
         Auth.Changed += OnAuthChanged;
         Help.Changed += OnHelpChanged;
+        Help.TourRequested += OnTourRequested;
         await Auth.InitializeAsync();
     }
 
@@ -119,6 +120,60 @@ else
             catch (JSException)
             {
             }
+
+            await StartTourOnceAsync();
+        }
+    }
+
+    /// <summary>The tour starts by itself once per user, after the first sign-in (the server remembers it).</summary>
+    private async Task StartTourOnceAsync()
+    {
+        try
+        {
+            if ((await Api.GetAsync<HelpTourStateDto>("api/help/tour")).Seen)
+            {
+                return;
+            }
+        }
+        catch (ApiException)
+        {
+            return;
+        }
+
+        await StartTourAsync();
+    }
+
+    private void OnTourRequested() => InvokeAsync(StartTourAsync);
+
+    private async Task StartTourAsync()
+    {
+        if (await Help.LoadAsync() is null || _self is null)
+        {
+            return;
+        }
+
+        _drawerOpen = true;
+        StateHasChanged();
+        // Let the menu open and the help close before the tour looks for its elements.
+        await Task.Delay(300);
+        try
+        {
+            await JS.InvokeVoidAsync("bdfuTour.start", Help.TourStops(), new { close = "Close", back = "Back", next = "Next", done = "Done" }, _self);
+        }
+        catch (JSException)
+        {
+        }
+    }
+
+    [JSInvokable]
+    public async Task TourClosed(bool finished)
+    {
+        try
+        {
+            await Api.PutAsync<HelpTourStateDto>("api/help/tour", new HelpTourStateDto(true));
+        }
+        catch (ApiException)
+        {
         }
     }
 
@@ -178,6 +233,7 @@ else
     {
         Auth.Changed -= OnAuthChanged;
         Help.Changed -= OnHelpChanged;
+        Help.TourRequested -= OnTourRequested;
         Navigation.LocationChanged -= OnLocationChanged;
         _self?.Dispose();
     }

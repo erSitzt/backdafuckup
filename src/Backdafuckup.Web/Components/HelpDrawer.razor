@@ -61,7 +61,10 @@
                 }
                 <MudDivider Class="my-4" />
                 <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">Hover over a symbol to see what it does; most fields explain themselves in the line below them.</MudText>
-                <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Filled.LibraryBooks" OnClick="@(() => Open("/help"))">Open the manual</MudButton>
+                <div class="d-flex flex-wrap gap-2">
+                    <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.Tour" OnClick="Help.RequestTour">Take the tour</MudButton>
+                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Filled.LibraryBooks" OnClick="@(() => Open("/help"))">Open the manual</MudButton>
+                </div>
                 break;
 
             case HelpView.Section:

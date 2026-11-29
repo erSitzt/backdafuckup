@@ -29,6 +29,9 @@ public sealed class HelpState(ApiClient api, AuthState auth)
 
     public event Action? Changed;
 
+    /// <summary>Someone asked for the guided tour (the layout starts it).</summary>
+    public event Action? TourRequested;
+
     public HelpBundleDto? Bundle { get; private set; }
 
     public bool Open { get; private set; }
@@ -102,6 +105,24 @@ public sealed class HelpState(ApiClient api, AuthState auth)
     {
         Query = query;
         Show(HelpView.Search);
+    }
+
+    /// <summary>Closes the drawer and starts the guided tour.</summary>
+    public void RequestTour()
+    {
+        Open = false;
+        Changed?.Invoke();
+        TourRequested?.Invoke();
+    }
+
+    /// <summary>
+    /// The tour's stops for the script: the first and the last stop are shown in the middle, every other one points at the
+    /// element with its <c>data-tour</c> value (and is skipped when that element is not visible).
+    /// </summary>
+    public IReadOnlyList<TourStop> TourStops()
+    {
+        var steps = Bundle?.Tour ?? [];
+        return [.. steps.Select((s, i) => new TourStop(i == 0 || i == steps.Count - 1 ? null : $"[data-tour=\"{s.Id}\"]", s.Title, s.Text))];
     }
 
     public void Close()
@@ -238,6 +259,10 @@ public sealed class HelpState(ApiClient api, AuthState auth)
         return value;
     }
 }
+
+/// <summary>A stop of the guided tour as the script takes it.</summary>
+/// <param name="Selector">The element to point at; null for a stop in the middle of the screen.</param>
+public sealed record TourStop(string? Selector, string Title, string Text);
 
 /// <summary>Finds the page help whose route templates match a console path.</summary>
 public static class HelpRoutes

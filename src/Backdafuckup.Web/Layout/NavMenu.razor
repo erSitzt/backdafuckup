@@ -7,57 +7,57 @@
 {
     @* A SQL publisher without a global role: its pages only (the server refuses the others). *@
     <MudNavMenu Class="pt-2">
-        <MudNavLink Href="/sql/databases" Icon="@AppIcons.Database">SQL Server</MudNavLink>
-        <MudNavLink Href="/api-tokens" Icon="@AppIcons.ApiToken">API Tokens</MudNavLink>
-        <MudNavLink Href="/help" Icon="@AppIcons.Help">Help</MudNavLink>
-        <MudNavLink Href="/about" Icon="@AppIcons.About">About</MudNavLink>
+        <MudNavLink Href="/sql/databases" Icon="@AppIcons.Database" data-tour="sql-server">SQL Server</MudNavLink>
+        <MudNavLink Href="/api-tokens" Icon="@AppIcons.ApiToken" data-tour="api-tokens">API Tokens</MudNavLink>
+        <MudNavLink Href="/help" Icon="@AppIcons.Help" data-tour="help">Help</MudNavLink>
+        <MudNavLink Href="/about" Icon="@AppIcons.About" data-tour="about">About</MudNavLink>
     </MudNavMenu>
 }
 else if (Auth.ScopedOnly)
 {
     @* Roles on object groups only: the pages of the groups' VMs and computers (the infrastructure pages are for global roles). *@
     <MudNavMenu Class="pt-2">
-        <MudNavLink Href="/jobs" Icon="@AppIcons.Job">Backup Jobs</MudNavLink>
-        <MudNavLink Href="/sessions" Icon="@AppIcons.History">History</MudNavLink>
-        <MudNavLink Href="/backups" Icon="@AppIcons.Backups">Backups &amp; Restore</MudNavLink>
+        <MudNavLink Href="/jobs" Icon="@AppIcons.Job" data-tour="backup-jobs">Backup Jobs</MudNavLink>
+        <MudNavLink Href="/sessions" Icon="@AppIcons.History" data-tour="history">History</MudNavLink>
+        <MudNavLink Href="/backups" Icon="@AppIcons.Backups" data-tour="backups--restore">Backups &amp; Restore</MudNavLink>
         @if (Auth.HasScopedAtLeast(UserRoles.RestoreOperator))
         {
-            <MudNavLink Href="/instant-recovery" Icon="@Icons.Material.Filled.Bolt">Instant Recovery</MudNavLink>
+            <MudNavLink Href="/instant-recovery" Icon="@Icons.Material.Filled.Bolt" data-tour="instant-recovery">Instant Recovery</MudNavLink>
         }
-        <MudNavLink Href="/sql/databases" Icon="@AppIcons.Database">SQL Server</MudNavLink>
-        <MudNavLink Href="/api-tokens" Icon="@AppIcons.ApiToken">API Tokens</MudNavLink>
-        <MudNavLink Href="/help" Icon="@AppIcons.Help">Help</MudNavLink>
-        <MudNavLink Href="/about" Icon="@AppIcons.About">About</MudNavLink>
+        <MudNavLink Href="/sql/databases" Icon="@AppIcons.Database" data-tour="sql-server">SQL Server</MudNavLink>
+        <MudNavLink Href="/api-tokens" Icon="@AppIcons.ApiToken" data-tour="api-tokens">API Tokens</MudNavLink>
+        <MudNavLink Href="/help" Icon="@AppIcons.Help" data-tour="help">Help</MudNavLink>
+        <MudNavLink Href="/about" Icon="@AppIcons.About" data-tour="about">About</MudNavLink>
     </MudNavMenu>
 }
 else
 {
     <MudNavMenu Class="pt-2">
-        <MudNavLink Href="/" Match="NavLinkMatch.All" Icon="@AppIcons.Home">Home</MudNavLink>
-        <MudNavLink Href="/jobs" Icon="@AppIcons.Job">Backup Jobs</MudNavLink>
-        <MudNavLink Href="/sessions" Icon="@AppIcons.History">History</MudNavLink>
+        <MudNavLink Href="/" Match="NavLinkMatch.All" Icon="@AppIcons.Home" data-tour="home">Home</MudNavLink>
+        <MudNavLink Href="/jobs" Icon="@AppIcons.Job" data-tour="backup-jobs">Backup Jobs</MudNavLink>
+        <MudNavLink Href="/sessions" Icon="@AppIcons.History" data-tour="history">History</MudNavLink>
         <MudNavGroup Title="Restore" Icon="@AppIcons.Restore" Expanded="true">
-            <MudNavLink Href="/backups" Icon="@AppIcons.Backups">Backups &amp; Restore</MudNavLink>
-            <MudNavLink Href="/instant-recovery" Icon="@Icons.Material.Filled.Bolt">Instant Recovery</MudNavLink>
-            <MudNavLink Href="/sql/databases" Icon="@AppIcons.Database">SQL Server</MudNavLink>
+            <MudNavLink Href="/backups" Icon="@AppIcons.Backups" data-tour="backups--restore">Backups &amp; Restore</MudNavLink>
+            <MudNavLink Href="/instant-recovery" Icon="@Icons.Material.Filled.Bolt" data-tour="instant-recovery">Instant Recovery</MudNavLink>
+            <MudNavLink Href="/sql/databases" Icon="@AppIcons.Database" data-tour="sql-server">SQL Server</MudNavLink>
         </MudNavGroup>
         <MudNavGroup Title="Sources" Icon="@AppIcons.Sources" Expanded="true">
-            <MudNavLink Href="/infrastructure/pools" Icon="@AppIcons.Pool">Virtualization</MudNavLink>
-            <MudNavLink Href="/infrastructure/kubernetes" Icon="@AppIcons.Kubernetes">Kubernetes Clusters</MudNavLink>
-            <MudNavLink Href="/infrastructure/computers" Icon="@AppIcons.PhysicalComputer">Computers</MudNavLink>
-            <MudNavLink Href="/inventory" Icon="@AppIcons.Inventory">Inventory</MudNavLink>
+            <MudNavLink Href="/infrastructure/pools" Icon="@AppIcons.Pool" data-tour="virtualization">Virtualization</MudNavLink>
+            <MudNavLink Href="/infrastructure/kubernetes" Icon="@AppIcons.Kubernetes" data-tour="kubernetes-clusters">Kubernetes Clusters</MudNavLink>
+            <MudNavLink Href="/infrastructure/computers" Icon="@AppIcons.PhysicalComputer" data-tour="computers">Computers</MudNavLink>
+            <MudNavLink Href="/inventory" Icon="@AppIcons.Inventory" data-tour="inventory">Inventory</MudNavLink>
         </MudNavGroup>
         <MudNavGroup Title="Backup Infrastructure" Icon="@AppIcons.Infrastructure" Expanded="true">
-            <MudNavLink Href="/infrastructure/repositories" Icon="@AppIcons.Repository">Repositories</MudNavLink>
-            <MudNavLink Href="/infrastructure/proxies" Icon="@AppIcons.Proxy">Backup Proxies</MudNavLink>
-            <MudNavLink Href="/infrastructure/agents" Icon="@AppIcons.Agent">Guest Agents</MudNavLink>
+            <MudNavLink Href="/infrastructure/repositories" Icon="@AppIcons.Repository" data-tour="repositories">Repositories</MudNavLink>
+            <MudNavLink Href="/infrastructure/proxies" Icon="@AppIcons.Proxy" data-tour="backup-proxies">Backup Proxies</MudNavLink>
+            <MudNavLink Href="/infrastructure/agents" Icon="@AppIcons.Agent" data-tour="guest-agents">Guest Agents</MudNavLink>
         </MudNavGroup>
         <MudNavGroup Title="Storage Hardware" Icon="@AppIcons.StorageHardware" Expanded="true">
-            <MudNavLink Href="/infrastructure/storage-systems" Icon="@AppIcons.StorageSystem">Storage Systems</MudNavLink>
-            <MudNavLink Href="/infrastructure/tape" Icon="@AppIcons.Tape">Tape</MudNavLink>
+            <MudNavLink Href="/infrastructure/storage-systems" Icon="@AppIcons.StorageSystem" data-tour="storage-systems">Storage Systems</MudNavLink>
+            <MudNavLink Href="/infrastructure/tape" Icon="@AppIcons.Tape" data-tour="tape">Tape</MudNavLink>
         </MudNavGroup>
         @* Folded away unless one of its pages is open. *@
-        <MudNavGroup Title="Administration" Icon="@AppIcons.Administration" @bind-Expanded="_administration">
+        <MudNavGroup Title="Administration" Icon="@AppIcons.Administration" @bind-Expanded="_administration" data-tour="administration">
             @if (Auth.Can(UserRoles.Administrator))
             {
                 <MudNavLink Href="/administration/users" Icon="@Icons.Material.Filled.ManageAccounts">Users &amp; Roles</MudNavLink>
@@ -65,11 +65,11 @@ else
                 <MudNavLink Href="/administration/settings" Icon="@AppIcons.Settings">Settings</MudNavLink>
             }
             <MudNavLink Href="/infrastructure/credentials" Icon="@AppIcons.Credential">Credentials</MudNavLink>
-            <MudNavLink Href="/api-tokens" Icon="@AppIcons.ApiToken">API Tokens</MudNavLink>
+            <MudNavLink Href="/api-tokens" Icon="@AppIcons.ApiToken" data-tour="api-tokens">API Tokens</MudNavLink>
             <MudNavLink Href="/api-docs" Target="_blank" Icon="@AppIcons.ApiReference">API Reference</MudNavLink>
-            <MudNavLink Href="/about" Icon="@AppIcons.About">About</MudNavLink>
+            <MudNavLink Href="/about" Icon="@AppIcons.About" data-tour="about">About</MudNavLink>
         </MudNavGroup>
-        <MudNavLink Href="/help" Icon="@AppIcons.Help">Help</MudNavLink>
+        <MudNavLink Href="/help" Icon="@AppIcons.Help" data-tour="help">Help</MudNavLink>
     </MudNavMenu>
 }
 

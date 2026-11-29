@@ -396,3 +396,14 @@ html, body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helveti
 .empty-state-icon { flex: 0 0 auto; font-size: 2.25rem !important; color: var(--mud-palette-text-disabled); }
 .empty-state-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .empty-state-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+
+/* ---- Guided tour (spec 2026-11-29-1617; from Inventory's tour) ---- */
+.tour-mask { position: fixed; z-index: 2000; border-radius: 8px; box-shadow: 0 0 0 9999px rgba(15, 23, 42, .55); pointer-events: none; transition: all .2s ease; }
+.tour-shield { position: fixed; inset: 0; z-index: 2000; }
+.tour-bubble { position: fixed; z-index: 2001; padding: 16px; border-radius: 12px; background: var(--mud-palette-surface); color: var(--mud-palette-text-primary); box-shadow: 0 10px 30px rgba(0, 0, 0, .3); font-family: var(--mud-typography-default-family, Roboto, Helvetica, Arial, sans-serif); }
+.tour-head { display: flex; align-items: baseline; gap: 8px; font-size: 1.05rem; }
+.tour-count { margin-left: auto; font-size: .8rem; color: var(--mud-palette-text-secondary); }
+.tour-bubble p { margin: 8px 0 14px; line-height: 1.45; }
+.tour-actions { display: flex; gap: 8px; }
+.tour-actions button { padding: 6px 12px; border: 1px solid var(--mud-palette-lines-default); border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.tour-actions .tour-primary { border-color: var(--mud-palette-primary); background: var(--mud-palette-primary); color: var(--mud-palette-primary-text); }
