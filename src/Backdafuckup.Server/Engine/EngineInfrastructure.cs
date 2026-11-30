@@ -239,6 +239,55 @@ public sealed class RepositoryManager(
             ? lazy.Value.Result
             : null;
 
+    // The task slots of each repository (its "Max concurrent tasks"), shared by every session of this server.
+    private readonly ConcurrentDictionary<Guid, TaskSlots> _slots = new();
+
+    /// <summary>
+    /// A task slot of the repository: at most its MaxConcurrentTasks disks (or volumes) are written into it at the same
+    /// time, over all sessions. <paramref name="waiting"/> hears when none is free. Disposing the result frees the slot.
+    /// </summary>
+    public async Task<IDisposable> AcquireTaskSlotAsync(Guid repositoryId, Action<string>? waiting, CancellationToken cancellationToken)
+    {
+        int limit;
+        string name;
+        await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var row = await db.Repositories.AsNoTracking().Where(r => r.Id == repositoryId).Select(r => new { r.Name, r.MaxConcurrentTasks })
+                .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+            (limit, name) = (Math.Max(1, row?.MaxConcurrentTasks ?? 4), row?.Name ?? repositoryId.ToString());
+        }
+
+        // A changed limit takes effect for new slots; the ones in use are freed into the old gate.
+        var slots = _slots.AddOrUpdate(repositoryId, _ => new TaskSlots(limit), (_, current) => current.Limit == limit ? current : new TaskSlots(limit));
+        if (!await slots.Gate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
+        {
+            waiting?.Invoke($"waiting for a free task slot of repository {name}: all {limit} are in use (Max concurrent tasks)");
+            await slots.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return new SlotRelease(slots.Gate);
+    }
+
+    private sealed class TaskSlots(int limit)
+    {
+        public int Limit => limit;
+
+        public SemaphoreSlim Gate { get; } = new(limit, limit);
+    }
+
+    private sealed class SlotRelease(SemaphoreSlim gate) : IDisposable
+    {
+        private int _released;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 0)
+            {
+                gate.Release();
+            }
+        }
+    }
+
     /// <summary>
     /// Refuses new opens of the repository with <paramref name="reason"/>, waits up to <paramref name="wait"/> until
     /// what is open is idle (no pins, writers or garbage collection), then closes it, which releases its directory.

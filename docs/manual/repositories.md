@@ -91,8 +91,9 @@ You need the Administrator role.
 7. **Compression level:** keep 3. 0 turns compression off; higher levels store less and take more processor time.
 8. **Pack file size:** keep **64 MiB (recommended)**. Choose 256 MiB for a repository that you copy to tape or keep on
    network storage, 16 MiB for a small repository.
-9. Leave **Max concurrent tasks** as it is. How many VMs and disks a job reads at the same time is set in the job under
-   **Transport and performance**.
+9. **Max concurrent tasks:** how many disks may be written into the repository at the same time, by all jobs together
+   (default 4). A disk over the limit waits for a free slot, and its session log says so. Lower it for a slow volume;
+   how many VMs and disks one job reads at the same time is set in the job under **Transport and performance**.
 10. Select **Add**.
 
 The repository appears under **On the backup server**. Choose it as the **Backup repository** of a job

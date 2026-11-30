@@ -911,6 +911,8 @@ internal sealed class VmBackupTask(
             await gate.WaitAsync(failed.Token).ConfigureAwait(false);
             try
             {
+                // A task slot of the target repository: its limit counts the disks written into it by every session.
+                using var slot = await targets.TaskSlotAsync(_repositoryId, waiting => _log.Info($"{DiskNoun} {disk.Name}: {waiting}."), failed.Token).ConfigureAwait(false);
                 results[index] = await BackupDiskAsync(backup, writer, disk, baseline, baseReader, failed.Token).ConfigureAwait(false);
             }
             catch
@@ -1898,6 +1900,10 @@ internal sealed class VmBackupTask(
 internal sealed class ChainTargets(ScaleOut.RepositoryScope scope, ScaleOut.RepositoryPlacement placement, ScaleOut.ChainLocks locks, RepositoryManager repositories)
 {
     public ScaleOut.RepositoryScope Scope => scope;
+
+    /// <summary>A task slot of the repository a disk is written into (see <see cref="RepositoryManager.AcquireTaskSlotAsync"/>).</summary>
+    public Task<IDisposable> TaskSlotAsync(Guid repositoryId, Action<string> waiting, CancellationToken cancellationToken) =>
+        repositories.AcquireTaskSlotAsync(repositoryId, waiting, cancellationToken);
 
     public async Task<ChainTarget> AcquireAsync(BackupJob job, BackupJobObject vm, IOperationLog log, CancellationToken cancellationToken)
     {

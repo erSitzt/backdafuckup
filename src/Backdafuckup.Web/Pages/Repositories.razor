@@ -49,7 +49,7 @@
                 </MudSelect>
             </MudItem>
             <MudItem xs="12" md="4"><MudNumericField @bind-Value="_compression" Label="Compression level" Min="0" Max="19" Variant="Variant.Outlined" HelperText="1 (fast) to 19 (small). 0: off." /></MudItem>
-            <MudItem xs="12" md="4"><MudNumericField @bind-Value="_maxTasks" Label="Max concurrent tasks" Min="1" Max="32" Variant="Variant.Outlined" /></MudItem>
+            <MudItem xs="12" md="4"><MudNumericField @bind-Value="_maxTasks" Label="Max concurrent tasks" Min="1" Max="32" Variant="Variant.Outlined" HelperText="Disks written into it at the same time, by all jobs together." /></MudItem>
             <MudItem xs="12" md="4">
                 <MudSelect T="int" @bind-Value="_packMiB" Label="Pack file size" Variant="Variant.Outlined" HelperText="Chunks are stored in files of this size.">
                     <MudSelectItem T="int" Value="64">64 MiB (recommended)</MudSelectItem>
