@@ -180,6 +180,8 @@ public static class EndpointRoles
         // settings
         ["GET /api/settings/data-path"] = Security.Policies.ReadOnly,
         ["PUT /api/settings/data-path"] = Security.Policies.Administer,
+        ["GET /api/settings/key-ring"] = Security.Policies.Administer,
+        ["POST /api/settings/key-ring/export"] = Security.Policies.Administer, // the key ring, encrypted with the caller's passphrase
         // setup
         ["POST /api/setup"] = Anonymous,
         ["GET /api/setup/status"] = Anonymous,

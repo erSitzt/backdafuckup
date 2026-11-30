@@ -11,7 +11,7 @@ namespace Backdafuckup.Server.Help;
 /// the catalog shows it (a repository exists, a backup succeeded …); a step without such a sign is marked by hand. The
 /// marks and "hidden" are one setting for the whole installation, because its setup is shared by its administrators.
 /// </summary>
-public sealed class GettingStarted(IDbContextFactory<AppDbContext> dbFactory, AdSettingsStore directory, OidcSettingsStore identityProvider)
+public sealed class GettingStarted(IDbContextFactory<AppDbContext> dbFactory, AdSettingsStore directory, OidcSettingsStore identityProvider, Hosting.KeyRingBackup keyRing)
 {
     public const string SettingKey = "help.getting-started";
 
@@ -36,11 +36,12 @@ public sealed class GettingStarted(IDbContextFactory<AppDbContext> dbFactory, Ad
         var backup = await db.Sessions.AnyAsync(s => s.Kind == SessionKind.Backup && succeeded.Contains(s.State), cancellationToken).ConfigureAwait(false);
         var restore = await db.Sessions.AnyAsync(s => RestoreKinds.Contains(s.Kind) && succeeded.Contains(s.State), cancellationToken).ConfigureAwait(false);
         var users = await db.Users.CountAsync(cancellationToken).ConfigureAwait(false) > 1 || directory.Current.Usable || identityProvider.Current.Usable;
+        var key = await keyRing.CurrentAsync(cancellationToken).ConfigureAwait(false);
 
         var done = new Dictionary<string, bool?>(StringComparer.Ordinal)
         {
             ["repository"] = repository, ["source"] = source, ["credentials"] = credentials, ["job"] = job,
-            ["backup"] = backup, ["restore"] = restore, ["users"] = users, ["key"] = null,
+            ["backup"] = backup, ["restore"] = restore, ["users"] = users, ["key"] = key,
         };
         return new GettingStartedDto(
             [.. Steps.Select(s =>
@@ -69,8 +70,8 @@ public sealed class GettingStarted(IDbContextFactory<AppDbContext> dbFactory, Ad
         new("restore", "Test a restore", "Restore a few files or a VM as a new VM: a backup is proven only by a restore.", "/backups", "restore"),
         new("users", "Add users or connect a directory", "Give your colleagues roles, or let them sign in with Active Directory or an identity provider.",
             "/administration/users", "users-and-roles", Optional: true),
-        new("key", "Back up the server's key ring", "Without it, every stored password must be entered again after a loss of the server.",
-            "/help/server#back-up-the-server", "server#back-up-the-server"),
+        new("key", "Export the server's key ring", "Without it, every stored password must be entered again after a loss of the server. A new key needs a new export.",
+            "/administration/settings?tab=key-ring", "server#export-the-key-ring"),
     ];
 
     public async Task<GettingStartedDto> UpdateAsync(GettingStartedUpdateDto update, CancellationToken cancellationToken)

@@ -39,23 +39,78 @@ key ring. Back up:
    sudo -u postgres pg_dump -Fc -f /var/backups/backdafuckup-catalog.dump backdafuckup
    ```
 
-2. The key ring, the certificate and the installation id: `keys`, `server-certificate.pfx` and `installation-id` in
-   the data directory. The key ring gains a new key from time to time; back it up together with the catalog.
-3. The configuration, `appsettings.json`.
+2. The key ring, as an export (see [Export the key ring](#export-the-key-ring)). Export it again when the server
+   gains a new key, about every 90 days: **Home** then says so.
+3. The certificate and the installation id: `server-certificate.pfx` and `installation-id` in the data directory.
+4. The configuration, `appsettings.json`.
 
-Keep the copies away from the server, and keep the key ring as safe as the passwords it protects.
+Keep the copies away from the server. Keep the key ring's file and its passphrase apart from each other.
+
+## Export the key ring
+
+The key ring encrypts every password and secret the server stores. Its export is a file encrypted with a passphrase
+that you choose. With the file and the passphrase, a new server reads the stored secrets, on Linux and on Windows.
 
 > [!IMPORTANT]
-> On Windows, the server protects its key ring with a key of the Windows installation itself. A copy of it can be read
-> only by that same Windows installation, for example after you restore the whole machine from an image. On a new
-> Windows machine, the stored passwords and secrets must be entered again.
+> On Windows, the key ring in the data directory is protected with a key of the Windows installation itself: a copy of
+> the folder can be read only by that same installation, for example after you restore the whole machine from an image.
+> Only the export brings the key ring to another machine.
+
+You need the Administrator role.
+
+1. Open **Administration → Settings** and the tab **Key ring**.
+2. Enter a passphrase of at least 12 characters, twice.
+3. Select **Export**. Deriving the key from the passphrase takes a few seconds; then the browser saves the file
+   `backdafuckup-keys-<date>.bdfukeys`.
+
+The tab shows when the key ring was last exported, by whom, and whether that export still holds every key. The server
+adds a new key about every 90 days and encrypts the secrets stored from then on with it. Until you export again,
+**Home** lists "The key ring has a key that its last export lacks" under **Needs attention**, and the step
+**Export the server's key ring** of **Getting started** is open again.
+
+On the server host, the command `export-keys` writes the same file, for example from a scheduled task. It asks for
+the passphrase twice; from a pipe it reads the first line. Copy the file away from the server afterwards.
+
+Linux:
+
+```bash
+sudo -u backdafuckup /opt/backdafuckup/backdafuckup export-keys /var/lib/backdafuckup/backdafuckup-keys.bdfukeys
+```
+
+Windows, in a PowerShell started as administrator:
+
+```powershell
+& "$env:ProgramFiles\backdafuckup\backdafuckup.exe" export-keys D:\backup\backdafuckup-keys.bdfukeys
+```
+
+Without the passphrase, the file cannot be read. Each export and import is recorded in the audit log.
+
+## Import the key ring on a new server
+
+Run `import-keys` on the new server's host before its service starts, after its configuration (`appsettings.json`)
+is in place. It asks for the passphrase, writes the keys into the data directory and protects them as this machine
+protects its own keys. Keys that are there already stay as they are.
+
+Linux:
+
+```bash
+sudo -u backdafuckup /opt/backdafuckup/backdafuckup import-keys /var/lib/backdafuckup/backdafuckup-keys.bdfukeys
+```
+
+Windows, in a PowerShell started as administrator:
+
+```powershell
+& "$env:ProgramFiles\backdafuckup\backdafuckup.exe" import-keys C:\Temp\backdafuckup-keys.bdfukeys
+```
+
+Then start the service. If it was running, restart it. Delete the file from the server once the service runs.
 
 The backups themselves need a second copy too: a [backup copy job](copy-jobs.md) into another repository, or
 [tape](tape.md).
 
 ## Restore the server after a loss
 
-With a catalog backup and the key ring: install a new server and bring both back, as described in
+With a catalog backup and the key ring's export: install a new server and bring both back, as described in
 [Move the server to another machine](#move-the-server-to-another-machine).
 
 With the repositories only:
@@ -115,8 +170,9 @@ Move to a machine with the same operating system, and install the same version o
 
 1. On the old server, wait until no session runs. Then stop its service and disable it, so that it does not start
    again.
-2. Back up the catalog (see [Back up the server](#back-up-the-server)), and copy `keys`, `server-certificate.pfx`,
-   `installation-id` and `appsettings.json`.
+2. Back up the catalog (see [Back up the server](#back-up-the-server)), export the key ring (see
+   [Export the key ring](#export-the-key-ring)), and copy `server-certificate.pfx`, `installation-id` and
+   `appsettings.json`.
 3. On the new machine, install PostgreSQL and backdafuckup as described in [Installation](installation.md), but do not
    start the service yet. On Windows, stop it after the installation.
 4. Restore the catalog into the new, empty database:
@@ -128,7 +184,8 @@ Move to a machine with the same operating system, and install the same version o
 
 5. Put the copied files into the new data directory and the configuration directory. Check the connection string in
    `appsettings.json`. On Linux, give the files to the service user:
-   `sudo chown -R backdafuckup:backdafuckup /var/lib/backdafuckup`.
+   `sudo chown -R backdafuckup:backdafuckup /var/lib/backdafuckup`. Then import the key ring (see
+   [Import the key ring on a new server](#import-the-key-ring-on-a-new-server)).
 6. Make the repositories available under the same paths as before: the same mount points (allowed in the service's
    `ReadWritePaths`, see [Prepare a volume on the backup server](repositories.md#prepare-a-volume-on-the-backup-server))
    or the same drive letters. The console cannot change a repository's path.
@@ -140,8 +197,7 @@ Move to a machine with the same operating system, and install the same version o
 9. Check that **Backup Infrastructure → Repositories** shows every repository online, and that **Backup Proxies** and
    **Guest Agents** show their machines online.
 
-On Windows, the copied key ring cannot be read on the new machine (see [Back up the server](#back-up-the-server)):
-enter the stored passwords and secrets again after the move. Run the PostgreSQL programs (`pg_dump.exe`,
+Without an export of the key ring, enter the stored passwords and secrets again after the move. Run the PostgreSQL programs (`pg_dump.exe`,
 `createdb.exe`, `pg_restore.exe`) from the `bin` folder of your PostgreSQL installation.
 
 > [!WARNING]

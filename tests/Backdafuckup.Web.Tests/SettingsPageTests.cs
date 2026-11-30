@@ -1,4 +1,5 @@
 using System.Net;
+using AngleSharp.Dom;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Backdafuckup.Contracts;
@@ -27,12 +28,32 @@ public sealed class SettingsPageTests : BunitContext
     }
 
     [Fact]
+    public void The_key_ring_tab_says_that_the_last_export_lacks_a_key_and_exports_only_with_a_long_enough_passphrase_given_twice()
+    {
+        Render<MudPopoverProvider>();
+        Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/administration/settings?tab=key-ring");
+        var cut = Render<Settings>();
+        cut.WaitForAssertion(() => Assert.Contains("The key ring has a key that the last export lacks", cut.Markup, StringComparison.Ordinal));
+        Assert.Contains("1 key(s)", cut.Markup, StringComparison.Ordinal);
+        IElement Export() => cut.FindAll("button").Single(b => b.TextContent.Trim() == "Export");
+        Assert.True(Export().HasAttribute("disabled"));
+
+        var fields = cut.FindAll("input[type=password]");
+        fields[0].Input("correct horse battery");
+        cut.FindAll("input[type=password]")[1].Input("correct horse batter");
+        Assert.True(Export().HasAttribute("disabled"));
+        Assert.Contains("The two passphrases differ.", cut.Markup, StringComparison.Ordinal);
+        cut.FindAll("input[type=password]")[1].Input("correct horse battery");
+        Assert.False(Export().HasAttribute("disabled"));
+    }
+
+    [Fact]
     public void The_sign_in_sources_are_tabs_and_save_their_own_settings()
     {
         Render<MudPopoverProvider>();
         var cut = Render<Settings>();
         cut.WaitForAssertion(() => Assert.Contains("Sign-in through Active Directory", cut.Markup, StringComparison.Ordinal));
-        Assert.Equal(["Active Directory sign-in (on)", "Identity provider sign-in", "Sessions"], cut.FindAll(".mud-tab").Select(t => t.TextContent.Trim()));
+        Assert.Equal(["Active Directory sign-in (on)", "Identity provider sign-in", "Sessions", "Key ring (not exported)"], cut.FindAll(".mud-tab").Select(t => t.TextContent.Trim()));
         Assert.Equal("corp.example", cut.Find("input[placeholder='corp.example']").GetAttribute("value"));
 
         cut.FindAll("button").Single(b => b.TextContent.Trim() == "Save").Click();
@@ -61,6 +82,9 @@ public sealed class SettingsPageTests : BunitContext
 
         public JsonDocument? SavedAd { get; private set; }
 
+
+        public KeyRingStatusDto KeyRing { get; set; } = new(2, DateTimeOffset.Parse("2026-11-02T08:00:00Z"), false, DateTimeOffset.Parse("2026-10-01T08:00:00Z"), "admin", 1, false, 12);
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath.TrimStart('/');
@@ -80,6 +104,7 @@ public sealed class SettingsPageTests : BunitContext
                 ("GET", "api/object-groups") => new List<ObjectGroupDto> { new(Group, "dev-sql", null, [], [], 0, []) },
                 ("GET", "api/credentials") => new List<WindowsCredentialDto>(),
                 ("GET", "api/settings/data-path") => new DataPathSettingsDto(true),
+                ("GET", "api/settings/key-ring") => KeyRing,
                 ("GET", "api/sign-in-sources/ad") => ad,
                 ("GET", "api/sign-in-sources/oidc") => new OidcSettingsDto(false, "Entra ID", string.Empty, string.Empty, null, false, "roles",
                     new Dictionary<string, string>(), null, "https://backup.test/signin-oidc"),

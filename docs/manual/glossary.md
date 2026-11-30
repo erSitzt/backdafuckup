@@ -119,8 +119,8 @@ storage while it runs. See [Instant recovery](instant-recovery.md).
 
 The keys with which the backup server encrypts the passwords and secrets it stores.
 
-It lives in the server's data directory. Back it up with the catalog, or every stored password must be entered again
-after a loss of the server. See [The backup server itself](server.md).
+It lives in the server's data directory. Export it into a file encrypted with a passphrase, or every stored password
+must be entered again after a loss of the server. See [Export the key ring](server.md#export-the-key-ring).
 
 ## Log chain
 

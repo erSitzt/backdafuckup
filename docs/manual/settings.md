@@ -6,7 +6,8 @@ order: 50
 # Settings
 
 **Administration → Settings** holds settings of the whole server that you change in the console: sign-in through Active
-Directory, sign-in through an identity provider, and the data path numbers of sessions. You need the Administrator role.
+Directory, sign-in through an identity provider, the data path numbers of sessions, and the export of the server's key
+ring. You need the Administrator role.
 
 The users themselves, their roles and the object groups are on **Users & Roles** (see
 [Users, roles and sign-in](users-and-roles.md)). Settings that the server reads when it starts, such as ports, limits
@@ -53,6 +54,11 @@ The tab says **(data path off)** while the numbers are off. Turn **Recorded**
 on again to record them for new sessions.
 
 The cost of the updates is a metric of its own (see [Monitoring with Prometheus](monitoring.md)).
+
+## Key ring
+
+The tab **Key ring** exports the server's key ring into a file encrypted with a passphrase, and shows whether the last
+export still holds every key. See [Export the key ring](server.md#export-the-key-ring).
 
 ## Other settings
 

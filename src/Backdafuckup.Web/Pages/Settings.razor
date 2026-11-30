@@ -1,10 +1,11 @@
 @page "/administration/settings"
 @inject ApiClient Api
 @inject ISnackbar Snackbar
+@inject IJSRuntime JS
 
 <PageTitle>Settings – backdafuckup</PageTitle>
 <PageHeader Title="Settings"
-            Description="Settings of the whole server: sign-in through Active Directory or an identity provider, whose groups give the roles, and the data path numbers of sessions. Users, roles and object groups are under Users &amp; Roles." />
+            Description="Settings of the whole server: sign-in through Active Directory or an identity provider, whose groups give the roles, the data path numbers of sessions, and the export of the server's key ring. Users, roles and object groups are under Users &amp; Roles." />
 
 @if (_error is not null)
 {
@@ -214,12 +215,65 @@ else
                 </Hint>
             </MudPaper>
         </MudTabPanel>
+        <MudTabPanel Text="@($"Key ring{(_keyRing is { Current: false } ? " (not exported)" : string.Empty)}")" Icon="@Icons.Material.Filled.Key">
+            <MudPaper Class="pa-4" Elevation="1">
+                <MudText Typo="Typo.h6" Class="mb-2">Export the key ring</MudText>
+                <Hint Manual="server#export-the-key-ring">
+                    The <Term Key="key-ring">key ring</Term> encrypts every password and secret this server stores. Export it into a file encrypted with a
+                    passphrase, and keep the file away from the server. With the file, a new server reads the stored secrets: run
+                    <span class="mono">backdafuckup import-keys</span> on its host before its service starts.
+                    @if (_keyRing?.MachineBound == true)
+                    {
+                        <text> On Windows, a copy of the key ring's folder can be read only on this machine; only the export moves it to another one.</text>
+                    }
+                </Hint>
+                @if (_keyRing is null)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">The key ring's state could not be read.</MudAlert>
+                }
+                else
+                {
+                    <MudSimpleTable Dense="true" Elevation="0" Class="mt-3" Style="max-width:640px">
+                        <tbody>
+                            <tr><td style="width:160px">Keys</td><td>@_keyRing.Keys@(_keyRing.NewestKeyCreatedUtc is { } newest ? $", the newest from {Fmt.Time(newest)}" : string.Empty)</td></tr>
+                            <tr><td>Last export</td><td>@(_keyRing.ExportedUtc is { } exported ? $"{Fmt.Time(exported)} by {_keyRing.ExportedBy}, {_keyRing.ExportedKeys} key(s)" : "never")</td></tr>
+                        </tbody>
+                    </MudSimpleTable>
+                    @if (_keyRing.Current)
+                    {
+                        <MudAlert Severity="Severity.Success" Dense="true" Class="mt-3">The last export holds every key of the key ring.</MudAlert>
+                    }
+                    else if (_keyRing.ExportedUtc is not null)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">
+                            The key ring has a key that the last export lacks: passwords and secrets stored since cannot be read with the old file. Export again.
+                        </MudAlert>
+                    }
+                    <div class="d-flex flex-wrap align-start mt-4" style="gap:12px">
+                        <MudTextField @bind-Value="_keyPassphrase" Label="Passphrase" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:320px"
+                                      Immediate="true" HelperText="@($"At least {_keyRing.MinPassphraseLength} characters. Without it, the file cannot be read: keep it apart from the file.")" />
+                        <MudTextField @bind-Value="_keyPassphrase2" Label="Repeat the passphrase" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:240px"
+                                      Immediate="true" Error="@(_keyPassphrase2.Length > 0 && _keyPassphrase2 != _keyPassphrase)" ErrorText="The two passphrases differ." />
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Download" Class="mt-2"
+                                   Disabled="@(_busy || _keyPassphrase.Length < _keyRing.MinPassphraseLength || _keyPassphrase != _keyPassphrase2)" OnClick="ExportKeyRingAsync">
+                            @(_busy ? "Exporting…" : "Export")
+                        </MudButton>
+                    </div>
+                }
+            </MudPaper>
+        </MudTabPanel>
     </MudTabs>
 }
 
 @code {
     private int _tab;
     private bool _busy;
+    private KeyRingStatusDto? _keyRing;
+    private string _keyPassphrase = string.Empty;
+    private string _keyPassphrase2 = string.Empty;
+
+    /// <summary>?tab=key-ring opens the key ring's tab (from Home and the getting-started card).</summary>
+    [SupplyParameterFromQuery(Name = "tab")] public string? TabParameter { get; set; }
     private bool _dataPath = true;
     private string? _error;
     private List<ObjectGroupDto> _groups = [];
@@ -262,6 +316,20 @@ else
 
     protected override async Task OnInitializedAsync()
     {
+        if (string.Equals(TabParameter, "key-ring", StringComparison.OrdinalIgnoreCase))
+        {
+            _tab = 3;
+        }
+
+        try
+        {
+            _keyRing = await Api.GetAsync<KeyRingStatusDto>("api/settings/key-ring");
+        }
+        catch (ApiException)
+        {
+            // Shown as "could not be read" on its tab.
+        }
+
         try
         {
             _groups = await Api.GetAsync<List<ObjectGroupDto>>("api/object-groups");
@@ -281,6 +349,34 @@ else
         catch (ApiException)
         {
             // An older server: the switch stays on.
+        }
+    }
+
+    private async Task ExportKeyRingAsync()
+    {
+        _busy = true;
+        try
+        {
+            var response = await Api.PostRawAsync("api/settings/key-ring/export", new KeyRingExportDto { Passphrase = _keyPassphrase });
+            if (!response.IsSuccessStatusCode)
+            {
+                Snackbar.Add(await ApiClient.ReadProblemAsync(response), Severity.Error);
+                return;
+            }
+
+            var name = response.Content.Headers.ContentDisposition?.FileNameStar ?? response.Content.Headers.ContentDisposition?.FileName?.Trim('"') ?? "backdafuckup-keys.bdfukeys";
+            await JS.InvokeVoidAsync("bdfuSaveText", name, await response.Content.ReadAsStringAsync(), "application/json");
+            _keyPassphrase = _keyPassphrase2 = string.Empty;
+            _keyRing = await Api.GetAsync<KeyRingStatusDto>("api/settings/key-ring");
+            Snackbar.Add($"Key ring saved as {name}. Keep the file and its passphrase apart from the server.", Severity.Success);
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Warning);
+        }
+        finally
+        {
+            _busy = false;
         }
     }
 

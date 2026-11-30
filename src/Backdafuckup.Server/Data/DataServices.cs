@@ -82,6 +82,7 @@ public static class DataServiceCollectionExtensions
         }
 
         services.AddSingleton<CredentialProtector>();
+        services.AddSingleton<Hosting.KeyRingBackup>();
         return services;
     }
 

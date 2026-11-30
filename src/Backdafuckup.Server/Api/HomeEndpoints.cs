@@ -12,12 +12,12 @@ public static class HomeEndpoints
     {
         var home = app.MapGroup("/api/home");
 
-        home.MapGet("/", async (string? cards, HomeService service, CancellationToken ct) =>
+        home.MapGet("/", async (string? cards, HomeService service, HttpContext http, CancellationToken ct) =>
         {
             var wanted = cards is null
                 ? HomeCards.All
                 : [.. cards.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(HomeCards.All.Contains)];
-            return Results.Ok(await service.GetAsync(wanted, ct));
+            return Results.Ok(await service.GetAsync(wanted, http.User.IsInRole(Security.AppRoles.Administrator), ct));
         }).WithDescription("The home screen's data; cards=kpis,attention,… fills only those sections (none given: all). Card ids: " + string.Join(", ", HomeCards.All) + ".");
 
         home.MapGet("/layout", async (HttpContext http, UserManager<AppUser> users, HomeLayouts layouts, CancellationToken ct) =>

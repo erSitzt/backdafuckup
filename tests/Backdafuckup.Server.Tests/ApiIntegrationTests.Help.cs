@@ -75,7 +75,7 @@ public sealed partial class ApiIntegrationTests
         Assert.False(start.Hidden);
         Assert.False(start.Complete);
         Assert.All(start.Steps, s => Assert.False(s.Done));
-        Assert.False(start.Steps.Single(s => s.Id == "key").Checked);
+        Assert.True(start.Steps.Single(s => s.Id == "key").Checked); // done once an export holds every key
 
         // A repository and a pool: their steps are done by the catalog.
         await Read<RepositoryDto>(admin.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "Local", Path = Path.Combine(_root, "gs-repo") }, Ct));
@@ -85,7 +85,7 @@ public sealed partial class ApiIntegrationTests
         Assert.True(now.Steps.Single(s => s.Id == "source").Done);
         Assert.Equal(2, now.DoneCount);
 
-        // The key ring has no sign in the catalog: it is marked by hand, and the mark can be taken back.
+        // A step can be marked done by hand, and the mark can be taken back.
         var marked = await Read<GettingStartedDto>(admin.PutAsJsonAsync("/api/help/getting-started", new GettingStartedUpdateDto(Step: "key", Marked: true), Ct));
         Assert.True(marked.Steps.Single(s => s.Id == "key") is { Done: true, Marked: true });
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/help/getting-started", new GettingStartedUpdateDto(Step: "nope", Marked: true), Ct)).StatusCode);

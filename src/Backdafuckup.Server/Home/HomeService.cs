@@ -28,6 +28,7 @@ public sealed class HomeService(
     AgentService agents,
     AgentPackages agentPackages,
     NfsServerHost nfs,
+    Hosting.KeyRingBackup keyRing,
     TimeProvider time)
 {
     /// <summary>A proxy or agent away this long is reported.</summary>
@@ -39,13 +40,14 @@ public sealed class HomeService(
     /// <summary>Repositories full within this many days at their growth are reported.</summary>
     public const double FewDaysLeft = 14;
 
-    public async Task<HomeDto> GetAsync(IReadOnlyCollection<string> cards, CancellationToken cancellationToken)
+    /// <param name="administrator">The viewer is an Administrator: "Needs attention" also lists what only they can do (the key ring's export).</param>
+    public async Task<HomeDto> GetAsync(IReadOnlyCollection<string> cards, bool administrator, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(cards);
         var now = time.GetUtcNow();
         var want = cards.ToHashSet(StringComparer.Ordinal);
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
-        var context = new Context(db, now);
+        var context = new Context(db, now) { Administrator = administrator };
         var dto = new HomeDto(now);
 
         if (want.Contains(HomeCards.Repositories) || want.Contains(HomeCards.Kpis) || want.Contains(HomeCards.Attention))
@@ -143,6 +145,8 @@ public sealed class HomeService(
         public AppDbContext Db { get; } = db;
 
         public DateTimeOffset Now { get; } = now;
+
+        public bool Administrator { get; init; }
 
         public List<HomeRepositoryDto>? Repositories { get; set; }
 
@@ -403,6 +407,16 @@ public sealed class HomeService(
         {
             items.Add(new HomeAttentionDto(HomeSeverities.Info, "agents-update", agentsOld.Count == 1 ? $"Guest agent update for {agentsOld[0].Name}" : $"Guest agent update for {agentsOld.Count} VMs",
                 "installs at the next contact unless you update now", "/infrastructure/agents"));
+        }
+
+        // The key ring: without a current export, the stored secrets are lost with the server (on Windows even with a copy of its folder).
+        if (context.Administrator && await keyRing.StatusAsync(cancellationToken).ConfigureAwait(false) is { Current: false, Keys: > 0 } ring)
+        {
+            items.Add(ring.ExportedUtc is null
+                ? new HomeAttentionDto(HomeSeverities.Warning, "key-ring", "The server's key ring was never exported",
+                    "without it, every stored password must be entered again after a loss of the server", "/administration/settings?tab=key-ring")
+                : new HomeAttentionDto(HomeSeverities.Warning, "key-ring", "The key ring has a key that its last export lacks",
+                    $"exported {ring.ExportedUtc:yyyy-MM-dd}; secrets stored since need a new export", "/administration/settings?tab=key-ring"));
         }
 
         // Tape.

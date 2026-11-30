@@ -36,6 +36,25 @@ public static class OperationEndpoints
             return Results.Ok(new DataPathSettingsDto(request.Recording));
         }).WithDescription("Switches the recording of data path numbers on or off for sessions that start from now on; off, sessions show their path without numbers.");
 
+        app.MapGet("/api/settings/key-ring", async (Hosting.KeyRingBackup keyRing, CancellationToken ct) => Results.Ok(await keyRing.StatusAsync(ct)))
+            .WithSummary("The server's key ring: its keys and whether the last export still holds all of them");
+        app.MapPost("/api/settings/key-ring/export", async (KeyRingExportDto request, Hosting.KeyRingBackup keyRing, HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var exported = await keyRing.ExportAsync(request.Passphrase, http.User.Identity?.Name ?? "unknown", ct);
+                return Results.File(exported.File, "application/json", keyRing.FileName());
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+            }
+        }).WithDescription("The key ring as a file encrypted with the passphrase (Argon2id, AES-256-GCM), for a new server: backdafuckup import-keys <file> on its host.");
+
         app.MapPost("/api/restores", async (RestoreRequestDto request, AppDbContext db, SessionQueue queue, HttpContext http, CancellationToken ct) =>
         {
             var point = await db.RestorePoints.FindAsync([request.RestorePointId], ct);

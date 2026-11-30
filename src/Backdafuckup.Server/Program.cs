@@ -170,6 +170,13 @@ try
     builder.Services.Configure<GzipCompressionProviderOptions>(options => options.Level = System.IO.Compression.CompressionLevel.Fastest);
 
     var app = builder.Build();
+
+    // On the host: "backdafuckup export-keys <file>" and "import-keys <file>" move the key ring to another machine, then end.
+    if (args is [("export-keys" or "import-keys") and var keyVerb, var keyFile, ..])
+    {
+        return await KeyRingCli.RunAsync(app.Services, keyVerb, keyFile, KeyRingCli.ConsolePrompt, confirm: !Console.IsInputRedirected, Console.Out, Console.Error);
+    }
+
     app.Logger.LogInformation("backdafuckup {Version} starting.", ProductInfo.Current.Describe());
 
     if (!builder.Configuration.GetValue("Catalog:SkipMigration", false))
