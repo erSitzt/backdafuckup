@@ -143,6 +143,33 @@ public sealed class FakeXenPool : IAsyncDisposable
         }
     }
 
+    /// <summary>The references of all records of a table.</summary>
+    public IReadOnlyList<string> Refs(string table)
+    {
+        lock (_lock)
+        {
+            return _tables[table].Keys.ToList();
+        }
+    }
+
+    /// <summary>Changes a record in place: for fields no helper sets (the demo instance names and sizes its objects so).</summary>
+    public void Update(string table, string reference, Action<JsonObject> change)
+    {
+        lock (_lock)
+        {
+            change(_tables[table][reference]);
+        }
+    }
+
+    /// <summary>Adds a record as it is and returns its reference.</summary>
+    public string AddRecord(string table, JsonObject record)
+    {
+        lock (_lock)
+        {
+            return Add(table, record);
+        }
+    }
+
     /// <summary>Adds a running VM with disks of the given sizes (random content with zero regions) and one NIC.</summary>
     public (string VmUuid, IReadOnlyList<string> DiskUuids) AddVm(string name, params long[] diskSizes)
     {

@@ -49,6 +49,7 @@
     <Project Path="tests/Backdafuckup.Storage.Tests/Backdafuckup.Storage.Tests.csproj" />
     <Project Path="tests/Backdafuckup.Tape.Tests/Backdafuckup.Tape.Tests.csproj" />
     <Project Path="tests/Backdafuckup.Testing/Backdafuckup.Testing.csproj" />
+    <Project Path="tests/Backdafuckup.Demo/Backdafuckup.Demo.csproj" />
     <Project Path="tests/Backdafuckup.VSphere.Tests/Backdafuckup.VSphere.Tests.csproj" />
     <Project Path="tests/Backdafuckup.Arrays.Tests/Backdafuckup.Arrays.Tests.csproj" />
     <Project Path="tests/Backdafuckup.Lvhd.Tests/Backdafuckup.Lvhd.Tests.csproj" />
