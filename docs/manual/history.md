@@ -14,6 +14,8 @@ computers. A SQL publisher opens the sessions of their publishes and exports fro
 
 Open **History**. It lists the sessions, newest first, and updates them while they run.
 
+![The History page: every session with its state, start, duration, the data it processed and transferred, and its data path in one line](images/history.png)
+
 - **Search** finds sessions by their name.
 - **State** shows **All**, **Failed or warning**, only **Failed**, or only **Running** sessions.
 - **Type** shows one kind of session (see [Session types](#session-types)).
@@ -56,6 +58,8 @@ A session is **Queued**, **Running** or **Stopping**, and when it ends **Succeed
 
 The head of a session names its kind, who or what started it, when, and how long it took, with a short summary when it
 is done. Below it:
+
+![A backup session: duration, rates, what was read and stored, deduplication and compression, the bottleneck, the throughput chart and the data path](images/session.png)
 
 - The progress bar, while the session runs.
 - The figures of the session. A backup shows **Duration**, **Processing rate**, **Processed**, **Read**,

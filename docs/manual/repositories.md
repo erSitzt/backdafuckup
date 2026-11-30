@@ -32,6 +32,8 @@ server or its database was lost (see [Restore the server after a loss](server.md
 
 Open **Backup Infrastructure → Repositories**.
 
+![Backup Repositories: a directory on the backup server and an S3 bucket, with space, restore points and storage](images/repositories.png)
+
 - The tiles at the top count the repositories, the used space of those with a limit, the restore points, and what
   **Needs attention**.
 - The filter buttons show one kind: **All**, **On the server**, **On proxies**, **S3**, **Scale-out**, or only what

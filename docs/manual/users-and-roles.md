@@ -38,6 +38,8 @@ Open **Administration → Users & Roles**. The list shows each user with their *
 they sign in (**Signs in**: local password, Active Directory or identity provider) and their **Last sign-in**. Your own
 row is marked **you**; a user who cannot sign in is marked **locked**.
 
+![Users & Roles: local users with their roles and roles on object groups](images/users.png)
+
 Users of Active Directory or an identity provider appear here after their first sign-in. You do not add them by hand.
 
 ### Add a local user

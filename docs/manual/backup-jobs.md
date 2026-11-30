@@ -56,6 +56,8 @@ still complete on its own.
    gets no guest processing, and every restore point holds its RAM; see
    [Snapshots with memory](xcp-ng-pools.md#snapshots-with-memory). vSphere VMs have no such switch.
 
+![The job editor at its second step: the pool's VMs, four of them chosen for the job](images/job-editor.png)
+
 The list shows the VMs as of the pool's last scan. After you create VMs, rescan the pool (see
 [Rescan a pool](xcp-ng-pools.md#rescan-a-pool)).
 

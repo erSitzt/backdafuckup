@@ -74,6 +74,8 @@ Open **Restore → SQL Server**. The page **SQL Server databases** lists each da
 **Log chain**, its **Last log backup** and **Last full backup**, and the time it is **Restorable** in. The filter box
 finds a VM, instance or database.
 
+![The SQL Server page: every database with its recovery model, log chain, last log and full backup and how far it can be restored](images/sql-databases.png)
+
 The [log chain](glossary.md#log-chain) is one of:
 
 | Chip | Meaning |
@@ -232,6 +234,8 @@ RESTORE DATABASE [shop] FROM DISK = N'D:\Backup\shop.bak'
 ## Restore to a point in time
 
 This needs log backups ([Turn on log backups](#turn-on-log-backups)).
+
+![A database's page: the restorable time in green, the slider for the point in time and what a restore would apply](images/sql-database.png)
 
 1. Open **Restore → SQL Server**.
 2. Select the database.

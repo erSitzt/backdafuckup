@@ -2,51 +2,134 @@
 
 <img src="src/Backdafuckup.Web/wwwroot/img/backdafuckup-banner-512x128.png" alt="backdafuckup" width="512" />
 
-Open-source, self-hosted VM backup for **XCP-ng / XenServer** (VMware vSphere and Hyper-V planned), with a Veeam-like web console.
+**Open-source, self-hosted backup for XCP-ng / XenServer, VMware vSphere, Kubernetes and Windows computers, with a web
+console that admins coming from Veeam can use without relearning their workflows.**
 
-> Status: early development. Not ready for production use.
+backdafuckup makes application-aware backups of Windows servers, SQL Server and domain controllers. It stores them
+deduplicated and compressed on a local volume, on backup proxies, in S3 buckets or on tape. From these backups it
+restores:
 
-## Features (first milestone)
+- whole machines, also running instantly from the backup;
+- single files;
+- SQL Server databases to any second;
+- Active Directory objects.
 
-- Full and CBT-based incremental backups of XCP-ng VMs, read over NBD
-- Own deduplicated, compressed chunk repository on a local volume (forever-incremental: every restore point is complete on its own)
-- Scheduled backup jobs with retention
-- Restore of whole VMs to the original or an alternate location
-- Web console with live progress
+It is licensed under the AGPL-3.0 and uses only documented, public APIs: no vendor SDKs, partner programs or code from
+commercial products.
 
-## Build
+> **Status:** in active development. It is tested in a lab and runs in a reference installation, but it is not yet
+> ready for production backups.
 
-Requires the .NET 10 SDK.
+![The home screen: the last 24 hours, what needs attention, today's and tonight's runs, the next jobs and the repositories' space](docs/manual/images/home.png)
+
+## A look at the console
+
+| | |
+|---|---|
+| ![A backup session with its throughput, data reduction, bottleneck and data path](docs/manual/images/session.png) | ![The Restore menu of a SQL Server VM](docs/manual/images/restore-menu.png) |
+| **Every session in detail.** Duration, read and processing rate, deduplication and compression, the bottleneck, a throughput chart, and the data path from the storage to the repository with the rate of each hop. | **Restore what you need.** Each restore point offers what it holds: the entire VM, files and folders, SQL Server databases, Active Directory objects. |
+| ![A SQL Server database with its restorable time and a slider for the point in time](docs/manual/images/sql-database.png) | ![The job editor with the VMs of a pool](docs/manual/images/job-editor.png) |
+| **SQL Server to the second.** Snapshot fulls in the VM backup and log backups every few minutes form one log chain. Pick a second, then restore it as a new database, overwrite the original, publish it without copying, or export a `.bak`. | **Jobs in five steps.** Choose the VMs, the repository and retention (with weekly, monthly and yearly copies), application-aware processing, and the schedule. |
+| ![Backups & Restore: one row per VM, grouped by job](docs/manual/images/backups.png) | ![The restore wizard at the step Target](docs/manual/images/restore-wizard.png) |
+| **Every VM and its restore points.** Grouped by job, filtered by content, consistency and age, and VMs that missed a run are marked. Each row says what its restore point holds. | **Guided restores.** Restore to the original VM or as a new one, on the host, storage and network you choose. |
+| ![Backup Repositories: a directory and an S3 bucket](docs/manual/images/repositories.png) | ![The Inventory of a pool](docs/manual/images/inventory.png) |
+| **Repositories anywhere.** A directory on the server or on a backup proxy (the data does not pass the server), S3-compatible object storage, or scale-out over several volumes. Copy jobs keep a second copy elsewhere. | **The whole inventory.** Every VM with its power state, size, change tracking and newest backup, and the VMs that have no backup. |
+| ![Users & Roles with roles on object groups](docs/manual/images/users.png) | ![The help for a page, opened next to it](docs/manual/images/help-drawer.png) |
+| **Roles for your team.** Read-only, restore operator, operator and administrator, also limited to object groups, plus a SQL publisher role for the database team. Sign in with local accounts, Active Directory or OpenID Connect. | **Help where you need it.** The full manual is in the console. Every page has its own help with tips for your role, and a guided tour introduces the console. |
+
+![The status wall for a screen in the office](docs/manual/images/wall.png)
+
+The pictures show a demo instance with made-up data. `scripts/screenshots.sh` makes them again (see
+[Development](#development)).
+
+## What it does
+
+**Back up**
+- **XCP-ng / XenServer:** VM snapshots read over NBD, with incremental backups from changed block tracking. Every restore
+  point is complete on its own, so no full backup ever has to be taken again. Snapshots can include the VM's memory.
+- **VMware vSphere:** through backup proxy VMs (HotAdd or NBD) with changed block tracking. No VDDK is needed.
+- **Kubernetes:** namespaces with their objects and the data of their volumes, or a whole cluster.
+- **Windows computers:** physical machines, or VMs on platforms it does not back up directly. The agent backs up whole
+  disks or chosen folders.
+- **From storage snapshots** (HPE Alletra MP): the VM snapshot lasts only seconds, and the data is read from the array.
+- **Application-aware:** consistent backups through its own guest agent (VSS); SQL Server snapshot backups with log
+  backups every 5 to 60 minutes; domain controllers are recognised.
+- **Schedules and retention:** schedules, retries, retention by number of restore points plus weekly, monthly and
+  yearly copies.
+
+**Store**
+- Its own repository format: deduplicated and compressed, stored in pack files. A repository describes itself, so a new
+  server imports it after a disaster.
+- **Where:** on a volume of the server, on storage attached to a backup proxy, in S3-compatible object storage, or in a
+  scale-out repository over several volumes.
+- **Copy jobs** keep a second copy in another repository. **Tape:** LTO libraries and standalone drives, with
+  encryption, media pools and operator requests.
+
+**Restore**
+- **Entire VMs:** to the original or a new location. **Instant recovery** runs a VM straight from the backup within
+  minutes, then moves it to production storage while it runs.
+- **Files and folders:** as a download, back into the VM through the agent or over SSH, or onto an SMB share.
+- **SQL Server databases:** to any second, as a new database, over the original, published without copying, or
+  exported as a `.bak` file.
+- **Active Directory:** compare the backup with the live directory, then bring back deleted, changed or moved objects
+  and group policies.
+- **Kubernetes:** namespaces, single apps and volumes, also into another cluster.
+
+**Run it**
+- **A web console** that covers jobs, history with full logs, backups and restores, and the infrastructure. Home shows
+  what needs attention, and a status wall suits a screen in the office.
+- **Roles:** global or per object group. **Sign-in:** local accounts, Active Directory (LDAP) or OpenID Connect. API
+  tokens for scripts.
+- **Monitoring:** Prometheus metrics, with alert rules and a Grafana dashboard in `deploy/monitoring/`.
+- **Help:** the manual in the console, help on every page, and a guided tour.
+
+Planned: Hyper-V, Linux computers, mail and webhook notifications, and encryption and immutability of repositories.
+
+## Requirements
+
+- **Backup server:** Linux with systemd, or Windows Server, x64. It needs PostgreSQL 15 or later for its catalog.
+- **Sources:** XCP-ng 8.3 or XenServer 8; vCenter 7.0 or later; Kubernetes; Windows 10/11 or Windows Server 2016 or later
+  for the agent.
+
+The details are in [Requirements](docs/manual/requirements.md) and [Installation](docs/manual/installation.md).
+
+## Development
+
+Requires the .NET 10 SDK. The integration tests and the demo instance need Docker.
 
 ```bash
 dotnet build backdafuckup.slnx
-dotnet test backdafuckup.slnx
+dotnet test --solution backdafuckup.slnx                                             # unit + integration (needs Docker)
+dotnet test --solution backdafuckup.slnx --filter-not-trait "Category=Integration"   # unit only
 ```
 
-Development database: `docker compose -f deploy/dev/docker-compose.yml up -d` (PostgreSQL on localhost:5432).
+**Demo instance.** This command runs the real server and console against simulated systems (an XCP-ng pool, a tape
+library, volumes), with a made-up company and two weeks of history:
 
-Run the server (development mode, HTTPS on port 9555, data in `src/Backdafuckup.Server/.data`):
+```bash
+dotnet run --project tests/Backdafuckup.Demo
+```
+
+Then open http://localhost:9600 and sign in as `admin` with the password `demo-password-1`. `scripts/screenshots.sh`
+starts the demo and takes the pictures of this README and of the manual into `docs/manual/images/`.
+
+**Development server.** Start the database with `docker compose -f deploy/dev/docker-compose.yml up -d` (PostgreSQL on
+localhost:5432). Then run the server; it uses HTTPS on port 9555 and keeps its data in `src/Backdafuckup.Server/.data`:
 
 ```bash
 export ConnectionStrings__Catalog="Host=localhost;Database=backdafuckup;Username=backdafuckup;Password=backdafuckup-dev"
 dotnet run --project src/Backdafuckup.Server
 ```
 
-The setup token for the first administrator is printed in the log. Tests:
-
-```bash
-dotnet test --solution backdafuckup.slnx                                  # unit + integration (needs Docker)
-dotnet test --solution backdafuckup.slnx --filter-not-trait "Category=Integration"   # unit only
-```
-
-Lab tests against a real XCP-ng pool are described in `docs/internals.md` (Lab verification).
+The log prints the setup token for the first administrator. Lab tests against a real XCP-ng pool are described in
+`docs/internals.md` (Lab verification).
 
 ## Documentation
 
-- User manual: `docs/manual/` (also in the console under Help); how it is written: `docs/manual-style.md`
-- How it works inside (developer reference): `docs/internals.md`
-- Product: `agent-os/product/` (mission, roadmap, tech stack, integration policy)
-- Specs: `agent-os/specs/`
+- **User manual:** `docs/manual/`, also in the console under **Help**. How it is written: `docs/manual-style.md`.
+- **Developer reference:** how it works inside, in `docs/internals.md`.
+- **Product:** mission, roadmap, tech stack and integration policy in `agent-os/product/`.
+- **Specs:** `agent-os/specs/`.
 
 ## License
 

@@ -14,6 +14,8 @@ starts at **Backups & Restore** instead, and a SQL publisher at **SQL Server**.
 The line under the title sums up the last 24 hours and names the next run. The page refreshes itself when a session
 changes and once a minute.
 
+![The home screen: the last 24 hours, what needs attention, today's and tonight's runs, the next jobs and the repositories' space](images/home.png)
+
 - **Customize** chooses the layout, the density and the cards, see [Customize home](#customize-home).
 - **Run a job** opens **Backup Jobs**, where operators start jobs.
 - **Full screen** opens the [status wall](#the-status-wall). It is there when your layout is **Status wall**.
@@ -107,6 +109,8 @@ The status wall is for a screen in the office: dark, large, and readable from a 
 date and the time, a banner that says **All good** or what needs attention, and tiles for what runs now, what is next,
 the last 24 hours, the repositories, the infrastructure, the restore points under 24 hours, and tonight's plan. It always
 shows these, whatever cards you chose. It refreshes itself every 30 seconds and when a session changes.
+
+![The status wall: a dark, large-type view of the same state for a screen in the office](images/wall.png)
 
 To set up a screen:
 

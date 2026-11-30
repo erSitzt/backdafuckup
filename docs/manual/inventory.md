@@ -18,6 +18,8 @@ added yet, add one under **Sources → Virtualization** first.
 Each pool or vCenter is a panel of its own. Its head shows how many VMs it has, how many run, how many have a backup, and
 how many hosts. The tab **VMs** lists its VMs:
 
+![The Inventory: the pool's VMs with power state, host, size, change tracking and their newest backup](images/inventory.png)
+
 | Column | What it shows |
 |---|---|
 | **Name** | The VM's name, with its guest operating system (vSphere) or its description (XCP-ng) below it. |

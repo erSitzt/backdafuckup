@@ -25,6 +25,8 @@ vCenter. With a role on an object group, it goes only into the pool or vCenter i
 A new VM is created next to the original; the original is not touched. Use it to get a copy, to restore into another
 pool or vCenter, or to change the storage and networks.
 
+![The restore wizard at the step Target: pool, name of the new VM, host and storage per disk](images/restore-wizard.png)
+
 1. [Find the restore point](restore.md#find-a-restore-point) and select **Restore**.
 2. Select **Entire VM**. The wizard **Restore Entire VM** opens.
 3. In the step **Mode**, select **Restore to a new location or with different settings**.

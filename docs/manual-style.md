@@ -78,6 +78,11 @@ What is backed up, where to and when.
 - **Examples** use documentation addresses (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`) and documentation names
   (`example.com`, `*.example`, `backup01.example.com`). Never real names or addresses. A test checks this.
 - **No raw HTML.** The server renders Markdown without it.
+- **Pictures** are example screens in `docs/manual/images/`, linked as `![What it shows](images/home.png)` after the
+  paragraph they illustrate. They are only for pages where finding your way is the hard part; the steps stay in text.
+  Every picture comes from the demo instance with made-up data: add it to `scripts/screenshots/shoot.py` and run
+  `scripts/screenshots.sh`. Never take one of a real installation. The alt text says what the picture shows. A test checks
+  that every picture exists, has alt text and is used.
 - **Notes and warnings** that a reader must not miss are GitHub alerts: a blockquote starting with `[!NOTE]`,
   `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]`.
 - **The tour** (`tour.md`): each `## Heading` is a stop; its id (the heading in lower case, spaces as hyphens) is the

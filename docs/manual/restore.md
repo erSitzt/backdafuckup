@@ -37,6 +37,8 @@ see which role it needs. See [What your role can do](your-role.md).
    **State**, **Newest point** and **Sort**. On a phone, select **Filters** first.
 4. Select a row to expand it. It shows all restore points of the VM in that job, newest first.
 
+![Backups & Restore: one row per VM, grouped by job, with its newest restore point and what it contains](images/backups.png)
+
 The row of a VM shows its newest restore point and how many it has. The chips tell you what a restore point holds:
 
 | Chip | Meaning |
@@ -66,6 +68,8 @@ Both open a menu of what you can restore from that restore point.
 ## What you can restore
 
 The menu shows only what the restore point holds.
+
+![The Restore menu of a SQL Server VM: the entire VM, files and folders, or SQL Server databases](images/restore-menu.png)
 
 | Menu item | What it does | Read more |
 |---|---|---|

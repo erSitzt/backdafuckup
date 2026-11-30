@@ -22,11 +22,22 @@ public sealed partial class ManualContentTests
     public void Every_file_of_docs_manual_is_embedded_and_the_manual_has_no_problems()
     {
         var onDisk = Directory.GetFiles(ManualFolder, "*.md", SearchOption.AllDirectories).Length;
-        var embedded = typeof(ManualLibrary).Assembly.GetManifestResourceNames().Count(n => n.StartsWith(ManualLibrary.ResourcePrefix, StringComparison.Ordinal));
+        var embedded = typeof(ManualLibrary).Assembly.GetManifestResourceNames()
+            .Count(n => n.StartsWith(ManualLibrary.ResourcePrefix, StringComparison.Ordinal) && n.EndsWith(".md", StringComparison.Ordinal));
         Assert.Equal(onDisk, embedded);
         Assert.Empty(Manual.Problems);
         Assert.NotEmpty(Manual.Chapters);
         Assert.NotEmpty(Manual.Glossary);
+    }
+
+    [Fact]
+    public void Every_picture_is_embedded_and_shown_by_a_chapter_or_the_readme_and_every_readme_picture_exists()
+    {
+        var onDisk = Directory.GetFiles(Path.Combine(ManualFolder, "images"), "*.png").Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal).ToList();
+        Assert.Equal(onDisk, ManualLibrary.FromAssembly().ImageNames.Order(StringComparer.Ordinal));
+        var readme = ReadmeImagePattern().Matches(File.ReadAllText(Path.Combine(RepositoryRoot, "README.md"))).Select(m => m.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
+        Assert.All(readme, name => Assert.True(onDisk.Contains(name), $"README.md shows docs/manual/images/{name}, which does not exist."));
+        Assert.DoesNotContain(onDisk, name => !Manual.UsedImages.Contains(name) && !readme.Contains(name));
     }
 
     /// <summary>Pages without the help drawer: the status wall (no top bar) and the not-found page.</summary>
@@ -176,6 +187,9 @@ public sealed partial class ManualContentTests
 
     [GeneratedRegex("<(?:ManualLink[^>]*\\bTo|Hint[^>]*\\bManual|EmptyState[^>]*\\bManual)=\"([^\"@]+)\"")]
     private static partial Regex ManualLinkPattern();
+
+    [GeneratedRegex(@"docs/manual/images/([a-z0-9-]+\.png)")]
+    private static partial Regex ReadmeImagePattern();
 
     [GeneratedRegex("<Term[^>]*\\bKey=\"([^\"@]+)\"")]
     private static partial Regex TermPattern();

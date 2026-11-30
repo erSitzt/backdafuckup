@@ -22,4 +22,6 @@ New to backdafuckup? [How backdafuckup works](concepts.md) explains its parts in
 Every page of the console has its own help. Open it with **?** in the top bar, or press **F1**. It says what the page is
 for and what your role can do there.
 
+![The help for a page, opened next to it: what the page is for and what each role can do there](images/help-drawer.png)
+
 Words you may not know are explained in the [glossary](glossary.md).
