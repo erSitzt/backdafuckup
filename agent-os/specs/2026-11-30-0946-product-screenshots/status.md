@@ -1,6 +1,6 @@
 # Status: Product Screenshots
 
-Done on 2026-11-30.
+Done on 2026-11-30; deployed on the test server (`e93adb0`). Commits: `566130d` spec, `a0fed9b` volume probe, `12f1e1d` console fixes, `29c89f8` pictures in the manual, `0103e76` demo and script, `764df87` README and chapters, `e93adb0` pictures taken again.
 
 | Task | Notes |
 |---|---|
@@ -9,7 +9,7 @@ Done on 2026-11-30.
 | 3 Script | `scripts/screenshots.sh` builds and starts the demo and runs `scripts/screenshots/shoot.py` in the Playwright image. Each page waits for its title and for the progress bars to go. Pictures are saved with a 256-colour palette (916 KB for 14). A guard refuses a picture whose page text shows an IPv4 address outside the documentation ranges. |
 | 4 Pictures in the console's manual | Embedded as `manual/images/*.png` and served by `GET /api/help/images/{name}` (signed-in users, known names only). `ManualLibrary` rewrites `images/x.png` and reports unknown pictures and missing alt text. A content test checks: every picture is embedded and used by a chapter or the README; every README picture exists. |
 | 5 Manual and README | 14 pictures in 11 chapters. README rewritten: pitch, gallery of 12 pictures with captions, features by area, requirements, the demo, development. |
-| 6 Check, deploy | Full suite; deployed to the test server. |
+| 6 Check, deploy | Full suite 1136 of 1140 run: the four instant-recovery tests failed for lack of disk space (4.6 GB free), as before. Deployed; the console's manual shows the pictures. |
 
 **Changes to the product along the way:**
 - `RepositoryVolumes.Probe` reads a directory repository's space through `IVolumeSpace`, like scale-out extents already did, instead of `DriveInfo` directly. Behaviour is unchanged; the demo and tests can now give the space.
