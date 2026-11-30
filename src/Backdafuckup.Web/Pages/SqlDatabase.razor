@@ -66,7 +66,7 @@ else
                 @foreach (var tick in HourTicks(from, to))
                 {
                     <div style="position:absolute;left:@Left(tick);transform:translateX(-50%);font-size:11px;color:var(--mud-palette-text-secondary);border-left:1px solid var(--mud-palette-lines-default);padding-left:2px;white-space:nowrap">
-                        @tick.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)
+                        @TickLabel(tick, to - from)
                     </div>
                 }
             </div>
@@ -425,6 +425,15 @@ else
         _dragging is { } moving ? moving.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
         : _latest ? $"latest ({to.ToLocalTime():yyyy-MM-dd HH:mm:ss})"
         : Selected() is { } shown ? shown.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) : "–";
+
+    /// <summary>The time of a tick; at midnight of a range longer than a day, the date ("Nov 24").</summary>
+    internal static string TickLabel(DateTimeOffset tick, TimeSpan range)
+    {
+        var local = tick.ToLocalTime();
+        return range > TimeSpan.FromHours(24) && local.Hour == 0 && local.Minute == 0
+            ? local.ToString("MMM d", CultureInfo.InvariantCulture)
+            : local.ToString("HH:mm", CultureInfo.InvariantCulture);
+    }
 
     /// <summary>Full local hours (or every 2, 6, 12, 24 hours for longer ranges) for the axis.</summary>
     private static IEnumerable<DateTimeOffset> HourTicks(DateTimeOffset from, DateTimeOffset to)

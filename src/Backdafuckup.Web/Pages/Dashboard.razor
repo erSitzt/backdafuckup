@@ -83,7 +83,7 @@ else
 
     private string Description => _data?.Kpis is { } k
         ? $"Last 24 hours: {k.VmsOk + k.VmsWarning} of {k.VmsOk + k.VmsWarning + k.VmsFailed + k.VmsRunning} VMs backed up, {k.VmsFailed} failed." +
-          (_data.Upcoming?.FirstOrDefault(p => p.StartUtc is not null && p.RepeatMinutes is null) is { } next ? $" Next: {next.Name} at {HomeUi.When(next.StartUtc!.Value, _data.NowUtc)}." : string.Empty)
+          (_data.Upcoming?.FirstOrDefault(p => p.StartUtc is not null && p.RepeatMinutes is null) is { } next ? $" Next: {next.Name} {HomeUi.At(next.StartUtc!.Value, _data.NowUtc)}." : string.Empty)
         : "What needs attention, what runs now and next, and how full the repositories are.";
 
     protected override async Task OnInitializedAsync()

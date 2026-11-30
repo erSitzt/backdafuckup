@@ -55,7 +55,8 @@ public sealed class HomeTests : BunitContext
         Assert.Contains("File servers", cut.Markup, StringComparison.Ordinal);
         Assert.DoesNotContain("app07 failed", cut.Markup, StringComparison.Ordinal);
         Assert.Contains("api/home?cards=upcoming,kpis", _api.Gets);
-        Assert.Contains("Last 24 hours: 45 of 48 VMs backed up, 1 failed. Next: File servers at ", cut.Markup, StringComparison.Ordinal);
+        // 50 minutes from now: today, or tomorrow shortly after midnight.
+        Assert.Matches(@"Last 24 hours: 45 of 48 VMs backed up, 1 failed\. Next: File servers (tomorrow )?at \d\d:\d\d\.", cut.Markup);
     }
 
     [Theory]
@@ -100,6 +101,15 @@ public sealed class HomeTests : BunitContext
         Render<Dashboard>();
         Assert.EndsWith(start, Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().Uri, StringComparison.Ordinal);
         Assert.DoesNotContain(_api.Gets, g => g.StartsWith("api/home", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_start_reads_at_a_time_tomorrow_at_a_time_or_on_a_weekday_at_a_time()
+    {
+        var now = new DateTimeOffset(2026, 11, 30, 10, 0, 0, TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 11, 30)));
+        Assert.Equal("at 22:00", Components.Home.HomeUi.At(now.AddHours(12), now));
+        Assert.Equal("tomorrow at 00:30", Components.Home.HomeUi.At(now.AddHours(14.5), now));
+        Assert.Equal("on Wed at 01:00", Components.Home.HomeUi.At(now.AddHours(39), now));
     }
 
     [Fact]

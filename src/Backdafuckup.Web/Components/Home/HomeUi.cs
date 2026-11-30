@@ -33,6 +33,16 @@ public static class HomeUi
             : $"{local.ToString("ddd", CultureInfo.InvariantCulture)} {Clock(utc)}";
     }
 
+    /// <summary>When something starts, after a name: "at 22:00", "tomorrow at 00:30", "on Tue at 01:00".</summary>
+    public static string At(DateTimeOffset utc, DateTimeOffset nowUtc)
+    {
+        var local = utc.ToLocalTime();
+        var today = nowUtc.ToLocalTime().Date;
+        return local.Date == today ? $"at {Clock(utc)}"
+            : local.Date == today.AddDays(1) ? $"tomorrow at {Clock(utc)}"
+            : $"on {local.ToString("ddd", CultureInfo.InvariantCulture)} at {Clock(utc)}";
+    }
+
     /// <summary>"35 s", "12 min", "1 h 10 min", "2 days".</summary>
     public static string Length(TimeSpan span) =>
         span < TimeSpan.FromMinutes(1) ? $"{Math.Max(0, (int)span.TotalSeconds)} s"
@@ -84,7 +94,7 @@ public static class HomeUi
         HomeCards.Attention when data.Attention is { } a => a.Count == 0 ? "Nothing needs attention." : $"{a.Count(i => i.Severity == HomeSeverities.Error)} errors, {a.Count(i => i.Severity == HomeSeverities.Warning)} warnings · {a[0].Title}",
         HomeCards.Running when data.Running is { } r => r.Sessions.Count == 0 && r.InstantRecoveries.Count == 0 ? "Nothing is running." : string.Join(" · ", r.Sessions.Take(2).Select(s => $"{s.Session.Name} {s.Session.Progress:0} %")) + (r.InstantRecoveries.Count > 0 ? $" · {r.InstantRecoveries.Count} instant recovery" : string.Empty),
         HomeCards.Timeline when data.Timeline is { } t => $"{t.Lanes.Count} lanes · {t.Lanes.SelectMany(l => l.Spans).Count(s => s.State == HomeSpanStates.Planned)} planned runs in the next 24 h",
-        HomeCards.Upcoming when data.Upcoming is { } u => u.Count == 0 ? "Nothing planned in the next 24 hours." : $"Next: {u[0].Name}" + (u[0].StartUtc is { } at ? $" at {When(at, data.NowUtc)}" : u[0].After is { } after ? $" after {after}" : string.Empty) + $" · {u.Count} in 24 h",
+        HomeCards.Upcoming when data.Upcoming is { } u => u.Count == 0 ? "Nothing planned in the next 24 hours." : $"Next: {u[0].Name}" + (u[0].StartUtc is { } at ? $" {At(at, data.NowUtc)}" : u[0].After is { } after ? $" after {after}" : string.Empty) + $" · {u.Count} in 24 h",
         HomeCards.Repositories when data.Repositories is { } rs => string.Join(" · ", rs.Take(3).Select(r => $"{r.Name} {Used(r):0} %" + (r.DaysLeft is { } d ? $", ~{d:0} days left" : string.Empty))),
         HomeCards.Infrastructure when data.Infrastructure is { } i => i.FirstOrDefault(r => r.State != "ok") is { } bad ? $"{bad.Name}: {bad.Problem}" : $"All {i.Sum(r => r.Total)} online",
         HomeCards.Sessions when data.Sessions is { } s => s.Count == 0 ? "No sessions yet." : $"Last: {s[0].Name} · {s[0].State}",

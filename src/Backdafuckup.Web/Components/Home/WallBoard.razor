@@ -52,7 +52,7 @@
             <div class="wall-tile">
                 <div class="wall-label">Next</div>
                 <div class="wall-big">@HomeUi.Length(next.StartUtc!.Value - Data.NowUtc)</div>
-                <div class="wall-sub">@next.Name at @HomeUi.When(next.StartUtc!.Value, Data.NowUtc)</div>
+                <div class="wall-sub">@next.Name @HomeUi.At(next.StartUtc!.Value, Data.NowUtc)</div>
             </div>
         }
         @if (Show(HomeCards.Kpis) && Data.Kpis is { } k)
