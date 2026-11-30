@@ -20,3 +20,10 @@ labelled UTC.
 Open, for the user to decide: editing a pool's or vCenter's account; the unused "Max concurrent tasks" of repositories;
 removing a scale-out repository; `Kestrel:Certificates:Default` and the `BDFU_` prefix for paths; tape schedules in UTC
 only; the outdated third-party list under About; German.
+
+Resolved on 2026-11-30: the third-party list (About shows THIRD-PARTY-NOTICES.md, `51fb41f`); computer and
+cluster rows and the computer job summary (`b05e443`); `Kestrel:Certificates:Default`, `BDFU_Paths__…` and the
+Windows firewall rule (`6f2826b`); changing a pool's, vCenter's or cluster's account and going back from a cluster's
+agent to direct access (`b5a735d`); tape time zones (`c9c78c3`); removing a scale-out repository (`cdea701`); Max
+concurrent tasks (`16a2a30`). Still open: the Windows key ring bound to the machine (DPAPI), publishing restore points
+taken with VSS (only the SQL Server snapshot ones today), German.
