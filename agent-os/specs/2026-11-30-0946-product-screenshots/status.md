@@ -16,7 +16,16 @@ Done on 2026-11-30; deployed on the test server (`e93adb0`). Commits: `566130d` 
 - The SQL timeline names the date at midnight on ranges over a day (it showed "00:00" for every day).
 - Home and the status wall say "tomorrow at 00:30" (they said "at tomorrow 00:30").
 
+**Extended the same day (user: "ja"):** the demo also has a vCenter (the fake lab, renamed: two ESXi hosts, a shared
+datastore, five VMs with sparse disks), a Kubernetes cluster (five namespaces, Ceph RBD claims) and a tape library
+(LTO-9 cartridges, an encrypted weekly pool, a tape job), all connected through the API, with their nightly sessions:
+HotAdd through the backup proxy for vSphere, the mover for Kubernetes, two Saturdays of tape copies. New pictures: the
+job list, a vSphere session with the proxy in its data path, the tape library.
+
 **Limits of the demo:**
-- The repository is shown at `/srv/backup/primary`. It is opened at its temporary directory before that, and stays open; its storage format cell stays empty.
-- Restore points have no data. Browsing files, publishing and the like fail in the demo. The pictures show only pages and dialogs.
-- vSphere, Kubernetes, computers, proxies and tape are not in the demo yet; the README names them in text only.
+- The repository is shown at `/srv/backup/primary`. It is opened at its temporary directory before that, and stays open;
+  its storage format cell stays empty.
+- Restore points have no data: browsing files, publishing, restores fail in the demo; the pictures show pages and dialogs.
+- No proxy agent runs: the proxy appears only in the vSphere sessions' data paths, the Backup Proxies page is empty.
+- The Kubernetes page warns that the mover image is not in a registry (the demo has none), so it has no picture.
+- Physical computers are not in the demo.

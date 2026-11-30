@@ -26,14 +26,16 @@ commercial products.
 
 | | |
 |---|---|
-| ![A backup session with its throughput, data reduction, bottleneck and data path](docs/manual/images/session.png) | ![The Restore menu of a SQL Server VM](docs/manual/images/restore-menu.png) |
-| **Every session in detail.** Duration, read and processing rate, deduplication and compression, the bottleneck, a throughput chart, and the data path from the storage to the repository with the rate of each hop. | **Restore what you need.** Each restore point offers what it holds: the entire VM, files and folders, SQL Server databases, Active Directory objects. |
-| ![A SQL Server database with its restorable time and a slider for the point in time](docs/manual/images/sql-database.png) | ![The job editor with the VMs of a pool](docs/manual/images/job-editor.png) |
-| **SQL Server to the second.** Snapshot fulls in the VM backup and log backups every few minutes form one log chain. Pick a second, then restore it as a new database, overwrite the original, publish it without copying, or export a `.bak`. | **Jobs in five steps.** Choose the VMs, the repository and retention (with weekly, monthly and yearly copies), application-aware processing, and the schedule. |
-| ![Backups & Restore: one row per VM, grouped by job](docs/manual/images/backups.png) | ![The restore wizard at the step Target](docs/manual/images/restore-wizard.png) |
-| **Every VM and its restore points.** Grouped by job, filtered by content, consistency and age, and VMs that missed a run are marked. Each row says what its restore point holds. | **Guided restores.** Restore to the original VM or as a new one, on the host, storage and network you choose. |
-| ![Backup Repositories: a directory and an S3 bucket](docs/manual/images/repositories.png) | ![The Inventory of a pool](docs/manual/images/inventory.png) |
-| **Repositories anywhere.** A directory on the server or on a backup proxy (the data does not pass the server), S3-compatible object storage, or scale-out over several volumes. Copy jobs keep a second copy elsewhere. | **The whole inventory.** Every VM with its power state, size, change tracking and newest backup, and the VMs that have no backup. |
+| ![A vSphere backup session with its throughput, data reduction, bottleneck and data path through the backup proxy](docs/manual/images/session-vsphere.png) | ![The Restore menu of a SQL Server VM](docs/manual/images/restore-menu.png) |
+| **Every session in detail.** Duration, read and processing rate, deduplication and compression, the bottleneck, a throughput chart, and the data path with the rate of each hop. Here a backup proxy reads a vCenter's disks by HotAdd and writes straight into the repository. | **Restore what you need.** Each restore point offers what it holds: the entire VM, files and folders, SQL Server databases, Active Directory objects. |
+| ![A SQL Server database with its restorable time and a slider for the point in time](docs/manual/images/sql-database.png) | ![Backup Jobs of a pool, a vCenter and a Kubernetes cluster, with copy and tape jobs](docs/manual/images/jobs.png) |
+| **SQL Server to the second.** Snapshot fulls in the VM backup and log backups every few minutes form one log chain. Pick a second, then restore it as a new database, overwrite the original, publish it without copying, or export a `.bak`. | **One console for every platform.** XCP-ng pools, vCenters, Kubernetes clusters and computers, with copy jobs to a second repository and tape jobs. |
+| ![Backups & Restore: VMs and Kubernetes namespaces, grouped by job](docs/manual/images/backups.png) | ![The job editor with the VMs of a pool](docs/manual/images/job-editor.png) |
+| **Every VM and namespace with its restore points.** Grouped by job, filtered by content, consistency and age, and VMs that missed a run are marked. Each row says what its restore point holds. | **Jobs in five steps.** Choose the VMs, the repository and retention (with weekly, monthly and yearly copies), application-aware processing, and the schedule. |
+| ![Backup Repositories: a directory and an S3 bucket](docs/manual/images/repositories.png) | ![The restore wizard at the step Target](docs/manual/images/restore-wizard.png) |
+| **Repositories anywhere.** A directory on the server or on a backup proxy (the data does not pass the server), S3-compatible object storage, or scale-out over several volumes. | **Guided restores.** Restore to the original VM or as a new one, on the host, storage and network you choose. |
+| ![Tape: a library with two LTO drives and its slots](docs/manual/images/tape.png) | ![The Inventory of a pool](docs/manual/images/inventory.png) |
+| **Tape without vendor tools.** LTO libraries and drives driven directly: encrypted media pools, weekly sets, cartridges loaded and exported from the console. | **The whole inventory.** Every VM with its power state, size, change tracking and newest backup, and the VMs that have no backup. |
 | ![Users & Roles with roles on object groups](docs/manual/images/users.png) | ![The help for a page, opened next to it](docs/manual/images/help-drawer.png) |
 | **Roles for your team.** Read-only, restore operator, operator and administrator, also limited to object groups, plus a SQL publisher role for the database team. Sign in with local accounts, Active Directory or OpenID Connect. | **Help where you need it.** The full manual is in the console. Every page has its own help with tips for your role, and a guided tour introduces the console. |
 
@@ -103,8 +105,8 @@ dotnet test --solution backdafuckup.slnx                                        
 dotnet test --solution backdafuckup.slnx --filter-not-trait "Category=Integration"   # unit only
 ```
 
-**Demo instance.** This command runs the real server and console against simulated systems (an XCP-ng pool, a tape
-library, volumes), with a made-up company and two weeks of history:
+**Demo instance.** This command runs the real server and console against simulated systems (an XCP-ng pool, a vCenter,
+a Kubernetes cluster, a tape library, volumes), with a made-up company and two weeks of history:
 
 ```bash
 dotnet run --project tests/Backdafuckup.Demo

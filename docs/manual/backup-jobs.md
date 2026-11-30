@@ -9,6 +9,8 @@ A [backup job](glossary.md#backup-job) says what is backed up, where to and when
 namespaces of one Kubernetes cluster, or computers; a repository; and a schedule. Administrators create and change jobs.
 Operators run them, pause them and watch their sessions.
 
+![Backup Jobs: the jobs of a pool, a vCenter and a Kubernetes cluster with their schedules and results, and below them the copy and tape jobs](images/jobs.png)
+
 You need:
 - a source: a pool or vCenter (see [XCP-ng and XenServer pools](xcp-ng-pools.md) and [VMware vSphere](vsphere.md)), a
   Kubernetes cluster (see [Kubernetes clusters](kubernetes.md)), or computers with the agent (see

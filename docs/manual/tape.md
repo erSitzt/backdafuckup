@@ -8,6 +8,8 @@ order: 40
 backdafuckup writes copies of restore points to tape and brings them back. It drives tape libraries and standalone LTO
 drives itself; no vendor driver or tool is needed.
 
+![Tape: a library with two LTO drives, its slots with data and cleaning cartridges, and the tabs for media, pools, tape jobs and what is on tape](images/tape.png)
+
 - Administrators add libraries, tape agents, media pools, keys and tape jobs.
 - Operators run tape jobs, load, unload, import and export cartridges, take inventory and mark tapes.
 - Restore operators bring copies back into a repository and restore VMs directly from tape.

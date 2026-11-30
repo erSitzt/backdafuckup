@@ -21,6 +21,8 @@ global role sees them under **Backup Infrastructure → Backup Proxies**.
 | Hold repositories | A Linux or Windows machine with a volume for backups | [Repositories on a proxy](#repositories-on-a-proxy) |
 | Serve tape drives attached to it | A Linux or Windows machine with the library attached | [Tape drives on a proxy](#tape-drives-on-a-proxy) |
 
+![A vSphere backup session: the backup proxy reads the disks from the datastore by HotAdd and sends the data straight into the repository; only metadata goes to the backup server](images/session-vsphere.png)
+
 One proxy can do several of these. The **Can** column of the list shows what each proxy can do: **HotAdd**, **SAN**,
 **Repositories**, **Repository disks**, **Tape-capable** and others.
 
