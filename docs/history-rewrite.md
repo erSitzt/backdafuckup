@@ -90,3 +90,10 @@ Every commit got a new id. Older notes in the runbook, specs and reports cite bu
 | `f874bbd` | `8c70879` |
 | `f9a280d` | `8df05c5` |
 | `ff73448` | `e0cf4af` |
+
+## Later rewrites of feat/vsphere
+
+Before the branch was pushed on 2026-11-21 and on 2026-11-30, its new commits were rewritten again to replace names of
+the test environment with placeholders (on 2026-11-30: a proxy's host name and a NAS disk's name in tests, now
+`win-proxy-1` and `nas1`). The commits from the first changed one on got new ids. The ids that the runbook, specs and
+commit messages cite were changed to the new ones in the same rewrite, so no table is needed.
