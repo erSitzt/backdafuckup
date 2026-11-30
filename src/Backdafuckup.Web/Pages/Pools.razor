@@ -66,7 +66,25 @@ else
                             <MudLink Href="/inventory">Inventory</MudLink> shows the NBD state of each network.
                         </Hint>
                     }
+                    @if (_account == pool.Id)
+                    {
+                        <MudPaper Elevation="0" Outlined="true" Class="pa-3 mb-3" Style="max-width:640px">
+                            <MudText Typo="Typo.subtitle2" Class="mb-2">Change account</MudText>
+                            <div class="field-grid cols-2">
+                                <MudTextField T="string" @bind-Value="_accountUser" Label="User" Variant="Variant.Outlined" Immediate="true" />
+                                <MudTextField T="string" @bind-Value="_accountPassword" Label="Password" InputType="InputType.Password" Variant="Variant.Outlined" Immediate="true" />
+                            </div>
+                            <Hint Class="mt-2" Manual="@(IsVcenter(pool) ? "vsphere#change-the-account" : "xcp-ng-pools#change-the-account")">
+                                The server signs in with it first and keeps it only when it reaches this @(IsVcenter(pool) ? "vCenter" : "pool"). Jobs, restore points and trusted certificates stay.
+                            </Hint>
+                            <div class="d-flex gap-2 mt-3">
+                                <MudButton Variant="Variant.Text" OnClick="@(() => _account = null)">Cancel</MudButton>
+                                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_accountUser) || string.IsNullOrEmpty(_accountPassword))" OnClick="@(() => SaveAccountAsync(pool))">Sign in and save</MudButton>
+                            </div>
+                        </MudPaper>
+                    }
                     <RoleGate Min="@UserRoles.Operator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" OnClick="@(() => RescanAsync(pool))" Class="mr-2">Rescan</MudButton></RoleGate>
+                    <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Key" OnClick="@(() => StartAccount(pool))" Class="mr-2" Disabled="@(_account == pool.Id)">Change account</MudButton></RoleGate>
                     <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" OnClick="@(() => RemoveAsync(pool))">Remove</MudButton></RoleGate>
                 </ChildContent>
             </MudExpansionPanel>
@@ -77,6 +95,12 @@ else
 @code {
     private List<ConnectionDto>? _pools;
     private bool _adding;
+    private bool _busy;
+
+    /// <summary>The pool or vCenter whose account is being changed.</summary>
+    private Guid? _account;
+    private string _accountUser = string.Empty;
+    private string _accountPassword = string.Empty;
 
     protected override Task OnInitializedAsync() => LoadAsync();
 
@@ -101,6 +125,28 @@ else
         catch (ApiException ex)
         {
             Snackbar.Add(ex.Message, Severity.Error);
+        }
+    }
+
+    private void StartAccount(ConnectionDto pool) => (_account, _accountUser, _accountPassword) = (pool.Id, pool.UserName, string.Empty);
+
+    private async Task SaveAccountAsync(ConnectionDto pool)
+    {
+        _busy = true;
+        try
+        {
+            await Api.PutAsync<ConnectionDto>($"api/connections/{pool.Id}/account", new UpdateConnectionAccountDto { UserName = _accountUser.Trim(), Password = _accountPassword });
+            Snackbar.Add($"{pool.DisplayName}: signed in with the new account and saved it.", Severity.Success);
+            (_account, _accountPassword) = (null, string.Empty);
+            await LoadAsync();
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
         }
     }
 

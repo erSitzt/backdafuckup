@@ -92,6 +92,28 @@ public sealed record CreateConnectionDto
 /// <summary>Returned with HTTP 409 when hosts present certificates the user has not trusted yet.</summary>
 public sealed record UntrustedCertificatesDto(string Message, IReadOnlyList<CertificateDto> Certificates);
 
+/// <summary>
+/// A connection's new account: after a password change of a pool's or vCenter's user, or a new ServiceAccount token of
+/// a Kubernetes cluster. A cluster reached through its agent goes back to direct access with <see cref="Address"/>,
+/// <see cref="Port"/> and <see cref="CaCertificatePem"/>.
+/// </summary>
+public sealed record UpdateConnectionAccountDto
+{
+    /// <summary>The user (empty for a Kubernetes token).</summary>
+    public string UserName { get; init; } = string.Empty;
+
+    /// <summary>The password, or the cluster's ServiceAccount token.</summary>
+    public required string Password { get; init; }
+
+    /// <summary>A cluster's API server, when it goes back from its agent to direct access.</summary>
+    public string? Address { get; init; }
+
+    public int? Port { get; init; }
+
+    /// <summary>A cluster's CA certificate (PEM): needed for direct access from the agent, optional for a new token.</summary>
+    public string? CaCertificatePem { get; init; }
+}
+
 public sealed record ConnectionDto(
     Guid Id,
     string Kind,

@@ -56,6 +56,26 @@ public sealed class PoolsPageTests : BunitContext
         }
     }
 
+    [Fact]
+    public void An_administrator_changes_the_account_which_the_server_signs_in_with_first()
+    {
+        TestAuth.SignedIn(Services, UserRoles.Administrator);
+        Render<MudPopoverProvider>();
+        var cut = Render<Pools>();
+        cut.WaitForAssertion(() => Assert.Contains("Lab pool", cut.Markup, StringComparison.Ordinal));
+        Button(cut, "Change account").Click();
+
+        // The stored user is filled in; the password is asked for.
+        cut.WaitForAssertion(() => Assert.Contains("keeps it only when it reaches this pool", cut.Markup, StringComparison.Ordinal));
+        Assert.Contains(cut.FindAll("input"), i => i.GetAttribute("value") == "root");
+        Assert.True(Button(cut, "Sign in and save").HasAttribute("disabled"));
+        var password = cut.FindAll("label").Single(l => l.TextContent.Trim() == "Password").GetAttribute("for");
+        cut.Find($"input[id='{password}']").Input("new-secret");
+        _api.Answers[$"api/connections/{PoolId}/account"] = new ConnectionDto(PoolId, "XenServer", "Lab pool", "xcp1.corp.example", 443, "192.0.2.11", null, "XCP-ng", "8.3.0", "Connected", null, null, "root", false, []);
+        Button(cut, "Sign in and save").Click();
+        cut.WaitForAssertion(() => Assert.Contains($"PUT api/connections/{PoolId}/account", _api.Requests));
+    }
+
     private static IElement Button(IRenderedComponent<Pools> cut, string label) =>
         cut.FindAll("button").Single(b => b.TextContent.Trim() == label);
 

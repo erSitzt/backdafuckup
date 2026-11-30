@@ -54,6 +54,7 @@ public static class EndpointRoles
         ["DELETE /api/connections/{id:guid}"] = Security.Policies.Administer,
         ["GET /api/connections/{id:guid}"] = Security.Policies.ReadOnly,
         ["POST /api/connections/{id:guid}/agent"] = Security.Policies.Administer,
+        ["PUT /api/connections/{id:guid}/account"] = Security.Policies.Administer,
         ["GET /api/connections/{id:guid}/inventory"] = Security.Policies.ScopedRead,
         ["PUT /api/connections/{id:guid}/platforms"] = Security.Policies.Administer,
         ["POST /api/connections/{id:guid}/rescan"] = Security.Policies.Operate,

@@ -192,6 +192,101 @@ public static class InfrastructureEndpoints
             return Results.NoContent();
         });
 
+        connections.MapPut("/{id:guid}/account", async (
+            Guid id, UpdateConnectionAccountDto request, AppDbContext db, ConnectionManager manager, CredentialProtector protector, TimeProvider time, HttpContext http,
+            CancellationToken ct) =>
+        {
+            var connection = await db.Connections.Include(c => c.Credential).Include(c => c.Hosts).FirstOrDefaultAsync(c => c.Id == id, ct);
+            if (connection is null)
+            {
+                return Results.NotFound();
+            }
+
+            var kind = connection.Kind;
+            var noun = ConnectionKinds.Noun(kind);
+            if (kind == HypervisorKind.Computers)
+            {
+                return Results.Problem("The computers' connection has no account: each computer's agent signs in on its own.", statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            if (string.IsNullOrEmpty(request.Password) || (kind != HypervisorKind.Kubernetes && string.IsNullOrWhiteSpace(request.UserName)))
+            {
+                return Results.Problem(kind == HypervisorKind.Kubernetes ? "Give the cluster's ServiceAccount token." : "Give the user and its password.", statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            // A cluster behind its agent goes back to direct access: its API server, a token and the CA it is signed by.
+            var toDirect = kind == HypervisorKind.Kubernetes && connection.Access == ConnectionAccess.Agent;
+            if (toDirect && string.IsNullOrWhiteSpace(request.Address))
+            {
+                return Results.Problem("Give the address of the cluster's API server for direct access.", statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            var pins = connection.Hosts.Select(h => new PinnedCertificate(h.Address, h.SpkiSha256, h.Sha256Thumbprint, h.CertificatePem)).ToList();
+            if (kind == HypervisorKind.Kubernetes && (toDirect || !string.IsNullOrWhiteSpace(request.CaCertificatePem)))
+            {
+                if (CaPin(request.CaCertificatePem) is not { } ca)
+                {
+                    return Results.Problem("Give the cluster's CA certificate (PEM): the ca.crt of the token secret.", statusCode: StatusCodes.Status400BadRequest);
+                }
+
+                pins = [ca];
+            }
+
+            var address = toDirect ? request.Address!.Trim() : connection.CurrentMasterAddress ?? connection.Address;
+            var port = toDirect ? request.Port ?? 6443 : connection.Port;
+            var settings = new ConnectionSettings(
+                connection.Id, kind, address, port, new System.Net.NetworkCredential(request.UserName.Trim(), request.Password), connection.TrustMode, pins,
+                ConnectionManager.Options(connection, ConnectionManager.KindOptions(kind, connection.AllowInsecureNbd)));
+            var result = await manager.Provider(kind).TestConnectionAsync(settings, ct);
+            if (result.UntrustedHosts.Count > 0)
+            {
+                return Results.Json(new UntrustedCertificatesDto(result.Error ?? "Untrusted certificate", result.UntrustedHosts.Select(p => p.ToDto()).ToList()), statusCode: StatusCodes.Status409Conflict);
+            }
+
+            if (!result.Success || result.Platform is null)
+            {
+                return Results.Problem(result.Error ?? "Connection failed.", statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            // The account may change, the platform may not: its jobs and restore points belong to this one.
+            if (connection.PlatformId is { Length: > 0 } platform && result.Platform.PlatformId != platform)
+            {
+                return Results.Problem(
+                    $"This account reaches another {noun} ('{result.Platform.PlatformName}' at {result.Platform.MasterAddress}) than {connection.DisplayName}: a connection keeps its {noun}. Add the other one as a connection of its own.",
+                    statusCode: StatusCodes.Status409Conflict);
+            }
+
+            var now = time.GetUtcNow();
+            connection.Credential.Username = request.UserName.Trim();
+            connection.Credential.ProtectedSecret = protector.Protect(request.Password);
+            connection.Credential.UpdatedUtc = now;
+            if (kind == HypervisorKind.Kubernetes && pins.Count > 0 && (toDirect || !string.IsNullOrWhiteSpace(request.CaCertificatePem)))
+            {
+                connection.Hosts.Clear();
+                foreach (var pin in pins.Concat(result.HostPins).GroupBy(p => p.HostAddress, StringComparer.OrdinalIgnoreCase).Select(g => g.Last()))
+                {
+                    connection.Hosts.Add(new ConnectionHost { Address = pin.HostAddress, SpkiSha256 = pin.SpkiSha256, Sha256Thumbprint = pin.Sha256Thumbprint, CertificatePem = pin.Pem, TrustedUtc = now, TrustedBy = http.User.Identity?.Name });
+                }
+            }
+
+            if (toDirect)
+            {
+                connection.Access = ConnectionAccess.Direct;
+                connection.Address = address;
+                connection.Port = port;
+            }
+
+            connection.Status = ConnectionStatus.Connected;
+            connection.LastError = null;
+            connection.LastConnectedUtc = now;
+            await db.SaveChangesAsync(ct);
+            await TryRefreshInventoryAsync(connection.Id, db, manager, time, ct);
+            await db.Entry(connection).ReloadAsync(ct);
+            return Results.Ok(connection.ToDto());
+        }).WithDescription(
+            "Gives a connection a new account (a changed password, a new ServiceAccount token), tested first: it must reach the same pool, vCenter or cluster. " +
+            "A Kubernetes cluster reached through its agent goes back to direct access with Address, Port and CaCertificatePem (the agent can then be removed from the cluster).");
+
         connections.MapPost("/{id:guid}/agent", async (Guid id, AppDbContext db, CredentialProtector protector, Clusters.ClusterAgents agents, TimeProvider time, CancellationToken ct) =>
         {
             var connection = await db.Connections.Include(c => c.Credential).Include(c => c.Hosts).FirstOrDefaultAsync(c => c.Id == id, ct);
@@ -226,7 +321,7 @@ public static class InfrastructureEndpoints
             return Results.Ok(WithAgent(connection, agents));
         }).WithDescription(
             "Reaches a Kubernetes cluster through its agent from now on (jobs and restore points stay): the stored token and pins are replaced by a connect token, " +
-            "which the cluster's setup manifest with the agent (GET /api/kubernetes/setup.yaml?connectionId=…) holds. Going back to direct access means adding the token again.");
+            "which the cluster's setup manifest with the agent (GET /api/kubernetes/setup.yaml?connectionId=…) holds. PUT …/account with a token, the API server and its CA goes back to direct access.");
 
         // The platforms of a cluster set by hand, or (null) detected again; the product name follows at once.
         connections.MapPut("/{id:guid}/platforms", async (Guid id, SetConnectionPlatformsDto request, AppDbContext db, Clusters.ClusterAgents agents, CancellationToken ct) =>

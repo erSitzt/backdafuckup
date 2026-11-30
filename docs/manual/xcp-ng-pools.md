@@ -56,6 +56,16 @@ backdafuckup reads the pool's VMs, hosts, storage and networks when you add it. 
 expand the pool under **Sources → Virtualization** and select **Rescan**. The job editor and **Sources → Inventory**
 then show the current state.
 
+## Change the account
+
+When the password of the pool's user changes, or the pool should use another user:
+
+1. Open **Sources → Virtualization** and expand the pool.
+2. Select **Change account**, enter the **User** and its **Password**, and select **Sign in and save**.
+
+The server signs in with the new account first. It keeps the account only when it reaches the same pool; otherwise it
+says which pool the account reaches. Jobs, restore points and the trusted host certificates stay.
+
 ## Remove a pool
 
 You need the Administrator role.

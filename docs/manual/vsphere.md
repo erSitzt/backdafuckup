@@ -43,6 +43,16 @@ through VMware Tools. Expand the vCenter under **Sources → Virtualization** to
 **Rescan** and **Remove** work as for a pool: see [Rescan a pool](xcp-ng-pools.md#rescan-a-pool) and
 [Remove a pool](xcp-ng-pools.md#remove-a-pool).
 
+## Change the account
+
+When the password of the vCenter user changes, or the vCenter should use another user:
+
+1. Open **Sources → Virtualization** and expand the vCenter.
+2. Select **Change account**, enter the **User** and its **Password**, and select **Sign in and save**.
+
+The server signs in with the new account first and keeps it only when it reaches the same vCenter. Jobs, restore
+points and the trusted certificates stay.
+
 ## Set up a backup proxy
 
 A job reads the disks of a VM's snapshot through a backup proxy: backdafuckup attaches each disk to the proxy VM, which

@@ -159,7 +159,21 @@ You can move a directly connected cluster behind an agent. Its jobs and restore 
 2. Select **Reach it through an agent**, then **Change**. The stored ServiceAccount token is removed.
 3. The console shows the setup manifest with the agent. Apply it in the cluster.
 
-Later, **Setup manifest with the agent** shows that manifest again, for example to apply it once more.
+Later, **Setup manifest with the agent** shows that manifest again, for example to apply it once more. To go back,
+see [Change the token or go back to direct access](#change-the-token-or-go-back-to-direct-access).
+
+### Change the token or go back to direct access
+
+When the ServiceAccount token of a directly connected cluster changes:
+
+1. Open **Sources → Kubernetes Clusters** and select the cluster in the list.
+2. Select **Change token**, paste the new **ServiceAccount token** and, if the cluster's CA changed too, its **CA
+   certificate (PEM)**. Then select **Sign in and save**.
+
+A cluster reached through its agent goes back to direct access the same way: select **Use direct access**, enter the
+**API server** and **Port**, the token and the CA certificate, and select **Sign in and save**. The server signs in
+first and keeps the settings only when they reach the same cluster. Jobs and restore points stay. Afterwards remove the
+agent's Deployment from the namespace `backdafuckup-system`.
 
 ## Check what a cluster offers
 

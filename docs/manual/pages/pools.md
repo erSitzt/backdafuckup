@@ -19,4 +19,5 @@ The XCP-ng / XenServer pools and VMware vCenters whose VMs are backed up. Expand
   **Trust certificate**.
 - Backups of a pool read the disks over NBD: give a pool network the NBD purpose.
 - vCenter backups need a backup proxy VM under **Backup Infrastructure → Backup Proxies**.
+- **Change account** after a password change: the server signs in with it first; jobs and restore points stay.
 - **Remove** keeps the restore points. A pool or vCenter that jobs still use cannot be removed.

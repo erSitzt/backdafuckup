@@ -142,9 +142,38 @@ else if (_clusters.Count > 0)
                     <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Description" OnClick="@(() => ShowAgentSetupAsync(selected))">Setup manifest</MudButton></RoleGate>
                     <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.SettingsEthernet" OnClick="@(() => SwitchToAgentAsync(selected))">Reach it through an agent</MudButton></RoleGate>
                 }
+                <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Key" Disabled="@(_account == selected.Id)" OnClick="@(() => StartAccount(selected))">@(selected.Agent is null ? "Change token" : "Use direct access")</MudButton></RoleGate>
                 <RoleGate Min="@UserRoles.Operator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" OnClick="@(() => RescanAsync(selected))">Rescan</MudButton></RoleGate>
                 <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" OnClick="@(() => RemoveAsync(selected))">Remove</MudButton></RoleGate>
             </div>
+            @if (_account == selected.Id)
+            {
+                <MudPaper Elevation="0" Outlined="true" Class="pa-3 mx-4 mt-3">
+                    <MudText Typo="Typo.subtitle2" Class="mb-2">@(selected.Agent is null ? "Change token" : "Use direct access")</MudText>
+                    @if (selected.Agent is not null)
+                    {
+                        <div class="field-grid cols-2">
+                            <MudTextField T="string" @bind-Value="_accountAddress" Label="API server" Variant="Variant.Outlined" Immediate="true" HelperText="The host name or address of the cluster's API server, as in its kubeconfig." />
+                            <MudNumericField T="int" @bind-Value="_accountPort" Label="Port" Min="1" Max="65535" Variant="Variant.Outlined" />
+                        </div>
+                    }
+                    <MudTextField T="string" @bind-Value="_accountToken" Label="ServiceAccount token" InputType="InputType.Password" Variant="Variant.Outlined" Immediate="true" Class="mt-2" />
+                    <MudTextField T="string" @bind-Value="_accountCa" Label="CA certificate (PEM)" Lines="4" Variant="Variant.Outlined" Immediate="true" Class="mt-2"
+                                  HelperText="@(selected.Agent is null ? "Empty: the trusted CA stays." : "The ca.crt of the token's secret.")" />
+                    <Hint Class="mt-2" Manual="kubernetes#change-the-token-or-go-back-to-direct-access">
+                        The server signs in with it first and keeps it only when it reaches this cluster. Jobs and restore points stay.
+                        @if (selected.Agent is not null)
+                        {
+                            <text>Afterwards the agent is no longer used: remove its Deployment from the namespace backdafuckup-system.</text>
+                        }
+                    </Hint>
+                    <div class="d-flex gap-2 mt-3">
+                        <MudButton Variant="Variant.Text" OnClick="@(() => _account = null)">Cancel</MudButton>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="@(() => SaveAccountAsync(selected))"
+                                   Disabled="@(_accountBusy || string.IsNullOrEmpty(_accountToken) || (selected.Agent is not null && (string.IsNullOrWhiteSpace(_accountAddress) || string.IsNullOrWhiteSpace(_accountCa))))">Sign in and save</MudButton>
+                    </div>
+                </MudPaper>
+            }
             @if (selected.LastError is not null && selected.Status == "Error")
             {
                 <MudAlert Severity="Severity.Error" Dense="true" Class="mx-4 mt-2">@selected.LastError</MudAlert>
@@ -578,6 +607,43 @@ else if (_clusters.Count > 0)
         catch (ApiException ex)
         {
             Snackbar.Add(ex.Message, Severity.Error);
+        }
+    }
+
+    /// <summary>The cluster whose token (or access) is being changed.</summary>
+    private Guid? _account;
+    private string _accountAddress = string.Empty;
+    private int _accountPort = 6443;
+    private string _accountToken = string.Empty;
+    private string _accountCa = string.Empty;
+    private bool _accountBusy;
+
+    private void StartAccount(ConnectionDto cluster) =>
+        (_account, _accountAddress, _accountPort, _accountToken, _accountCa) = (cluster.Id, string.Empty, 6443, string.Empty, string.Empty);
+
+    private async Task SaveAccountAsync(ConnectionDto cluster)
+    {
+        _accountBusy = true;
+        try
+        {
+            await Api.PutAsync<ConnectionDto>($"api/connections/{cluster.Id}/account", new UpdateConnectionAccountDto
+            {
+                Password = _accountToken.Trim(),
+                Address = cluster.Agent is null ? null : _accountAddress.Trim(),
+                Port = cluster.Agent is null ? null : _accountPort,
+                CaCertificatePem = string.IsNullOrWhiteSpace(_accountCa) ? null : _accountCa,
+            });
+            Snackbar.Add(cluster.Agent is null ? $"{cluster.DisplayName}: signed in with the new token and saved it." : $"{cluster.DisplayName}: reached directly from now on.", Severity.Success);
+            (_account, _accountToken, _accountCa) = (null, string.Empty, string.Empty);
+            await LoadAsync();
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _accountBusy = false;
         }
     }
 

@@ -20,6 +20,8 @@ pull.
 - **Setup manifest** gives the YAML to apply in the cluster; **With the restore role** and **With the node agent** change
   what it holds. Then **Add cluster**, directly or through an agent.
 - **Reach it through an agent** moves a directly connected cluster behind an agent; jobs and restore points stay.
+- **Change token** gives a directly connected cluster a new ServiceAccount token; **Use direct access** brings a cluster
+  behind its agent back to direct access.
 - **Mover image** sets the registry the clusters pull the mover from; **Save and push** pushes it now.
 - **Set platforms…** on the tab **Platform** and **Add Prometheus** on the tab **Usage numbers** correct detection and
   add sizes.
