@@ -169,7 +169,7 @@ public static class SqlEndpoints
                 if (chain.Base.RestorePointId is not { } basePoint)
                 {
                     return Results.Problem(
-                        $"The base of this point in time is a full backup, not a restore point with the SQL Server snapshot: it cannot be published without copying. Restore it as a new database instead.",
+                        $"The base of this point in time is a full backup, not a restore point: it cannot be published without copying. Restore it as a new database instead, or choose the time of a restore point.",
                         statusCode: StatusCodes.Status400BadRequest);
                 }
 
@@ -630,7 +630,10 @@ public static class SqlEndpoints
 
     private static SqlCatalogDatabaseDto ToDto(SqlDatabaseEntity d, IReadOnlyList<SqlCoverage> spans) => new(
         d.Id, d.VmNativeId, d.VmName, d.Instance, d.Name, d.RecoveryModel, d.ProductVersion, d.ChainState.ToString(), d.ChainReason, d.LastLogUtc, d.LastFullUtc,
-        spans.Count == 0 ? null : spans[0].FromUtc, spans.Count == 0 ? null : spans[^1].ToUtc, d.JobId);
+        spans.Count == 0 ? null : spans[0].FromUtc, spans.Count == 0 ? null : spans[^1].ToUtc, d.JobId)
+    {
+        PointsOnly = spans.Count > 0 && spans.All(s => s.Logs == 0 && s.FromUtc == s.ToUtc) ? spans.Count : null,
+    };
 
     /// <summary>The online agent of a VM that runs SQL jobs, or a message that says what is missing.</summary>
     internal static async Task<AgentEntity> SqlAgentAsync(string vmNativeId, AgentService agents, AgentRegistry registry, CancellationToken ct)

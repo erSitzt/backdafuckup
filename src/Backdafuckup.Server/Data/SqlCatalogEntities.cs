@@ -83,6 +83,12 @@ public enum SqlBackupSetKind
 
     /// <summary>A full backup of <c>master</c>, <c>msdb</c> or <c>model</c>.</summary>
     SystemFull,
+
+    /// <summary>
+    /// A database frozen by VSS in an image backup (restore point, no <c>.bkm</c>, no LSNs): restorable and publishable to
+    /// the time of its snapshot only, since log backups cannot be applied on top of it without the VSS restore.
+    /// </summary>
+    VssFull,
 }
 
 public enum SqlBackupState

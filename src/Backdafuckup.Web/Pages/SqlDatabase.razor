@@ -22,7 +22,7 @@ else
     <PageHeader Title="@d.Name" Back="/sql/databases"
                 Description="@($"{d.Instance} on {d.VmName} · {d.RecoveryModel ?? "recovery model unknown"} · {(d.ProductVersion is null ? "" : $"SQL Server {d.ProductVersion} · ")}last log backup {Fmt.Time(d.LastLogUtc)} · last full backup {Fmt.Time(d.LastFullUtc)}")">
         <TitleContent>
-            <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="@SqlDatabases.ChainColor(d.ChainState)" Icon="@SqlDatabases.ChainIcon(d.ChainState)">@SqlDatabases.ChainLabel(d.ChainState)</MudChip>
+            <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="@SqlDatabases.ChainColor(SqlDatabases.Shown(d))" Icon="@SqlDatabases.ChainIcon(SqlDatabases.Shown(d))">@SqlDatabases.ChainLabel(SqlDatabases.Shown(d))</MudChip>
         </TitleContent>
     </PageHeader>
     @if (d.ChainReason is not null)
@@ -45,7 +45,7 @@ else
             <div style="position:relative;height:30px;background:var(--mud-palette-background-gray);border-radius:4px;overflow:hidden">
                 @foreach (var span in _detail.Spans)
                 {
-                    <div title="@($"{Fmt.Time(span.FromUtc)} – {Fmt.Time(span.ToUtc)}: {BaseText(span.BaseKind)} and {span.Logs} log backup(s)")"
+                    <div title="@(span.FromUtc == span.ToUtc ? $"{Fmt.Time(span.FromUtc)}: {BaseText(span.BaseKind)}, restorable to this time" : $"{Fmt.Time(span.FromUtc)} – {Fmt.Time(span.ToUtc)}: {BaseText(span.BaseKind)} and {span.Logs} log backup(s)")"
                          style="position:absolute;top:0;bottom:0;left:@Left(span.FromUtc);width:@Width(span.FromUtc, span.ToUtc);background:var(--mud-palette-success-lighten)"></div>
                 }
                 @foreach (var gap in _detail.Gaps)
@@ -54,7 +54,7 @@ else
                 }
                 @foreach (var point in _detail.Points)
                 {
-                    <div title="@($"{Fmt.Time(point.FinishUtc)}: {PointText(point.Kind)} ({Fmt.Bytes(point.Bytes)})")"
+                    <div title="@($"{Fmt.Time(point.FinishUtc)}: {PointText(point.Kind)}{(point.Bytes > 0 ? $" ({Fmt.Bytes(point.Bytes)})" : string.Empty)}")"
                          style="position:absolute;bottom:0;left:@Left(point.FinishUtc);width:2px;height:@(point.Kind == "Log" ? "45%" : "100%");background:var(--mud-palette-success-darken)"></div>
                 }
                 @if (Selected() is { } at)
@@ -88,7 +88,7 @@ else
                               HelperText="Local time, as yyyy-MM-dd HH:mm:ss." />
                 <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="TypedAsync">Use</MudButton>
             </div>
-            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mb-2">Green: restorable · dark marks: ends of full (tall) and log backups (short) · orange: not covered · red: the chosen time</MudText>
+            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mb-2">Green: restorable · dark marks: restore points and full backups (tall), ends of log backups (short) · orange: not covered · red: the chosen time</MudText>
             @if (_snapped is not null)
             {
                 <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">@_snapped</MudAlert>
@@ -100,13 +100,13 @@ else
             @if (_plan is { } plan)
             {
                 <MudText Typo="Typo.body2" Class="mb-2">
-                    Restores @BaseText(plan.BaseKind) of @Fmt.Time(plan.BaseUtc) (@Fmt.Bytes(plan.BaseBytes))@(plan.Logs == 0 ? " and no log backup" : $", then {plan.Logs} log backup(s) ({Fmt.Bytes(plan.LogBytes)})")
+                    Restores @BaseText(plan.BaseKind) of @Fmt.Time(plan.BaseUtc)@(plan.BaseBytes > 0 ? $" ({Fmt.Bytes(plan.BaseBytes)})" : string.Empty)@(plan.Logs == 0 ? " and no log backup" : $", then {plan.Logs} log backup(s) ({Fmt.Bytes(plan.LogBytes)})")
                     @(plan.StopAtLocal is { } stop ? $"up to {plan.ReachedUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss} (STOPAT {stop.Replace('T', ' ')[..19]} in SQL Server's time)" : plan.Logs == 0 ? string.Empty : "to the end of the last one") — the state of @plan.ReachedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture).
                 </MudText>
                 <div class="d-flex gap-2 flex-wrap">
                     <RoleGate Min="@UserRoles.RestoreOperator" On="@d.VmNativeId"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@AppIcons.Restore" OnClick="@(() => OpenAsync(false))">Restore as a new database</MudButton></RoleGate>
                     <RoleGate Min="@UserRoles.RestoreOperator" On="@d.VmNativeId"><MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@AppIcons.Restore" OnClick="@(() => OpenAsync(true))">Overwrite the original</MudButton></RoleGate>
-                    <MudTooltip Text="@(plan.RestorePointId is null ? $"Publishing needs a restore point as the base; this time starts from a full backup. {PublishableText()}" : "Attach it in a VM from the backup without copying the files; the log backups are applied in a temporary overlay.")">
+                    <MudTooltip Text="@(plan.RestorePointId is null ? $"Publishing needs a restore point as the base; this time starts from a full backup. {PublishableText()}" : plan.Logs > 0 ? "Attach it in a VM from the backup without copying the files; the log backups are applied in a temporary overlay." : "Attach it in a VM from the backup without copying the files.")">
                         <RoleGate Min="@UserRoles.RestoreOperator" OrScoped="@UserRoles.SqlPublisher" Allow="@MayPublish">
                             <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Publish" Disabled="@(plan.RestorePointId is null)" OnClick="@(() => OpenAsync(false, true))">Publish</MudButton>
                         </RoleGate>
@@ -386,7 +386,12 @@ else
         }
     }
 
-    private static string BaseText(string kind) => kind == "NativeFull" ? "the full backup" : "the SQL Server snapshot of the restore point";
+    private static string BaseText(string kind) => kind switch
+    {
+        "NativeFull" => "the full backup",
+        "VssFull" => "the restore point (VSS)",
+        _ => "the SQL Server snapshot of the restore point",
+    };
 
     /// <summary>The restorable range: from the oldest span to the newest.</summary>
     private (DateTimeOffset From, DateTimeOffset To) Range() => (_detail!.Spans[0].FromUtc, _detail.Spans[^1].ToUtc);
@@ -396,6 +401,7 @@ else
     private static string PointText(string kind) => kind switch
     {
         "SnapshotFull" => "restore point with the SQL Server snapshot",
+        "VssFull" => "restore point with VSS",
         "NativeFull" => "full backup",
         _ => "log backup",
     };
@@ -580,13 +586,23 @@ else
         _fileLocation = DefaultLocation(vm);
     }
 
-    /// <summary>Where a publish is possible (spans whose base is a restore point), or what to do instead.</summary>
+    /// <summary>
+    /// Where a publish is possible, or what to do instead: the spans whose base is a restore point with the SQL Server
+    /// snapshot, and the times of restore points with VSS (the newest few).
+    /// </summary>
     private string PublishableText()
     {
-        var spans = _detail?.Spans.Where(s => s.BaseKind == "SnapshotFull").ToList() ?? [];
-        return spans.Count == 0
-            ? "Restore it as a new database instead; publishing becomes possible after the next image backup with the SQL Server snapshot."
-            : $"Publishable: {string.Join(", ", spans.Select(s => $"{Fmt.Time(s.FromUtc)} – {Fmt.Time(s.ToUtc)}"))}. Choose a time there, or restore it as a new database.";
+        var spans = _detail?.Spans.Where(s => s.BaseKind == "SnapshotFull").Select(s => $"{Fmt.Time(s.FromUtc)} – {Fmt.Time(s.ToUtc)}").ToList() ?? [];
+        var points = _detail?.Points.Where(p => p.Kind == "VssFull").OrderByDescending(p => p.FinishUtc).Select(p => p.FinishUtc).ToList() ?? [];
+        var times = spans.Concat(points.Take(5).Select(p => Fmt.Time(p))).ToList();
+        if (points.Count > 5)
+        {
+            times.Add($"{points.Count - 5} older restore point(s)");
+        }
+
+        return times.Count == 0
+            ? "Restore it as a new database instead; publishing becomes possible after the next image backup of the VM with guest processing."
+            : $"Publishable: {string.Join(", ", times)}. Choose a time there, or restore it as a new database.";
     }
 
     /// <summary>The backup's folders on the VM it came from; another VM may not have those drives, so its instance's defaults.</summary>

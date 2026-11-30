@@ -25,8 +25,9 @@ Restore operators can publish and export too; they find the same buttons when th
 If SQL publisher is your only role, the menu shows **SQL Server**, **API Tokens**, **Help** and **About**, and the start
 page is **SQL Server databases**. You see every database of the catalog with all its backups, and your own sessions.
 
-A database is in the catalog once its VM was backed up with the [SQL Server snapshot](glossary.md#sql-server-snapshot),
-or once its job backs up its transaction logs. If a database you need is missing, ask an administrator.
+A database is in the catalog once its VM was backed up with guest processing (VSS or the
+[SQL Server snapshot](glossary.md#sql-server-snapshot)), or once its job backs up its transaction logs. If a database
+you need is missing, ask an administrator.
 
 ## Publish a database
 
@@ -50,8 +51,9 @@ The session page opens. Once the database is attached, connect to the instance w
 application as usual, and open the database under the name you chose. The dialog named the host and its address.
 
 > [!TIP]
-> If **Publish** is greyed out, the chosen time starts from a full backup, not from a backup of the VM with the SQL
-> Server snapshot. Hover over the button: it names the times you can publish. Choose a time there.
+> If **Publish** is greyed out, the chosen time starts from a full backup, not from a backup of the VM. Hover over the
+> button: it names the times you can publish. Choose a time there; the buttons beside the chosen time jump from backup
+> to backup.
 
 ## Work with the published database
 

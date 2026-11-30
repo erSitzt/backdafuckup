@@ -5,12 +5,13 @@ manual: sql-server#watch-the-log-chains
 # SQL Server
 
 The databases of the backed-up SQL Server instances: what their backups cover and whether their log chain is intact.
-Open one to restore or publish it as it was at any second of that time.
+Open one to restore or publish it as it was at one of its backups, or at any second its log backups cover.
 
 ## Everyone
-- **Log chain** shows **intact**, **no full backup**, **broken** or **no log backups**; hover over the chip for the
-  reason.
-- **Restorable** is the time a database can be restored in; select a row to open the database.
+- **Log chain** shows **intact**, **no full backup**, **broken**, **no log backups** or **restore points only**; hover
+  over the chip for the reason.
+- **Restorable** is the time a database can be restored in. "Points in time" below it means only the times of its
+  backups, without log backups between them. Select a row to open the database.
 - **Filter (VM, instance, database)** narrows the list.
 
 ## SQL publisher

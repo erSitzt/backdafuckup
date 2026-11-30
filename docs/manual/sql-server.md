@@ -30,8 +30,16 @@ SQL publishers publish and export through the **SQL Server** page; their steps a
   few minutes, plus full backups of the databases and of the system databases. Databases can then be restored to any
   second (see [Restore to a point in time](#restore-to-a-point-in-time)).
 
-**Restore → SQL Server** lists a database once it is in the catalog: after the first image backup with the SQL Server
-snapshot, or after the first run of SQL Server backups.
+**Restore → SQL Server** lists a database once it is in the catalog: after the first image backup with guest
+processing that froze it consistently, with either method, or after the first run of SQL Server backups.
+
+- A restore point with the SQL Server snapshot is the start of a log chain: log backups after it reach every second
+  until the last one.
+- A restore point with VSS restores and publishes the database as it was at its snapshot. Log backups cannot be applied
+  on top of it; a job with log backups takes full backups as their start instead (see
+  [Turn on log backups](#turn-on-log-backups)).
+- Crash-consistent databases and the system databases stay out of the catalog. Restore them from the restore point
+  ([Restore from a restore point](#restore-from-a-restore-point)) or from a full backup.
 
 ## Turn on log backups
 
@@ -85,6 +93,7 @@ The [log chain](glossary.md#log-chain) is one of:
 | **broken** | A gap. Hover over the chip for the reason: another tool's log backup (with its time and file), a restore over the database, or a log backup the repository no longer has. |
 | **no log backups** | The database is in SIMPLE recovery. Switched back to FULL, the next run takes a full backup and the chain is intact again. |
 | **not checked yet** | No run has checked the chain yet, for example for a new database. |
+| **restore points only** | No log backups of the database: it can be restored and published at the times of its restore points. |
 
 The log backups of a job run in one session per day, named `SQL Server backups – <job> – <date>`, under **History**.
 Each run adds to it, and the session shows the worst result of the day. It warns about:
@@ -233,18 +242,20 @@ RESTORE DATABASE [shop] FROM DISK = N'D:\Backup\shop.bak'
 
 ## Restore to a point in time
 
-This needs log backups ([Turn on log backups](#turn-on-log-backups)).
+Every second between backups needs log backups ([Turn on log backups](#turn-on-log-backups)). Without them, the page
+offers the times of the database's restore points.
 
 ![A database's page: the restorable time in green, the slider for the point in time and what a restore would apply](images/sql-database.png)
 
 1. Open **Restore → SQL Server**.
 2. Select the database.
 3. Under **Restore to a point in time**, look at the timeline: green is restorable, orange is not covered, dark marks
-   are the ends of full backups (tall) and log backups (short), and red is the chosen time.
+   are restore points and full backups (tall) and the ends of log backups (short), and red is the chosen time.
 4. Choose the time. The latest is chosen first. Drag the slider, use the buttons for the oldest point, the previous
    backup, the next backup and the latest point, or type the **Exact time** and select
    **Use**.
-5. Read the line below: which full backup and how many log backups the restore uses, and the state it reaches.
+5. Read the line below: which restore point or full backup and how many log backups the restore uses, and the state
+   it reaches.
 6. Select **Restore as a new database**, **Overwrite the original**, **Publish** or **Export .bak**.
 7. Fill in the dialog as described above and start it.
 
@@ -253,8 +264,9 @@ Keep in mind:
 - A time in a gap moves to the nearest restorable time, and a message says so.
 - **Overwrite the original** first takes a last log backup of the database if its job backs up its logs, so everything
   up to the swap stays restorable. Afterwards the log chain starts anew, and the next run takes a full backup.
-- **Publish** and **Export .bak** need a restore point as the base, that is a restore point with the SQL Server
-  snapshot. For a time that starts from a full backup, they are greyed out; restore as a new database instead.
+- **Publish** and **Export .bak** need a restore point as the base: a time covered by a restore point with the SQL
+  Server snapshot and its log backups, or the time of a restore point with VSS. For a time that starts from a full
+  backup, they are greyed out, and their tooltip names the times you can publish; or restore as a new database.
 - **Export .bak** contains the restore point without the log backups after it, and is kept on the backup server for
   download for 24 hours.
 

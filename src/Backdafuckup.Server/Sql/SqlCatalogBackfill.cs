@@ -79,7 +79,7 @@ public sealed class SqlCatalogBackfill(IDbContextFactory<AppDbContext> dbFactory
         var recorded = await RecordSnapshotFullsAsync(cancellationToken).ConfigureAwait(false);
         if (recorded > 0)
         {
-            logger.LogInformation("Recorded the SQL Server snapshot backups of {Count} restore point(s) in the SQL catalog.", recorded);
+            logger.LogInformation("Recorded the SQL Server databases of {Count} restore point(s) in the SQL catalog.", recorded);
         }
 
         return done + recorded;
@@ -97,8 +97,10 @@ public sealed class SqlCatalogBackfill(IDbContextFactory<AppDbContext> dbFactory
     };
 
     /// <summary>
-    /// Puts the snapshot fulls of restore points into the SQL catalog that have not been recorded there yet (taken before
-    /// the catalog existed, imported, or recovered at startup).
+    /// Puts the SQL Server databases of restore points into the SQL catalog that have not been recorded there yet (taken
+    /// before the catalog existed, imported, or recovered at startup): their snapshot fulls, or the databases VSS froze.
+    /// Restore points with consistent databases but no set in the catalog are read again: before VSS restore points went
+    /// into the catalog, only their SQL Server snapshot was looked for.
     /// </summary>
     public async Task<int> RecordSnapshotFullsAsync(CancellationToken cancellationToken)
     {
@@ -106,7 +108,8 @@ public sealed class SqlCatalogBackfill(IDbContextFactory<AppDbContext> dbFactory
         await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
         {
             ids = await db.RestorePoints
-                .Where(r => r.SqlBackupSetsRecorded == null && r.State == RestorePointState.Available)
+                .Where(r => r.State == RestorePointState.Available
+                    && (r.SqlBackupSetsRecorded == null || (r.SqlConsistentCount > 0 && !db.SqlBackupSets.Any(s => s.RestorePointId == r.Id))))
                 .OrderBy(r => r.CreatedUtc)
                 .Select(r => r.Id)
                 .ToListAsync(cancellationToken).ConfigureAwait(false);
@@ -127,12 +130,11 @@ public sealed class SqlCatalogBackfill(IDbContextFactory<AppDbContext> dbFactory
                 // The point is recorded as read (SqlBackupSetsRecorded); its sets name the repository it is pinned in now.
                 using var pinned = await access.PinRestorePointAsync(point, cancellationToken).ConfigureAwait(false);
                 await using var reader = await pinned.Repository.OpenRestorePointAsync(id, cancellationToken).ConfigureAwait(false);
-                var snapshot = await StoredSqlSnapshot.ReadAsync(reader, cancellationToken).ConfigureAwait(false);
-                await SqlBackupCatalog.RecordSnapshotAsync(db, point, snapshot?.Instances ?? [], DateTimeOffset.UtcNow, cancellationToken, pinned.RepositoryId).ConfigureAwait(false);
+                await SqlBackupCatalog.RecordRestorePointAsync(db, point, reader, DateTimeOffset.UtcNow, cancellationToken, pinned.RepositoryId).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                logger.LogInformation("The SQL Server snapshot of restore point {RestorePointId} could not be read ({Message}); it is tried again at the next start.", id, ex.Message);
+                logger.LogInformation("The SQL Server databases of restore point {RestorePointId} could not be read ({Message}); it is tried again at the next start.", id, ex.Message);
                 continue;
             }
 

@@ -8,7 +8,7 @@
 <PageHeader Title="SQL Server">
     <DescriptionContent>
         <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-1">
-            The databases of the backed-up SQL Server instances and what their <Term Key="log-chain">log chain</Term> covers: open one to restore it to any second of that time.
+            The databases of the backed-up SQL Server instances and what their <Term Key="log-chain">log chain</Term> covers: open one to restore or publish it at a time of its backups, or at any second its log backups cover.
         </MudText>
     </DescriptionContent>
     <Actions>
@@ -55,7 +55,7 @@ else if (_databases is null)
 }
 else if (_databases.Count == 0)
 {
-    <EmptyState Title="No SQL Server database yet." Text="Databases appear with the first image backup with the SQL Server snapshot, or with the first SQL Server backup run of a job." Icon="@AppIcons.Database" Manual="sql-server#how-databases-get-into-the-backups" />
+    <EmptyState Title="No SQL Server database yet." Text="Databases appear with the first image backup of a VM with guest processing, or with the first SQL Server backup run of a job." Icon="@AppIcons.Database" Manual="sql-server#how-databases-get-into-the-backups" />
 }
 else
 {
@@ -88,17 +88,22 @@ else
             </MudTd>
             <MudTd DataLabel="Recovery" Class="c-950">@(context.RecoveryModel ?? "–")</MudTd>
             <MudTd DataLabel="Log chain">
-                <MudTooltip Text="@(context.ChainReason ?? ChainText(context.ChainState))">
-                    <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="@ChainColor(context.ChainState)" Icon="@ChainIcon(context.ChainState)">@ChainLabel(context.ChainState)</MudChip>
+                <MudTooltip Text="@(context.ChainReason ?? ChainText(Shown(context)))">
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="@ChainColor(Shown(context))" Icon="@ChainIcon(Shown(context))">@ChainLabel(Shown(context))</MudChip>
                 </MudTooltip>
             </MudTd>
             <MudTd DataLabel="Last log backup" Class="c-560 nowrap">@Fmt.Time(context.LastLogUtc)</MudTd>
             <MudTd DataLabel="Last full backup" Class="c-1100 nowrap">@Fmt.Time(context.LastFullUtc)</MudTd>
             <MudTd DataLabel="Restorable" Class="c-950 nowrap">
-                @if (context.CoveredFromUtc is { } from)
+                @if (context.CoveredFromUtc is { } from && context.PointsOnly is { } points)
+                {
+                    <span title="Only to the times of its restore points and full backups: no log backups lie between them.">until @Fmt.Time(context.CoveredToUtc)</span>
+                    <span class="cell-sub">from @Fmt.Time(from) · @points @(points == 1 ? "point" : "points") in time</span>
+                }
+                else if (context.CoveredFromUtc is { } start)
                 {
                     <span>until @Fmt.Time(context.CoveredToUtc)</span>
-                    <span class="cell-sub">from @Fmt.Time(from)</span>
+                    <span class="cell-sub">from @Fmt.Time(start)</span>
                 }
                 else
                 {
@@ -175,12 +180,20 @@ else
 
     private static bool IsSystem(SqlCatalogDatabaseDto database) => database.Name is "master" or "model" or "msdb" or "tempdb";
 
+    /// <summary>
+    /// The chain state to show: a database that no SQL Server backup run checked and that has no log backups, only restore
+    /// points (or full backups), shows "restore points only" instead of "not checked yet".
+    /// </summary>
+    internal static string Shown(SqlCatalogDatabaseDto database) =>
+        database.ChainState == "Unknown" && database.PointsOnly is not null && database.LastLogUtc is null ? "Points" : database.ChainState;
+
     internal static string ChainLabel(string state) => state switch
     {
         "Ok" => "intact",
         "NoBase" => "no full backup",
         "Broken" => "broken",
         "Simple" => "no log backups",
+        "Points" => "restore points only",
         _ => "not checked yet",
     };
 
@@ -188,6 +201,7 @@ else
     {
         "Ok" => "A full backup and an unbroken chain of log backups since then.",
         "Simple" => "SIMPLE recovery: no log backups; restorable to the times of its full backups only.",
+        "Points" => "No log backups of this database: it can be restored and published at the times of its restore points. An administrator turns on log backups in the job under SQL Server backups.",
         _ => "No SQL Server backup run has checked the chain yet (new database, or a repository just imported); the next run does.",
     };
 
@@ -196,6 +210,7 @@ else
         "Ok" => Icons.Material.Filled.Link,
         "Broken" => Icons.Material.Filled.LinkOff,
         "NoBase" => Icons.Material.Filled.Warning,
+        "Points" => Icons.Material.Filled.Schedule,
         _ => Icons.Material.Filled.HelpOutline,
     };
 

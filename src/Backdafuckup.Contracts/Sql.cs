@@ -292,9 +292,19 @@ public sealed record SqlCatalogDatabaseDto(
     DateTimeOffset? LastFullUtc,
     DateTimeOffset? CoveredFromUtc,
     DateTimeOffset? CoveredToUtc,
-    Guid? JobId);
+    Guid? JobId)
+{
+    /// <summary>
+    /// How many points of time it can be restored to when no log backups lie between them (only the times of its restore
+    /// points and full backups, not every second from <see cref="CoveredFromUtc"/> to <see cref="CoveredToUtc"/>); null when log backups cover a span.
+    /// </summary>
+    public int? PointsOnly { get; init; }
+}
 
-/// <summary>A span of time the database can be restored to, from one base on.</summary>
+/// <summary>
+/// A span of time the database can be restored to, from one base on: BaseKind "SnapshotFull", "NativeFull", or "VssFull"
+/// (a restore point with VSS, restorable to its own time only).
+/// </summary>
 public sealed record SqlCoverageSpanDto(DateTimeOffset FromUtc, DateTimeOffset ToUtc, string BaseKind, int Logs);
 
 /// <summary>Time not covered between two spans, and why.</summary>
@@ -310,7 +320,7 @@ public sealed record SqlCatalogDatabaseDetailDto(
 /// <summary>A .bak in the repository: kind "NativeFull" or "SystemFull", when it finished, its file name and length.</summary>
 public sealed record SqlBackupFileDto(Guid Id, string Kind, DateTimeOffset FinishUtc, string FileName, long Bytes);
 
-/// <summary>The end of a backup within the restorable time (a natural point to restore to): kind "SnapshotFull", "NativeFull" or "Log".</summary>
+/// <summary>The end of a backup within the restorable time (a natural point to restore to): kind "SnapshotFull", "VssFull", "NativeFull" or "Log".</summary>
 public sealed record SqlBackupPointDto(DateTimeOffset FinishUtc, string Kind, long Bytes);
 
 /// <summary>A file of the database in the base of a restore: its path in the backup and its kind ("data" or "log").</summary>

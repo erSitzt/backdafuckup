@@ -60,6 +60,11 @@ public sealed class SqlPublishSessionRunner(
             {
                 RestorePointId = chain.Base.RestorePointId ?? throw new InvalidOperationException("The base of this point in time is a full backup, not a restore point: restore it as a new database instead."),
             };
+            if (chain.Base.Kind == SqlBackupSetKind.VssFull)
+            {
+                // A restore point with VSS: its files are attached as they are, like a publish from the point.
+                chain = null;
+            }
         }
 
         RestorePointEntity point;

@@ -71,6 +71,11 @@ public sealed class SqlRestoreSessionRunner(
             }
 
             request = request with { RestorePointId = chain.Base.RestorePointId!.Value };
+            if (chain.Base.Kind == SqlBackupSetKind.VssFull)
+            {
+                // A restore point with VSS: its files are restored and attached as they are, like a restore from the point.
+                chain = null;
+            }
         }
 
         RestorePointEntity point;
@@ -463,7 +468,7 @@ public sealed class SqlRestoreSessionRunner(
         var points = (await db.RestorePoints.Where(r => r.State == RestorePointState.Available).Select(r => r.Id).ToListAsync(cancellationToken).ConfigureAwait(false)).ToHashSet();
         var backups = (await db.SqlBackups.Where(b => b.State == SqlBackupState.Available).Select(b => b.Id).ToListAsync(cancellationToken).ConfigureAwait(false)).ToHashSet();
         return [.. sets
-            .Where(s => s.Kind == SqlBackupSetKind.SnapshotFull ? s.RestorePointId is { } p && points.Contains(p) : s.SqlBackupId is { } b && backups.Contains(b))
+            .Where(s => s.Kind is SqlBackupSetKind.SnapshotFull or SqlBackupSetKind.VssFull ? s.RestorePointId is { } p && points.Contains(p) : s.SqlBackupId is { } b && backups.Contains(b))
             .Where(s => s.Kind != SqlBackupSetKind.SystemFull)
             .GroupBy(s => s.BackupSetUuid)
             .Select(g => g.OrderBy(s => s.CopyJobId is null ? 0 : 1).ThenBy(s => s.CreatedUtc).First())];

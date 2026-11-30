@@ -93,8 +93,8 @@ log; you find it later under **History**.
 There are two ways to SQL Server databases:
 - **Restore** → **SQL Server databases** on a restore point opens the databases of that restore point. You restore a
   database as a new one or over the original, publish it for a while, or export it.
-- **Restore → SQL Server** lists every database in the catalog with its log chain. Open one to restore it to any second
-  the log backups cover.
+- **Restore → SQL Server** lists every database in the catalog with its log chain. Open one to restore it to the time
+  of one of its restore points, or to any second its log backups cover.
 
 Both are described in [SQL Server databases](sql-server.md).
 

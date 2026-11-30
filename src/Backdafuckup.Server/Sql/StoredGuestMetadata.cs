@@ -23,6 +23,12 @@ public sealed class StoredGuestMetadata
     public List<StoredSqlDatabase> SqlDatabases { get; set; } = [];
 
     /// <summary>
+    /// When the VM snapshot was taken (the guest was frozen for it): the time its databases are at. Null in restore points
+    /// of older versions; the start of the VM's backup is the nearest known time then.
+    /// </summary>
+    public DateTimeOffset? SnapshotUtc { get; set; }
+
+    /// <summary>
     /// The user databases (not master, model, msdb, tempdb) and how many of them are application-consistent. A SQL Server
     /// snapshot cannot suspend the system databases, so they are crash-consistent there by design: they do not count.
     /// </summary>

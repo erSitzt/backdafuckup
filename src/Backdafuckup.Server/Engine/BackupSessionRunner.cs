@@ -458,6 +458,7 @@ internal sealed class VmBackupTask(
             }
 
             _phases.SnapshotTaken();
+            var snapshotUtc = time.GetUtcNow();
 
             await using var backup = started;
             var (consistency, consistencyReason, consistencyWarning) = CheckConsistency(guest, backup.GuestFreeze);
@@ -566,9 +567,11 @@ internal sealed class VmBackupTask(
             int? sqlDatabases = null;
             var (sqlUser, sqlConsistent) = (0, 0);
             StoredAdDatabase? directory = null;
+            StoredGuestMetadata? storedGuest = null;
             if (guest?.Quiescer is { Prepared: { } prepared } quiescer)
             {
-                var stored = StoredGuestMetadata.Build(prepared, quiescer.Thawed, consistency, consistencyReason, quiescer.SqlSnapshot);
+                var stored = storedGuest = StoredGuestMetadata.Build(prepared, quiescer.Thawed, consistency, consistencyReason, quiescer.SqlSnapshot);
+                stored.SnapshotUtc = snapshotUtc;
                 sqlDatabases = stored.SqlDatabases.Count;
                 (sqlUser, sqlConsistent) = stored.UserDatabaseConsistency();
                 directory = stored.ActiveDirectory;
@@ -684,6 +687,11 @@ internal sealed class VmBackupTask(
                 if (guest?.Quiescer?.SqlSnapshot is { Count: > 0 } recorded)
                 {
                     await SqlBackupCatalog.RecordSnapshotAsync(db, entity, recorded, time.GetUtcNow(), CancellationToken.None).ConfigureAwait(false);
+                }
+                else if (storedGuest is not null)
+                {
+                    // Frozen by VSS: its consistent databases go into the SQL catalog as restorable at the snapshot's time.
+                    await SqlBackupCatalog.RecordVssAsync(db, entity, storedGuest, snapshotUtc, time.GetUtcNow(), CancellationToken.None).ConfigureAwait(false);
                 }
 
                 await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);

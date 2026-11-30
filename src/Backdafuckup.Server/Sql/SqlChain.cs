@@ -17,7 +17,11 @@ public sealed record SqlChainSet(
     int? UtcOffsetMinutes,
     long Size = 0)
 {
+    /// <summary>A full that log backups continue: the SQL Server snapshot of a restore point, or a native full.</summary>
     public bool IsBase => Kind is SqlBackupSetKind.SnapshotFull or SqlBackupSetKind.NativeFull;
+
+    /// <summary>A restore point with VSS: restorable to its own time only, no log backup continues it.</summary>
+    public bool IsImage => Kind == SqlBackupSetKind.VssFull;
 
     public static SqlChainSet From(SqlBackupSetEntity set) => new(
         set.Id, set.Kind, set.FirstLsn, set.LastLsn, set.FirstRecoveryForkGuid, set.LastRecoveryForkGuid, set.ForkPointLsn,
@@ -49,18 +53,22 @@ public sealed class SqlChainException(string message) : InvalidOperationExceptio
 /// <list type="bullet">
 /// <item>the first log after a base B contains B's last LSN: <c>log.first_lsn ≤ B.last_lsn &lt; log.last_lsn</c>;</item>
 /// <item>the next log starts where the previous one ended (<c>first_lsn(n) = last_lsn(n−1)</c>) on the same recovery fork;</item>
-/// <item>a base can be restored to its own finish, every log up to its finish (STOPAT in SQL Server's local time).</item>
+/// <item>a base can be restored to its own finish, every log up to its finish (STOPAT in SQL Server's local time);</item>
+/// <item>a restore point with VSS (no <c>.bkm</c>, no LSNs) is a point of its own: restorable to the time of its snapshot,
+/// by attaching its files; no log backup is applied to it.</item>
 /// </list>
 /// </summary>
 public sealed class SqlChain
 {
     private readonly List<SqlChainSet> _bases;
+    private readonly List<SqlChainSet> _images;
     private readonly List<List<SqlChainSet>> _runs;
 
     public SqlChain(IEnumerable<SqlChainSet> sets)
     {
         var all = sets.ToList();
         _bases = [.. all.Where(s => s.IsBase).OrderBy(s => s.FinishUtc)];
+        _images = [.. all.Where(s => s.IsImage).OrderBy(s => s.FinishUtc)];
         _runs = Runs(all.Where(s => s.Kind == SqlBackupSetKind.Log));
     }
 
@@ -73,6 +81,8 @@ public sealed class SqlChain
             var (logs, _) = LogsAfter(@base);
             spans.Add(new SqlCoverage(@base.FinishUtc, logs.Count == 0 ? @base.FinishUtc : logs[^1].FinishUtc, @base.Id, @base.Kind, logs.Count));
         }
+
+        spans.AddRange(_images.Select(image => new SqlCoverage(image.FinishUtc, image.FinishUtc, image.Id, image.Kind, 0)));
 
         // Spans of later bases often lie inside earlier ones (the same run of logs): merge them.
         var merged = new List<SqlCoverage>();
@@ -100,8 +110,11 @@ public sealed class SqlChain
         return (merged, gaps);
     }
 
-    /// <summary>The newest point the database can be restored to, if any.</summary>
-    public DateTimeOffset? Latest => Coverage().Spans.Select(s => (DateTimeOffset?)s.ToUtc).Max();
+    /// <summary>
+    /// The newest point the log chain reaches (its bases and their log backups), if any. Restore points with VSS do not
+    /// count: a log backup after them is no proof that the chain is intact.
+    /// </summary>
+    public DateTimeOffset? Latest => _bases.Select(b => (DateTimeOffset?)(LogsAfter(b).Logs is { Count: > 0 } logs ? logs[^1].FinishUtc : b.FinishUtc)).Max();
 
     /// <summary>
     /// The sets a restore to <paramref name="targetUtc"/> applies (null: the latest point), using the newest base that
@@ -111,11 +124,12 @@ public sealed class SqlChain
     {
         var candidates = _bases
             .Select(b => (Base: b, Logs: LogsAfter(b).Logs))
+            .Concat(_images.Select(i => (Base: i, Logs: new List<SqlChainSet>())))
             .Select(c => (c.Base, c.Logs, End: c.Logs.Count == 0 ? c.Base.FinishUtc : c.Logs[^1].FinishUtc))
             .ToList();
         if (candidates.Count == 0)
         {
-            throw new SqlChainException("There is no full backup of the database (no restore point with the SQL Server snapshot and no native full backup).");
+            throw new SqlChainException("There is no full backup of the database (no restore point with its databases and no native full backup).");
         }
 
         if (targetUtc is null)
@@ -207,6 +221,11 @@ public sealed class SqlChain
         if (inside is { ForkPointLsn: not null })
         {
             return $"the database was restored (new recovery fork, log backup ending {Format(inside.FinishUtc)}); the next full backup starts a new chain";
+        }
+
+        if (inside is null && _images.Any(i => i.FinishUtc == from || i.FinishUtc == to))
+        {
+            return $"no log backups between the backups of {Format(from)} and {Format(to)}; a restore point with VSS restores the database as it was at its snapshot";
         }
 
         return inside is null

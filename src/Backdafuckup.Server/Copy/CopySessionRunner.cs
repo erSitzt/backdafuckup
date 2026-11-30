@@ -620,8 +620,9 @@ public sealed class CopySessionRunner(
     }
 
     /// <summary>
-    /// The databases a copied restore point's SQL Server snapshot recorded go into the SQL catalog for the copy job, so a
-    /// point-in-time restore can start from the copy. If the snapshot cannot be read now, it is recorded at the next start.
+    /// The databases of a copied restore point (its SQL Server snapshot, or what VSS froze) go into the SQL catalog for
+    /// the copy job, so a restore or publish can start from the copy. If they cannot be read now, they are recorded at the
+    /// next start.
     /// </summary>
     private async Task RecordSnapshotFullsAsync(Guid copyId, IRepositoryTransfer target, Guid extentId, IOperationLog log)
     {
@@ -632,14 +633,13 @@ public sealed class CopySessionRunner(
             var reader = await ((IBackupRepository)target).OpenRestorePointAsync(row.Id, CancellationToken.None).ConfigureAwait(false);
             await using (reader.ConfigureAwait(false))
             {
-                var snapshot = await Sql.StoredSqlSnapshot.ReadAsync(reader, CancellationToken.None).ConfigureAwait(false);
-                await Sql.SqlBackupCatalog.RecordSnapshotAsync(db, row, snapshot?.Instances ?? [], time.GetUtcNow(), CancellationToken.None, extentId).ConfigureAwait(false);
+                await Sql.SqlBackupCatalog.RecordRestorePointAsync(db, row, reader, time.GetUtcNow(), CancellationToken.None, extentId).ConfigureAwait(false);
                 await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or DbUpdateException)
         {
-            log.Info($"The SQL Server snapshot of the copy of {row.VmName} from {row.CreatedUtc.ToLocalTime():g} could not be recorded now ({ex.Message}); it is recorded at the next start of the service.");
+            log.Info($"The SQL Server databases of the copy of {row.VmName} from {row.CreatedUtc.ToLocalTime():g} could not be recorded now ({ex.Message}); it is recorded at the next start of the service.");
         }
     }
 

@@ -121,6 +121,44 @@ public sealed class SqlChainTests
         Assert.Null(unknownZone.Plan(null).StopAtLocal);
     }
 
+    [Fact]
+    public void Restore_points_with_vss_are_points_of_their_own_that_no_log_continues()
+    {
+        // Without log backups: only the restore points' times, with gaps between them.
+        var first = Vss(0);
+        var second = Vss(60);
+        var points = new SqlChain([first, second]);
+
+        var (spans, gaps) = points.Coverage();
+        Assert.Equal([(T0, T0), (T0.AddMinutes(60), T0.AddMinutes(60))], spans.Select(s => (s.FromUtc, s.ToUtc)));
+        Assert.All(spans, s => Assert.Equal((SqlBackupSetKind.VssFull, 0), (s.BaseKind, s.Logs)));
+        Assert.Contains("a restore point with VSS restores the database as it was at its snapshot", Assert.Single(gaps).Reason, StringComparison.Ordinal);
+        Assert.Equal((second.Id, 0), (points.Plan(null).Base.Id, points.Plan(null).Logs.Count));
+        var exact = points.Plan(T0);
+        Assert.Equal((first.Id, 0, (DateTimeOffset?)null), (exact.Base.Id, exact.Logs.Count, exact.StopAtUtc));
+        Assert.Contains("falls into a gap", Assert.Throws<SqlChainException>(() => points.Plan(T0.AddMinutes(30))).Message, StringComparison.Ordinal);
+        // Not part of a log chain: the chain check does not count them.
+        Assert.Null(points.Latest);
+
+        // Beside a native full and its logs (a VSS job with log backups): the restore point's own time takes the restore
+        // point (it can be published), every other time the full and the logs.
+        var image = Vss(35);
+        var chain = new SqlChain([Native, Log2, Log3, image]);
+        Assert.Equal(image.Id, chain.Plan(T0.AddMinutes(35)).Base.Id);
+        var between = chain.Plan(T0.AddMinutes(36));
+        Assert.Equal((Native.Id, 2), (between.Base.Id, between.Logs.Count));
+        Assert.Equal(Native.Id, chain.Plan(null).Base.Id);
+        Assert.Equal(T0.AddMinutes(45), chain.Latest);
+        Assert.Single(chain.Coverage().Spans);
+
+        // A restore point after the last log backup does not make a broken chain look intact.
+        Assert.Equal(T0.AddMinutes(45), new SqlChain([Native, Log2, Log3, Vss(90)]).Latest);
+    }
+
+    /// <summary>A restore point with VSS: no LSNs, start and finish at its snapshot.</summary>
+    private static SqlChainSet Vss(int minutes) => new(
+        Guid.NewGuid(), SqlBackupSetKind.VssFull, 0, 0, null, null, null, T0.AddMinutes(minutes), T0.AddMinutes(minutes), null);
+
     private static SqlChainSet Set(SqlBackupSetKind kind, decimal first, decimal last, int minutes) => new(
         Guid.NewGuid(), kind, first, last, Fork, Fork, null, T0.AddMinutes(minutes).AddSeconds(-1), T0.AddMinutes(minutes), 60, 1000);
 }
