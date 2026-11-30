@@ -167,6 +167,8 @@ Open **Sources → Kubernetes Clusters**. The list shows each cluster with its *
 **Storage for volumes** (each CSI driver and how its volumes are backed up) and the number of **Namespaces** and
 **Volumes**. Select a cluster to see its details in tabs:
 
+![A cluster under Kubernetes Clusters: its volume claims with size, storage class, the workload that uses them and how their data is backed up](images/kubernetes-cluster.png)
+
 - **Volumes:** every PVC with its size, storage class and the pods that use it. **Backup of its data** shows
   **snapshot**, **files** or **objects only**; for the last two it also names the reason.
 - **Namespaces:** the PVCs of each namespace, how many of them are backed up with data, and how much data lies outside

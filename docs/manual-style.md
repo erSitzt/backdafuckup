@@ -81,7 +81,9 @@ What is backed up, where to and when.
 - **Pictures** are example screens in `docs/manual/images/`, linked as `![What it shows](images/home.png)` after the
   paragraph they illustrate. They are only for pages where finding your way is the hard part; the steps stay in text.
   Every picture comes from the demo instance with made-up data: add it to `scripts/screenshots/shoot.py` and run
-  `scripts/screenshots.sh`. Never take one of a real installation. The alt text says what the picture shows. A test checks
+  `scripts/screenshots.sh`. Only the Kubernetes pictures come from a kind cluster with demo workloads on a test
+  installation (`scripts/screenshots/shoot-kubernetes.py`), cropped to that cluster's own data. Never take a picture
+  that shows a real installation's own names or addresses. The alt text says what the picture shows. A test checks
   that every picture exists, has alt text and is used.
 - **Notes and warnings** that a reader must not miss are GitHub alerts: a blockquote starting with `[!NOTE]`,
   `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]`.

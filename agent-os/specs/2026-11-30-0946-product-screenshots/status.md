@@ -27,5 +27,10 @@ job list, a vSphere session with the proxy in its data path, the tape library.
   its storage format cell stays empty.
 - Restore points have no data: browsing files, publishing, restores fail in the demo; the pictures show pages and dialogs.
 - No proxy agent runs: the proxy appears only in the vSphere sessions' data paths, the Backup Proxies page is empty.
-- The Kubernetes page warns that the mover image is not in a registry (the demo has none), so it has no picture.
+- The demo's Kubernetes page warns that the mover image is not in a registry (the demo has none). On the user's
+  suggestion the Kubernetes pictures come from a real kind cluster instead: three demo namespaces (`kind-demo.yaml`),
+  connected to the test installation as `k8s-shop` through the agent and backed up there twice. Then a Service was
+  deleted and a Deployment scaled so that the comparison shows changes. `shoot-kubernetes.py` takes only the cluster's
+  own panel and pages, and refuses a picture whose text shows a name of a local deny list or a non-documentation
+  address. Pictures: `kubernetes-cluster.png`, `namespace-restore.png`, `namespace-objects.png`.
 - Physical computers are not in the demo.

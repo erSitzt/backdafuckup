@@ -36,13 +36,15 @@ commercial products.
 | **Repositories anywhere.** A directory on the server or on a backup proxy (the data does not pass the server), S3-compatible object storage, or scale-out over several volumes. | **Guided restores.** Restore to the original VM or as a new one, on the host, storage and network you choose. |
 | ![Tape: a library with two LTO drives and its slots](docs/manual/images/tape.png) | ![The Inventory of a pool](docs/manual/images/inventory.png) |
 | **Tape without vendor tools.** LTO libraries and drives driven directly: encrypted media pools, weekly sets, cartridges loaded and exported from the console. | **The whole inventory.** Every VM with its power state, size, change tracking and newest backup, and the VMs that have no backup. |
+| ![Restoring a Kubernetes namespace](docs/manual/images/namespace-restore.png) | ![The objects of a namespace's restore point compared with the cluster](docs/manual/images/namespace-objects.png) |
+| **Kubernetes namespaces.** Objects and volume data together; restore a whole namespace, single apps or PVCs, into the same cluster or another one. | **Compare before you restore.** The restore point next to the cluster as it is now: what changed, what was deleted and what is new; restore exactly those objects. |
 | ![Users & Roles with roles on object groups](docs/manual/images/users.png) | ![The help for a page, opened next to it](docs/manual/images/help-drawer.png) |
 | **Roles for your team.** Read-only, restore operator, operator and administrator, also limited to object groups, plus a SQL publisher role for the database team. Sign in with local accounts, Active Directory or OpenID Connect. | **Help where you need it.** The full manual is in the console. Every page has its own help with tips for your role, and a guided tour introduces the console. |
 
 ![The status wall for a screen in the office](docs/manual/images/wall.png)
 
-The pictures show a demo instance with made-up data. `scripts/screenshots.sh` makes them again (see
-[Development](#development)).
+The pictures show a demo instance with made-up data; `scripts/screenshots.sh` makes them again (see
+[Development](#development)). The Kubernetes pictures come from a kind cluster with demo workloads.
 
 ## What it does
 

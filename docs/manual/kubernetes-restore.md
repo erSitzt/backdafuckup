@@ -43,6 +43,8 @@ restore point and then **Whole cluster from this run** (see [Restore a whole clu
    warnings listed below the table.
 6. Select **Start restore**. The console opens the restore's session.
 
+![Restoring a namespace: the whole namespace, apps and workloads, or single PVCs, into the cluster it came from or another one](images/namespace-restore.png)
+
 At the top, the page shows the restore point: its time, job, cluster, how many objects and how many PVCs with data it
 holds, and its consistency. A note there says which pod volumes are in it and which are not (see
 [Pod volumes](#pod-volumes)).
@@ -186,6 +188,8 @@ namespaces are not restored. Single objects that fail are warnings: the namespac
    selected.
 5. To overwrite objects that exist, turn on **Replace objects that exist with their state in the restore point**.
 6. Select the restore button below the list. It says how many objects it restores, for example "Restore 3 object(s)".
+
+![The objects of a namespace's restore point compared with the cluster: what changed, what was deleted since and what is new](images/namespace-objects.png)
 
 The objects come back exactly as they were stored, into the namespace of the restore point, without what they need.
 PVCs with data come back only when they do not exist; otherwise restore them with **Single PVCs**. To bring a workload
