@@ -1005,7 +1005,7 @@ else
     private int _retries = 2;
     private string _scheduleKind = "Daily";
     private string _time = "22:00";
-    private string _timeZone = TimeZoneInfo.Local.Id == "UTC" ? "Europe/Berlin" : TimeZoneInfo.Local.Id;
+    private string _timeZone = Jobs.DefaultTimeZone;
     private string _vmFilter = string.Empty;
     private bool _enabled = true;
     private bool _busy;

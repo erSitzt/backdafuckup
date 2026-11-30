@@ -361,6 +361,9 @@ else
         }
     }
 
+    /// <summary>The time zone a new schedule starts with: the browser's (Europe/Berlin where the browser says UTC).</summary>
+    public static string DefaultTimeZone => TimeZoneInfo.Local.Id == "UTC" ? "Europe/Berlin" : TimeZoneInfo.Local.Id;
+
     public static string Describe(ScheduleDto schedule) => schedule.Kind switch
     {
         "Daily" => $"Daily at {schedule.TimeOfDay}",

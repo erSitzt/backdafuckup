@@ -162,7 +162,8 @@ To add a pool (Administrator role):
 1. Open the tab **Media pools** and select **Add media pool**.
 2. Enter a **Name** and choose the **Library**.
 3. **New set:** when a new set starts and the old one closes: **every run**, **daily**, **weekly (recommended)**,
-   **monthly** or **never (one growing set)**. Weeks begin on Monday.
+   **monthly** or **never (one growing set)**. Weeks begin on Monday. **Time zone** (an IANA name such as
+   `Europe/Berlin`) says when a day, week or month begins.
 4. **Keep a set for:** the days a closed set is kept. Empty: for ever.
 5. **Encryption:** **none**, **by the server (passphrase key)** or **by the drive (LTO, key from the passphrase key)**,
    and the **Key** (see [Encryption and keys](#encryption-and-keys)).
@@ -220,8 +221,8 @@ A tape job copies restore points of backup jobs into a media pool. You need the 
 3. **What:** **the newest restore point per VM (recommended)**, which copies each VM's newest restore point that the open
    set does not have yet, or **every new restore point**.
 4. **From backup jobs:** the jobs whose restore points are copied.
-5. When it runs: **Run after** a backup job, a **Schedule** (**daily** or **weekly**, with the time and for weekly the
-   days under **On**), or both. With **none (on demand, or after a job)**, it runs only after a job or by hand.
+5. When it runs: **Run after** a backup job, a **Schedule** (**daily** or **weekly**, with the time in its **Time
+   zone** and for weekly the days under **On**), or both. With **none (on demand, or after a job)**, it runs only after a job or by hand.
 6. Leave **Enabled** on and select **Save**.
 
 To run a tape job now, select **Run now** on the tab **Tape jobs**, or the play button in the list **Tape jobs** on

@@ -421,13 +421,16 @@ else
                             </MudSelect>
                         </MudItem>
                         <MudItem xs="12" md="4">
-                            <MudSelect T="string" @bind-Value="pf.NewSet" Label="New set" Variant="Variant.Outlined" HelperText="A restore needs only the tapes of one set. Days start at 00:00 UTC, weeks on Monday.">
+                            <MudSelect T="string" @bind-Value="pf.NewSet" Label="New set" Variant="Variant.Outlined" HelperText="A restore needs only the tapes of one set. Days start at 00:00 in the pool's time zone, weeks on Monday.">
                                 <MudSelectItem T="string" Value="@("EveryRun")">every run</MudSelectItem>
                                 <MudSelectItem T="string" Value="@("Daily")">daily</MudSelectItem>
                                 <MudSelectItem T="string" Value="@("Weekly")">weekly (recommended)</MudSelectItem>
                                 <MudSelectItem T="string" Value="@("Monthly")">monthly</MudSelectItem>
                                 <MudSelectItem T="string" Value="@("Never")">never (one growing set)</MudSelectItem>
                             </MudSelect>
+                        </MudItem>
+                        <MudItem xs="12" md="4">
+                            <MudTextField @bind-Value="pf.TimeZoneId" Label="Time zone" Variant="Variant.Outlined" HelperText="An IANA name, such as Europe/Berlin: when a day, week or month begins for new sets." />
                         </MudItem>
                         <MudItem xs="12" md="4"><MudNumericField T="int?" @bind-Value="pf.RetentionDays" Label="Keep a set for (days)" Min="0" Variant="Variant.Outlined" HelperText="Counted from when the set closed. Empty: for ever." /></MudItem>
                         <MudItem xs="12" md="4">
@@ -598,7 +601,8 @@ else
                         </MudItem>
                         @if (jf.ScheduleKind != "None")
                         {
-                            <MudItem xs="12" md="4"><MudTextField @bind-Value="jf.Time" Label="At (HH:mm)" Variant="Variant.Outlined" HelperText="In UTC, not in the server's time zone." /></MudItem>
+                            <MudItem xs="12" md="4"><MudTextField @bind-Value="jf.Time" Label="At (HH:mm)" Variant="Variant.Outlined" /></MudItem>
+                            <MudItem xs="12" md="4"><MudTextField @bind-Value="jf.TimeZoneId" Label="Time zone" Variant="Variant.Outlined" HelperText="An IANA name, such as Europe/Berlin." /></MudItem>
                             @if (jf.ScheduleKind == "Weekly")
                             {
                                 <MudItem xs="12" md="4">
@@ -975,6 +979,7 @@ else
         public bool WormOnly { get; set; }
         public int BlockSizeKiB { get; set; } = 256;
         public string Export { get; set; } = "Never";
+        public string TimeZoneId { get; set; } = Jobs.DefaultTimeZone;
     }
 
     private sealed class TapeJobForm
@@ -987,6 +992,7 @@ else
         public string ScheduleKind { get; set; } = "None";
         public string Time { get; set; } = "08:00";
         public List<DayOfWeek> Days { get; set; } = [DayOfWeek.Saturday];
+        public string TimeZoneId { get; set; } = Jobs.DefaultTimeZone;
         public bool Enabled { get; set; } = true;
     }
 
@@ -1029,14 +1035,14 @@ else
         _poolForm = new PoolForm
         {
             Name = pool.Name, LibraryId = pool.LibraryId, NewSet = pool.NewSet, RetentionDays = pool.RetentionDays, Encryption = pool.Encryption, KeyId = pool.KeyId,
-            WormOnly = pool.WormOnly, BlockSizeKiB = pool.BlockSizeKiB, Export = pool.Export,
+            WormOnly = pool.WormOnly, BlockSizeKiB = pool.BlockSizeKiB, Export = pool.Export, TimeZoneId = pool.TimeZoneId,
         };
     }
 
     private async Task SavePoolAsync()
     {
         var f = _poolForm!;
-        var request = new MediaPoolRequestDto(f.Name.Trim(), f.LibraryId, f.NewSet, "UTC", f.RetentionDays, f.WormOnly, f.Encryption, f.KeyId, f.Export, f.BlockSizeKiB);
+        var request = new MediaPoolRequestDto(f.Name.Trim(), f.LibraryId, f.NewSet, f.TimeZoneId.Trim(), f.RetentionDays, f.WormOnly, f.Encryption, f.KeyId, f.Export, f.BlockSizeKiB);
         await SaveAsync(async () =>
         {
             if (_poolEditing is { } id)
@@ -1102,7 +1108,7 @@ else
         _jobForm = new TapeJobForm
         {
             Name = job.Name, PoolId = job.PoolId, Mode = job.Mode, SourceJobIds = [.. job.SourceJobIds], AfterJobId = job.AfterJobId, ScheduleKind = job.Schedule.Kind,
-            Time = job.Schedule.TimeOfDay, Days = [.. job.Schedule.Days], Enabled = job.Enabled,
+            Time = job.Schedule.TimeOfDay, Days = [.. job.Schedule.Days], TimeZoneId = job.Schedule.TimeZoneId, Enabled = job.Enabled,
         };
         StateHasChanged();
     }
@@ -1110,7 +1116,7 @@ else
     private async Task SaveTapeJobAsync()
     {
         var f = _jobForm!;
-        var schedule = new ScheduleDto(f.ScheduleKind, f.Time, f.ScheduleKind == "Weekly" ? f.Days : [], "UTC");
+        var schedule = new ScheduleDto(f.ScheduleKind, f.Time, f.ScheduleKind == "Weekly" ? f.Days : [], f.TimeZoneId.Trim());
         var request = new TapeJobRequestDto(f.Name.Trim(), f.PoolId, f.SourceJobIds, f.Mode, true, schedule, f.AfterJobId, f.Enabled);
         await SaveAsync(async () =>
         {
