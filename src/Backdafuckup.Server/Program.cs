@@ -216,6 +216,9 @@ try
         app.MapPrometheusScrapingEndpoint(MetricsEndpoint.Path).RequireAuthorization(MetricsEndpoint.Policy);
     }
     app.MapGet("/api/about", () => ProductInfo.Current.ToDto()).RequireAuthorization(Policies.SignedIn);
+    app.MapGet("/api/about/third-party", () => Results.Content(Backdafuckup.Server.Help.ThirdPartyNotices.Html, "text/html; charset=utf-8"))
+        .RequireAuthorization(Policies.SignedIn)
+        .WithDescription("The third-party components this build ships, with their licenses (THIRD-PARTY-NOTICES.md as HTML).");
     app.MapOpenApi().AllowAnonymous();
 
     // API reference for signed-in users (the console links to it). The page and its script come from the package, not

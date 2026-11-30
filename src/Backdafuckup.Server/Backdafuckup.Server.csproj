@@ -50,6 +50,8 @@
   <ItemGroup>
     <!-- The user manual (docs/manual), shown in the console under Help; read by Help/ManualLibrary.cs. -->
     <EmbeddedResource Include="..\..\docs\manual\**\*.md" LogicalName="manual/%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- The third-party notices, shown on the console's About page (Help/ThirdPartyNotices.cs). -->
+    <EmbeddedResource Include="..\..\THIRD-PARTY-NOTICES.md" LogicalName="third-party-notices.md" />
     <!-- Its pictures: example screens of the demo instance (scripts/screenshots.sh). -->
     <EmbeddedResource Include="..\..\docs\manual\images\*.png" LogicalName="manual/images/%(Filename)%(Extension)" />
   </ItemGroup>

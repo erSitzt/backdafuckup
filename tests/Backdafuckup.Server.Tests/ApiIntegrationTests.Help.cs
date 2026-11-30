@@ -44,6 +44,10 @@ public sealed partial class ApiIntegrationTests
         Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync("/api/help/images/..%2Findex.md", Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/help/images/home.png", Ct)).StatusCode);
 
+        // The About page's third-party components: THIRD-PARTY-NOTICES.md as HTML.
+        Assert.Contains("<td>Markdig</td>", await admin.GetStringAsync("/api/about/third-party", Ct), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/about/third-party", Ct)).StatusCode);
+
         // The tour: not seen, then seen for this user only.
         Assert.False((await Read<HelpTourStateDto>(admin.GetAsync("/api/help/tour", Ct))).Seen);
         await Ok(admin.PutAsJsonAsync("/api/help/tour", new HelpTourStateDto(true), Ct));

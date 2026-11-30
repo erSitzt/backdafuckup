@@ -16,6 +16,7 @@ public static class EndpointRoles
     {
         // about
         ["GET /api/about"] = Security.Policies.SignedIn,
+        ["GET /api/about/third-party"] = Security.Policies.SignedIn,
         // ad
         ["GET /api/ad/explores"] = Security.Policies.ScopedRestore,
         ["POST /api/ad/explores"] = Security.Policies.ScopedRestore, // opens a directory backup

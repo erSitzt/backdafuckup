@@ -17,33 +17,23 @@
         </MudSimpleTable>
     }
     <MudText Typo="Typo.subtitle1">Third-party components</MudText>
-    <MudSimpleTable Dense="true" Elevation="0">
-        <tbody>
-            <tr><td>.NET, ASP.NET Core, EF Core</td><td>MIT</td></tr>
-            <tr><td>MudBlazor</td><td>MIT</td></tr>
-            <tr><td>ZstdSharp.Port</td><td>MIT</td></tr>
-            <tr><td>Polly</td><td>BSD-3-Clause</td></tr>
-            <tr><td>Serilog</td><td>Apache-2.0</td></tr>
-            <tr><td>Npgsql</td><td>PostgreSQL License</td></tr>
-            <tr><td>EFCore.NamingConventions</td><td>Apache-2.0</td></tr>
-            <tr><td>LTRData.DiscUtils (file-level restore; ext and XFS vendored with patches)</td><td>MIT</td></tr>
-            <tr><td>SMBLibrary (restore to shares, agent installation)</td><td>LGPL-3.0</td></tr>
-            <tr><td>SSH.NET (restore into Linux VMs)</td><td>MIT</td></tr>
-            <tr><td>Microsoft.Data.SqlClient (agent: SQL Server restores)</td><td>MIT</td></tr>
-            <tr><td>Scalar.AspNetCore (API reference)</td><td>MIT</td></tr>
-        </tbody>
-    </MudSimpleTable>
-    <MudText Typo="Typo.body2" Class="mt-3">The NBD client and the XAPI client are own implementations of the public NBD protocol specification and the XAPI documentation.</MudText>
+    @if (_notices is not null)
+    {
+        @* Rendered by the server from THIRD-PARTY-NOTICES.md, raw HTML switched off. *@
+        <div class="manual about-notices">@((MarkupString)_notices)</div>
+    }
 </MudPaper>
 
 @code {
     private AboutDto? _about;
+    private string? _notices;
 
     protected override async Task OnInitializedAsync()
     {
         try
         {
             _about = await Api.GetAsync<AboutDto>("api/about");
+            _notices = await Api.GetStringAsync("api/about/third-party");
         }
         catch (ApiException)
         {
