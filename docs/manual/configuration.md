@@ -72,15 +72,31 @@ and logs each attempt with host and port. A wrong password or database name stop
 | Key | Default | Meaning |
 |---|---|---|
 | `Server:HttpsPort` | `9555` | The HTTPS port of the console, the API, the agents and the proxies. |
+| `Kestrel:Certificates:Default` | not set | Your own certificate on the server's own port (`Server:HttpsPort`), instead of the self-signed one. |
 | `Kestrel:Endpoints` | not set | Your own endpoints and certificate. When this section exists, it replaces `Server:HttpsPort` and the server's own certificate. |
 
-Without `Kestrel:Endpoints` the server makes a self-signed certificate for its host name, its fully qualified name,
+Without these the server makes a self-signed certificate for its host name, its fully qualified name,
 `localhost` and its addresses, and keeps it in its data directory. It issues it again with the same key shortly before
 it expires (after 5 years) and when the host's name changes. Guest agents, proxies and mover pods pin its key, so they
 keep trusting it.
 
-To use a certificate of your own certificate authority, give a full endpoint with the certificate (a PFX file, or a PEM
-file with `KeyPath`):
+To use a certificate of your own certificate authority, name it in `Kestrel:Certificates:Default` (a PFX file, or a PEM
+file with `KeyPath`). The server keeps its port:
+
+```json
+{
+  "Kestrel": {
+    "Certificates": {
+      "Default": {
+        "Path": "/etc/backdafuckup/backup01.example.com.pfx",
+        "Password": "…"
+      }
+    }
+  }
+}
+```
+
+For other addresses or ports, give full endpoints with the certificate instead:
 
 ```json
 {
@@ -111,9 +127,9 @@ file with `KeyPath`):
 | `Paths:DataDirectory` | `/var/lib/backdafuckup` | `%ProgramData%\backdafuckup` | The key ring, the server's certificate, the setup token, the installation id, caches of S3 repositories, overlays of instant recoveries. |
 | `Paths:LogDirectory` | `/var/log/backdafuckup` | `%ProgramData%\backdafuckup\logs` | The server log and the audit log as JSON lines. |
 
-The server reads these keys before its configuration file. Set them as environment variables of the service, without
-the `BDFU_` prefix: `Paths__DataDirectory=/srv/backdafuckup`. On Linux, add a changed directory to `ReadWritePaths` of
-the service as well.
+`Paths:ConfigDirectory` says where the configuration file is, so set it as an environment variable of the service:
+`BDFU_Paths__ConfigDirectory=/srv/backdafuckup/etc` (without the prefix works as well). The data and log directories
+can also be set in the configuration file. On Linux, add a changed directory to `ReadWritePaths` of the service as well.
 
 ## Sessions and repositories
 

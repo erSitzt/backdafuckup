@@ -28,8 +28,7 @@ try
         ContentRootPath = AppContext.BaseDirectory,
     });
 
-    var paths = ServerPaths.Resolve(builder.Configuration, builder.Environment);
-    builder.Configuration.AddServerConfigFiles(paths);
+    var paths = builder.Configuration.AddServerConfiguration(builder.Environment);
     builder.Services.AddSingleton(paths);
 
     builder.Host.UseSystemd();

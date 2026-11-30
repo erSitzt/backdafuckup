@@ -23,11 +23,35 @@ public static class ServerCertificate
             return;
         }
 
+        // The server's own endpoint, with the administrator's certificate (Kestrel:Certificates:Default, which Kestrel
+        // loads as its default certificate) or else the server's self-signed one.
+        var own = configuration.GetSection("Kestrel:Certificates:Default").Exists();
         var port = configuration.GetValue("Server:HttpsPort", DefaultHttpsPort);
         webHost.ConfigureKestrel(options =>
         {
-            options.ListenAnyIP(port, listen => listen.UseHttps(LoadOrCreate(paths.CertificatePath)));
+            options.ListenAnyIP(port, listen =>
+            {
+                if (own)
+                {
+                    listen.UseHttps();
+                }
+                else
+                {
+                    listen.UseHttps(LoadOrCreate(paths.CertificatePath));
+                }
+            });
         });
+    }
+
+    /// <summary>
+    /// Whether the server serves a certificate the administrator configured (Kestrel:Endpoints or
+    /// Kestrel:Certificates:Default) instead of its self-signed one; agents then check it against their trusted
+    /// certificate authorities, unless Agent:ServerPins names its key.
+    /// </summary>
+    public static bool UsesConfiguredCertificate(IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        return configuration.GetSection("Kestrel:Endpoints").Exists() || configuration.GetSection("Kestrel:Certificates:Default").Exists();
     }
 
     /// <summary>

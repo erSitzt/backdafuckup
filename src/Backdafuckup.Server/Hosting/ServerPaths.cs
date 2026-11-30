@@ -22,7 +22,8 @@ public sealed record ServerPaths(string ConfigDirectory, string DataDirectory, s
     /// <summary>This installation's id (made once): it holds the leases of repositories on object storage.</summary>
     public string InstallationIdPath => Path.Combine(DataDirectory, "installation-id");
 
-    public static ServerPaths Resolve(IConfiguration configuration, IHostEnvironment environment)
+    /// <param name="create">Create the data and log directories.</param>
+    public static ServerPaths Resolve(IConfiguration configuration, IHostEnvironment environment, bool create = true)
     {
         string configDir, dataDir, logDir;
 
@@ -52,19 +53,33 @@ public sealed record ServerPaths(string ConfigDirectory, string DataDirectory, s
             configuration["Paths:DataDirectory"] ?? dataDir,
             configuration["Paths:LogDirectory"] ?? logDir);
 
-        Directory.CreateDirectory(paths.DataDirectory);
-        Directory.CreateDirectory(paths.LogDirectory);
+        if (create)
+        {
+            Directory.CreateDirectory(paths.DataDirectory);
+            Directory.CreateDirectory(paths.LogDirectory);
+        }
+
         return paths;
     }
 }
 
 public static class ServerConfigurationExtensions
 {
-    /// <summary>Adds &lt;config dir&gt;/appsettings.json and BDFU_* environment variables on top of the defaults.</summary>
-    public static IConfigurationBuilder AddServerConfigFiles(this IConfigurationBuilder builder, ServerPaths paths)
+    /// <summary>The prefix of the server's own environment variables (BDFU_ConnectionStrings__Catalog).</summary>
+    public const string EnvironmentPrefix = "BDFU_";
+
+    /// <summary>
+    /// The server's directories and configuration, in this order: the environment (BDFU_* variables too, so that
+    /// BDFU_Paths__ConfigDirectory says where the configuration file is), then &lt;config dir&gt;/appsettings.json, which may
+    /// set the data and log directories, and the BDFU_* variables again on top of it.
+    /// </summary>
+    public static ServerPaths AddServerConfiguration(this IConfigurationManager configuration, IHostEnvironment environment, string prefix = EnvironmentPrefix)
     {
-        builder.AddJsonFile(Path.Combine(paths.ConfigDirectory, "appsettings.json"), optional: true, reloadOnChange: false);
-        builder.AddEnvironmentVariables("BDFU_");
-        return builder;
+        ArgumentNullException.ThrowIfNull(configuration);
+        configuration.AddEnvironmentVariables(prefix);
+        var config = ServerPaths.Resolve(configuration, environment, create: false).ConfigDirectory;
+        configuration.AddJsonFile(Path.Combine(config, "appsettings.json"), optional: true, reloadOnChange: false);
+        configuration.AddEnvironmentVariables(prefix);
+        return ServerPaths.Resolve(configuration, environment) with { ConfigDirectory = config };
     }
 }

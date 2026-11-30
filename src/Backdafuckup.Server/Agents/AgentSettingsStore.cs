@@ -69,7 +69,7 @@ public sealed class AgentSettingsStore(IDbContextFactory<AppDbContext> dbFactory
             return configured;
         }
 
-        if (configuration.GetSection("Kestrel:Endpoints").Exists() || !File.Exists(paths.CertificatePath))
+        if (Hosting.ServerCertificate.UsesConfiguredCertificate(configuration) || !File.Exists(paths.CertificatePath))
         {
             return [];
         }

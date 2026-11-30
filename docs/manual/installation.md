@@ -121,13 +121,10 @@ instant recovery.
    .\publish\win\install-service.ps1
    ```
 
-5. Allow the console's port in the Windows Firewall:
+   The script installs and starts the service and allows its port, 9555, in the Windows Firewall. With another port
+   (`Server:HttpsPort`), add `-HttpsPort <port>`; with `-NoFirewall` it leaves the firewall as it is.
 
-   ```powershell
-   New-NetFirewallRule -DisplayName "backdafuckup 9555" -Direction Inbound -Protocol TCP -LocalPort 9555 -Action Allow
-   ```
-
-6. Read the setup token for the [first sign-in](#first-sign-in):
+5. Read the setup token for the [first sign-in](#first-sign-in):
 
    ```powershell
    Get-Content "$env:ProgramData\backdafuckup\setup-token"
