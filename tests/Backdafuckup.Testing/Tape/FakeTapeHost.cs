@@ -14,7 +14,8 @@ public sealed class FakeTapeHost : ITapeHost
 
     public FakeTapeHost(params FakeTapeLibrary[] libraries) => Libraries = [.. libraries];
 
-    public string Name => "fake host";
+    /// <summary>The host's name as the console shows it.</summary>
+    public string Name { get; init; } = "fake host";
 
     public List<FakeTapeLibrary> Libraries { get; }
 

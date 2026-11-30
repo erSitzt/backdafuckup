@@ -12,6 +12,8 @@ internal static class DemoSetup
     public static async Task RunAsync(DemoInstance demo, CancellationToken ct)
     {
         ShapePool(demo);
+        DemoSources.ShapeVsphere(demo.Vsphere);
+        DemoSources.ShapeKubernetes(demo.Cluster);
         using var api = await SignInAsync(demo, ct);
         await Ok(api.PutAsJsonAsync("api/help/tour", new HelpTourStateDto(true), ct));
 
@@ -27,21 +29,51 @@ internal static class DemoSetup
             Password = demo.Pool.Password,
         }, ct));
 
+        var vcenter = await Read<ConnectionDto>(api.PostAsJsonAsync("api/connections", new CreateConnectionDto
+        {
+            Kind = "VSphere",
+            DisplayName = "vcenter-01",
+            Address = $"vcenter.{DemoCompany.Domain}",
+            UserName = demo.Vsphere.Vcenter.UserName,
+            Password = demo.Vsphere.Vcenter.Password,
+        }, ct));
+        var cluster = await Read<ConnectionDto>(api.PostAsJsonAsync("api/connections", new CreateConnectionDto
+        {
+            Kind = "Kubernetes",
+            DisplayName = "k8s-prod",
+            Address = $"k8s-prod.{DemoCompany.Domain}",
+            Port = 6443,
+            UserName = "backdafuckup",
+            Password = DemoCompany.Password,
+            CaCertificatePem = ClusterCa(),
+        }, ct));
+        var connections = new Dictionary<DemoPlatform, ConnectionDto>
+        {
+            [DemoPlatform.XenServer] = pool, [DemoPlatform.VSphere] = vcenter, [DemoPlatform.Kubernetes] = cluster,
+        };
+
         var primaryPath = Directory.CreateDirectory(Path.Combine(demo.Root, "repositories", "primary")).FullName;
         demo.Volumes.Set(primaryPath, 64 * DemoCompany.TiB, 27 * DemoCompany.TiB);
         var primary = await Read<RepositoryDto>(api.PostAsJsonAsync("api/repositories", new CreateRepositoryDto { Name = "Primary", Path = primaryPath }, ct));
 
-        var inventory = await api.GetFromJsonAsync<List<InventoryItemDto>>($"api/connections/{pool.Id}/inventory", ct) ?? [];
+        var jobIds = new List<Guid>();
         foreach (var job in DemoCompany.Jobs.All)
         {
-            var objects = DemoCompany.Vms.Where(v => v.Job == job.Name)
-                .Select(v => new JobObjectDto(inventory.Single(i => i.Kind == "Vm" && i.Name == v.Name).NativeId, v.Name))
-                .ToList();
-            await Read<JsonObject>(api.PostAsJsonAsync("api/jobs", new SaveJobDto
+            var source = connections[job.Platform];
+            var inventory = await api.GetFromJsonAsync<List<InventoryItemDto>>($"api/connections/{source.Id}/inventory", ct) ?? [];
+            var names = job.Platform switch
+            {
+                DemoPlatform.VSphere => DemoCompany.VsphereVms.Where(v => v.Job == job.Name).Select(v => v.Name),
+                DemoPlatform.Kubernetes => DemoCompany.Namespaces.Where(n => n.Job == job.Name).Select(n => n.Name),
+                _ => DemoCompany.Vms.Where(v => v.Job == job.Name).Select(v => v.Name),
+            };
+            var kind = job.Platform == DemoPlatform.Kubernetes ? "Namespace" : "Vm";
+            var objects = names.Select(n => new JobObjectDto(inventory.Single(i => i.Kind == kind && i.Name == n).NativeId, n)).ToList();
+            var created = await Read<JsonObject>(api.PostAsJsonAsync("api/jobs", new SaveJobDto
             {
                 Name = job.Name,
                 Description = job.Description,
-                ConnectionId = pool.Id,
+                ConnectionId = source.Id,
                 RepositoryId = primary.Id,
                 RetentionPoints = 14,
                 RetentionWeekly = job.Weekly,
@@ -54,7 +86,10 @@ internal static class DemoSetup
                 SqlCredentialId = job.Sql ? sql.Id : null,
                 SqlBackup = job.Sql ? new SqlBackupSettingsDto(Enabled: true, LogIntervalMinutes: 15) : null,
             }, ct));
+            jobIds.Add(Guid.Parse((string)created["id"]!));
         }
+
+        await DemoTape.SetUpAsync(demo, api, jobIds, ct);
 
         foreach (var user in DemoCompany.Users)
         {
@@ -75,6 +110,7 @@ internal static class DemoSetup
         await DemoHistory.WriteAsync(demo, ct);
         await DemoSql.WriteAsync(demo, ct);
         await DemoOffsite.WriteAsync(demo, ct);
+        await DemoTape.WriteAsync(demo, ct);
 
         // The administrator saved the key ring long ago: getting started is complete.
         await Ok(api.PutAsJsonAsync("api/help/getting-started", new GettingStartedUpdateDto(Step: "key", Marked: true), ct));
@@ -154,6 +190,16 @@ internal static class DemoSetup
                 v["guest_metrics"] = metrics;
             });
         }
+    }
+
+    /// <summary>The certificate of the cluster's CA, which the connection pins.</summary>
+    private static string ClusterCa()
+    {
+        using var key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        var request = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=k8s-prod-server-ca", key, System.Security.Cryptography.HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension(true, false, 0, true));
+        using var ca = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-400), DateTimeOffset.UtcNow.AddYears(5));
+        return ca.ExportCertificatePem();
     }
 
     private static async Task<HttpClient> SignInAsync(DemoInstance demo, CancellationToken ct)

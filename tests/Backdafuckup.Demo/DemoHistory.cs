@@ -27,15 +27,10 @@ internal static class DemoHistory
         await using var db = await demo.CatalogAsync(ct);
         var now = DateTimeOffset.UtcNow;
         var zone = TimeZoneInfo.FindSystemTimeZoneById(DemoCompany.TimeZone);
-        var connection = await db.Connections.SingleAsync(ct);
+        var connections = await db.Connections.ToDictionaryAsync(c => c.Id, ct);
         var repository = await db.Repositories.SingleAsync(r => r.Name == "Primary", ct);
         var jobs = await db.Jobs.Include(j => j.Objects).OrderBy(j => j.Name).ToListAsync(ct);
-        var inventory = await db.Inventory.Where(i => i.ConnectionId == connection.Id).ToListAsync(ct);
-        var vms = inventory.Where(i => i.Kind == InventoryKind.Vm).ToDictionary(i => i.Name, StringComparer.Ordinal);
-        var hosts = inventory.Where(i => i.Kind == InventoryKind.Host).ToDictionary(i => i.NativeId, StringComparer.Ordinal);
-        var network = inventory.Single(i => i.Kind == InventoryKind.Network && i.Name == "Server LAN");
-        var vdis = demo.Pool.Records("VDI");
-        var srNames = demo.Pool.Records("SR").ToDictionary(r => demo.Pool.Ref("SR", (string)r["uuid"]!)!, r => (string)r["name_label"]!, StringComparer.Ordinal);
+        var inventory = await db.Inventory.ToListAsync(ct);
         var random = new Random(20261130);
         var stored = new SortedDictionary<DateOnly, long>();
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, zone).DateTime);
@@ -43,6 +38,7 @@ internal static class DemoHistory
         foreach (var job in jobs)
         {
             var spec = DemoCompany.Jobs.All.Single(j => j.Name == job.Name);
+            var connection = connections[job.ConnectionId];
             var time = TimeOnly.ParseExact(spec.Time, "HH:mm", CultureInfo.InvariantCulture);
             var starts = Enumerable.Range(0, Days + 1)
                 .Select(d => Utc(today.AddDays(-d), time, zone))
@@ -50,13 +46,13 @@ internal static class DemoHistory
                 .Take(Days)
                 .Reverse()
                 .ToList();
-            var machines = job.Objects.OrderBy(o => o.Order).Select(o => DemoCompany.Vms.Single(v => v.Name == o.CachedName)).ToList();
+            var machines = Machines(demo, spec, job, inventory.Where(i => i.ConnectionId == connection.Id).ToList());
             var previous = new Dictionary<string, Guid>(StringComparer.Ordinal);
             SessionEntity? last = null;
             for (var run = 0; run < starts.Count; run++)
             {
                 var plan = new RunPlan(job, spec, machines, starts[run], run, starts.Count, now);
-                last = WriteRun(db, plan, connection, repository, vms, hosts, network, vdis, srNames, random, previous, stored, zone);
+                last = WriteRun(db, plan, connection, repository, random, previous, stored, zone);
             }
 
             if (last is not null)
@@ -71,7 +67,8 @@ internal static class DemoHistory
             }
         }
 
-        WriteOtherSessions(db, repository, vms, now);
+        var xen = connections.Values.Single(c => c.Kind == HypervisorKind.XenServer);
+        WriteOtherSessions(db, repository, inventory.Where(i => i.ConnectionId == xen.Id && i.Kind == InventoryKind.Vm).ToDictionary(i => i.Name, StringComparer.Ordinal), now);
 
         // Opened once at its real (temporary) directory, the repository stays open under the path it is shown with.
         await demo.Services.GetRequiredService<RepositoryManager>().GetAsync(repository.Id, ct);
@@ -79,11 +76,58 @@ internal static class DemoHistory
         await db.SaveChangesAsync(ct);
     }
 
+    /// <summary>A VM or namespace of a job as the history needs it.</summary>
+    private sealed record Machine(
+        string Name, string NativeId, DemoPlatform Platform, IReadOnlyList<MachineDisk> Disks, bool Windows, string Os, int VCpus, int MemoryGiB, int Host,
+        double Used, double ChangeRate, VmNic? Nic);
+
+    /// <param name="Used">The share in use, when the disk says it (volume claims); null: the machine's.</param>
+    private sealed record MachineDisk(string Name, long Capacity, string Storage, string SourceId, double? Used = null);
+
+    /// <summary>The job's VMs or namespaces with their disks or volume claims, as the fakes have them.</summary>
+    private static List<Machine> Machines(DemoInstance demo, DemoJob spec, BackupJob job, List<InventoryEntry> inventory)
+    {
+        var names = job.Objects.OrderBy(o => o.Order).Select(o => o.CachedName).ToList();
+        string Native(string name, InventoryKind kind) => inventory.Single(i => i.Kind == kind && i.Name == name).NativeId;
+        switch (spec.Platform)
+        {
+            case DemoPlatform.Kubernetes:
+                return [.. names.Select(n => DemoCompany.Namespaces.Single(ns => ns.Name == n)).Select(ns => new Machine(
+                    ns.Name, Native(ns.Name, InventoryKind.Namespace), DemoPlatform.Kubernetes,
+                    [.. ns.Claims.Select(c => new MachineDisk(c.Name, c.GiB * DemoCompany.GiB, DemoSources.StorageClass, $"{ns.Name}/{c.Name}", c.Used))],
+                    false, "Kubernetes namespace", 0, 0, 0, 0.5, 0.03, null))];
+            case DemoPlatform.VSphere:
+                var network = inventory.FirstOrDefault(i => i.Kind == InventoryKind.Network);
+                return [.. names.Select(n => DemoCompany.VsphereVms.Single(v => v.Name == n)).Select(vm =>
+                {
+                    var reference = demo.Vsphere.FindVm(vm.Name)!.Value;
+                    var files = demo.Vsphere.VmDisks(reference);
+                    return new Machine(
+                        vm.Name, Native(vm.Name, InventoryKind.Vm), DemoPlatform.VSphere,
+                        [.. vm.DiskGiB.Select((g, i) => new MachineDisk($"Hard disk {i + 1}", g * DemoCompany.GiB, DemoSources.Datastore, files[i].Uuid))],
+                        vm.Windows || vm.Os.StartsWith("Microsoft", StringComparison.Ordinal), vm.Os, vm.VCpus, vm.MemoryGiB, vm.Host,
+                        vm.Name == "dms-01" ? 0.64 : 0.48, vm.Name == "crm-db-01" ? 0.04 : 0.015,
+                        network is null ? null : new VmNic("4000", $"00:50:56:a1:{vm.Host:x2}:{DemoCompany.VsphereVms.ToList().IndexOf(vm):x2}", network.NativeId, network.Name, 1500));
+                })];
+            default:
+                var vdis = demo.Pool.Records("VDI");
+                var srNames = demo.Pool.Records("SR").ToDictionary(r => demo.Pool.Ref("SR", (string)r["uuid"]!)!, r => (string)r["name_label"]!, StringComparer.Ordinal);
+                var lan = inventory.Single(i => i.Kind == InventoryKind.Network && i.Name == "Server LAN");
+                return [.. names.Select(n => DemoCompany.Vms.Single(v => v.Name == n)).Select(vm => new Machine(
+                    vm.Name, Native(vm.Name, InventoryKind.Vm), DemoPlatform.XenServer,
+                    [.. vdis.Where(d => ((string)d["name_label"]!).StartsWith(vm.Name + " ", StringComparison.Ordinal))
+                        .OrderBy(d => (string)d["name_label"]!, StringComparer.Ordinal)
+                        .Select(d => new MachineDisk((string)d["name_label"]!, (long)d["virtual_size"]!, srNames[(string)d["SR"]!], (string)d["uuid"]!))],
+                    vm.Windows, vm.Os, vm.VCpus, vm.MemoryGiB, vm.Host, UsedShare(vm), ChangeRate(vm),
+                    new VmNic("0", $"aa:bb:cc:00:{vm.Host:x2}:{DemoCompany.Vms.ToList().IndexOf(vm):x2}", lan.NativeId, lan.Name, 1500)))];
+        }
+    }
+
     private static DateTimeOffset Utc(DateOnly day, TimeOnly time, TimeZoneInfo zone) =>
         new(TimeZoneInfo.ConvertTimeToUtc(day.ToDateTime(time), zone), TimeSpan.Zero);
 
     /// <summary>One night of one job.</summary>
-    private sealed record RunPlan(BackupJob Job, DemoJob Spec, IReadOnlyList<DemoVm> Machines, DateTimeOffset Start, int Run, int Runs, DateTimeOffset Now)
+    private sealed record RunPlan(BackupJob Job, DemoJob Spec, IReadOnlyList<Machine> Machines, DateTimeOffset Start, int Run, int Runs, DateTimeOffset Now)
     {
         public bool First => Run == 0;
 
@@ -108,7 +152,7 @@ internal static class DemoHistory
         Failed,
     }
 
-    private static Mishap MishapOf(RunPlan plan, DemoVm vm) => (plan.Job.Name, vm.Name, plan.Age) switch
+    private static Mishap MishapOf(RunPlan plan, Machine vm) => (plan.Job.Name, vm.Name, plan.Age) switch
     {
         (DemoCompany.Jobs.Business, "rds-02", 0) => Mishap.VssTimeout,
         (DemoCompany.Jobs.Linux, "mail-01", 4) => Mishap.Retried,
@@ -117,11 +161,13 @@ internal static class DemoHistory
     };
 
     private static SessionEntity WriteRun(
-        AppDbContext db, RunPlan plan, HypervisorConnection connection, BackupRepositoryEntity repository,
-        Dictionary<string, InventoryEntry> vms, Dictionary<string, InventoryEntry> hosts, InventoryEntry network,
-        IReadOnlyList<System.Text.Json.Nodes.JsonObject> vdis, Dictionary<string, string> srNames, Random random,
+        AppDbContext db, RunPlan plan, HypervisorConnection connection, BackupRepositoryEntity repository, Random random,
         Dictionary<string, Guid> previous, SortedDictionary<DateOnly, long> stored, TimeZoneInfo zone)
     {
+        var platform = plan.Spec.Platform;
+        var objectKind = platform == DemoPlatform.Kubernetes ? RestorePointObjectKinds.KubernetesNamespace : RestorePointObjectKinds.Vm;
+        var what = platform == DemoPlatform.Kubernetes ? "namespace(s)" : "VM(s)";
+        var transport = platform switch { DemoPlatform.VSphere => "hotadd", DemoPlatform.Kubernetes => "snapshot", _ => "nbd" };
         var session = new SessionEntity
         {
             Id = Guid.CreateVersion7(plan.Start),
@@ -134,14 +180,14 @@ internal static class DemoHistory
             CreatedUtc = plan.Start,
             StartedUtc = plan.Start.AddSeconds(1),
             Progress = 100,
-            ObjectKind = RestorePointObjectKinds.Vm,
+            ObjectKind = objectKind,
         };
         db.Sessions.Add(session);
         var log = new List<SessionLogEntry>();
         void Log(DateTimeOffset at, string message, Guid? task = null, string? key = null, LogSeverity severity = LogSeverity.Info) =>
             log.Add(new SessionLogEntry { SessionId = session.Id, TaskId = task, TimestampUtc = at, Severity = severity, Message = message, Key = key });
 
-        Log(session.StartedUtc.Value, $"Job started (incremental), {plan.Machines.Count} VM(s), repository {repository.Name}.");
+        Log(session.StartedUtc.Value, $"Job started (incremental), {plan.Machines.Count} {what}, repository {repository.Name}.");
 
         // Two VMs at a time (the job's limit): each starts when a lane is free.
         var lanes = new[] { session.StartedUtc.Value.AddSeconds(2), session.StartedUtc.Value.AddSeconds(4) };
@@ -153,22 +199,19 @@ internal static class DemoHistory
             var lane = lanes[0] <= lanes[1] ? 0 : 1;
             var started = lanes[lane];
             var mishap = MishapOf(plan, vm);
-            var entry = vms[vm.Name];
             var task = new SessionTaskEntity
             {
                 Id = Guid.CreateVersion7(started),
                 SessionId = session.Id,
-                ObjectNativeId = entry.NativeId,
+                ObjectNativeId = vm.NativeId,
                 ObjectName = vm.Name,
                 Attempt = mishap == Mishap.Retried ? 2 : 1,
                 StartedUtc = started,
                 Progress = 100,
             };
             session.Tasks.Add(task);
-            var disks = vdis.Where(d => ((string)d["name_label"]!).StartsWith(vm.Name + " ", StringComparison.Ordinal))
-                .OrderBy(d => (string)d["name_label"]!, StringComparer.Ordinal)
-                .ToList();
-            var storage = srNames[(string)disks[0]["SR"]!];
+            var disks = vm.Disks;
+            var storage = disks[0].Storage;
             var snapshotSeconds = 6 + random.NextDouble() * 9;
             var at = started;
 
@@ -188,7 +231,7 @@ internal static class DemoHistory
                 task.State = SessionState.Failed;
                 task.EndedUtc = at;
                 task.Progress = 0;
-                task.Error = $"The snapshot of {vm.Name} could not be created: storage '{srNames[(string)disks[^1]["SR"]!]}' reported SR_BACKEND_FAILURE_44 (not enough space for the snapshot of {vm.Name} D:).";
+                task.Error = $"The snapshot of {vm.Name} could not be created: storage '{disks[^1].Storage}' reported SR_BACKEND_FAILURE_44 (not enough space for the snapshot of {vm.Name} D:).";
                 Log(at, $"{vm.Name}: {task.Error}", task.Id, $"{task.Id}:snapshot", LogSeverity.Error);
                 Log(at.AddSeconds(1), $"{vm.Name}: Backup failed; no restore point.", task.Id, $"{task.Id}:summary", LogSeverity.Error);
                 failed++;
@@ -197,8 +240,14 @@ internal static class DemoHistory
             }
 
             at = at.AddSeconds(snapshotSeconds);
-            var free = 100.0 * (1 - (storage == "san-gold-01" ? 15.0 / 24 : 21.0 / 40));
-            Log(at, $"{vm.Name}: Snapshot {vm.Name} backdafuckup {TimeZoneInfo.ConvertTime(started, zone):yyyy-MM-dd HH:mm} created in {snapshotSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s: {disks.Count} disk(s) on '{storage}' ({free.ToString("0.0", CultureInfo.InvariantCulture)} % free).", task.Id, $"{task.Id}:snapshot");
+            var free = storage switch { "san-gold-01" => 37.5, "nfs-bulk-01" => 47.5, _ => 43.8 };
+            var took = snapshotSeconds.ToString("0.0", CultureInfo.InvariantCulture);
+            Log(at, platform switch
+            {
+                DemoPlatform.Kubernetes => $"{vm.Name}: {14 + disks.Count * 9} object(s) saved; volume snapshots of {disks.Count} claim(s) ({string.Join(", ", disks.Select(d => d.Name))}) ready in {took} s (class ceph-rbd-snapshots).",
+                DemoPlatform.VSphere => $"{vm.Name}: Snapshot created in {took} s{(plan.Spec.GuestProcessing && vm.Windows ? " (quiesced through VMware Tools)" : string.Empty)}: {disks.Count} disk(s) on datastore {storage} ({free.ToString("0.0", CultureInfo.InvariantCulture)} % free); {DemoSources.ProxyName} reads them by HotAdd.",
+                _ => $"{vm.Name}: Snapshot {vm.Name} backdafuckup {TimeZoneInfo.ConvertTime(started, zone):yyyy-MM-dd HH:mm} created in {took} s: {disks.Count} disk(s) on '{storage}' ({free.ToString("0.0", CultureInfo.InvariantCulture)} % free).",
+            }, task.Id, $"{task.Id}:snapshot");
             var consistency = plan.Spec.GuestProcessing && vm.Windows ? "application" : "crash";
             string? consistencyReason = null;
             if (mishap == Mishap.VssTimeout)
@@ -223,23 +272,28 @@ internal static class DemoHistory
             for (var i = 0; i < disks.Count; i++)
             {
                 var disk = disks[i];
-                var name = (string)disk["name_label"]!;
-                var capacity = (long)disk["virtual_size"]!;
-                var metrics = DiskRun(vm, capacity, plan.First, random);
+                var name = disk.Name;
+                var capacity = disk.Capacity;
+                var metrics = DiskRun(vm, disk, plan.First, random);
                 var diskStart = at.AddSeconds(i >= 2 ? diskMetrics[i - 2].Metrics.Seconds : 0);
                 var diskEnd = diskStart.AddSeconds(metrics.Seconds);
                 vmEnd = diskEnd > vmEnd ? diskEnd : vmEnd;
-                var mode = plan.First ? "Full" : "Cbt";
+                var mode = plan.First || platform == DemoPlatform.Kubernetes ? "Full" : "Cbt";
+                var label = platform == DemoPlatform.Kubernetes ? $"Volume claim {name}" : $"Disk {name}";
                 if (plan.First)
                 {
-                    Log(diskStart, $"{vm.Name}: Disk {name}: full backup (no earlier restore point of this disk).", task.Id);
+                    Log(diskStart, $"{vm.Name}: {label}: full backup (no earlier restore point of it).", task.Id);
+                }
+                else if (platform == DemoPlatform.Kubernetes)
+                {
+                    Log(diskStart, $"{vm.Name}: {label}: read from its snapshot by the mover; unchanged chunks are already stored.", task.Id);
                 }
                 else
                 {
-                    Log(diskStart, $"{vm.Name}: Disk {name}: {VmBackupTask.Format(metrics.ReadBytes)} changed since the previous backup.", task.Id);
+                    Log(diskStart, $"{vm.Name}: {label}: {VmBackupTask.Format(metrics.ReadBytes)} changed since the previous backup.", task.Id);
                 }
 
-                Log(diskEnd, $"{vm.Name}: Disk {name}: {mode} via nbd: {MetricsText.Describe(metrics)}.", task.Id, $"{task.Id}:disk-{i}");
+                Log(diskEnd, $"{vm.Name}: {label}: {mode} via {transport}: {MetricsText.Describe(metrics)}.", task.Id, $"{task.Id}:disk-{i}");
                 diskMetrics.Add(new DiskMetricsDto
                 {
                     Key = i.ToString(CultureInfo.InvariantCulture),
@@ -248,22 +302,22 @@ internal static class DemoHistory
                     State = "Succeeded",
                     Mode = mode,
                     FullReason = plan.First ? "No earlier restore point" : null,
-                    Transport = "nbd",
+                    Transport = transport,
                     Metrics = metrics,
                 });
                 pointDisks.Add(new RestorePointDisk
                 {
                     DiskKey = i.ToString(CultureInfo.InvariantCulture),
-                    SourceDiskId = (string)disk["uuid"]!,
+                    SourceDiskId = disk.SourceId,
                     Name = name,
                     CapacityBytes = capacity,
-                    StorageName = srNames[(string)disk["SR"]!],
-                    Mode = plan.First ? DiskBackupMode.Full : DiskBackupMode.Cbt,
+                    StorageName = disk.Storage,
+                    Mode = mode == "Full" ? DiskBackupMode.Full : DiskBackupMode.Cbt,
                     FullReason = plan.First ? "No earlier restore point" : null,
                     ReadBytes = metrics.ReadBytes,
                     NewStoredBytes = metrics.StoredBytes,
                 });
-                flows.Add(new Flow(diskStart, diskEnd, metrics, srNames[(string)disk["SR"]!], vm.Host));
+                flows.Add(new Flow(diskStart, diskEnd, metrics, disk.Storage, vm.Host));
             }
 
             if (mishap == Mishap.Retried)
@@ -275,7 +329,9 @@ internal static class DemoHistory
             // Removing the snapshot (XAPI coalesces in the background) and keeping the change tracking data.
             vmEnd = vmEnd.AddSeconds(9 + random.NextDouble() * 12);
             var vmMetrics = Sum(diskMetrics.Select(d => d.Metrics), (vmEnd - started).TotalSeconds) with { Disks = diskMetrics };
-            Log(vmEnd, $"{vm.Name}: Snapshot removed; change tracking data kept for the next incremental backup.", task.Id);
+            Log(vmEnd, platform == DemoPlatform.Kubernetes
+                ? $"{vm.Name}: Volume snapshots removed."
+                : $"{vm.Name}: Snapshot removed; change tracking data kept for the next incremental backup.", task.Id);
             Log(vmEnd.AddSeconds(1), $"{vm.Name}: Backup finished ({(plan.First ? "Full" : "Incremental")}): {MetricsText.Describe(vmMetrics)}.", task.Id, $"{task.Id}:summary");
             task.EndedUtc = vmEnd.AddSeconds(1);
             task.State = mishap == Mishap.VssTimeout ? SessionState.Warning : SessionState.Succeeded;
@@ -301,7 +357,8 @@ internal static class DemoHistory
                 SessionId = session.Id,
                 ConnectionId = connection.Id,
                 PlatformId = connection.PlatformId!,
-                VmNativeId = entry.NativeId,
+                VmNativeId = vm.NativeId,
+                ObjectKind = objectKind,
                 VmName = vm.Name,
                 CreatedUtc = started.AddSeconds(snapshotSeconds),
                 Kind = previous.ContainsKey(vm.Name) ? RestorePointKind.Incremental : RestorePointKind.Full,
@@ -318,13 +375,13 @@ internal static class DemoHistory
                 AdDomain = vm.Name.StartsWith("dc-", StringComparison.Ordinal) ? DemoCompany.Domain : null,
                 Vm = new VmDescriptor
                 {
-                    VmId = entry.NativeId,
+                    VmId = vm.NativeId,
                     Name = vm.Name,
                     VCpus = vm.VCpus,
                     MemoryBytes = vm.MemoryGiB * DemoCompany.GiB,
-                    Firmware = "uefi",
-                    OsName = vm.Os,
-                    Nics = [new VmNic("0", $"aa:bb:cc:00:{vm.Host:x2}:{DemoCompany.Vms.ToList().IndexOf(vm):x2}", network.NativeId, network.Name, 1500)],
+                    Firmware = platform == DemoPlatform.Kubernetes ? null : "uefi",
+                    OsName = platform == DemoPlatform.Kubernetes ? null : vm.Os,
+                    Nics = vm.Nic is { } nic ? [nic] : [],
                 },
                 Disks = pointDisks,
             };
@@ -346,7 +403,7 @@ internal static class DemoHistory
         session.TransferredBytes = sessionMetrics.StoredBytes;
         session.State = failed > 0 ? SessionState.Failed : warnings > 0 ? SessionState.Warning : SessionState.Succeeded;
         session.Summary = $"{succeeded} succeeded, {warnings} warning(s), {failed} failed.";
-        session.DataPath = DataPath(session, connection, repository, flows, hosts);
+        session.DataPath = DataPath(session, connection, repository, flows, platform);
         Log(end, $"Session finished: {session.State}. {session.Summary}", severity: session.State switch
         {
             SessionState.Failed => LogSeverity.Error,
@@ -359,18 +416,34 @@ internal static class DemoHistory
     }
 
     /// <summary>One disk's read in a run: a full reads what is in use, an incremental what changed since the night before.</summary>
-    private static TransferMetricsDto DiskRun(DemoVm vm, long capacity, bool full, Random random)
+    /// <remarks>A namespace's volume claims are read whole from their snapshots each night; deduplication keeps what is stored small.</remarks>
+    private static TransferMetricsDto DiskRun(Machine vm, MachineDisk disk, bool first, Random random)
     {
-        var inUse = (long)(capacity * UsedShare(vm));
-        var changeRate = vm.Name switch
+        var capacity = disk.Capacity;
+        var inUse = (long)(capacity * (disk.Used ?? vm.Used));
+        if (vm.Platform == DemoPlatform.Kubernetes && !first)
         {
-            var n when n.StartsWith("sql-", StringComparison.Ordinal) => 0.045,
-            var n when n.StartsWith("rds-", StringComparison.Ordinal) => 0.035,
-            var n when n.StartsWith("erp-", StringComparison.Ordinal) => 0.025,
-            "mail-01" or "monitoring-01" => 0.03,
-            "file-01" => 0.006,
-            _ => 0.012,
-        };
+            var known = (long)(inUse * (1 - vm.ChangeRate * (0.6 + random.NextDouble() * 0.9)));
+            var added = inUse - known;
+            var span = Math.Max(3, inUse / (350e6 * (0.8 + random.NextDouble() * 0.4)));
+            return new TransferMetricsDto
+            {
+                TotalBytes = capacity,
+                ProcessedBytes = capacity,
+                ReadBytes = inUse,
+                ZeroBytes = capacity - inUse,
+                DedupedBytes = known,
+                NewDataBytes = added,
+                StoredBytes = (long)(added / (2.2 + random.NextDouble() * 0.8)),
+                Seconds = span,
+                SourceLoad = 0.55 + random.NextDouble() * 0.2,
+                ProcessingLoad = 0.3 + random.NextDouble() * 0.2,
+                TargetLoad = 0.05 + random.NextDouble() * 0.05,
+            };
+        }
+
+        var full = first;
+        var changeRate = vm.ChangeRate;
         var read = full ? inUse : (long)(inUse * changeRate * (0.6 + random.NextDouble() * 0.9));
         var zero = full ? capacity - inUse : (long)(read * 0.04);
         var deduped = (long)((full ? inUse : read) * (0.08 + random.NextDouble() * 0.12));
@@ -395,6 +468,17 @@ internal static class DemoHistory
             TargetLoad = 0.06 + random.NextDouble() * 0.1,
         };
     }
+
+    /// <summary>How much of a VM's data changes each day.</summary>
+    private static double ChangeRate(DemoVm vm) => vm.Name switch
+    {
+        var n when n.StartsWith("sql-", StringComparison.Ordinal) => 0.045,
+        var n when n.StartsWith("rds-", StringComparison.Ordinal) => 0.035,
+        var n when n.StartsWith("erp-", StringComparison.Ordinal) => 0.025,
+        "mail-01" or "monitoring-01" => 0.03,
+        "file-01" => 0.006,
+        _ => 0.012,
+    };
 
     /// <summary>How full a VM's disks are.</summary>
     private static double UsedShare(DemoVm vm) => vm.Name switch
@@ -431,47 +515,86 @@ internal static class DemoHistory
     /// <summary>A disk's data on its way: when it ran, what it moved, from which storage through which host.</summary>
     private sealed record Flow(DateTimeOffset Start, DateTimeOffset End, TransferMetricsDto Metrics, string Storage, int Host);
 
-    /// <summary>The way of the session's data: from the pool's storage over NBD to this server, into the repository.</summary>
-    private static DataPathDto DataPath(SessionEntity session, HypervisorConnection connection, BackupRepositoryEntity repository, List<Flow> flows, Dictionary<string, InventoryEntry> hosts)
+    /// <summary>The backup proxy of the vCenter (the demo has no proxy agent; the id only names the node).</summary>
+    private static readonly Guid ProxyId = Guid.Parse("01a20000-0000-7000-8000-00000000b001");
+
+    /// <summary>
+    /// The way of the session's data. From an XCP-ng pool's storage over NBD to this server; from a vCenter's datastore
+    /// by HotAdd into the backup proxy, which sends it through its repository lane; from a cluster's volume snapshots
+    /// through the mover to this server's data port. Then into the repository.
+    /// </summary>
+    private static DataPathDto DataPath(SessionEntity session, HypervisorConnection connection, BackupRepositoryEntity repository, List<Flow> flows, DemoPlatform platform)
     {
         var start = session.StartedUtc!.Value;
         var end = session.EndedUtc!.Value;
         var repositoryId = $"repository:{repository.Id:N}";
+        var proxyId = $"proxy:{ProxyId:N}";
         var nodes = new List<DataPathNodeDto>();
         var edges = new List<DataPathEdgeDto>();
         var server = new DataPathInterfaceDto("ens224", "198.51.100.5", BackupSubnet, 10_000_000_000);
-        foreach (var group in flows.GroupBy(f => f.Storage))
-        {
-            var sourceId = $"source:{connection.Id:N}/{group.Key}";
-            nodes.Add(new DataPathNodeDto(sourceId, DataPathNodeKinds.Source, group.Key, connection.DisplayName) { Roles = ["source"], Busy = group.Average(f => f.Metrics.SourceLoad) });
-            var read = group.Sum(f => f.Metrics.ReadBytes);
-            var active = Active(group);
-            var host = group.First().Host;
-            edges.Add(new DataPathEdgeDto($"{sourceId}>server>Data>nbd", sourceId, "server", DataPathEdgeKinds.Data, "nbd")
-            {
-                Bytes = read,
-                ActiveSeconds = active,
-                AverageBytesPerSecond = read / Math.Max(1, active),
-                Buckets = Buckets(start, end, group, f => f.Metrics.ReadBytes),
-                Busy = group.Average(f => f.Metrics.SourceLoad),
-                FromInterface = new DataPathInterfaceDto(string.Empty, $"198.51.100.{11 + host}", BackupSubnet, 10_000_000_000),
-                ToInterface = server,
-                LinkUse = read / Math.Max(1, active) / 1.25e9,
-            });
-        }
-
-        nodes.Add(new DataPathNodeDto("server", DataPathNodeKinds.Server, "Backup server") { Roles = ["read", "process", "metadata"], Busy = flows.Count == 0 ? 0 : flows.Average(f => f.Metrics.ProcessingLoad) });
-        nodes.Add(new DataPathNodeDto(repositoryId, DataPathNodeKinds.Repository, repository.Name) { Roles = ["store"] });
         var storedBytes = flows.Sum(f => f.Metrics.StoredBytes);
         var storeActive = Active(flows);
-        edges.Add(new DataPathEdgeDto($"server>{repositoryId}>Data>local", "server", repositoryId, DataPathEdgeKinds.Data, "local")
+        DataPathEdgeDto Edge(string from, string to, string transport, IEnumerable<Flow> carried, Func<Flow, long> bytes, double? busy) => new(
+            $"{from}>{to}>Data>{transport}", from, to, DataPathEdgeKinds.Data, transport)
         {
-            Bytes = storedBytes,
-            ActiveSeconds = storeActive,
-            AverageBytesPerSecond = storedBytes / Math.Max(1, storeActive),
-            Buckets = Buckets(start, end, flows, f => f.Metrics.StoredBytes),
-            Busy = flows.Count == 0 ? 0 : flows.Average(f => f.Metrics.TargetLoad),
-        });
+            Bytes = carried.Sum(bytes),
+            ActiveSeconds = Active(carried),
+            AverageBytesPerSecond = carried.Sum(bytes) / Math.Max(1, Active(carried)),
+            Buckets = Buckets(start, end, carried, bytes),
+            Busy = busy,
+        };
+
+        foreach (var group in flows.GroupBy(f => f.Storage))
+        {
+            var sourceId = platform == DemoPlatform.Kubernetes ? $"source:{connection.Id:N}" : $"source:{connection.Id:N}/{group.Key}";
+            var name = platform == DemoPlatform.Kubernetes ? connection.DisplayName : group.Key;
+            var detail = platform == DemoPlatform.Kubernetes ? $"storage class {group.Key}" : connection.DisplayName;
+            nodes.Add(new DataPathNodeDto(sourceId, DataPathNodeKinds.Source, name, detail) { Roles = ["source"], Busy = group.Average(f => f.Metrics.SourceLoad) });
+            var read = group.Sum(f => f.Metrics.ReadBytes) / Math.Max(1, Active(group));
+            switch (platform)
+            {
+                case DemoPlatform.VSphere:
+                    edges.Add(Edge(sourceId, proxyId, "hotadd", group, f => f.Metrics.ReadBytes, group.Average(f => f.Metrics.SourceLoad)));
+                    break;
+                case DemoPlatform.Kubernetes:
+                    edges.Add(Edge(sourceId, "server", "data port", group, f => f.Metrics.ReadBytes, group.Average(f => f.Metrics.SourceLoad)) with
+                    {
+                        FromInterface = new DataPathInterfaceDto(string.Empty, "198.51.100.31", BackupSubnet, 25_000_000_000),
+                        ToInterface = server,
+                        LinkUse = read / 1.25e9,
+                    });
+                    break;
+                default:
+                    edges.Add(Edge(sourceId, "server", "nbd", group, f => f.Metrics.ReadBytes, group.Average(f => f.Metrics.SourceLoad)) with
+                    {
+                        FromInterface = new DataPathInterfaceDto(string.Empty, $"198.51.100.{11 + group.First().Host}", BackupSubnet, 10_000_000_000),
+                        ToInterface = server,
+                        LinkUse = read / 1.25e9,
+                    });
+                    break;
+            }
+        }
+
+        var processing = flows.Count == 0 ? 0 : flows.Average(f => f.Metrics.ProcessingLoad);
+        if (platform == DemoPlatform.VSphere)
+        {
+            nodes.Add(new DataPathNodeDto(proxyId, DataPathNodeKinds.Proxy, DemoSources.ProxyName) { Roles = ["read", "process"], Busy = processing });
+            nodes.Add(new DataPathNodeDto("server", DataPathNodeKinds.Server, "Backup server") { Roles = ["metadata"] });
+            edges.Add(Edge(proxyId, repositoryId, "repository lane", flows, f => f.Metrics.StoredBytes, flows.Count == 0 ? 0 : flows.Average(f => f.Metrics.TargetLoad)) with
+            {
+                FromInterface = new DataPathInterfaceDto("ens192", "198.51.100.21", BackupSubnet, 10_000_000_000),
+                ToInterface = server,
+                LinkUse = storedBytes / Math.Max(1, storeActive) / 1.25e9,
+            });
+            edges.Add(new DataPathEdgeDto($"{proxyId}>server>Metadata>metadata", proxyId, "server", DataPathEdgeKinds.Metadata, "metadata"));
+        }
+        else
+        {
+            nodes.Add(new DataPathNodeDto("server", DataPathNodeKinds.Server, "Backup server") { Roles = ["read", "process", "metadata"], Busy = processing });
+            edges.Add(Edge("server", repositoryId, "local", flows, f => f.Metrics.StoredBytes, flows.Count == 0 ? 0 : flows.Average(f => f.Metrics.TargetLoad)));
+        }
+
+        nodes.Add(new DataPathNodeDto(repositoryId, DataPathNodeKinds.Repository, repository.Name) { Roles = ["store"] });
         return new DataPathDto
         {
             StartedUtc = start,

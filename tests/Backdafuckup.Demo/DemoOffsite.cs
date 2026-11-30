@@ -103,6 +103,7 @@ internal static class DemoOffsite
                     PlatformId = point.PlatformId,
                     VmNativeId = point.VmNativeId,
                     VmName = point.VmName,
+                    ObjectKind = point.ObjectKind,
                     CreatedUtc = point.CreatedUtc,
                     Kind = point.Kind,
                     State = RestorePointState.Available,

@@ -15,7 +15,8 @@ namespace Backdafuckup.Demo;
 
 /// <summary>
 /// The real server and console on a real port, with the test fakes in place of every external system: an XCP-ng pool,
-/// a tape library and the volumes of the repositories. Its catalog is a PostgreSQL container of its own.
+/// a vCenter, a Kubernetes cluster, a tape library and the volumes of the repositories. Its catalog is a PostgreSQL
+/// container of its own.
 /// </summary>
 internal sealed class DemoInstance : IAsyncDisposable
 {
@@ -37,7 +38,15 @@ internal sealed class DemoInstance : IAsyncDisposable
 
     public DemoVolumes Volumes { get; } = new();
 
-    public Testing.Tape.FakeTapeHost TapeHost { get; } = new(new Testing.Tape.FakeTapeLibrary(drives: 2, slots: 24, mailSlots: 4));
+    /// <summary>The tape library on the backup server (an LTO-9 library with two drives).</summary>
+    public Testing.Tape.FakeTapeLibrary TapeLibrary { get; } = new(drives: 2, slots: 24, mailSlots: 4);
+
+    public Testing.Tape.FakeTapeHost TapeHost { get; private set; } = null!;
+
+    /// <summary>The vCenter (made in <see cref="StartAsync"/>, its disks are sparse files under <see cref="Root"/>).</summary>
+    public Testing.Vim.FakeVsphereLab Vsphere { get; private set; } = null!;
+
+    public Testing.Kubernetes.FakeKubernetesApi Cluster { get; } = new();
 
     public IServiceProvider Services => _factory!.Services;
 
@@ -46,6 +55,8 @@ internal sealed class DemoInstance : IAsyncDisposable
         var demo = new DemoInstance(port);
         await demo._postgres.StartAsync(ct);
         Directory.CreateDirectory(demo.Root);
+        demo.Vsphere = new Testing.Vim.FakeVsphereLab(Path.Combine(demo.Root, "vsphere"));
+        demo.TapeHost = new Testing.Tape.FakeTapeHost(demo.TapeLibrary) { Name = "backup01" };
         demo._factory = demo.CreateFactory();
         demo._factory.UseKestrel();
         demo._factory.StartServer();
@@ -73,6 +84,7 @@ internal sealed class DemoInstance : IAsyncDisposable
         builder.UseSetting("ScaleOut:AllowSameVolume", "true");
         builder.UseSetting("ScaleOut:BalancerInterval", "00:00:00");
         builder.UseSetting("Tape:MailSlotPoll", "00:00:00");
+        builder.UseSetting("Tape:KdfMemoryKiB", "65536");
         builder.UseSetting("InstantRecovery:Enabled", "false");
         builder.UseSetting("Auth:LoginsPerMinutePerAddress", "100000");
         builder.ConfigureTestServices(services =>
@@ -85,6 +97,9 @@ internal sealed class DemoInstance : IAsyncDisposable
             services.AddSingleton<IHypervisorProvider>(new XenProvider(
                 new XenOptions { XapiRetryAttempts = 1, XapiRetryDelay = TimeSpan.FromMilliseconds(10) },
                 (_, host) => new XapiTransport(new Uri($"https://{host}/"), Pool.CreateHandler())));
+            services.AddSingleton<IHypervisorProvider>(sp => new VSphere.VSphereProvider(
+                new VSphere.VSphereOptions(), _ => Vsphere.Vcenter.CreateHandler(), sp.GetRequiredService<Core.Proxies.IProxyPool>()));
+            services.AddSingleton<IHypervisorProvider>(new Kubernetes.KubernetesProvider(() => Cluster.CreateHandler()));
         });
     });
 

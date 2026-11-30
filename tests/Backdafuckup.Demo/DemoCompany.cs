@@ -52,6 +52,28 @@ internal static class DemoCompany
         new("test-build-01", Ubuntu2404, 4, 8, [60], "192.0.2.90", null, 2, "linux", PoweredOff: true),
     ];
 
+    /// <summary>The vCenter's hosts and the VMs on them (the host is an index into <see cref="EsxHosts"/>).</summary>
+    public static readonly IReadOnlyList<string> EsxHosts = ["esx01.corp.example", "esx02.corp.example"];
+
+    public static readonly IReadOnlyList<DemoVm> VsphereVms =
+    [
+        new("crm-app-01", "Microsoft Windows Server 2022 (64-bit)", 4, 16, [100, 150], "192.0.2.110", Jobs.Vsphere, 0, "windows"),
+        new("crm-db-01", "Microsoft Windows Server 2022 (64-bit)", 8, 32, [100, 400], "192.0.2.111", Jobs.Vsphere, 1, "windows"),
+        new("dms-01", "Ubuntu Linux (64-bit)", 4, 16, [60, 1200], "192.0.2.112", Jobs.Vsphere, 0, "linux"),
+        new("intranet-01", "Ubuntu Linux (64-bit)", 2, 8, [40, 60], "192.0.2.113", Jobs.Vsphere, 1, "linux"),
+        new("build-01", "Ubuntu Linux (64-bit)", 8, 16, [200], "192.0.2.114", null, 0, "linux"),
+    ];
+
+    /// <summary>The Kubernetes cluster's namespaces with their volume claims (size in GiB, share in use).</summary>
+    public static readonly IReadOnlyList<DemoNamespace> Namespaces =
+    [
+        new("shop", Jobs.Kubernetes, [("postgres-data", 50, 0.62), ("uploads", 20, 0.41)], ["web", "api", "worker"]),
+        new("payments", Jobs.Kubernetes, [("redis-data", 8, 0.35)], ["gateway", "redis"]),
+        new("monitoring", Jobs.Kubernetes, [("prometheus-data", 200, 0.71), ("grafana", 10, 0.18)], ["prometheus", "grafana", "alertmanager"]),
+        new("gitlab-runner", null, [], ["runner"]),
+        new("cert-manager", null, [], ["cert-manager"]),
+    ];
+
     public const string Win2022 = "Microsoft Windows Server 2022 Standard";
 
     public const string Win2019 = "Microsoft Windows Server 2019 Standard";
@@ -72,6 +94,8 @@ internal static class DemoCompany
         public const string Business = "Business applications";
         public const string Files = "File and print";
         public const string Linux = "Linux servers";
+        public const string Vsphere = "vSphere servers";
+        public const string Kubernetes = "Kubernetes apps";
 
         public static readonly IReadOnlyList<DemoJob> All =
         [
@@ -80,6 +104,8 @@ internal static class DemoCompany
             new(Business, "ERP application servers and the remote desktop hosts.", "01:30", GuestProcessing: true, Weekly: 4, Monthly: 6),
             new(Files, "The file server with its 2 TB data disk, and the print server.", "02:30", GuestProcessing: true, Weekly: 4, Monthly: 12),
             new(Linux, "Web servers, Git, mail and monitoring.", "03:30", GuestProcessing: false, Weekly: 4, Monthly: 3),
+            new(Vsphere, "The CRM and document servers in the vCenter, read by the backup proxy (HotAdd).", "02:00", GuestProcessing: true, Weekly: 4, Monthly: 6, Platform: DemoPlatform.VSphere),
+            new(Kubernetes, "The shop, payments and monitoring namespaces with their volumes.", "03:00", GuestProcessing: false, Weekly: 4, Monthly: 3, Platform: DemoPlatform.Kubernetes),
         ];
     }
 }
@@ -93,4 +119,15 @@ internal sealed record DemoVm(string Name, string Os, int VCpus, int MemoryGiB, 
     public bool Windows => Os.StartsWith("Microsoft", StringComparison.Ordinal);
 }
 
-internal sealed record DemoJob(string Name, string Description, string Time, bool GuestProcessing, int Weekly, int Monthly, bool Sql = false);
+internal sealed record DemoJob(string Name, string Description, string Time, bool GuestProcessing, int Weekly, int Monthly, bool Sql = false, DemoPlatform Platform = DemoPlatform.XenServer);
+
+internal enum DemoPlatform
+{
+    XenServer,
+    VSphere,
+    Kubernetes,
+}
+
+/// <param name="Claims">Volume claims: name, size in GiB, the share of it in use.</param>
+/// <param name="Workloads">Deployments of the namespace.</param>
+internal sealed record DemoNamespace(string Name, string? Job, IReadOnlyList<(string Name, int GiB, double Used)> Claims, IReadOnlyList<string> Workloads);
