@@ -613,7 +613,10 @@ else
 
     private async Task RemoveAsync(RepositoryDto repository)
     {
-        if (await Dialogs.ShowMessageBoxAsync("Remove repository", $"Remove {repository.Name} from the console? The backup data on disk is kept and can be imported again.", yesText: "Remove", cancelText: "Cancel") != true)
+        var message = repository.Kind == "ScaleOut"
+            ? $"Remove {repository.Name} and its extents from the console? Their restore points leave the console; the backup data stays on the extents' volumes and can be imported again."
+            : $"Remove {repository.Name} from the console? The backup data on disk is kept and can be imported again.";
+        if (await Dialogs.ShowMessageBoxAsync("Remove repository", message, yesText: "Remove", cancelText: "Cancel") != true)
         {
             return;
         }

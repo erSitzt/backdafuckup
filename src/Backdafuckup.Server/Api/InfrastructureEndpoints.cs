@@ -724,16 +724,19 @@ public static class InfrastructureEndpoints
                 return Results.NotFound();
             }
 
-            if (entity.Kind == RepositoryKind.ScaleOut && await db.Repositories.AnyAsync(r => r.ScaleOutId == id, ct))
+            if (entity.Kind == RepositoryKind.ScaleOut)
             {
-                return Results.Problem($"{entity.Name} still has extents: evacuate and remove them first.", statusCode: StatusCodes.Status409Conflict);
+                return await RemoveScaleOutAsync(entity, db, manager, mounts, proxies, ct);
             }
 
             if (entity.ScaleOutId is { } scaleOutId)
             {
                 // An extent goes only empty: its restore points would otherwise vanish from the catalog.
+                // The last extent first: it cannot be evacuated (there is nowhere to go), only removed with its scale-out repository.
                 var reason =
-                    await db.RestorePoints.AnyAsync(r => r.RepositoryId == id, ct) || await db.SqlBackups.AnyAsync(b => b.RepositoryId == id, ct)
+                    !await db.Repositories.AnyAsync(r => r.ScaleOutId == scaleOutId && r.Id != id, ct)
+                        ? $"{entity.Name} is the last extent of its scale-out repository: remove the scale-out repository instead, which removes its extents with it."
+                    : await db.RestorePoints.AnyAsync(r => r.RepositoryId == id, ct) || await db.SqlBackups.AnyAsync(b => b.RepositoryId == id, ct)
                         ? $"{entity.Name} still holds restore points or SQL Server backups: evacuate it first."
                     : await db.ChainPlacements.AnyAsync(p => p.ExtentId == id, ct)
                         ? $"Chains are still placed on {entity.Name}: evacuate it first."
@@ -741,8 +744,6 @@ public static class InfrastructureEndpoints
                         ? $"Copies of a move on {entity.Name} are not cleaned up yet; try again in a few minutes."
                     : await db.Sessions.AnyAsync(s => s.Kind == SessionKind.RepositoryMove && (s.State == SessionState.Queued || s.State == SessionState.Running || s.State == SessionState.Stopping), ct)
                         ? "A move between extents is running; remove the extent when it has finished."
-                    : !await db.Repositories.AnyAsync(r => r.ScaleOutId == scaleOutId && r.Id != id, ct)
-                        ? $"{entity.Name} is the last extent of its scale-out repository."
                     : null;
                 if (reason is not null)
                 {
@@ -779,6 +780,53 @@ public static class InfrastructureEndpoints
 
             return Results.NoContent(); // The data on disk (or in the bucket) is kept; it can be imported again.
         });
+    }
+
+    /// <summary>
+    /// Removes a scale-out repository and its extents from the console together (jobs and copy jobs that use it are refused
+    /// before): their restore points and SQL Server backups leave the catalog, with the placements of the chains and the
+    /// records of moves. The data stays on the extents' volumes; each extent can be imported again as a repository.
+    /// </summary>
+    private static async Task<IResult> RemoveScaleOutAsync(
+        BackupRepositoryEntity scaleOut, AppDbContext db, RepositoryManager manager, FileRestore.FileRestoreMounts mounts, Proxies.ProxyAgents proxies, CancellationToken ct)
+    {
+        var extents = await db.Repositories.Where(r => r.ScaleOutId == scaleOut.Id).ToListAsync(ct);
+        if (await db.Sessions.AnyAsync(s => s.Kind == SessionKind.RepositoryMove && (s.State == SessionState.Queued || s.State == SessionState.Running || s.State == SessionState.Stopping), ct))
+        {
+            return Results.Problem("A move between extents is running; remove the scale-out repository when it has finished.", statusCode: StatusCodes.Status409Conflict);
+        }
+
+        var ids = extents.Select(e => e.Id).Append(scaleOut.Id).ToList();
+        if (ids.Any(mounts.HasMounts))
+        {
+            return Results.Problem("File browsers are open on restore points of this repository; close them under History first.", statusCode: StatusCodes.Status409Conflict);
+        }
+
+        foreach (var extent in extents)
+        {
+            if (extent.HostProxyId is { } holder)
+            {
+                await manager.CloseOnProxyAsync(extent.Id, holder, ct);
+            }
+            else
+            {
+                await manager.CloseAsync(extent.Id);
+            }
+        }
+
+        await manager.CloseAsync(scaleOut.Id);
+        await db.RepositoryMoveItems.Where(m => m.ScaleOutId == scaleOut.Id).ExecuteDeleteAsync(ct);
+        await db.ChainPlacements.Where(p => p.ScaleOutId == scaleOut.Id).ExecuteDeleteAsync(ct);
+        await db.RestorePoints.Where(r => ids.Contains(r.RepositoryId)).ExecuteDeleteAsync(ct);
+        await db.SqlBackups.Where(b => ids.Contains(b.RepositoryId)).ExecuteDeleteAsync(ct);
+        await db.Repositories.Where(r => r.ScaleOutId == scaleOut.Id).ExecuteDeleteAsync(ct);
+        await db.Repositories.Where(r => r.Id == scaleOut.Id).ExecuteDeleteAsync(ct);
+        foreach (var holder in extents.Where(e => e.HostProxyId is not null).Select(e => e.HostProxyId!.Value).Distinct())
+        {
+            await proxies.RepositoryRemovedAsync(holder, ct);
+        }
+
+        return Results.NoContent();
     }
 
     /// <summary>"s3://bucket/prefix", the place a repository on object storage shows as its path.</summary>

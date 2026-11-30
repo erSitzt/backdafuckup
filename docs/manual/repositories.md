@@ -218,4 +218,5 @@ You need the Administrator role.
 The console refuses while SQL Server databases from the repository are published, restored or exported, and while file
 browsers are open on its restore points. Unpublish or close them first. A repository on a proxy is closed on the proxy;
 its directory stays there. To remove an extent of a scale-out repository, see
-[Remove an extent](scale-out.md#remove-an-extent).
+[Remove an extent](scale-out.md#remove-an-extent); a scale-out repository goes with its extents (see
+[Remove a scale-out repository](scale-out.md#remove-a-scale-out-repository)).

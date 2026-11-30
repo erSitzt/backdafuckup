@@ -115,11 +115,22 @@ public sealed partial class ApiIntegrationTests
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/repositories/{e2.Id}", Ct)).StatusCode);
         var last = await client.DeleteAsync($"/api/repositories/{local.Id}", Ct);
         Assert.Equal(HttpStatusCode.Conflict, last.StatusCode);
+        Assert.Contains("remove the scale-out repository instead", await last.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.Equal("Succeeded", (await RunAsync(other.Id)).Session.State);
 
         // Rescanning finds nothing new, though ids moved between directories.
         var rescan = await client.PostAsync($"/api/repositories/{scale.Id}/rescan", null, Ct);
         Assert.Contains("\"imported\":0", await rescan.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+
+        // The scale-out repository goes as a whole once no job uses it: with its extent and their restore points in the
+        // catalog; the data stays on the extent's volume.
+        Assert.Equal(HttpStatusCode.Conflict, (await client.DeleteAsync($"/api/repositories/{scale.Id}", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/jobs/{jobId}", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/jobs/{other.Id}", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/repositories/{scale.Id}", Ct)).StatusCode);
+        Assert.DoesNotContain((await client.GetFromJsonAsync<List<RepositoryDto>>("/api/repositories", Ct))!, r => r.Id == scale.Id || r.Id == local.Id);
+        Assert.Empty(await PointsAsync(jobId));
+        Assert.True(File.Exists(Path.Combine(local.Path, "repo.json")));
     }
 
     /// <summary>The disk of a VM of the fake pool with the given size.</summary>

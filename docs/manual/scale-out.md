@@ -105,6 +105,17 @@ The directory stays on its volume. The console refuses while the extent holds re
 while chains are placed on it, while a move between extents runs or its copies are not cleaned up yet, and when it is the
 last extent of its scale-out repository.
 
+## Remove a scale-out repository
+
+The scale-out repository goes with all its extents at once. Their restore points leave the console; the data stays on
+the extents' volumes.
+
+1. Change or delete the backup jobs and copy jobs that write into it.
+2. Open the scale-out repository's menu (**⋮**) and select **Remove from the console (data is kept)**, then **Remove**.
+
+The console refuses while a move between extents runs and while file browsers are open on its restore points. Each
+extent's directory can be added again later as a repository of its own, which imports its restore points.
+
 ## Move a chain
 
 1. Open the **Chains** tab.
