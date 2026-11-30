@@ -11,8 +11,12 @@ public static class StorageSystemEndpoints
     {
         var systems = app.MapGroup("/api/storage-systems");
         systems.MapGet("/", (StorageSystems service, CancellationToken ct) => Run(async () => Results.Ok(await service.ListAsync(ct))));
-        systems.MapPost("/probe", (ProbeRequestDto request, CancellationToken ct) => Run(async () =>
+        systems.MapGet("/types", (StorageSystems service) => Results.Ok(service.Types.Select(t =>
+                new StorageSystemTypeDto(t.Kind, t.Name, t.Vendor, t.DefaultPort, t.Api, t.AccountLabel, t.AccountHint, t.Storage)).ToList()))
+            .WithDescription("The types of storage systems this server supports: name, management API, default port, the account and the storage backups read from snapshots.");
+        systems.MapPost("/probe", (ProbeRequestDto request, StorageSystems service, CancellationToken ct) => Run(async () =>
         {
+            _ = service.Provider(request.Kind);
             try
             {
                 var (certificate, valid) = await CertificatePinning.ProbeAsync(request.Address.Trim(), request.Port, ct);

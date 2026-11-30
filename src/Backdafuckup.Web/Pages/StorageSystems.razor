@@ -13,10 +13,18 @@
 @if (_step is not null)
 {
     <MudPaper Class="pa-4 mb-4" Elevation="2">
-        <MudText Typo="Typo.h6" Class="mb-3">Add HPE Alletra MP</MudText>
+        <MudText Typo="Typo.h6" Class="mb-3">Add storage system</MudText>
         @if (_step == Step.Address)
         {
-            <Hint Manual="storage-systems#add-a-storage-system" Class="mb-3">The array's management address (its WSAPI, port 443). The certificate is shown for confirmation next.</Hint>
+            <MudSelect T="string" Value="_kind" ValueChanged="ChooseType" Label="Type" Variant="Variant.Outlined" Class="mb-3" Style="max-width:520px"
+                       ToStringFunc="@(kind => TypeOf(kind)?.Name ?? kind)"
+                       HelperText="@(TypeOf(_kind) is { } chosen ? $"Backups read from its snapshots: {string.Join("; ", chosen.Storage)}." : null)">
+                @foreach (var type in _types)
+                {
+                    <MudSelectItem T="string" Value="@type.Kind">@type.Name</MudSelectItem>
+                }
+            </MudSelect>
+            <Hint Manual="storage-systems#add-a-storage-system" Class="mb-3">The array's management address (its @(TypeOf(_kind)?.Api ?? "management API"), port @(TypeOf(_kind)?.DefaultPort ?? 443)). The certificate is shown for confirmation next.</Hint>
             <MudStack Row="true" AlignItems="AlignItems.Start">
                 <MudTextField @bind-Value="_address" Label="Host name or IP address" Variant="Variant.Outlined" AutoFocus="true" />
                 <MudNumericField @bind-Value="_port" Label="Port" Variant="Variant.Outlined" Style="max-width:120px" />
@@ -33,10 +41,10 @@
         {
             <MudStack>
                 <MudTextField @bind-Value="_name" Label="Name" Variant="Variant.Outlined" />
-                <MudTextField @bind-Value="_userName" Label="WSAPI user" Variant="Variant.Outlined" />
+                <MudTextField @bind-Value="_userName" Label="@(TypeOf(_kind)?.AccountLabel ?? "User")" Variant="Variant.Outlined" />
                 <MudTextField @bind-Value="_password" Label="Password" InputType="InputType.Password" Variant="Variant.Outlined" />
                 <Hint Manual="storage-systems#what-the-array-needs">
-                    A user with the role <i>edit</i> in the domain that holds the volumes is enough. The server takes snapshots only of volumes you turn on below,
+                    @TypeOf(_kind)?.AccountHint The server takes snapshots only of volumes you turn on below,
                     names them <span class="mono">bdfu-…</span> with its own id in the comment, and never changes or deletes anything else on the array.
                 </Hint>
             </MudStack>
@@ -76,7 +84,7 @@
 }
 else if (_systems.Count == 0 && _step is null)
 {
-    <EmptyState Title="No storage system yet." Text="Add an HPE Alletra MP to back up VMs on its volumes (XCP-ng LVM storage over iSCSI or FC, vSphere VMFS6 datastores) from array snapshots; it also needs a backup proxy with SAN access." Icon="@AppIcons.StorageSystem" Manual="storage-snapshots#what-you-need">
+    <EmptyState Title="No storage system yet." Text="@($"Add a storage array to back up the VMs on its volumes from array snapshots ({string.Join(", ", _types.Select(t => t.Name))}); it also needs a backup proxy with SAN access.")" Icon="@AppIcons.StorageSystem" Manual="storage-snapshots#what-you-need">
         <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" OnClick="StartAdding">Add storage system</MudButton></RoleGate>
     </EmptyState>
 }
@@ -88,6 +96,7 @@ else
             <div class="d-flex align-center gap-2">
                 <MudIcon Icon="@AppIcons.StorageSystem" />
                 <MudText Typo="Typo.h6">@system.Name</MudText>
+                <MudText Typo="Typo.body2" Color="Color.Secondary">@(TypeOf(system.Kind)?.Name ?? system.Kind)</MudText>
                 <StateChip State="@system.Status" />
                 <MudSpacer />
                 <RoleGate Min="@UserRoles.Operator"><MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.NetworkCheck" Disabled="_busy" OnClick="@(() => TestAsync(system))">Test</MudButton></RoleGate>
@@ -430,7 +439,7 @@ else
                 <MudTextField T="string" Value="_editAddress" ValueChanged="@(v => { _editAddress = v; _editCertificate = null; })" Label="Host name or IP address" Variant="Variant.Outlined" Immediate="true" />
                 <MudNumericField T="int" Value="_editPort" ValueChanged="@(v => { _editPort = v; _editCertificate = null; })" Label="Port" Variant="Variant.Outlined" Style="max-width:120px" />
             </MudStack>
-            <MudTextField T="string" @bind-Value="_editUserName" Label="WSAPI user" Variant="Variant.Outlined" Immediate="true" />
+            <MudTextField T="string" @bind-Value="_editUserName" Label="@(TypeOf(_editing?.Kind)?.AccountLabel ?? "User")" Variant="Variant.Outlined" Immediate="true" />
             <MudTextField T="string" @bind-Value="_editPassword" Label="Password" InputType="InputType.Password" Variant="Variant.Outlined" Immediate="true"
                           HelperText="Empty: the stored password stays." />
             @if (EditMoved)
@@ -476,6 +485,20 @@ else
 
 @code {
     private enum Step { Address, Trust, Credentials }
+
+    /// <summary>The types of storage systems the server supports.</summary>
+    private List<StorageSystemTypeDto> _types = [];
+
+    /// <summary>The type of the storage system being added.</summary>
+    private string _kind = string.Empty;
+
+    private StorageSystemTypeDto? TypeOf(string? kind) => _types.FirstOrDefault(t => t.Kind == kind);
+
+    private void ChooseType(string kind)
+    {
+        _kind = kind;
+        _port = TypeOf(kind)?.DefaultPort ?? _port;
+    }
 
     private List<StorageSystemDto>? _systems;
     private readonly Dictionary<Guid, List<StorageVolumeDto>> _volumes = [];
@@ -602,6 +625,11 @@ else
 
     private async Task LoadAsync()
     {
+        if (_types.Count == 0)
+        {
+            _types = await Api.GetAsync<List<StorageSystemTypeDto>>("api/storage-systems/types");
+        }
+
         _systems = await Api.GetAsync<List<StorageSystemDto>>("api/storage-systems");
         foreach (var system in _systems)
         {
@@ -707,7 +735,8 @@ else
         _error = null;
         _certificate = null;
         _address = string.Empty;
-        _port = 443;
+        _kind = _types.FirstOrDefault()?.Kind ?? string.Empty;
+        _port = TypeOf(_kind)?.DefaultPort ?? 443;
         _name = string.Empty;
         _userName = string.Empty;
         _password = string.Empty;
@@ -715,7 +744,7 @@ else
 
     private Task ProbeAsync() => RunAsync(async () =>
     {
-        _certificate = await Api.PostAsync<CertificateDto>("api/storage-systems/probe", new ProbeRequestDto(_address.Trim(), _port, "AlletraMp"));
+        _certificate = await Api.PostAsync<CertificateDto>("api/storage-systems/probe", new ProbeRequestDto(_address.Trim(), _port, _kind));
         _name = string.IsNullOrEmpty(_name) ? _address.Trim() : _name;
         _step = Step.Trust;
     });
@@ -724,6 +753,7 @@ else
     {
         var created = await Api.PostAsync<StorageSystemDto>("api/storage-systems", new CreateStorageSystemDto
         {
+            Kind = _kind,
             Name = _name.Trim(),
             Address = _address.Trim(),
             Port = _port,

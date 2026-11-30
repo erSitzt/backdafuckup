@@ -36,9 +36,12 @@ public sealed class StorageSystems(
     private readonly SemaphoreSlim _serverIdGate = new(1, 1);
     private string? _serverId;
 
+    /// <summary>The types of storage systems this server supports, by name.</summary>
+    public IReadOnlyList<StorageArrayType> Types => [.. providers.Select(p => p.Type).OrderBy(t => t.Name, StringComparer.Ordinal)];
+
     public IStorageArrayProvider Provider(string kind) =>
         providers.FirstOrDefault(p => string.Equals(p.Kind, kind, StringComparison.OrdinalIgnoreCase))
-        ?? throw new StorageSystemRequestException($"Unknown storage system kind '{kind}' ({string.Join(", ", providers.Select(p => p.Kind))}).");
+        ?? throw new StorageSystemRequestException($"Unknown storage system type '{kind}'; this server supports {string.Join(", ", providers.Select(p => $"{p.Kind} ({p.Type.Name})"))}.");
 
     /// <summary>This server's id on the arrays: generated once, kept in the catalog, so it survives restarts and updates.</summary>
     public async Task<string> ServerIdAsync(CancellationToken cancellationToken)

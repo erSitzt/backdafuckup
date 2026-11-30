@@ -12,8 +12,19 @@ in [Backup from storage snapshots](storage-snapshots.md).
 
 This chapter is for administrators. You need:
 - the Administrator role (operators can test the connection and refresh the volume list);
-- an HPE Alletra MP (B10000) storage array;
+- a storage array of a [supported type](#supported-types);
 - a backup proxy with SAN access (see [SAN access for storage snapshots](proxies.md#san-access-for-storage-snapshots)).
+
+## Supported types
+
+Each storage system has a type. You choose it when you add the system, and the list shows it next to the name. The
+type decides how the server talks to the array and which storage on it backups can read from array snapshots.
+
+| Type | Management API | Account | Storage backups read from snapshots |
+|---|---|---|---|
+| HPE Alletra Storage MP B10000 | WSAPI, port 443 | **WSAPI user** with the role *edit* | XCP-ng LVM storage over iSCSI or Fibre Channel; vSphere VMFS 6 datastores |
+
+More types are planned. The sections below describe the HPE Alletra MP.
 
 ## What the array needs
 
@@ -32,13 +43,16 @@ comment, and never changes or deletes anything else on the array.
 ## Add a storage system
 
 1. Open **Storage Hardware → Storage Systems** and select **Add storage system**.
-2. Enter the array's management address in **Host name or IP address**, for example `192.0.2.20`. Keep **Port** 443.
-3. Select **Next**. The console shows the array's certificate.
-4. Compare the certificate's SHA-256 with the one your browser shows for the array's management interface. Then select
+2. Choose the **Type**. The line below it names the storage that backups can read from its snapshots.
+3. Enter the array's management address in **Host name or IP address**, for example `192.0.2.20`. **Port** is the
+   type's port (443).
+4. Select **Next**. The console shows the array's certificate.
+5. Compare the certificate's SHA-256 with the one your browser shows for the array's management interface. Then select
    **Trust certificate**.
-5. **Name:** a name for the array in the console.
-6. **WSAPI user** and **Password** of the array account.
-7. Select **Connect and add**.
+6. **Name:** a name for the array in the console.
+7. The account of the array and its **Password**. The field is named after the type's account, for example
+   **WSAPI user**.
+8. Select **Connect and add**.
 
 The console signs in, reads the array's volumes and finds the datastores and storage repositories on them by their WWN.
 It shows how many volumes with a datastore or storage repository it found.

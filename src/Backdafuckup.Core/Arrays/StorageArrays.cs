@@ -95,11 +95,27 @@ public sealed record ArraySnapshot(string Uid, long Id, string Name, string Wwn,
 /// <summary>A volume presented (exported) to one host object: the host sees it as this LUN.</summary>
 public sealed record ArrayPresentation(string Uid, int Lun, string Wwn, string HostName, string VolumeName);
 
-/// <summary>A storage array kind (e.g. HPE Alletra MP) and how to talk to it.</summary>
+/// <summary>
+/// A type of storage system, as the console offers it: what it is, how the server reaches its management API and which
+/// account it needs, and which storage on it backups can read from its snapshots.
+/// </summary>
+/// <param name="Kind">The id stored with a storage system: "AlletraMp".</param>
+/// <param name="Name">"HPE Alletra Storage MP B10000".</param>
+/// <param name="Api">The management API the server talks to: "WSAPI".</param>
+/// <param name="AccountLabel">What the console calls the account: "WSAPI user".</param>
+/// <param name="AccountHint">The rights the account needs, in one sentence.</param>
+/// <param name="Storage">The storage whose VMs backups read from array snapshots: "XCP-ng LVM storage over iSCSI or Fibre Channel".</param>
+public sealed record StorageArrayType(
+    string Kind, string Name, string Vendor, int DefaultPort, string Api, string AccountLabel, string AccountHint, IReadOnlyList<string> Storage);
+
+/// <summary>A storage array type (e.g. HPE Alletra MP) and how to talk to it.</summary>
 public interface IStorageArrayProvider
 {
     /// <summary>"AlletraMp".</summary>
     string Kind { get; }
+
+    /// <summary>What the type is, for the console.</summary>
+    StorageArrayType Type { get; }
 
     /// <summary>Signs in, reads the facts and signs out; throws with a message naming the address on failure.</summary>
     Task<ArrayInfo> TestConnectionAsync(ArrayConnectionSettings settings, CancellationToken cancellationToken);

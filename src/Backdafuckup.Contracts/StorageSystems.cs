@@ -47,6 +47,10 @@ public sealed record UpdateStorageSystemDto
     public List<CertificateDto> TrustedCertificates { get; init; } = [];
 }
 
+/// <summary>A type of storage system the server supports (see the manual's chapter Storage systems).</summary>
+public sealed record StorageSystemTypeDto(
+    string Kind, string Name, string Vendor, int DefaultPort, string Api, string AccountLabel, string AccountHint, IReadOnlyList<string> Storage);
+
 public sealed record CreateStorageSystemDto
 {
     /// <summary>"AlletraMp".</summary>

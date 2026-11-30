@@ -12,6 +12,7 @@
   4. Changed blocks come from XAPI CBT
 
   Arrays connect through a storage plugin interface. In progress with spec `2026-11-18-1713-storage-snapshot-backup` (2026-11-18), for XCP-ng and vSphere, opt-in with verification.
+  Storage systems have a type (user request 2026-11-30): each array provider describes its type (name, management API and port, account, the storage it serves), the console has it chosen when adding a system and shows it; HPE Alletra Storage MP B10000 is the only one so far, more are planned.
 - **Backup targets:** a directory on a local volume first (e.g. an iSCSI LUN from the HPE MSA mounted on the backup server); then SMB and NFS shares and S3-compatible object storage
 - **Scheduling & retention:** scheduled backup jobs with retention and rotation policies
 - **Restore:** restore a VM to its original or an alternate host / SR

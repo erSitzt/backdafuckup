@@ -203,6 +203,7 @@ public static class EndpointRoles
         ["DELETE /api/ssh-host-keys/{id:guid}"] = Security.Policies.Administer,
         // storage-systems
         ["GET /api/storage-systems"] = Security.Policies.ReadOnly,
+        ["GET /api/storage-systems/types"] = Security.Policies.ReadOnly,
         ["POST /api/storage-systems"] = Security.Policies.Administer,
         ["POST /api/storage-systems/probe"] = Security.Policies.Administer,
         ["DELETE /api/storage-systems/{id:guid}"] = Security.Policies.Administer,

@@ -23,6 +23,37 @@ public sealed class StorageSystemsPageTests : BunitContext
         Services.AddSingleton(new ApiClient(new HttpClient(_api) { BaseAddress = new Uri("https://backup.test/") }));
         Services.AddScoped<HelpState>();
         TestAuth.SignedIn(Services);
+        _api.Answers["api/storage-systems/types"] = new List<StorageSystemTypeDto> { Alletra };
+    }
+
+    private static readonly StorageSystemTypeDto Alletra = new(
+        "AlletraMp", "HPE Alletra Storage MP B10000", "HPE", 443, "WSAPI", "WSAPI user", "A user with the role edit in the domain that holds the volumes is enough.",
+        ["XCP-ng LVM storage over iSCSI or Fibre Channel", "vSphere VMFS 6 datastores"]);
+
+    [Fact]
+    public void A_storage_system_is_added_as_a_type_whose_api_account_and_storage_the_form_names()
+    {
+        _api.Answers["api/storage-systems"] = new List<StorageSystemDto>();
+        _api.Answers["api/storage-systems/probe"] = new CertificateDto("192.0.2.20", "CN=array01", "CN=array01", DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1), "spki", "thumb", false);
+        Render<MudPopoverProvider>();
+        var cut = Render<StorageSystems>();
+        cut.WaitForAssertion(() => Assert.Contains("HPE Alletra Storage MP B10000", cut.Markup, StringComparison.Ordinal)); // the empty state names the types
+        cut.FindAll("button").First(b => b.TextContent.Trim() == "Add storage system").Click();
+
+        // The type comes first, with the storage backups read from it; its management API and port say what to enter.
+        Assert.Contains("Add storage system", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("Backups read from its snapshots: XCP-ng LVM storage over iSCSI or Fibre Channel; vSphere VMFS 6 datastores.", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("(its WSAPI, port 443)", cut.Markup, StringComparison.Ordinal);
+        var address = cut.FindAll("label").Single(l => l.TextContent.Trim() == "Host name or IP address").GetAttribute("for");
+        cut.Find($"input[id='{address}']").Change("192.0.2.20");
+        cut.FindAll("button").Single(b => b.TextContent.Trim() == "Next").Click();
+        cut.WaitForAssertion(() => Assert.Contains(_api.Changes, c => c.StartsWith("POST api/storage-systems/probe ", StringComparison.Ordinal)));
+        Assert.Equal("AlletraMp", System.Text.Json.Nodes.JsonNode.Parse(_api.Changes.Single(c => c.Contains("/probe", StringComparison.Ordinal)).Split(' ', 3)[2])!["kind"]!.GetValue<string>());
+
+        // The account is the type's, with the rights it needs.
+        cut.WaitForAssertion(() => cut.FindAll("button").Single(b => b.TextContent.Trim() == "Trust certificate").Click());
+        cut.WaitForAssertion(() => Assert.Contains("WSAPI user", cut.Markup, StringComparison.Ordinal));
+        Assert.Contains("A user with the role edit in the domain that holds the volumes is enough.", cut.Markup, StringComparison.Ordinal);
     }
 
     [Theory]

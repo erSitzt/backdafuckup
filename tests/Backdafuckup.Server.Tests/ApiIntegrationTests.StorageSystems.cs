@@ -33,6 +33,14 @@ public sealed partial class ApiIntegrationTests
     {
         var client = await SignedInClientAsync();
         var array = Alletra;
+
+        // The types this server supports; another type is refused with the list.
+        var type = Assert.Single((await client.GetFromJsonAsync<List<StorageSystemTypeDto>>("/api/storage-systems/types", Ct))!);
+        Assert.Equal(("AlletraMp", "HPE Alletra Storage MP B10000", "WSAPI", 443, "WSAPI user"), (type.Kind, type.Name, type.Api, type.DefaultPort, type.AccountLabel));
+        var unknown = await client.PostAsJsonAsync("/api/storage-systems/probe", new ProbeRequestDto("array01.corp.example", 443, "PowerStore"), Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+        Assert.Contains("this server supports AlletraMp (HPE Alletra Storage MP B10000)", await unknown.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+
         var system = await Read<StorageSystemDto>(client.PostAsJsonAsync("/api/storage-systems", new CreateStorageSystemDto
         {
             Name = "Alletra", Address = "array01.corp.example", UserName = array.User, Password = array.Password,

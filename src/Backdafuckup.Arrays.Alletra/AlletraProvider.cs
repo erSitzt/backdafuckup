@@ -16,6 +16,11 @@ public sealed class AlletraProvider(
 
     public string Kind => ProviderKind;
 
+    public StorageArrayType Type { get; } = new(
+        ProviderKind, "HPE Alletra Storage MP B10000", "HPE", 443, "WSAPI", "WSAPI user",
+        "A user with the role edit in the domain that holds the volumes is enough.",
+        ["XCP-ng LVM storage over iSCSI or Fibre Channel", "vSphere VMFS 6 datastores"]);
+
     public async Task<ArrayInfo> TestConnectionAsync(ArrayConnectionSettings settings, CancellationToken cancellationToken)
     {
         await using var session = await OpenAsync(settings, cancellationToken).ConfigureAwait(false);
