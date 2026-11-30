@@ -367,7 +367,7 @@ public static class InfrastructureEndpoints
 
         var repositories = app.MapGroup("/api/repositories");
 
-        repositories.MapGet("/", async (AppDbContext db, RepositoryManager manager, CancellationToken ct) => await ListRepositoriesAsync(db, manager, ct));
+        repositories.MapGet("/", async (AppDbContext db, RepositoryManager manager, ScaleOut.IVolumeSpace volumes, CancellationToken ct) => await ListRepositoriesAsync(db, manager, volumes, ct));
 
         repositories.MapPost("/", async (CreateRepositoryDto request, AppDbContext db, TimeProvider time, Sql.SqlCatalogBackfill backfill, Proxies.ProxyAgents proxies,
             RepositoryManager manager, ObjectStoreRepositories objectStores, CredentialProtector protector, CancellationToken ct) =>
@@ -1007,7 +1007,7 @@ public static class InfrastructureEndpoints
         return Results.Created($"/api/repositories/{entity.Id}", entity.ToDto(0, 0, opened.FormatVersion, opened.PackTargetSize));
     }
 
-    public static async Task<List<RepositoryDto>> ListRepositoriesAsync(AppDbContext db, RepositoryManager manager, CancellationToken ct)
+    public static async Task<List<RepositoryDto>> ListRepositoriesAsync(AppDbContext db, RepositoryManager manager, ScaleOut.IVolumeSpace volumes, CancellationToken ct)
     {
         var repositories = await db.Repositories.Include(r => r.Credential).OrderBy(r => r.Name).ToListAsync(ct);
         var stats = await db.RestorePoints.Where(r => r.State == RestorePointState.Available)
@@ -1015,7 +1015,7 @@ public static class InfrastructureEndpoints
         var chains = await db.ChainPlacements.GroupBy(p => p.ExtentId).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(ct);
         foreach (var repository in repositories.Where(r => r.Kind != RepositoryKind.ScaleOut))
         {
-            (repository.State, repository.TotalBytes, repository.FreeBytes) = RepositoryVolumes.Probe(repository);
+            (repository.State, repository.TotalBytes, repository.FreeBytes) = RepositoryVolumes.Probe(repository, volumes);
 
             // On object storage: the space it takes there (against its quota), while it is open.
             if (repository.Kind == RepositoryKind.ObjectStore && manager.TryGetOpen(repository.Id) is { } openStore)

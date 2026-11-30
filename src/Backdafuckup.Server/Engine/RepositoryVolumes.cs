@@ -13,23 +13,19 @@ namespace Backdafuckup.Server.Engine;
 public static class RepositoryVolumes
 {
     /// <summary>Online state and space of the repository's volume.</summary>
-    public static (RepositoryState State, long? TotalBytes, long? FreeBytes) Probe(BackupRepositoryEntity repository)
+    /// <param name="volumes">The volumes of this server (as for scale-out extents).</param>
+    public static (RepositoryState State, long? TotalBytes, long? FreeBytes) Probe(BackupRepositoryEntity repository, ScaleOut.IVolumeSpace volumes)
     {
         ArgumentNullException.ThrowIfNull(repository);
+        ArgumentNullException.ThrowIfNull(volumes);
         if (repository.HostProxyId is not null || repository.Kind == RepositoryKind.ObjectStore)
         {
             return (repository.State, repository.TotalBytes, repository.FreeBytes);
         }
 
-        try
-        {
-            var drive = new DriveInfo(repository.Path);
-            return (Directory.Exists(repository.Path) ? RepositoryState.Online : RepositoryState.Offline, drive.TotalSize, drive.AvailableFreeSpace);
-        }
-        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
-        {
-            return (RepositoryState.Offline, repository.TotalBytes, repository.FreeBytes);
-        }
+        return volumes.Probe(repository.Path) is { } space
+            ? (RepositoryState.Online, space.Total, space.Free)
+            : (RepositoryState.Offline, repository.TotalBytes, repository.FreeBytes);
     }
 
     /// <summary>Format version and pack size from the repository's repo.json; (0, 0) when unreadable (or not on this server).</summary>

@@ -50,7 +50,7 @@ public static class SpaceGrowth
 /// last probe of a day stays), and keeps <see cref="KeepDays"/> days.
 /// </summary>
 public sealed class RepositorySpaceSampler(
-    IDbContextFactory<AppDbContext> dbFactory, RepositoryManager repositories, TimeProvider time, ILogger<RepositorySpaceSampler> logger) : BackgroundService
+    IDbContextFactory<AppDbContext> dbFactory, RepositoryManager repositories, ScaleOut.IVolumeSpace volumes, TimeProvider time, ILogger<RepositorySpaceSampler> logger) : BackgroundService
 {
     public static readonly TimeSpan Interval = TimeSpan.FromHours(1);
 
@@ -83,7 +83,7 @@ public sealed class RepositorySpaceSampler(
     public async Task SampleAsync(CancellationToken cancellationToken)
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
-        var list = await InfrastructureEndpoints.ListRepositoriesAsync(db, repositories, cancellationToken).ConfigureAwait(false);
+        var list = await InfrastructureEndpoints.ListRepositoriesAsync(db, repositories, volumes, cancellationToken).ConfigureAwait(false);
         var now = time.GetUtcNow();
         var today = DateOnly.FromDateTime(now.UtcDateTime);
         var ids = list.Select(r => r.Id).ToList();

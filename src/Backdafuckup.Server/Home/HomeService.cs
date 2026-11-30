@@ -20,6 +20,7 @@ namespace Backdafuckup.Server.Home;
 public sealed class HomeService(
     IDbContextFactory<AppDbContext> dbFactory,
     RepositoryManager repositoryManager,
+    ScaleOut.IVolumeSpace volumes,
     ProxyAgents proxies,
     StorageSystems storageSystems,
     TapeLibraries tapeLibraries,
@@ -207,7 +208,7 @@ public sealed class HomeService(
     /// <summary>Repositories (scale-out ones with their extents) with growth and days left from the space history.</summary>
     private async Task<List<HomeRepositoryDto>> RepositoriesAsync(AppDbContext db, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var list = await InfrastructureEndpoints.ListRepositoriesAsync(db, repositoryManager, cancellationToken).ConfigureAwait(false);
+        var list = await InfrastructureEndpoints.ListRepositoriesAsync(db, repositoryManager, volumes, cancellationToken).ConfigureAwait(false);
         var today = DateOnly.FromDateTime(now.UtcDateTime);
         var from = today.AddDays(-8);
         var samples = (await db.RepositorySpaceSamples.AsNoTracking().Where(s => s.Day >= from).ToListAsync(cancellationToken).ConfigureAwait(false))
