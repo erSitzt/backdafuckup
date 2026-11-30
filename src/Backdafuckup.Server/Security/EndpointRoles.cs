@@ -87,6 +87,7 @@ public static class EndpointRoles
         ["GET /api/help/bundle"] = Security.Policies.SignedIn,
         ["GET /api/help/chapters/{slug}"] = Security.Policies.SignedIn,
         ["GET /api/help/getting-started"] = Security.Policies.Administer, // the first steps of the installation
+        ["GET /api/help/images/{name}"] = Security.Policies.SignedIn, // the manual's example screens
         ["PUT /api/help/getting-started"] = Security.Policies.Administer,
         ["GET /api/help/search"] = Security.Policies.SignedIn,
         ["GET /api/help/tour"] = Security.Policies.SignedIn, // the caller's own tour flag

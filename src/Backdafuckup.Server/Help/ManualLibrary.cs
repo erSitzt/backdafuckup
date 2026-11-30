@@ -23,13 +23,23 @@ public sealed class ManualLibrary
     /// <summary>The prefix of the embedded files' resource names.</summary>
     internal const string ResourcePrefix = "manual/";
 
+    /// <summary>The folder of the pictures, shared by all languages; chapters link them as <c>images/name.png</c>.</summary>
+    public const string ImagesFolder = "images/";
+
     private readonly Dictionary<string, Dictionary<string, string>> _languages = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, Lazy<ManualContent>> _contents = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, byte[]> _images = new(StringComparer.Ordinal);
 
     /// <param name="files">Paths relative to the manual's folder (<c>index.md</c>, <c>pages/jobs.md</c>, <c>de/index.md</c>) and their text.</param>
-    public ManualLibrary(IEnumerable<KeyValuePair<string, string>> files)
+    /// <param name="images">The pictures of <see cref="ImagesFolder"/> by file name (<c>home.png</c>) and their bytes.</param>
+    public ManualLibrary(IEnumerable<KeyValuePair<string, string>> files, IEnumerable<KeyValuePair<string, byte[]>>? images = null)
     {
         ArgumentNullException.ThrowIfNull(files);
+        foreach (var (name, bytes) in images ?? [])
+        {
+            _images[name] = bytes;
+        }
+
         foreach (var (path, text) in files)
         {
             var normalized = path.Replace('\\', '/').TrimStart('/');
@@ -53,15 +63,34 @@ public sealed class ManualLibrary
     {
         assembly ??= typeof(ManualLibrary).Assembly;
         var files = new List<KeyValuePair<string, string>>();
+        var images = new List<KeyValuePair<string, byte[]>>();
         foreach (var name in assembly.GetManifestResourceNames().Where(n => n.StartsWith(ResourcePrefix, StringComparison.Ordinal)))
         {
             using var stream = assembly.GetManifestResourceStream(name)!;
+            var relative = name[ResourcePrefix.Length..];
+            if (relative.StartsWith(ImagesFolder, StringComparison.Ordinal))
+            {
+                using var bytes = new MemoryStream();
+                stream.CopyTo(bytes);
+                images.Add(new(relative[ImagesFolder.Length..], bytes.ToArray()));
+                continue;
+            }
+
             using var reader = new StreamReader(stream, Encoding.UTF8);
-            files.Add(new(name[ResourcePrefix.Length..], reader.ReadToEnd()));
+            files.Add(new(relative, reader.ReadToEnd()));
         }
 
-        return new ManualLibrary(files);
+        return new ManualLibrary(files, images);
     }
+
+    /// <summary>The file names of the pictures.</summary>
+    public IReadOnlyCollection<string> ImageNames => _images.Keys;
+
+    /// <summary>A picture by its file name (<c>home.png</c>); null for any other name.</summary>
+    public byte[]? Image(string name) => _images.GetValueOrDefault(name);
+
+    /// <summary>Where the console fetches a picture.</summary>
+    public static string ImageAddress(string name) => "/api/help/images/" + name;
 
     /// <summary>The languages the manual has (English always).</summary>
     public IReadOnlyList<string> Languages => [.. _languages.Keys.Order(StringComparer.Ordinal)];
@@ -95,7 +124,7 @@ public sealed class ManualLibrary
             }
         }
 
-        return new ManualContent(language, files);
+        return new ManualContent(language, files, _images.Keys.ToHashSet(StringComparer.Ordinal));
     }
 
     /// <summary>A first folder of two letters (or xx-YY) is a language; everything else is English.</summary>
@@ -136,10 +165,13 @@ public sealed class ManualContent
     private readonly List<(string Source, string Slug, string? Anchor)> _references = [];
     private readonly List<string> _problems = [];
     private readonly List<SearchSection> _sections = [];
+    private readonly IReadOnlySet<string> _images;
+    private readonly HashSet<string> _usedImages = new(StringComparer.Ordinal);
 
-    internal ManualContent(string language, IReadOnlyDictionary<string, string> files)
+    internal ManualContent(string language, IReadOnlyDictionary<string, string> files, IReadOnlySet<string>? images = null)
     {
         Language = language;
+        _images = images ?? new HashSet<string>();
         var pages = new List<(string Path, FrontMatter Front, MarkdownDocument Doc, string? Title)>();
         HelpTourStepDto[] tour = [];
         foreach (var (path, text) in files.OrderBy(f => f.Key, StringComparer.Ordinal))
@@ -194,6 +226,9 @@ public sealed class ManualContent
     public IReadOnlyList<HelpTermDto> Glossary { get; }
 
     public IReadOnlyList<HelpTourStepDto> Tour { get; }
+
+    /// <summary>The pictures the chapters show (file names).</summary>
+    public IReadOnlyCollection<string> UsedImages => _usedImages;
 
     /// <summary>What is wrong with the files: links and anchors that do not resolve, missing front matter. Empty when all is well (a test checks it).</summary>
     public IReadOnlyList<string> Problems => _problems;
@@ -419,7 +454,22 @@ public sealed class ManualContent
 
             if (link.IsImage)
             {
-                _problems.Add($"{path}: image '{url}' (the manual has no images).");
+                // A picture of the images folder (example screens of the demo instance), shown by the console from the server.
+                var picture = Normalize(folder.Length == 0 ? url : folder + "/" + url);
+                var name = picture is not null && picture.StartsWith(ManualLibrary.ImagesFolder, StringComparison.Ordinal) ? picture[ManualLibrary.ImagesFolder.Length..] : null;
+                if (name is null || name.Contains('/', StringComparison.Ordinal) || !_images.Contains(name))
+                {
+                    _problems.Add($"{path}: image '{url}' is not a picture in {ManualLibrary.ImagesFolder}.");
+                    continue;
+                }
+
+                if (string.IsNullOrWhiteSpace(string.Concat(link.Descendants<LiteralInline>().Select(l => l.Content.ToString()))))
+                {
+                    _problems.Add($"{path}: image '{url}' has no alt text (say in the brackets what it shows).");
+                }
+
+                _usedImages.Add(name);
+                link.Url = ManualLibrary.ImageAddress(name);
                 continue;
             }
 

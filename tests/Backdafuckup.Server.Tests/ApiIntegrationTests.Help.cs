@@ -31,6 +31,19 @@ public sealed partial class ApiIntegrationTests
         var hits = await Read<List<HelpSearchHitDto>>(admin.GetAsync("/api/help/search?q=active%20full", Ct));
         Assert.Contains(hits, h => h.Slug == "glossary" && h.Anchor == "active-full");
 
+        // The example screens: shown in chapters from the server, as PNG, only by the names of the pictures.
+        Assert.Contains("src=\"/api/help/images/home.png\"", (await Read<HelpChapterDto>(admin.GetAsync("/api/help/chapters/home", Ct))).Html, StringComparison.Ordinal);
+        using (var picture = await admin.GetAsync("/api/help/images/home.png", Ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, picture.StatusCode);
+            Assert.Equal("image/png", picture.Content.Headers.ContentType?.MediaType);
+            Assert.Equal(new byte[] { 0x89, 0x50, 0x4e, 0x47 }, (await picture.Content.ReadAsByteArrayAsync(Ct))[..4]);
+        }
+
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync("/api/help/images/none.png", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync("/api/help/images/..%2Findex.md", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/help/images/home.png", Ct)).StatusCode);
+
         // The tour: not seen, then seen for this user only.
         Assert.False((await Read<HelpTourStateDto>(admin.GetAsync("/api/help/tour", Ct))).Seen);
         await Ok(admin.PutAsJsonAsync("/api/help/tour", new HelpTourStateDto(true), Ct));

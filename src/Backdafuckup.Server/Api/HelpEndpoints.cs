@@ -16,6 +16,19 @@ public static class HelpEndpoints
     {
         var help = app.MapGroup("/api/help");
 
+        help.MapGet("/images/{name}", (string name, ManualLibrary manual, HttpContext http) =>
+            {
+                if (manual.Image(name) is not { } bytes)
+                {
+                    return Results.NotFound();
+                }
+
+                // The pictures change only with the server version.
+                http.Response.Headers.CacheControl = "private, max-age=86400";
+                return Results.File(bytes, "image/png");
+            })
+            .WithDescription("A picture of the manual (an example screen) by its file name, e.g. home.png.");
+
         help.MapGet("/bundle", (string? lang, ManualLibrary manual) => Results.Ok(manual.For(lang).Bundle))
             .WithDescription("Everything the console's help needs at once: the manual's table of contents, the help of every page with tips per audience, the glossary and the guided tour. lang: a language (English where not translated).");
 

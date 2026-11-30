@@ -45,6 +45,30 @@ public sealed class ManualLibraryTests
     }
 
     [Fact]
+    public void Pictures_of_the_images_folder_are_shown_from_the_server_and_others_or_ones_without_alt_text_are_reported()
+    {
+        var files = new Dictionary<string, string>(Files)
+        {
+            ["home.md"] = "---\naudience: [everyone]\ngroup: start\n---\n# Home\n\n![Home with its cards](images/home.png)\n\n![](images/home.png)\n\n![Missing](images/none.png)\n\n![Outside](../secret.png)\n",
+        };
+        var library = new ManualLibrary(files, [new("home.png", [0x89, 0x50, 0x4e, 0x47])]);
+        var manual = library.For(null);
+
+        Assert.Contains("<img src=\"/api/help/images/home.png\" alt=\"Home with its cards\"", manual.Chapter("home")!.Html, StringComparison.Ordinal);
+        Assert.Equal(["home.png"], manual.UsedImages);
+        Assert.Equal(new byte[] { 0x89, 0x50, 0x4e, 0x47 }, library.Image("home.png"));
+        Assert.Null(library.Image("../home.png"));
+        Assert.Null(library.Image("none.png"));
+        Assert.Equal(
+            [
+                "home.md: image 'images/home.png' has no alt text (say in the brackets what it shows).",
+                "home.md: image 'images/none.png' is not a picture in images/.",
+                "home.md: image '../secret.png' is not a picture in images/.",
+            ],
+            manual.Problems);
+    }
+
+    [Fact]
     public void A_section_is_its_heading_and_what_follows_up_to_the_next_heading_of_its_level()
     {
         var manual = Content();
