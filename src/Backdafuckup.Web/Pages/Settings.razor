@@ -249,11 +249,21 @@ else
                             The key ring has a key that the last export lacks: passwords and secrets stored since cannot be read with the old file. Export again.
                         </MudAlert>
                     }
+                    else
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">
+                            The key ring was never exported: after a loss of this server, every stored password and secret must be entered again.
+                        </MudAlert>
+                    }
                     <div class="d-flex flex-wrap align-start mt-4" style="gap:12px">
-                        <MudTextField @bind-Value="_keyPassphrase" Label="Passphrase" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:320px"
-                                      Immediate="true" HelperText="@($"At least {_keyRing.MinPassphraseLength} characters. Without it, the file cannot be read: keep it apart from the file.")" />
-                        <MudTextField @bind-Value="_keyPassphrase2" Label="Repeat the passphrase" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:240px"
-                                      Immediate="true" Error="@(_keyPassphrase2.Length > 0 && _keyPassphrase2 != _keyPassphrase)" ErrorText="The two passphrases differ." />
+                        <div style="width:340px; max-width:100%">
+                            <MudTextField @bind-Value="_keyPassphrase" Label="Passphrase" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                          Immediate="true" HelperText="@($"At least {_keyRing.MinPassphraseLength} characters. Without it, the file cannot be read: keep it apart from the file.")" />
+                        </div>
+                        <div style="width:260px; max-width:100%">
+                            <MudTextField @bind-Value="_keyPassphrase2" Label="Repeat the passphrase" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                          Immediate="true" Error="@(_keyPassphrase2.Length > 0 && _keyPassphrase2 != _keyPassphrase)" ErrorText="The two passphrases differ." />
+                        </div>
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Download" Class="mt-2"
                                    Disabled="@(_busy || _keyPassphrase.Length < _keyRing.MinPassphraseLength || _keyPassphrase != _keyPassphrase2)" OnClick="ExportKeyRingAsync">
                             @(_busy ? "Exporting…" : "Export")
