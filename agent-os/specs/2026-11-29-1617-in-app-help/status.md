@@ -25,5 +25,6 @@ Resolved on 2026-11-30: the third-party list (About shows THIRD-PARTY-NOTICES.md
 cluster rows and the computer job summary (`b05e443`); `Kestrel:Certificates:Default`, `BDFU_Paths__…` and the
 Windows firewall rule (`6f2826b`); changing a pool's, vCenter's or cluster's account and going back from a cluster's
 agent to direct access (`b5a735d`); tape time zones (`c9c78c3`); removing a scale-out repository (`cdea701`); Max
-concurrent tasks (`16a2a30`). Still open: the Windows key ring bound to the machine (DPAPI), publishing restore points
-taken with VSS (only the SQL Server snapshot ones today), German.
+concurrent tasks (`16a2a30`). Still open: publishing restore points taken with VSS (only the SQL Server snapshot ones today),
+German. The key ring bound to the machine on Windows (DPAPI) is resolved by its export with a passphrase and
+`import-keys` (`b110a37`).
