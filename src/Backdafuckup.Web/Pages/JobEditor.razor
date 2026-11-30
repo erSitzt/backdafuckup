@@ -676,6 +676,12 @@ else
                                 {
                                     <dt>In parallel</dt><dd>@_parallelVms namespace(s), @_parallelDisks volume(s) per namespace</dd>
                                 }
+                                else if (IsComputers)
+                                {
+                                    <dt>What</dt><dd>@(_computerFoldersMode ? "folders, file by file" : "the whole computer: every fixed disk as an image")</dd>
+                                    <dt>On the computers</dt><dd>@ComputerSummary()</dd>
+                                    <dt>In parallel</dt><dd>@_parallelVms computer(s)</dd>
+                                }
                                 else
                                 {
                                     <dt>Disk transport</dt><dd>@TransportText(_transport)</dd>
@@ -694,6 +700,15 @@ else
                                 <div class="summary-card-head"><MudIcon Icon="@AppIcons.ApplicationConsistent" Size="Size.Small" /> Consistency</div>
                                 <dl class="summary-list">
                                     <dt>Volumes</dt><dd>crash-consistent snapshots; application-consistent where pods have backup hooks</dd>
+                                </dl>
+                            </section>
+                        }
+                        else if (IsComputers)
+                        {
+                            <section class="summary-card">
+                                <div class="summary-card-head"><MudIcon Icon="@AppIcons.ApplicationConsistent" Size="Size.Small" /> Consistency</div>
+                                <dl class="summary-list">
+                                    <dt>Computers</dt><dd>application-consistent: the agent reads from a VSS shadow copy of each volume</dd>
                                 </dl>
                             </section>
                         }
@@ -845,6 +860,17 @@ else
         ? $"{_parallelVms} namespace(s) and {_parallelDisks} volume(s) per namespace in parallel · {_retries} retries"
         : $"{(IsVsphere ? "HotAdd through a backup proxy" : _transport switch { TransportModes.NbdOnly => "NBD only", TransportModes.HttpExportOnly => "HTTP export only", _ => "Automatic transport" })} · " +
         $"{_parallelVms} VM(s) and {_parallelDisks} disk(s) per VM in parallel · {_retries} retries";
+
+    /// <summary>The settings a computer job applies on the computers, for the summary.</summary>
+    private string ComputerSummary() => string.Join(", ", new[]
+    {
+        _computerCopyOnly ? "VSS copy-only" : "VSS full",
+        _computerNoUsb ? "without USB disks" : null,
+        _computerLowPriority ? "at background priority" : null,
+        _computerCatchUp ? "computers that were off catch up when online" : null,
+        _computerMaxMbps > 0 ? $"at most {_computerMaxMbps} Mbit/s each" : null,
+        $"waits {_computerWaitMinutes} min for a computer that is off",
+    }.Where(p => p is not null));
 
     private string GuestSummary() => !_guest
         ? "Off: backups are crash-consistent, like after a power failure"
