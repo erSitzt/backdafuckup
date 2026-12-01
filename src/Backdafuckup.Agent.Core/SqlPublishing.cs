@@ -98,15 +98,69 @@ public static class SqlPublishDatabase
                 log($"taking {Quote(database)} offline failed ({ex.Message}); dropping it anyway.");
             }
 
-            using (var command = SqlAttach.Command(connection, $"DROP DATABASE {Quote(database)}"))
+            if (DropOffline(sql, instanceName, account, database, connection, log))
             {
-                command.CommandTimeout = 0;
-                command.ExecuteNonQuery();
+                log($"removed database {Quote(database)} from instance {instanceName} (taken offline first, so SQL Server did not delete its files).");
             }
-
-            log($"removed database {Quote(database)} from instance {instanceName} (taken offline first, so SQL Server did not delete its files).");
+            else
+            {
+                log($"removed database {Quote(database)} from instance {instanceName}.");
+            }
         }
     }
+
+    /// <summary>
+    /// Drops the database after it went offline, so SQL Server leaves its files alone; true when that worked. A login
+    /// that is only dbcreator and attached the database cannot do that: dbo inside is still the original owner, so the
+    /// login cannot open the database, and SQL Server ends the connection with fatal error 615. Then the database goes
+    /// online again and is dropped from there; SQL Server deletes its files, which all lie in the publish's folder (the
+    /// overlay; the backup is unchanged). When it cannot go online (its volumes are gone), the offline drop is tried once
+    /// more: SQL Server on Windows drops an offline database whose files are missing.
+    /// </summary>
+    private static bool DropOffline(ISqlEnvironment sql, string instanceName, SqlAccount account, string database, DbConnection first, Action<string> log)
+    {
+        try
+        {
+            Execute(first, $"DROP DATABASE {Quote(database)}");
+            return true;
+        }
+        catch (DbException ex) when (CannotOpen(ex))
+        {
+            log($"{account.UserName} cannot drop {Quote(database)} while it is offline (SQL Server error 615: the login cannot open the database, its dbo user is " +
+                "another login); it goes online again and is dropped from there, so SQL Server deletes its files in the publish's folder (the backup is unchanged).");
+        }
+
+        // The fatal error ended the first connection.
+        using (var connection = sql.Open(instanceName, account))
+        {
+            try
+            {
+                Execute(connection, $"ALTER DATABASE {Quote(database)} SET ONLINE");
+            }
+            catch (DbException ex)
+            {
+                log($"bringing {Quote(database)} online failed ({ex.Message}); dropping it offline once more.");
+                Execute(connection, $"DROP DATABASE {Quote(database)}");
+                return true;
+            }
+
+            Execute(connection, $"DROP DATABASE {Quote(database)}");
+            return false;
+        }
+    }
+
+    private static void Execute(DbConnection connection, string text)
+    {
+        using (var command = SqlAttach.Command(connection, text))
+        {
+            command.CommandTimeout = 0;
+            command.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>Error 615 (the database cannot be opened); SqlClient reports it as fatal error 21 ("Fatal error 615 occurred").</summary>
+    private static bool CannotOpen(DbException ex) =>
+        SqlAttach.ErrorNumber(ex) is int number && (number == 615 || (number == 21 && ex.Message.Contains(" 615 ")));
 
     /// <summary>T-SQL QUOTENAME for identifiers: [name] with "]" doubled.</summary>
     public static string Quote(string name) => "[" + name.Replace("]", "]]") + "]";

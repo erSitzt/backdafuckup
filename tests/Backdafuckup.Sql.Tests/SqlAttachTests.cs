@@ -121,6 +121,30 @@ public sealed class SqlAttachTests(SqlServerFixture sql) : IClassFixture<SqlServ
         await sql.ExecuteAsync("DROP DATABASE own_again;");
     }
 
+    [Fact]
+    public async Task A_dbcreator_login_that_cannot_drop_its_database_offline_drops_it_online()
+    {
+        Assert.SkipUnless(SqlServerFixture.Enabled, "Tests against a SQL Server container need about 2 GB of memory. Set BDFU_SQL_TESTS=1 for the run to enable them.");
+
+        // Files of a database that sa owns, attached by a login that is only dbcreator: it cannot open the database, and
+        // SQL Server refuses its drop of the offline database with fatal error 615.
+        await sql.ExecuteAsync(
+            $"CREATE DATABASE dc_src ON (NAME = dc_src, FILENAME = '{Folder}/dc_src.mdf', SIZE = 8MB) LOG ON (NAME = dc_src_log, FILENAME = '{Folder}/dc_src_log.ldf', SIZE = 4MB);");
+        await sql.ExecuteAsync(
+            "USE master; EXEC sp_detach_db 'dc_src'; " +
+            "CREATE LOGIN bdfu_dropper WITH PASSWORD = N'Dropper-Pa55word!', CHECK_POLICY = OFF; ALTER SERVER ROLE dbcreator ADD MEMBER bdfu_dropper;");
+        var account = new SqlAccount { Kind = SqlAccountKinds.Sql, UserName = "bdfu_dropper" };
+        var environment = new ContainerSql(sql, sql.ConnectionStringFor("bdfu_dropper", "Dropper-Pa55word!"));
+        var log = new List<string>();
+        SqlAttach.AttachFiles(environment, "MSSQLSERVER", account, "dc_published", [$"{Folder}/dc_src.mdf", $"{Folder}/dc_src_log.ldf"], (_, _) => { }, "test", log.Add, () => { }, describe: false);
+
+        SqlPublishDatabase.Drop(environment, "MSSQLSERVER", account, "dc_published", Folder, log.Add);
+
+        Assert.Contains(log, l => l.StartsWith("bdfu_dropper cannot drop [dc_published] while it is offline (SQL Server error 615", StringComparison.Ordinal));
+        Assert.Contains("removed database [dc_published] from instance MSSQLSERVER.", log);
+        Assert.Null(await ScalarIntAsync("SELECT DB_ID(N'dc_published')"));
+    }
+
     private async Task<int?> ScalarIntAsync(string text)
     {
         await using var connection = new SqlConnection(sql.AdminConnectionString);
