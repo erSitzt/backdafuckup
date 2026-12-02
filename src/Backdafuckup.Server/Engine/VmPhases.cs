@@ -47,14 +47,67 @@ internal abstract class VmPhases : IDisposable
     }
 }
 
+/// <summary>
+/// The job's <c>Max parallel VMs</c> slots. A freed slot goes to the waiting VM that is highest in the job's list, not to
+/// the one that asked first, so the VMs start in the order of the list as far as the other gates let them (a group's
+/// turn, one snapshot per storage, agent installations).
+/// </summary>
+internal sealed class OrderedSlots(int count)
+{
+    private readonly Lock _lock = new();
+    private readonly PriorityQueue<TaskCompletionSource, (int Position, long Arrival)> _waiting = new();
+    private int _free = Math.Max(1, count);
+    private long _arrivals;
+
+    /// <param name="position">The VM's place in the job's list (0 first).</param>
+    public async Task WaitAsync(int position, CancellationToken cancellationToken)
+    {
+        TaskCompletionSource waiter;
+        lock (_lock)
+        {
+            if (_free > 0)
+            {
+                _free--;
+                return;
+            }
+
+            waiter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _waiting.Enqueue(waiter, (position, _arrivals++));
+        }
+
+        using (cancellationToken.Register(static (state, token) => ((TaskCompletionSource)state!).TrySetCanceled(token), waiter))
+        {
+            await waiter.Task.ConfigureAwait(false);
+        }
+    }
+
+    public void Release()
+    {
+        lock (_lock)
+        {
+            // A waiter that gave up (cancelled) is skipped; the slot goes to the next one, or back to the free ones.
+            while (_waiting.TryDequeue(out var next, out _))
+            {
+                if (next.TrySetResult())
+                {
+                    return;
+                }
+            }
+
+            _free++;
+        }
+    }
+}
+
 /// <summary>A VM outside any group: one slot of the job for its whole backup.</summary>
-internal sealed class WholeVmPhases(SemaphoreSlim slots) : VmPhases
+/// <param name="position">The VM's place in the job's list: the slots go to the higher ones first.</param>
+internal sealed class WholeVmPhases(OrderedSlots slots, int position) : VmPhases
 {
     private bool _held;
 
     public override async Task EnterAsync(CancellationToken cancellationToken)
     {
-        await slots.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await slots.WaitAsync(position, cancellationToken).ConfigureAwait(false);
         _held = true;
     }
 
@@ -98,7 +151,7 @@ internal sealed class GroupTurn(ArrayGroup group, GroupTurn? previous)
 }
 
 /// <summary>A VM of a planned group: its snapshot in the group's turn, its read in one of the job's slots.</summary>
-internal sealed class GroupedVmPhases(GroupTurn turn, SemaphoreSlim slots, ISnapshotLifecycleHook hook, Guid sessionId, int attempt) : VmPhases
+internal sealed class GroupedVmPhases(GroupTurn turn, OrderedSlots slots, int position, ISnapshotLifecycleHook hook, Guid sessionId, int attempt) : VmPhases
 {
     private bool _passed;
     private bool _atHook;
@@ -129,7 +182,7 @@ internal sealed class GroupedVmPhases(GroupTurn turn, SemaphoreSlim slots, ISnap
             return;
         }
 
-        await slots.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await slots.WaitAsync(position, cancellationToken).ConfigureAwait(false);
         _reading = true;
     }
 

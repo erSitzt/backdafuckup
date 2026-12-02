@@ -86,18 +86,20 @@ public static class ScheduleOutlook
         }
 
         // SQL Server backups: fulls and system databases at their times, logs as one line per job.
-        var sqlJobs = jobs.Where(j => j.SqlBackup.Enabled).ToDictionary(j => j.Id);
+        var sqlJobs = jobs.Where(j => j.AnySqlLogBackup()).ToDictionary(j => j.Id);
         if (sqlJobs.Count > 0)
         {
             var sqlIds = sqlJobs.Keys.ToList();
             var schedules = await db.SqlBackupSchedules.AsNoTracking().Where(s => sqlIds.Contains(s.JobId)).ToListAsync(cancellationToken).ConfigureAwait(false);
-            foreach (var group in schedules.GroupBy(s => s.JobId))
+            foreach (var group in schedules.Where(s => sqlJobs[s.JobId].HasSqlLogBackup(s.VmNativeId)).GroupBy(s => s.JobId))
             {
                 var job = sqlJobs[group.Key];
                 var servers = $"{group.Count()} server(s)";
                 if (group.Min(s => s.NextLogUtc) is { } log && log < toUtc)
                 {
-                    planned.Add(new HomePlannedDto(log < fromUtc ? fromUtc : log, $"SQL log backups · {job.Name}", "sql-log", job.Id, servers, null, RepeatMinutes: job.SqlBackup.LogIntervalMinutes));
+                    // The shortest interval of the job's VMs: the line repeats at least that often.
+                    var every = group.Min(s => job.SettingsFor(s.VmNativeId).SqlLogIntervalMinutes);
+                    planned.Add(new HomePlannedDto(log < fromUtc ? fromUtc : log, $"SQL log backups · {job.Name}", "sql-log", job.Id, servers, null, RepeatMinutes: every));
                 }
 
                 if (group.Min(s => s.NextFullUtc) is { } full && full >= fromUtc && full < toUtc)

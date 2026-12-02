@@ -645,8 +645,8 @@ public sealed class HomeService(
 
     private static async Task<List<HomeSqlServerDto>> SqlAsync(AppDbContext db, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var jobs = await db.Jobs.AsNoTracking().Where(j => j.Enabled).ToListAsync(cancellationToken).ConfigureAwait(false);
-        var sqlJobs = jobs.Where(j => j.SqlBackup.Enabled).ToDictionary(j => j.Id);
+        var jobs = await db.Jobs.AsNoTracking().Include(j => j.Objects).Where(j => j.Enabled).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var sqlJobs = jobs.Where(j => j.AnySqlLogBackup()).ToDictionary(j => j.Id);
         if (sqlJobs.Count == 0)
         {
             return [];
@@ -657,10 +657,10 @@ public sealed class HomeService(
         var vmIds = schedules.Select(s => s.VmNativeId).Distinct().ToList();
         var names = (await db.Inventory.AsNoTracking().Where(i => vmIds.Contains(i.NativeId)).Select(i => new { i.NativeId, i.Name }).ToListAsync(cancellationToken).ConfigureAwait(false))
             .GroupBy(i => i.NativeId).ToDictionary(g => g.Key, g => g.First().Name);
-        return [.. schedules.Select(s =>
+        return [.. schedules.Where(s => sqlJobs[s.JobId].HasSqlLogBackup(s.VmNativeId)).Select(s =>
             {
                 var job = sqlJobs[s.JobId];
-                var late = s.NextLogUtc is { } next && now - next > TimeSpan.FromMinutes(2 * job.SqlBackup.LogIntervalMinutes);
+                var late = s.NextLogUtc is { } next && now - next > TimeSpan.FromMinutes(2 * job.SettingsFor(s.VmNativeId).SqlLogIntervalMinutes);
                 return new HomeSqlServerDto(names.GetValueOrDefault(s.VmNativeId) ?? s.VmNativeId, job.Name, s.LastRunUtc, s.LastResult?.ToString(), s.NextLogUtc, s.NextFullUtc, late, s.LastMessage);
             })
             .OrderBy(s => s.VmName, StringComparer.OrdinalIgnoreCase)];

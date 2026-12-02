@@ -137,7 +137,8 @@ public sealed class BackupSessionRunner(
                 await Task.Delay(TimeSpan.FromMinutes(job.RetryDelayMinutes), time, cancellationToken).ConfigureAwait(false);
             }
 
-            using var gate = new SemaphoreSlim(Math.Max(1, job.MaxParallelVms));
+            // The VMs start in the order of the job's list: a free slot goes to the highest waiting VM.
+            var gate = new OrderedSlots(job.MaxParallelVms);
 
             // Backup from storage snapshots: the VMs on the same array volumes go together, one array snapshot per volume for all.
             var groups = job.FromStorageSnapshots && job.Connection.Kind != HypervisorKind.Kubernetes
@@ -154,11 +155,11 @@ public sealed class BackupSessionRunner(
                 }
             }
 
-            var results = await Task.WhenAll(pending.Select(async item =>
+            var results = await Task.WhenAll(pending.Select(async (item, position) =>
             {
                 using VmPhases phases = groups?.GroupOf(item.Vm) is { } group
-                    ? new GroupedVmPhases(turns[group.Id], gate, arraySnapshots, session.Id, attempt + 1)
-                    : new WholeVmPhases(gate);
+                    ? new GroupedVmPhases(turns[group.Id], gate, position, arraySnapshots, session.Id, attempt + 1)
+                    : new WholeVmPhases(gate, position);
                 var task = new VmBackupTask(dbFactory, events, tracker, guestProcessing, metrics, engineOptions.Value.CheckpointWithVss, time, logger, job, session, item.Vm, item.Task.Id, attempt + 1,
                     new ChainTargets(scope, placement, chainLocks, repositories), hypervisor, job.FromStorageSnapshots ? arraySnapshots : null,
                     Math.Max(1, Math.Min(job.MaxParallelVms, pending.Count)), pending.Count, phases, proxies, directSources, movers, dataPaths.Get(session.Id));
@@ -331,6 +332,9 @@ internal sealed class VmBackupTask(
 {
     /// <summary>The session's data path (spec 2026-11-27-1346): each disk's route is a flow, fed by its progress.</summary>
     private readonly DataPathRecorder _dataPath = dataPath ?? DataPathRecorder.None;
+
+    /// <summary>What applies to this VM in its job: the job's settings with the VM's own on top.</summary>
+    private readonly Contracts.EffectiveVmSettings _settings = job.SettingsFor(vm, checkpointWithVss);
 
     /// <summary>The flow of each disk being backed up, by disk key (under <see cref="_metricsLock"/>).</summary>
     private readonly Dictionary<string, DataFlow> _flows = new(StringComparer.Ordinal);
@@ -799,19 +803,27 @@ internal sealed class VmBackupTask(
     private async Task<GuestPreparation?> PrepareGuestAsync(Guid restorePointId, CancellationToken cancellationToken)
     {
         // A namespace has no guest: its consistency comes from its hooks.
-        if (!job.GuestProcessing || job.Connection.Kind is HypervisorKind.Kubernetes or HypervisorKind.Computers)
+        if (job.Connection.Kind is HypervisorKind.Kubernetes or HypervisorKind.Computers)
         {
             return null;
         }
 
-        if (vm.WithMemory && !checkpointWithVss)
+        if (!_settings.GuestProcessing)
         {
-            _log.Info($"Guest processing is not used for {vm.CachedName}: it is backed up with memory, so the snapshot pauses the whole VM instead of freezing its writes with VSS. " +
-                      "Its restore points have no SQL Server or Active Directory details.");
+            if (_settings.GuestOff == Contracts.EffectiveVmSettings.OffForMemory)
+            {
+                _log.Info($"Guest processing is not used for {vm.CachedName}: it is backed up with memory, so the snapshot pauses the whole VM instead of freezing its writes with VSS. " +
+                          "Its restore points have no SQL Server or Active Directory details.");
+            }
+            else if (_settings.GuestOff == Contracts.EffectiveVmSettings.OffForVm)
+            {
+                _log.Info($"Guest processing is turned off for {vm.CachedName} in the job: its snapshot is crash-consistent, and its restore points have no SQL Server or Active Directory details.");
+            }
+
             return null;
         }
 
-        var guest = await guestProcessing.PrepareAsync(job, vm, _log, cancellationToken, $"backdafuckup restore point {restorePointId}").ConfigureAwait(false);
+        var guest = await guestProcessing.PrepareAsync(job, vm, _settings, _log, cancellationToken, $"backdafuckup restore point {restorePointId}").ConfigureAwait(false);
         if (guest is { Quiescer: null, PlatformQuiesce: true })
         {
             // The platform's guest tools quiesce the snapshot; whether that worked is reported with the snapshot.
@@ -821,7 +833,7 @@ internal sealed class VmBackupTask(
 
         if (guest.Quiescer is null)
         {
-            if (job.GuestFailurePolicy == GuestFailurePolicy.FailVm)
+            if (_settings.FailsVm())
             {
                 throw new InvalidOperationException($"Guest processing: {guest.Reason}");
             }
@@ -879,7 +891,7 @@ internal sealed class VmBackupTask(
 
         if (freeze?.Sql is { } sql)
         {
-            if (!sql.AllDatabasesConsistent && job.GuestFailurePolicy == GuestFailurePolicy.FailVm)
+            if (!sql.AllDatabasesConsistent && _settings.FailsVm())
             {
                 throw new InvalidOperationException($"Guest processing: not every SQL Server database is consistent: {freeze.Reason ?? sql.Summary}");
             }
@@ -891,7 +903,7 @@ internal sealed class VmBackupTask(
         }
 
         var reason = freeze?.Reason ?? guest.Reason ?? "the guest could not be frozen";
-        if (job.GuestFailurePolicy == GuestFailurePolicy.FailVm)
+        if (_settings.FailsVm())
         {
             throw new InvalidOperationException($"Guest processing: the snapshot is not application-consistent: {reason}");
         }

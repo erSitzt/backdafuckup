@@ -121,7 +121,7 @@ public sealed class SqlBackupService(
         var states = await db.SqlBackupSchedules.ToListAsync(cancellationToken).ConfigureAwait(false);
         foreach (var job in due)
         {
-            foreach (var vm in job.Objects.OrderBy(o => o.Order))
+            foreach (var vm in job.SqlLogBackupVms())
             {
                 var state = states.FirstOrDefault(s => s.JobId == job.Id && s.VmNativeId == vm.NativeId);
                 if (state is null)
@@ -289,7 +289,8 @@ public sealed class SqlBackupService(
             return;
         }
 
-        var account = await SqlEndpoints.AccountAsync(job.SqlCredentialId, dbFactory, protector, cancellationToken).ConfigureAwait(false);
+        var settings = job.SettingsFor(vm, engine.Value.CheckpointWithVss);
+        var account = await SqlEndpoints.AccountAsync(settings.SqlCredentialId, dbFactory, protector, cancellationToken).ConfigureAwait(false);
         if (account is null)
         {
             run.Fail("The job has no SQL Server account for the backups (job settings, guest processing).");
@@ -301,7 +302,7 @@ public sealed class SqlBackupService(
         var (repositoryId, _) = await placement.ForSqlAsync(scope, job, vm.NativeId, cancellationToken).ConfigureAwait(false);
         var repository = await repositories.GetAsync(repositoryId, cancellationToken).ConfigureAwait(false);
         var source = new ManifestSource(job.Connection.Kind, job.Connection.PlatformId ?? job.ConnectionId.ToString(), vm.NativeId, vm.CachedName, null);
-        var context = new RunContext(job, vm, agent.Id, host, account, repository, repositoryId, source, sessionId, log, run);
+        var context = new RunContext(job, vm, settings, agent.Id, host, account, repository, repositoryId, source, sessionId, log, run);
 
         if (work.Log)
         {
@@ -356,7 +357,7 @@ public sealed class SqlBackupService(
             Account = context.Account,
             BackupJobId = context.Job.Id,
             SessionId = context.SessionId,
-            ExcludedDatabases = [.. settings.ExcludedDatabases],
+            ExcludedDatabases = [.. context.Settings.SqlExcludedDatabases],
             FullWithoutChain = settings.FullOnChainBreak,
             DatabasesWithBase = withBase,
             ForeignSinceUtc = since.UtcDateTime,
@@ -545,7 +546,7 @@ public sealed class SqlBackupService(
         }
 
         var now = time.GetUtcNow();
-        var interval = TimeSpan.FromMinutes(context.Job.SqlBackup.LogIntervalMinutes);
+        var interval = TimeSpan.FromMinutes(context.Settings.SqlLogIntervalMinutes);
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         foreach (var outcome in result.BackupDatabases.Where(d => d.Database.Length > 0 && !IsSystem(d.Database)))
         {
@@ -647,14 +648,16 @@ public sealed class SqlBackupService(
     private async Task<List<string>> ScheduledFullDatabasesAsync(RunContext context, CancellationToken cancellationToken)
     {
         var job = context.Job;
-        var snapshotBase = job.GuestProcessing && job.GuestProcessingMode == GuestProcessingMode.SqlSnapshot;
+
+        // A VM backed up with memory has no SQL Server snapshot in its image backups, whatever the job's mode.
+        var snapshotBase = context.Settings.SqlSnapshotBase;
         var recent = time.GetUtcNow().AddDays(-7);
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         var rows = await db.SqlDatabases.AsNoTracking()
             .Where(d => d.VmNativeId == context.Vm.NativeId && d.LastSeenUtc >= recent)
             .ToListAsync(cancellationToken).ConfigureAwait(false);
         return rows
-            .Where(d => !IsSystem(d.Name) && !job.SqlBackup.ExcludedDatabases.Contains(d.Name, StringComparer.OrdinalIgnoreCase))
+            .Where(d => !IsSystem(d.Name) && !context.Settings.SqlExcludedDatabases.Contains(d.Name, StringComparer.OrdinalIgnoreCase))
             .Where(d => job.SqlBackup.FullForAllDatabases || !snapshotBase || Major(d.ProductVersion) < 16)
             .Select(d => d.Name)
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -691,7 +694,7 @@ public sealed class SqlBackupService(
         var now = time.GetUtcNow();
         if (work.Log)
         {
-            state.NextLogUtc = ScheduleCalculator.NextInterval(job.SqlBackup.LogIntervalMinutes, job.Schedule.TimeZoneId, now);
+            state.NextLogUtc = ScheduleCalculator.NextInterval(job.SettingsFor(vm).SqlLogIntervalMinutes, job.Schedule.TimeZoneId, now);
         }
 
         if (work.Full)
@@ -905,7 +908,7 @@ public sealed class SqlBackupService(
     }
 
     private sealed record RunContext(
-        BackupJob Job, BackupJobObject Vm, Guid AgentId, string Host, SqlAccount Account, IBackupRepository Repository, Guid RepositoryId, ManifestSource Source,
+        BackupJob Job, BackupJobObject Vm, Contracts.EffectiveVmSettings Settings, Guid AgentId, string Host, SqlAccount Account, IBackupRepository Repository, Guid RepositoryId, ManifestSource Source,
         Guid SessionId, IOperationLog Log, RunOutcome Run);
 
     /// <summary>A run's result, collected while it runs and written to the session at its end.</summary>

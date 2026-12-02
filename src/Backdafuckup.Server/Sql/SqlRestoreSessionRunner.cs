@@ -319,7 +319,10 @@ public sealed class SqlRestoreSessionRunner(
         if (agent.VmNativeId is { } vm)
         {
             await using var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false);
-            backups = await db.Jobs.AsNoTracking().FirstOrDefaultAsync(j => j.SqlBackup.Enabled && j.Objects.Any(o => o.NativeId == vm), CancellationToken.None).ConfigureAwait(false);
+            var candidates = await db.Jobs.AsNoTracking().Include(j => j.Objects)
+                .Where(j => j.SqlBackup.Enabled && j.Objects.Any(o => o.NativeId == vm))
+                .ToListAsync(CancellationToken.None).ConfigureAwait(false);
+            backups = candidates.FirstOrDefault(j => j.SqlLogBackupVms().Any(o => o.NativeId == vm));
         }
 
         if (backups is not null)

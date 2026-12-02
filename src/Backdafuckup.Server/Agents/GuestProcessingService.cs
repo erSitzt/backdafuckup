@@ -37,20 +37,22 @@ public sealed class GuestProcessingService(
     IDbContextFactory<AppDbContext>? dbFactory = null,
     CredentialProtector? protector = null)
 {
+    /// <param name="settings">What applies to the VM in its job (<see cref="Engine.JobVmSettings.SettingsFor"/>).</param>
     /// <param name="backupName">The backup's name in SQL Server's msdb (SQL Server snapshot), e.g. with the restore point.</param>
-    public async Task<GuestPreparation> PrepareAsync(BackupJob job, BackupJobObject vm, IOperationLog log, CancellationToken cancellationToken, string? backupName = null)
+    public async Task<GuestPreparation> PrepareAsync(BackupJob job, BackupJobObject vm, Contracts.EffectiveVmSettings settings, IOperationLog log, CancellationToken cancellationToken, string? backupName = null)
     {
         ArgumentNullException.ThrowIfNull(job);
         ArgumentNullException.ThrowIfNull(vm);
+        ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(log);
         var agent = await agents.FindForVmAsync(vm.NativeId, cancellationToken).ConfigureAwait(false);
         SqlSnapshotSettings? sql = null;
         var warning = false;
-        if (job.GuestProcessingMode == GuestProcessingMode.SqlSnapshot)
+        if (Engine.JobVmSettings.UsesSqlSnapshot(settings))
         {
             try
             {
-                sql = await SqlSettingsAsync(job, backupName ?? $"backdafuckup {job.Name}", cancellationToken).ConfigureAwait(false);
+                sql = await SqlSettingsAsync(settings, backupName ?? $"backdafuckup {job.Name}", cancellationToken).ConfigureAwait(false);
             }
             catch (InvalidOperationException ex)
             {
@@ -62,13 +64,13 @@ public sealed class GuestProcessingService(
 
         if (agent is not null && agents.IsOnline(agent.Id))
         {
-            return await UseAsync(job, vm, agent, sql, warning, log, cancellationToken).ConfigureAwait(false);
+            return await UseAsync(settings, vm, agent, sql, warning, log, cancellationToken).ConfigureAwait(false);
         }
 
         var missing = agent is null
             ? $"no backdafuckup agent is installed in VM {vm.CachedName}"
             : $"the agent on {agent.HostName} ({agent.RemoteAddress ?? "address unknown"}) has not contacted the server since {agent.LastContactUtc.ToLocalTime():yyyy-MM-dd HH:mm}";
-        if (job.GuestCredentialId is not { } credentialId || installer is null)
+        if (settings.GuestCredentialId is not { } credentialId || installer is null)
         {
             return new GuestPreparation(null, $"{Capitalize(missing)}. Install it under Guest agents, or give the job Windows credentials for an automatic installation.", PlatformQuiesce: ToolsQuiesce(job));
         }
@@ -86,7 +88,7 @@ public sealed class GuestProcessingService(
         agent = await agents.WaitForVmAsync(vm.NativeId, options.Value.InstallWaitTimeout, cancellationToken).ConfigureAwait(false);
         return agent is null
             ? new GuestPreparation(null, $"The agent was installed in VM {vm.CachedName}, but did not report to the server within {options.Value.InstallWaitTimeout.TotalMinutes:0} minutes (check the address under Guest agents → Settings and port 9555 from the guest).", PlatformQuiesce: ToolsQuiesce(job))
-            : await UseAsync(job, vm, agent, sql, warning, log, cancellationToken).ConfigureAwait(false);
+            : await UseAsync(settings, vm, agent, sql, warning, log, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Without our agent, a vSphere VM's snapshot is quiesced by VMware Tools (VSS on Windows, fsfreeze on Linux).</summary>
@@ -97,14 +99,14 @@ public sealed class GuestProcessingService(
     /// If the job also takes our SQL Server log backups of databases in this VM, it stays copy-only: SQL Server would
     /// record a VSS full as a full backup of every database.
     /// </summary>
-    private async Task<GuestPreparation> UseAsync(BackupJob job, BackupJobObject vm, AgentEntity agent, SqlSnapshotSettings? sql, bool warning, IOperationLog log, CancellationToken cancellationToken)
+    private async Task<GuestPreparation> UseAsync(Contracts.EffectiveVmSettings settings, BackupJobObject vm, AgentEntity agent, SqlSnapshotSettings? sql, bool warning, IOperationLog log, CancellationToken cancellationToken)
     {
         var name = $"agent on {agent.HostName} ({agent.RemoteAddress ?? agent.IpAddresses ?? "address unknown"})";
         var vssFull = false;
         if (agent.DomainRole is 4 or 5)
         {
             var domain = string.IsNullOrEmpty(agent.Domain) ? "its domain" : $"domain {agent.Domain}";
-            if (job.SqlBackup.Enabled && await HasSqlDatabasesAsync(vm.NativeId, cancellationToken).ConfigureAwait(false))
+            if (settings.SqlLogBackup && await HasSqlDatabasesAsync(vm.NativeId, cancellationToken).ConfigureAwait(false))
             {
                 log.Warning($"Guest processing: {agent.HostName} is a domain controller of {domain} and also runs SQL Server databases with the job's log backups, " +
                     "so the VSS backup stays copy-only and AD does not record it (event 2089). Back up this VM in a job without SQL log backups to record it.");
@@ -137,22 +139,22 @@ public sealed class GuestProcessingService(
         return count > 0;
     }
 
-    /// <summary>The job's SQL account (decrypted only into this in-memory setting, which reaches the agent in the SQL job).</summary>
-    private async Task<SqlSnapshotSettings> SqlSettingsAsync(BackupJob job, string backupName, CancellationToken cancellationToken)
+    /// <summary>The VM's SQL account (decrypted only into this in-memory setting, which reaches the agent in the SQL job).</summary>
+    private async Task<SqlSnapshotSettings> SqlSettingsAsync(Contracts.EffectiveVmSettings settings, string backupName, CancellationToken cancellationToken)
     {
         if (sqlJobs is null || dbFactory is null || protector is null)
         {
             throw new InvalidOperationException("this server cannot run SQL Server jobs.");
         }
 
-        if (job.SqlCredentialId is not { } credentialId)
+        if (settings.SqlCredentialId is not { } credentialId)
         {
             throw new InvalidOperationException("the job has no SQL Server account. Choose one under Advanced → Guest processing.");
         }
 
         var account = await Api.SqlEndpoints.AccountAsync(credentialId, dbFactory, protector, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException("the job's SQL Server account no longer exists.");
-        return new SqlSnapshotSettings(sqlJobs, account, backupName, job.SqlSnapshotCopyOnly, job.SqlBackup.Enabled);
+        return new SqlSnapshotSettings(sqlJobs, account, backupName, settings.SqlSnapshotCopyOnly, settings.SqlLogBackup);
     }
 
     private static string Capitalize(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];

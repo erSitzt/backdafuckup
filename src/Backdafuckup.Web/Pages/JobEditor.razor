@@ -649,7 +649,8 @@ else
                                 {
                                     <dt>@(IsCluster ? "Namespaces" : IsComputers ? "Computers" : "VMs") (@_selected.Count)</dt>
                                     <dd>
-                                        @foreach (var (nativeId, vmName) in _selected.OrderBy(kv => kv.Value, StringComparer.OrdinalIgnoreCase))
+                                        @* In the job's order: the order they start in. *@
+                                        @foreach (var (nativeId, vmName) in _selected)
                                         {
                                             <span class="mini-chip">@vmName@(!IsCluster && _withMemory.Contains(nativeId) ? " · RAM" : null)</span>
                                         }
@@ -899,7 +900,8 @@ else
     private List<ConnectionDto>? _pools;
     private List<RepositoryDto>? _repositories;
     private List<InventoryItemDto> _vms = [];
-    private readonly Dictionary<string, string> _selected = [];
+    /// <summary>The chosen objects in the job's order (the order they start in): new picks go to the end.</summary>
+    private readonly OrderedDictionary<string, string> _selected = new();
 
     /// <summary>Kubernetes: the namespaces with these labels too, checked at every run (empty: none).</summary>
     private string _labelSelector = string.Empty;

@@ -411,7 +411,7 @@ public static class SqlEndpoints
             var job = jobs.First(j => j.Id == s.JobId);
             var name = job.Objects.FirstOrDefault(o => o.NativeId == s.VmNativeId)?.CachedName ?? s.VmNativeId;
             return new SqlScheduleDto(
-                job.Id, job.Name, job.Enabled, s.VmNativeId, name, job.SqlBackup.LogIntervalMinutes, s.NextLogUtc, s.NextFullUtc, s.NextSystemUtc, s.LastRunUtc,
+                job.Id, job.Name, job.Enabled, s.VmNativeId, name, job.SettingsFor(s.VmNativeId).SqlLogIntervalMinutes, s.NextLogUtc, s.NextFullUtc, s.NextSystemUtc, s.LastRunUtc,
                 s.LastResult?.ToString(), s.LastMessage, days.TryGetValue(job.Id, out var day) ? day : null);
         });
         return Results.Ok(rows

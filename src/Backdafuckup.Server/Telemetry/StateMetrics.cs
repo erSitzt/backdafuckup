@@ -425,19 +425,21 @@ public sealed class MetricsStateService(
         var agents = await db.Agents.AsNoTracking().Select(a => new { a.HostName, a.LastContactUtc }).ToListAsync(cancellationToken).ConfigureAwait(false);
         var offlineBefore = now - options.Value.AgentOfflineAfter;
 
-        var sqlJobs = await db.Jobs.AsNoTracking().Where(j => j.SqlBackup.Enabled).Select(j => new { j.Id, j.SqlBackup.LogIntervalMinutes })
-            .ToDictionaryAsync(j => j.Id, j => j.LogIntervalMinutes, cancellationToken).ConfigureAwait(false);
+        // Each VM's own log interval (its job's unless set for the VM), for the VMs that have log backups.
+        var sqlVms = (await db.Jobs.AsNoTracking().Include(j => j.Objects).Where(j => j.SqlBackup.Enabled).ToListAsync(cancellationToken).ConfigureAwait(false))
+            .SelectMany(j => j.SqlLogBackupVms().Select(o => (Key: (j.Id, o.NativeId), Minutes: j.SettingsFor(o).SqlLogIntervalMinutes)))
+            .GroupBy(v => v.Key).ToDictionary(g => g.Key, g => g.First().Minutes);
         // A database dropped in the guest stays in the catalog with its last log backup: it is left out when the newest run of
         // its VM and instance saw other databases but not it (more than one interval later), so it raises no alert. When
         // the whole VM stops being backed up, its databases stay in and their age grows.
         var sqlRows = (await db.SqlDatabases.AsNoTracking().Where(d => d.JobId != null && d.LastLogUtc != null)
                 .Select(d => new { d.JobId, d.VmNativeId, d.VmName, d.Instance, d.Name, d.LastLogUtc, d.LastSeenUtc }).ToListAsync(cancellationToken).ConfigureAwait(false))
-            .Where(d => sqlJobs.ContainsKey(d.JobId!.Value))
+            .Where(d => sqlVms.ContainsKey((d.JobId!.Value, d.VmNativeId)))
             .ToList();
         var newestSeen = sqlRows.GroupBy(d => (d.VmNativeId, d.Instance)).ToDictionary(g => g.Key, g => g.Max(d => d.LastSeenUtc));
         var sqlLogs = sqlRows
-            .Where(d => d.LastSeenUtc >= newestSeen[(d.VmNativeId, d.Instance)] - TimeSpan.FromMinutes(sqlJobs[d.JobId!.Value]))
-            .Select(d => new StateMetrics.SqlLogRow(d.VmName, d.Instance, d.Name, d.LastLogUtc!.Value.ToUnixTimeSeconds(), sqlJobs[d.JobId!.Value] * 60L))
+            .Where(d => d.LastSeenUtc >= newestSeen[(d.VmNativeId, d.Instance)] - TimeSpan.FromMinutes(sqlVms[(d.JobId!.Value, d.VmNativeId)]))
+            .Select(d => new StateMetrics.SqlLogRow(d.VmName, d.Instance, d.Name, d.LastLogUtc!.Value.ToUnixTimeSeconds(), sqlVms[(d.JobId!.Value, d.VmNativeId)] * 60L))
             .ToList();
 
         // Tape: tapes and sets by pool and state, and what each pool can write to now.
