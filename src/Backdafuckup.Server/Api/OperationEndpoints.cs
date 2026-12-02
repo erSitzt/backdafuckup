@@ -230,14 +230,15 @@ public static class OperationEndpoints
 
         jobs.MapPost("/", async (SaveJobDto request, AppDbContext db, TimeProvider time, CancellationToken ct) =>
         {
-            var problem = await ValidateAsync(request, null, db, ct);
+            var settings = request.Objects.Select(o => o.Settings).ToList();
+            var problem = await ValidateAsync(request, null, settings, db, ct);
             if (problem is not null)
             {
                 return problem;
             }
 
             var job = new BackupJob { Name = request.Name };
-            Apply(job, request, time);
+            Apply(job, request, settings, time);
             db.Jobs.Add(job);
             await db.SaveChangesAsync(ct);
             return Results.Created($"/api/jobs/{job.Id}", new { job.Id });
@@ -251,7 +252,10 @@ public static class OperationEndpoints
                 return Results.NotFound();
             }
 
-            var problem = await ValidateAsync(request, id, db, ct);
+            // A VM sent without settings keeps its own (consoles that do not know them); an empty object clears them.
+            var kept = job.Objects.GroupBy(o => o.NativeId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Settings.ToDto(), StringComparer.Ordinal);
+            var settings = request.Objects.Select(o => o.Settings ?? kept.GetValueOrDefault(o.NativeId)).ToList();
+            var problem = await ValidateAsync(request, id, settings, db, ct);
             if (problem is not null)
             {
                 return problem;
@@ -270,7 +274,8 @@ public static class OperationEndpoints
 
             db.JobObjects.RemoveRange(job.Objects);
             job.Objects = [];
-            Apply(job, request, time);
+            Apply(job, request, settings, time);
+            await AlignSqlSchedulesAsync(db, job, time, ct);
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         });
@@ -862,7 +867,8 @@ public static class OperationEndpoints
         (await db.Sessions.Where(s => s.JobId != null && (s.State == SessionState.Queued || s.State == SessionState.Running || s.State == SessionState.Stopping))
             .Select(s => s.JobId!.Value).ToListAsync(ct)).ToHashSet();
 
-    private static async Task<IResult?> ValidateAsync(SaveJobDto request, Guid? id, AppDbContext db, CancellationToken ct)
+    /// <param name="settings">The VMs' own settings, by the position of <see cref="SaveJobDto.Objects"/> (those kept on a PUT included).</param>
+    private static async Task<IResult?> ValidateAsync(SaveJobDto request, Guid? id, IReadOnlyList<JobObjectSettingsDto?> settings, AppDbContext db, CancellationToken ct)
     {
         var errors = new Dictionary<string, string[]>();
         if (string.IsNullOrWhiteSpace(request.Name))
@@ -1007,10 +1013,119 @@ public static class OperationEndpoints
             }
         }
 
+        await ValidateVmSettingsAsync(request, id, settings, connectionKind, errors, db, ct);
         return errors.Count == 0 ? null : Results.ValidationProblem(errors);
     }
 
-    private static void Apply(BackupJob job, SaveJobDto request, TimeProvider time)
+    /// <summary>
+    /// Each VM in the job once; its own settings only for VMs of XCP-ng pools and vCenters, with known values and
+    /// accounts, an account for SQL Server where its settings need one, and its SQL Server log backups in one job only.
+    /// </summary>
+    private static async Task ValidateVmSettingsAsync(
+        SaveJobDto request, Guid? id, IReadOnlyList<JobObjectSettingsDto?> settings, HypervisorKind? connectionKind, Dictionary<string, string[]> errors, AppDbContext db, CancellationToken ct)
+    {
+        var twice = request.Objects.GroupBy(o => o.NativeId, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.First().Name).ToList();
+        if (twice.Count > 0)
+        {
+            errors["objects"] = [$"{string.Join(", ", twice)}: a VM is in a job once."];
+        }
+
+        var own = request.Objects.Select((o, i) => (Vm: o, Index: i, Settings: settings[i])).Where(v => v.Settings is { IsEmpty: false }).ToList();
+        if (own.Count > 0 && connectionKind is not (HypervisorKind.XenServer or HypervisorKind.VSphere))
+        {
+            errors["objects"] = [connectionKind == HypervisorKind.Kubernetes
+                ? "Namespaces have no settings of their own: set them for the job."
+                : "Computers have no settings of their own in a job: set them for the job."];
+            return;
+        }
+
+        var credentialIds = own.SelectMany(v => new[] { v.Settings!.GuestCredentialId, v.Settings.SqlCredentialId }).OfType<Guid>().Distinct().ToList();
+        var kinds = credentialIds.Count == 0 ? [] : await db.Credentials.AsNoTracking().Where(c => credentialIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, c => c.Kind, ct);
+        var defaults = new JobVmDefaults(
+            request.GuestProcessing, request.GuestFailurePolicy ?? nameof(GuestFailurePolicy.CrashConsistentWithWarning), request.GuestProcessingMode, request.GuestCredentialId,
+            request.SqlCredentialId, request.SqlSnapshotCopyOnly, request.SqlBackup?.Enabled == true, request.SqlBackup?.LogIntervalMinutes ?? 60, request.SqlBackup?.ExcludedDatabases ?? []);
+        foreach (var (vm, index, s) in own)
+        {
+            var problems = new List<string>();
+            if (s!.GuestFailurePolicy is { } policy && JobVmSettings.ParseEnum<GuestFailurePolicy>(policy) is null)
+            {
+                problems.Add($"{vm.Name}: unknown failure policy '{policy}'. Use CrashConsistentWithWarning or FailVm.");
+            }
+
+            if (s.GuestProcessingMode is { } mode && JobVmSettings.ParseEnum<GuestProcessingMode>(mode) is null)
+            {
+                problems.Add($"{vm.Name}: unknown guest processing mode '{mode}'. Use Vss or SqlSnapshot.");
+            }
+
+            if (s.SqlLogIntervalMinutes is { } minutes && !SqlBackupSettingsDto.IsValidInterval(minutes))
+            {
+                problems.Add($"{vm.Name}: back up the transaction logs every 5, 15 or 30 minutes, or every 60 to 1440 minutes.");
+            }
+
+            if (s.GuestCredentialId is { } guest && kinds.GetValueOrDefault(guest) != CredentialKind.Windows)
+            {
+                problems.Add($"{vm.Name}: unknown Windows credentials for the agent installation; choose them under Credentials.");
+            }
+
+            if (s.SqlCredentialId is { } sql && !(kinds.TryGetValue(sql, out var kind) && kind is CredentialKind.Windows or CredentialKind.SqlServer))
+            {
+                problems.Add($"{vm.Name}: unknown account for SQL Server; choose a Windows account or a SQL Server login under Credentials.");
+            }
+
+            var effective = EffectiveVmSettings.For(defaults, s, vm.WithMemory);
+            if ((effective.SqlLogBackup || effective.SqlSnapshotBase) && effective.SqlCredentialId is null)
+            {
+                problems.Add($"{vm.Name}: SQL Server backups need an account with the right to back up the databases (sysadmin); set one for the VM or for the job.");
+            }
+
+            if (problems.Count > 0)
+            {
+                errors[$"objects[{index}].settings"] = [.. problems];
+            }
+        }
+
+        // A VM's log chain belongs to one job: two jobs taking its log backups would each see the other's as foreign.
+        var logVms = request.Objects.Where((o, i) => EffectiveVmSettings.For(defaults, settings[i], o.WithMemory).SqlLogBackup).ToList();
+        if (logVms.Count == 0)
+        {
+            return;
+        }
+
+        var others = await db.Jobs.AsNoTracking().Include(j => j.Objects)
+            .Where(j => j.Id != id && j.ConnectionId == request.ConnectionId).Where(JobVmSettings.MayHaveSqlLogBackups)
+            .ToListAsync(ct);
+        var taken = others.SelectMany(j => j.SqlLogBackupVms().Select(o => (o.NativeId, Job: j.Name))).ToList();
+        var clashes = logVms.SelectMany(vm => taken.Where(t => t.NativeId == vm.NativeId).Select(t => $"{vm.Name} (job '{t.Job}')")).Distinct().ToList();
+        if (clashes.Count > 0)
+        {
+            errors["sqlBackup"] = [$"SQL Server log backups of a VM run in one job only; another job already takes them for {string.Join(", ", clashes)}."];
+        }
+    }
+
+    /// <summary>
+    /// After a job was saved: the SQL Server schedules of VMs that left the job or no longer have log backups go, and a
+    /// shorter log interval applies from now on instead of after the next log backup.
+    /// </summary>
+    private static async Task AlignSqlSchedulesAsync(AppDbContext db, BackupJob job, TimeProvider time, CancellationToken ct)
+    {
+        var now = time.GetUtcNow();
+        foreach (var schedule in await db.SqlBackupSchedules.Where(s => s.JobId == job.Id).ToListAsync(ct))
+        {
+            if (!job.HasSqlLogBackup(schedule.VmNativeId))
+            {
+                db.SqlBackupSchedules.Remove(schedule);
+                continue;
+            }
+
+            var soonest = now + TimeSpan.FromMinutes(job.SettingsFor(schedule.VmNativeId).SqlLogIntervalMinutes);
+            if (schedule.NextLogUtc > soonest)
+            {
+                schedule.NextLogUtc = soonest;
+            }
+        }
+    }
+
+    private static void Apply(BackupJob job, SaveJobDto request, IReadOnlyList<JobObjectSettingsDto?> settings, TimeProvider time)
     {
         job.Name = request.Name.Trim();
         job.Description = request.Description;
@@ -1049,11 +1164,15 @@ public static class OperationEndpoints
         job.GuestCredentialId = request.GuestCredentialId;
         job.GuestProcessingMode = Enum.TryParse<GuestProcessingMode>(request.GuestProcessingMode, true, out var mode) && !int.TryParse(request.GuestProcessingMode, out _) ? mode : GuestProcessingMode.Vss;
         job.SqlBackup = request.SqlBackup.FromDto(job.Schedule.TimeZoneId);
-        job.SqlCredentialId = job.GuestProcessingMode == GuestProcessingMode.SqlSnapshot || job.SqlBackup.Enabled ? request.SqlCredentialId : null;
+        job.Objects = request.Objects.Select((o, i) => new BackupJobObject
+        {
+            JobId = job.Id, NativeId = o.NativeId, CachedName = o.Name, Order = i, WithMemory = o.WithMemory, Settings = settings[i].ToEntity(),
+        }).ToList();
+        var vmsUseSql = job.Objects.Any(o => o.Settings.GuestProcessingMode == GuestProcessingMode.SqlSnapshot || o.Settings.SqlLogBackup == true);
+        job.SqlCredentialId = job.GuestProcessingMode == GuestProcessingMode.SqlSnapshot || job.SqlBackup.Enabled || vmsUseSql ? request.SqlCredentialId : null;
         job.SqlSnapshotCopyOnly = request.SqlSnapshotCopyOnly;
         job.RetryCount = Math.Clamp(request.RetryCount, 0, 10);
         job.TransportMode = Enum.TryParse<Backdafuckup.Core.DataMover.DiskTransportMode>(request.TransportMode, true, out var transport) ? transport : Backdafuckup.Core.DataMover.DiskTransportMode.Automatic;
-        job.Objects = request.Objects.Select((o, i) => new BackupJobObject { JobId = job.Id, NativeId = o.NativeId, CachedName = o.Name, Order = i, WithMemory = o.WithMemory }).ToList();
         job.NextRunUtc = job.Enabled ? ScheduleCalculator.Next(job.Schedule, time.GetUtcNow()) : null;
     }
 }

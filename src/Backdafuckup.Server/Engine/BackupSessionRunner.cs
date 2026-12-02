@@ -808,6 +808,18 @@ internal sealed class VmBackupTask(
             return null;
         }
 
+        if (job.DeviationsOf(vm) is { Count: > 0 } deviations)
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+            _log.Info($"Settings that differ from the job: {await JobVmSettings.DescribeAsync(deviations, db, cancellationToken).ConfigureAwait(false)}.");
+        }
+
+        if (_settings.SqlSnapshotBase && !_settings.SqlSnapshotCopyOnly && _settings.SqlExcludedDatabases.Count > 0)
+        {
+            _log.Info($"The databases the SQL Server log backups leave out ({string.Join(", ", _settings.SqlExcludedDatabases)}) are in the SQL Server snapshot all the same " +
+                      "and get a full backup in their history; if another tool backs them up, turn on copy-only.");
+        }
+
         if (!_settings.GuestProcessing)
         {
             if (_settings.GuestOff == Contracts.EffectiveVmSettings.OffForMemory)
@@ -817,7 +829,7 @@ internal sealed class VmBackupTask(
             }
             else if (_settings.GuestOff == Contracts.EffectiveVmSettings.OffForVm)
             {
-                _log.Info($"Guest processing is turned off for {vm.CachedName} in the job: its snapshot is crash-consistent, and its restore points have no SQL Server or Active Directory details.");
+                _log.Info($"Guest processing is turned off for {vm.CachedName}: its snapshot is crash-consistent, and its restore points have no SQL Server or Active Directory details.");
             }
 
             return null;

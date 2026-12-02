@@ -116,7 +116,7 @@ public sealed class SqlBackupService(
         var now = time.GetUtcNow();
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         var due = await db.Jobs.AsNoTracking().Include(j => j.Objects).Include(j => j.Connection)
-            .Where(j => j.Enabled && j.SqlBackup.Enabled)
+            .Where(j => j.Enabled).Where(JobVmSettings.MayHaveSqlLogBackups)
             .ToListAsync(cancellationToken).ConfigureAwait(false);
         var states = await db.SqlBackupSchedules.ToListAsync(cancellationToken).ConfigureAwait(false);
         foreach (var job in due)
@@ -293,7 +293,7 @@ public sealed class SqlBackupService(
         var account = await SqlEndpoints.AccountAsync(settings.SqlCredentialId, dbFactory, protector, cancellationToken).ConfigureAwait(false);
         if (account is null)
         {
-            run.Fail("The job has no SQL Server account for the backups (job settings, guest processing).");
+            run.Fail("Neither the job nor the VM has a SQL Server account for the backups (the job's guest processing settings, or the VM's settings in the job).");
             return;
         }
 

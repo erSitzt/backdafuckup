@@ -610,6 +610,39 @@ public sealed class BackupJobObject
     /// captured, so the disks match and a restore can resume it. Only for a running VM; no guest processing then.
     /// </summary>
     public bool WithMemory { get; set; }
+
+    /// <summary>The VM's own settings in the job; every value left empty follows the job.</summary>
+    public JobObjectSettings Settings { get; set; } = new();
+}
+
+/// <summary>
+/// A VM's own settings in its backup job, one nullable column each: null follows the job. Only VMs of XCP-ng pools and
+/// vCenters have them. Read them through <see cref="Engine.JobVmSettings"/>, which puts them on top of the job's values.
+/// </summary>
+public sealed class JobObjectSettings
+{
+    /// <summary>False: no guest processing for this VM. The job's switch stays the master, so true is not stored.</summary>
+    public bool? GuestProcessing { get; set; }
+
+    public GuestFailurePolicy? GuestFailurePolicy { get; set; }
+
+    public GuestProcessingMode? GuestProcessingMode { get; set; }
+
+    /// <summary>Windows credentials to install the agent in this VM.</summary>
+    public Guid? GuestCredentialId { get; set; }
+
+    /// <summary>The account for SQL Server in this VM (SQL Server snapshot and log backups).</summary>
+    public Guid? SqlCredentialId { get; set; }
+
+    public bool? SqlSnapshotCopyOnly { get; set; }
+
+    /// <summary>SQL Server log backups in this VM; true also when the job has them off.</summary>
+    public bool? SqlLogBackup { get; set; }
+
+    public int? SqlLogIntervalMinutes { get; set; }
+
+    /// <summary>Databases the VM's log backups leave out besides the job's.</summary>
+    public List<string>? SqlExcludedDatabases { get; set; }
 }
 
 /// <summary>

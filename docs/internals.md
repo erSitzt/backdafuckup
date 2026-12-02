@@ -69,6 +69,18 @@ On a 1 Gbit/s link, one HTTP export stream reached about 60 MB/s on a test pool,
 
 A job processes several VMs at the same time ("VMs processed in parallel", default 2), and within a VM several disks ("Disks per VM processed in parallel", default 2). Each disk is its own stream: one HTTP export, or the configured number of NBD connections.
 
+The VMs start in the order of the job's list: a free slot goes to the waiting VM highest in the list. Order means start order; a VM lower in the list can finish first.
+
+### Settings per VM
+
+A VM in a job can differ from the job (`job_objects.settings_*`, one nullable column per setting, null follows the job; `JobObjectDto.Settings` in the API). Only VMs of XCP-ng pools and vCenters have them.
+
+- **Guest processing:** off for the VM (the job's switch stays the master: a VM cannot turn it on), the failure policy, the mode (VSS or SQL Server snapshot), the Windows credentials for the agent installation, the SQL Server account, copy-only.
+- **SQL Server log backups:** on or off for the VM (on also when the job has them off; the job's full and system schedules apply), its own interval, and databases it leaves out besides the job's. The log backups of a VM run in one job only.
+- **One resolver:** `EffectiveVmSettings.For` (Contracts) puts the VM's values on top of the job's; the backup, the SQL Server backups, the displays and the console all read a VM's settings from it. A snapshot with memory still turns guest processing off.
+- **Saving:** `PUT /api/jobs/{id}` keeps a VM's settings when its entry has no `settings` (older consoles) and clears them with `{}`. Saving removes the SQL Server schedules of VMs that no longer have log backups, and a shorter interval applies at once.
+- **Session log:** each VM with settings of its own gets one line, "Settings that differ from the job: …", with credentials by user name.
+
 Parallel streams help as long as the network has room. On a 1 Gbit/s link (about 110 MB/s of data), two HTTP export streams already reach the line rate; more streams only share it. For NBD, keep the total number of connections in mind: VMs × disks × "NBD connections per disk" should not exceed the 16 connections XAPI allows.
 
 ### VM snapshots

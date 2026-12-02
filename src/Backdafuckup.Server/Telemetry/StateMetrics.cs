@@ -426,7 +426,7 @@ public sealed class MetricsStateService(
         var offlineBefore = now - options.Value.AgentOfflineAfter;
 
         // Each VM's own log interval (its job's unless set for the VM), for the VMs that have log backups.
-        var sqlVms = (await db.Jobs.AsNoTracking().Include(j => j.Objects).Where(j => j.SqlBackup.Enabled).ToListAsync(cancellationToken).ConfigureAwait(false))
+        var sqlVms = (await db.Jobs.AsNoTracking().Include(j => j.Objects).Where(JobVmSettings.MayHaveSqlLogBackups).ToListAsync(cancellationToken).ConfigureAwait(false))
             .SelectMany(j => j.SqlLogBackupVms().Select(o => (Key: (j.Id, o.NativeId), Minutes: j.SettingsFor(o).SqlLogIntervalMinutes)))
             .GroupBy(v => v.Key).ToDictionary(g => g.Key, g => g.First().Minutes);
         // A database dropped in the guest stays in the catalog with its last log backup: it is left out when the newest run of

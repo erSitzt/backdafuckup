@@ -400,7 +400,7 @@ public static class SqlEndpoints
     /// <summary>The SQL Server backups jobs schedule, per job and VM, soonest first.</summary>
     private static async Task<IResult> ListSchedulesAsync(AppDbContext db, CancellationToken ct)
     {
-        var jobs = await db.Jobs.AsNoTracking().Include(j => j.Objects).Where(j => j.SqlBackup.Enabled).ToListAsync(ct);
+        var jobs = await db.Jobs.AsNoTracking().Include(j => j.Objects).Where(JobVmSettings.MayHaveSqlLogBackups).ToListAsync(ct);
         var ids = jobs.Select(j => j.Id).ToList();
         var schedules = await db.SqlBackupSchedules.AsNoTracking().Where(s => ids.Contains(s.JobId)).ToListAsync(ct);
         var days = (await db.Sessions.AsNoTracking().Where(s => s.Kind == SessionKind.SqlBackup && s.JobId != null && ids.Contains(s.JobId.Value))
@@ -428,7 +428,9 @@ public static class SqlEndpoints
         }
 
         var current = !await db.Sessions.AnyAsync(s => s.JobId == jobId && s.Kind == SessionKind.SqlBackup && s.CreatedUtc > session.CreatedUtc, ct);
-        var interval = await db.Jobs.AsNoTracking().Where(j => j.Id == jobId).Select(j => (int?)j.SqlBackup.LogIntervalMinutes).FirstOrDefaultAsync(ct);
+        // The shortest interval of the job's VMs (each can have its own).
+        var job = await db.Jobs.AsNoTracking().Include(j => j.Objects).FirstOrDefaultAsync(j => j.Id == jobId, ct);
+        var interval = job?.SqlLogBackupVms().Select(o => job.SettingsFor(o).SqlLogIntervalMinutes).DefaultIfEmpty(job.SqlBackup.LogIntervalMinutes).Min();
         var tasks = await db.SessionTasks.AsNoTracking().Where(t => t.SessionId == sessionId).Select(t => new { t.ObjectNativeId, t.ObjectName }).ToListAsync(ct);
         var schedules = await db.SqlBackupSchedules.AsNoTracking().Where(s => s.JobId == jobId).ToListAsync(ct);
         var sets = await db.SqlBackupSets.AsNoTracking().Where(s => s.SessionId == sessionId)

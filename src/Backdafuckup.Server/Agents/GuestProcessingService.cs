@@ -72,10 +72,10 @@ public sealed class GuestProcessingService(
             : $"the agent on {agent.HostName} ({agent.RemoteAddress ?? "address unknown"}) has not contacted the server since {agent.LastContactUtc.ToLocalTime():yyyy-MM-dd HH:mm}";
         if (settings.GuestCredentialId is not { } credentialId || installer is null)
         {
-            return new GuestPreparation(null, $"{Capitalize(missing)}. Install it under Guest agents, or give the job Windows credentials for an automatic installation.", PlatformQuiesce: ToolsQuiesce(job));
+            return new GuestPreparation(null, $"{Capitalize(missing)}. Install it under Guest agents, or give the job (or this VM in the job) Windows credentials for an automatic installation.", PlatformQuiesce: ToolsQuiesce(job));
         }
 
-        log.Info($"Guest processing: {missing}; installing the agent with the job's Windows credentials.");
+        log.Info($"Guest processing: {missing}; installing the agent with the {(vm.Settings.GuestCredentialId is null ? "job's" : "VM's own")} Windows credentials.");
         try
         {
             await installer.InstallAsync(job.ConnectionId, vm.NativeId, vm.CachedName, credentialId, log, cancellationToken).ConfigureAwait(false);
@@ -149,11 +149,11 @@ public sealed class GuestProcessingService(
 
         if (settings.SqlCredentialId is not { } credentialId)
         {
-            throw new InvalidOperationException("the job has no SQL Server account. Choose one under Advanced → Guest processing.");
+            throw new InvalidOperationException("neither the job nor the VM has a SQL Server account. Choose one under Advanced → Guest processing, or in the VM's settings in the job.");
         }
 
         var account = await Api.SqlEndpoints.AccountAsync(credentialId, dbFactory, protector, cancellationToken).ConfigureAwait(false)
-            ?? throw new InvalidOperationException("the job's SQL Server account no longer exists.");
+            ?? throw new InvalidOperationException($"the SQL Server account {credentialId} no longer exists.");
         return new SqlSnapshotSettings(sqlJobs, account, backupName, settings.SqlSnapshotCopyOnly, settings.SqlLogBackup);
     }
 

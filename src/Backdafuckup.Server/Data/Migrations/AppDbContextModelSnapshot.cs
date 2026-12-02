@@ -4343,6 +4343,80 @@ namespace Backdafuckup.Server.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_job_objects_jobs_job_id");
+
+                    b.OwnsOne("Backdafuckup.Server.Data.JobObjectSettings", "Settings", b1 =>
+                        {
+                            b1.Property<Guid>("BackupJobObjectId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("id");
+
+                            b1.Property<Guid?>("GuestCredentialId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("settings_guest_credential_id");
+
+                            b1.Property<string>("GuestFailurePolicy")
+                                .HasMaxLength(32)
+                                .HasColumnType("character varying(32)")
+                                .HasColumnName("settings_guest_failure_policy");
+
+                            b1.Property<bool?>("GuestProcessing")
+                                .HasColumnType("boolean")
+                                .HasColumnName("settings_guest_processing");
+
+                            b1.Property<string>("GuestProcessingMode")
+                                .HasMaxLength(16)
+                                .HasColumnType("character varying(16)")
+                                .HasColumnName("settings_guest_processing_mode");
+
+                            b1.Property<Guid?>("SqlCredentialId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("settings_sql_credential_id");
+
+                            b1.PrimitiveCollection<List<string>>("SqlExcludedDatabases")
+                                .HasColumnType("text[]")
+                                .HasColumnName("settings_sql_excluded_databases");
+
+                            b1.Property<bool?>("SqlLogBackup")
+                                .HasColumnType("boolean")
+                                .HasColumnName("settings_sql_log_backup");
+
+                            b1.Property<int?>("SqlLogIntervalMinutes")
+                                .HasColumnType("integer")
+                                .HasColumnName("settings_sql_log_interval_minutes");
+
+                            b1.Property<bool?>("SqlSnapshotCopyOnly")
+                                .HasColumnType("boolean")
+                                .HasColumnName("settings_sql_snapshot_copy_only");
+
+                            b1.HasKey("BackupJobObjectId");
+
+                            b1.HasIndex("GuestCredentialId")
+                                .HasDatabaseName("ix_job_objects_settings_guest_credential_id");
+
+                            b1.HasIndex("SqlCredentialId")
+                                .HasDatabaseName("ix_job_objects_settings_sql_credential_id");
+
+                            b1.ToTable("job_objects");
+
+                            b1.WithOwner()
+                                .HasForeignKey("BackupJobObjectId")
+                                .HasConstraintName("fk_job_objects_job_objects_id");
+
+                            b1.HasOne("Backdafuckup.Server.Data.Credential", null)
+                                .WithMany()
+                                .HasForeignKey("GuestCredentialId")
+                                .OnDelete(DeleteBehavior.SetNull)
+                                .HasConstraintName("fk_job_objects_credentials_settings_guest_credential_id");
+
+                            b1.HasOne("Backdafuckup.Server.Data.Credential", null)
+                                .WithMany()
+                                .HasForeignKey("SqlCredentialId")
+                                .OnDelete(DeleteBehavior.SetNull)
+                                .HasConstraintName("fk_job_objects_credentials_settings_sql_credential_id");
+                        });
+
+                    b.Navigation("Settings")
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Backdafuckup.Server.Data.BackupRepositoryEntity", b =>

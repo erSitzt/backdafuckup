@@ -1002,7 +1002,7 @@ public sealed partial class EngineIntegrationTests : IAsyncLifetime
         Assert.Equal("application", (await LatestRestorePointAsync()).Consistency);
         await using var context = await DbAsync();
         var log = await context.SessionLog.Where(l => l.SessionId == session.Id && l.Severity == LogSeverity.Warning).Select(l => l.Message).ToListAsync(Ct);
-        Assert.Contains(log, m => m.Contains("SQL Server snapshot: the job has no SQL Server account", StringComparison.Ordinal) && m.Contains("VSS is used for VM ", StringComparison.Ordinal));
+        Assert.Contains(log, m => m.Contains("SQL Server snapshot: neither the job nor the VM has a SQL Server account", StringComparison.Ordinal) && m.Contains("VSS is used for VM ", StringComparison.Ordinal));
     }
 
     private async Task EnableSqlSnapshotAsync(Guid jobId, string userName, string password)

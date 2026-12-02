@@ -487,6 +487,18 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.Property(x => x.Version).IsRowVersion();
         });
 
+        builder.Entity<BackupJobObject>(e =>
+        {
+            e.OwnsOne(x => x.Settings, s =>
+            {
+                s.Property(p => p.GuestFailurePolicy).HasConversion<string>().HasMaxLength(32);
+                s.Property(p => p.GuestProcessingMode).HasConversion<string>().HasMaxLength(16);
+                s.HasOne<Credential>().WithMany().HasForeignKey(p => p.GuestCredentialId).OnDelete(DeleteBehavior.SetNull);
+                s.HasOne<Credential>().WithMany().HasForeignKey(p => p.SqlCredentialId).OnDelete(DeleteBehavior.SetNull);
+            });
+            e.Navigation(x => x.Settings).IsRequired();
+        });
+
         builder.Entity<RestorePointEntity>(e =>
         {
             e.ToTable("restore_points");

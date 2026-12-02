@@ -307,7 +307,11 @@ public sealed record RepositoryDto(
 public sealed record ScheduleDto(string Kind, string TimeOfDay, IReadOnlyList<DayOfWeek> Days, string TimeZoneId);
 
 /// <summary>A VM of a job. <see cref="WithMemory"/>: back it up with a snapshot with memory (it can be resumed on restore).</summary>
-public sealed record JobObjectDto(string NativeId, string Name, bool WithMemory = false);
+/// <param name="Settings">
+/// The VM's own settings, only those that differ from the job (never the values that result). Saving a job without
+/// them keeps the VM's settings as they are; an empty object clears them.
+/// </param>
+public sealed record JobObjectDto(string NativeId, string Name, bool WithMemory = false, JobObjectSettingsDto? Settings = null);
 
 public sealed record JobDto(
     Guid Id,

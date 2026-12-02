@@ -1,5 +1,7 @@
+using System.Linq.Expressions;
 using Backdafuckup.Contracts;
 using Backdafuckup.Server.Data;
+using Microsoft.EntityFrameworkCore;
 
 namespace Backdafuckup.Server.Engine;
 
@@ -30,8 +32,69 @@ public static class JobVmSettings
     public static EffectiveVmSettings SettingsFor(this BackupJob job, BackupJobObject vm, bool memoryKeepsGuest = false)
     {
         ArgumentNullException.ThrowIfNull(vm);
-        return EffectiveVmSettings.For(job.VmDefaults(), null, vm.WithMemory, memoryKeepsGuest);
+        return EffectiveVmSettings.For(job.VmDefaults(), vm.Settings.ToDto(), vm.WithMemory, memoryKeepsGuest);
     }
+
+    /// <summary>The settings in which the VM differs from its job.</summary>
+    public static IReadOnlyList<VmDeviation> DeviationsOf(this BackupJob job, BackupJobObject vm)
+    {
+        ArgumentNullException.ThrowIfNull(vm);
+        return EffectiveVmSettings.Deviations(job.VmDefaults(), vm.Settings.ToDto());
+    }
+
+    /// <summary>The VM's own settings as the API shows them; null if it has none.</summary>
+    public static JobObjectSettingsDto? ToDto(this JobObjectSettings? settings)
+    {
+        if (settings is null)
+        {
+            return null;
+        }
+
+        var dto = new JobObjectSettingsDto
+        {
+            GuestProcessing = settings.GuestProcessing,
+            GuestFailurePolicy = settings.GuestFailurePolicy?.ToString(),
+            GuestProcessingMode = settings.GuestProcessingMode?.ToString(),
+            GuestCredentialId = settings.GuestCredentialId,
+            SqlCredentialId = settings.SqlCredentialId,
+            SqlSnapshotCopyOnly = settings.SqlSnapshotCopyOnly,
+            SqlLogBackup = settings.SqlLogBackup,
+            SqlLogIntervalMinutes = settings.SqlLogIntervalMinutes,
+            SqlExcludedDatabases = settings.SqlExcludedDatabases,
+        };
+        return dto.IsEmpty ? null : dto;
+    }
+
+    /// <summary>
+    /// The settings to store from the API's (validated before): guest processing only when off, names of excluded
+    /// databases trimmed and each once, unknown values dropped.
+    /// </summary>
+    public static JobObjectSettings ToEntity(this JobObjectSettingsDto? dto)
+    {
+        if (dto is null)
+        {
+            return new();
+        }
+
+        var excluded = (dto.SqlExcludedDatabases ?? []).Select(d => d.Trim()).Where(d => d.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return new()
+        {
+            GuestProcessing = dto.GuestProcessing == false ? false : null,
+            GuestFailurePolicy = ParseEnum<GuestFailurePolicy>(dto.GuestFailurePolicy),
+            GuestProcessingMode = ParseEnum<GuestProcessingMode>(dto.GuestProcessingMode),
+            GuestCredentialId = dto.GuestCredentialId,
+            SqlCredentialId = dto.SqlCredentialId,
+            SqlSnapshotCopyOnly = dto.SqlSnapshotCopyOnly,
+            SqlLogBackup = dto.SqlLogBackup,
+            SqlLogIntervalMinutes = dto.SqlLogIntervalMinutes,
+            SqlExcludedDatabases = excluded.Count > 0 ? excluded : null,
+        };
+    }
+
+    /// <summary>A value of <typeparamref name="T"/> by name (any case, not a number); null for none or an unknown one.</summary>
+    public static T? ParseEnum<T>(string? value)
+        where T : struct, Enum =>
+        value is not null && !int.TryParse(value, out _) && Enum.TryParse<T>(value, true, out var parsed) ? parsed : null;
 
     /// <summary>What applies to the VM with this id in the job; the job's own values if the VM is no longer in it.</summary>
     public static EffectiveVmSettings SettingsFor(this BackupJob job, string vmNativeId)
@@ -39,6 +102,12 @@ public static class JobVmSettings
         ArgumentNullException.ThrowIfNull(job);
         return job.Objects.FirstOrDefault(o => o.NativeId == vmNativeId) is { } vm ? job.SettingsFor(vm) : EffectiveVmSettings.For(job.VmDefaults(), null);
     }
+
+    /// <summary>
+    /// Jobs in which a VM can have SQL Server log backups (the job's switch, or a VM that turns them on), for the query;
+    /// <see cref="SqlLogBackupVms"/> then says which VMs.
+    /// </summary>
+    public static Expression<Func<BackupJob, bool>> MayHaveSqlLogBackups { get; } = j => j.SqlBackup.Enabled || j.Objects.Any(o => o.Settings.SqlLogBackup == true);
 
     /// <summary>Whether the VM with this id is in the job and has SQL Server log backups there.</summary>
     public static bool HasSqlLogBackup(this BackupJob job, string vmNativeId) => job.SqlLogBackupVms().Any(o => o.NativeId == vmNativeId);
@@ -58,4 +127,36 @@ public static class JobVmSettings
 
     public static bool UsesSqlSnapshot(this EffectiveVmSettings settings) =>
         string.Equals(settings.GuestProcessingMode, nameof(GuestProcessingMode.SqlSnapshot), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The deviations in words for the session log, e.g. "on a guest processing failure: fail the VM, SQL Server account
+    /// 'sql-backup'"; credentials by their user name.
+    /// </summary>
+    public static async Task<string> DescribeAsync(IReadOnlyList<VmDeviation> deviations, AppDbContext db, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(deviations);
+        ArgumentNullException.ThrowIfNull(db);
+        var ids = deviations.Where(d => d.Setting is EffectiveVmSettings.Settings.GuestCredential or EffectiveVmSettings.Settings.SqlCredential)
+            .Select(d => Guid.TryParse(d.Value, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty).ToList();
+        var names = ids.Count == 0
+            ? new Dictionary<Guid, string>()
+            : await db.Credentials.AsNoTracking().Where(c => ids.Contains(c.Id)).ToDictionaryAsync(c => c.Id, c => c.Username, cancellationToken).ConfigureAwait(false);
+        string Account(string value) => Guid.TryParse(value, out var id) && names.TryGetValue(id, out var name) ? $"'{name}'" : $"{value} (no longer stored)";
+
+        return string.Join(", ", deviations.Select(d => d.Setting switch
+        {
+            EffectiveVmSettings.Settings.GuestProcessing => "guest processing off",
+            EffectiveVmSettings.Settings.GuestFailurePolicy => "on a guest processing failure: " +
+                (string.Equals(d.Value, nameof(GuestFailurePolicy.FailVm), StringComparison.OrdinalIgnoreCase) ? "fail the VM" : "crash-consistent with a warning"),
+            EffectiveVmSettings.Settings.GuestProcessingMode => "guest processing with " +
+                (string.Equals(d.Value, nameof(GuestProcessingMode.SqlSnapshot), StringComparison.OrdinalIgnoreCase) ? "the SQL Server snapshot" : "VSS"),
+            EffectiveVmSettings.Settings.GuestCredential => $"agent installation with {Account(d.Value)}",
+            EffectiveVmSettings.Settings.SqlCredential => $"SQL Server account {Account(d.Value)}",
+            EffectiveVmSettings.Settings.SqlSnapshotCopyOnly => $"copy-only {d.Value}",
+            EffectiveVmSettings.Settings.SqlLogBackup => $"SQL Server log backups {d.Value}",
+            EffectiveVmSettings.Settings.SqlLogInterval => $"log backups every {d.Value} minutes",
+            EffectiveVmSettings.Settings.SqlExcludedDatabases => $"log backups also leave out {d.Value}",
+            _ => $"{d.Setting} {d.Value}",
+        }));
+    }
 }
