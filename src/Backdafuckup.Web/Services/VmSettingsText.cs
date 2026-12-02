@@ -25,6 +25,8 @@ public static class VmSettingsText
             EffectiveVmSettings.Settings.SqlLogBackup => deviation.Value == "on" ? "Log backups" : "No log backups",
             EffectiveVmSettings.Settings.SqlLogInterval => $"Logs every {deviation.Value} min",
             EffectiveVmSettings.Settings.SqlExcludedDatabases => $"Leaves out {deviation.Value}",
+            EffectiveVmSettings.Settings.SystemDiskOnly => "Only the system disk",
+            EffectiveVmSettings.Settings.ExcludedDisks => deviation.Value.Contains(", ", StringComparison.Ordinal) ? $"Without the disks {deviation.Value}" : $"Without the disk {deviation.Value}",
             _ => $"{deviation.Setting}: {deviation.Value}",
         };
     }
@@ -41,6 +43,9 @@ public static class VmSettingsText
     public static bool IsGuest(VmDeviation deviation) => deviation?.Setting is EffectiveVmSettings.Settings.GuestProcessing
         or EffectiveVmSettings.Settings.GuestFailurePolicy or EffectiveVmSettings.Settings.GuestProcessingMode
         or EffectiveVmSettings.Settings.GuestCredential or EffectiveVmSettings.Settings.SqlCredential or EffectiveVmSettings.Settings.SqlSnapshotCopyOnly;
+
+    /// <summary>Whether a deviation belongs to the choice of disks.</summary>
+    public static bool IsDisks(VmDeviation deviation) => deviation?.Setting is EffectiveVmSettings.Settings.SystemDiskOnly or EffectiveVmSettings.Settings.ExcludedDisks;
 
     /// <summary>Whether a deviation belongs to the SQL Server log backups.</summary>
     public static bool IsSqlLog(VmDeviation deviation) => deviation?.Setting is EffectiveVmSettings.Settings.SqlLogBackup

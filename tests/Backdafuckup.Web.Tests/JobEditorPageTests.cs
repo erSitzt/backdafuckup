@@ -137,6 +137,54 @@ public sealed class JobEditorPageTests : BunitContext
     }
 
     [Fact]
+    public void The_disks_tab_lists_the_vms_disks_from_its_platform_and_applies_the_ones_left_out()
+    {
+        _api.Answers[$"api/connections/{PoolId}/vms/vm-1/disks"] = new List<VmDiskDto>
+        {
+            new("0", "vdi-0", "app01 system", 32L << 30, true, "SR 1", null),
+            new("1", "vdi-1", "app01 data", 100L << 30, false, "SR 1", null),
+            new("2", "vdi-2", "app01 swap [NOBAK]", 4L << 30, false, "SR 1", "its name contains [NOBAK]"),
+        };
+        var job = new JobVmDefaults(false, GuestFailurePolicies.CrashConsistentWithWarning, GuestProcessingModes.Vss, null, null, false, false, 60, []);
+        JobObjectSettingsDto? applied = null;
+        Render<MudPopoverProvider>();
+        var dialogs = Render<MudDialogProvider>();
+        Render<VmSettingsDialog>(p => p
+            .Add(d => d.Visible, true)
+            .Add(d => d.VmName, "app01")
+            .Add(d => d.Job, job)
+            .Add(d => d.ConnectionId, PoolId)
+            .Add(d => d.VmId, "vm-1")
+            .Add(d => d.OnApply, s => applied = s));
+        dialogs.WaitForAssertion(() => Assert.Contains("Settings of app01", dialogs.Markup, StringComparison.Ordinal));
+
+        dialogs.FindAll(".mud-tab").Single(t => t.TextContent.Trim() == "Disks").Click();
+        dialogs.WaitForAssertion(() => Assert.Contains("app01 data", dialogs.Markup, StringComparison.Ordinal));
+        Assert.Contains("Never backed up: its name contains [NOBAK].", dialogs.Markup, StringComparison.Ordinal);
+        Assert.Contains("System disk", DiskRow(dialogs, "app01 system").TextContent, StringComparison.Ordinal);
+
+        // Leave out selected disks: nothing is chosen yet, so Apply waits.
+        dialogs.FindAll("input[type=radio]").Single(r => r.ParentElement!.ParentElement!.TextContent.Contains("Leave out selected disks", StringComparison.Ordinal)).Click();
+        dialogs.WaitForAssertion(() => Assert.Contains("Choose the disks to leave out", dialogs.Markup, StringComparison.Ordinal));
+        Assert.True(DialogButton(dialogs, "Apply").HasAttribute("disabled"));
+        Assert.True(DiskRow(dialogs, "app01 swap [NOBAK]").QuerySelector("input[type=checkbox]")!.HasAttribute("disabled"));
+
+        // The system disk left out: the dialog warns that the VM would not start after a restore.
+        DiskRow(dialogs, "app01 system").QuerySelector("input[type=checkbox]")!.Change(true);
+        dialogs.WaitForAssertion(() => Assert.Contains("The system disk is left out", dialogs.Markup, StringComparison.Ordinal));
+        DiskRow(dialogs, "app01 system").QuerySelector("input[type=checkbox]")!.Change(false);
+        DiskRow(dialogs, "app01 data").QuerySelector("input[type=checkbox]")!.Change(true);
+        dialogs.WaitForAssertion(() => Assert.DoesNotContain("The system disk is left out", dialogs.Markup, StringComparison.Ordinal));
+        Assert.Contains("Left out", DiskRow(dialogs, "app01 data").TextContent, StringComparison.Ordinal);
+
+        DialogButton(dialogs, "Apply").Click();
+
+        Assert.NotNull(applied);
+        Assert.Equal(DiskSelections.Exclude, applied.Disks);
+        Assert.Equal([new JobExcludedDiskDto("1", "vdi-1", "app01 data", 100L << 30)], applied.ExcludedDisks!);
+    }
+
+    [Fact]
     public void The_settings_dialog_of_a_vm_closes_with_cancel_and_with_apply()
     {
         Job(PoolId, new JobObjectDto("vm-1", "app01"), new JobObjectDto("vm-2", "app02"));
@@ -157,6 +205,12 @@ public sealed class JobEditorPageTests : BunitContext
             dialogs.WaitForAssertion(() => Assert.DoesNotContain("Settings of app01", dialogs.Markup, StringComparison.Ordinal));
         }
     }
+
+    private static AngleSharp.Dom.IElement DiskRow(IRenderedComponent<MudDialogProvider> dialogs, string name) =>
+        dialogs.FindAll("tbody tr").Single(r => r.Children.Any(c => c.TextContent.Trim().StartsWith(name, StringComparison.Ordinal)));
+
+    private static AngleSharp.Dom.IElement DialogButton(IRenderedComponent<MudDialogProvider> dialogs, string text) =>
+        dialogs.FindAll("button").Single(b => b.TextContent.Trim() == text);
 
     private void Job(Guid connection, params JobObjectDto[] objects) =>
         _api.Answers[$"api/jobs/{JobId}"] = new JobDto(

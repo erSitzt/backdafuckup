@@ -1,5 +1,6 @@
 @* The settings of one VM in a backup job (spec 2026-12-02-1238, draft A): every field starts "as in the job"; what is set
-   here applies to this VM only. The disks get their tab with the disk exclusion. *@
+   here applies to this VM only. The disks belong to the VM: their tab has no job value. *@
+@inject ApiClient Api
 
 <MudDialog Visible="Visible" VisibleChanged="VisibleChanged" Options="@(new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseOnEscapeKey = true })">
     <TitleContent><MudText Typo="Typo.h6">Settings of @VmName</MudText></TitleContent>
@@ -7,7 +8,7 @@
         <Hint Class="mb-2" Manual="backup-jobs#settings-per-vm">
             Every field starts as in the job. What you set here applies to this VM only, and only what differs from the job is kept.
         </Hint>
-        <MudTabs Elevation="0" Rounded="true" TabPanelsClass="pt-4" @bind-ActivePanelIndex="_tab">
+        <MudTabs Elevation="0" Rounded="true" TabPanelsClass="pt-4" ActivePanelIndex="_tab" ActivePanelIndexChanged="TabChangedAsync">
             <MudTabPanel Text="Guest processing">
                 @if (WithMemory)
                 {
@@ -115,6 +116,98 @@
                     }
                 }
             </MudTabPanel>
+            <MudTabPanel Text="Disks">
+                <MudRadioGroup T="string" @bind-Value="_diskMode">
+                    <MudRadio T="string" Value="@DiskSelections.All" Color="Color.Primary">All disks</MudRadio>
+                    <MudRadio T="string" Value="@DiskSelections.SystemOnly" Color="Color.Primary">Only the system disk</MudRadio>
+                    <MudRadio T="string" Value="@DiskSelections.Exclude" Color="Color.Primary">Leave out selected disks</MudRadio>
+                </MudRadioGroup>
+                @if (_disksError is not null)
+                {
+                    <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3">@_disksError</MudAlert>
+                }
+                else if (_disks is null)
+                {
+                    <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="mt-3" />
+                }
+                else
+                {
+                    <div class="table-box mt-3">
+                        <MudSimpleTable Dense="true" Elevation="0">
+                            <thead>
+                                <tr>
+                                    @if (_diskMode == DiskSelections.Exclude)
+                                    {
+                                        <th style="width:48px">Leave out</th>
+                                    }
+                                    <th>Disk</th><th>Slot</th><th class="num">Size</th><th>Storage</th><th>Backup</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var disk in _disks)
+                                {
+                                    var leftOut = IsLeftOut(disk);
+                                    <tr>
+                                        @if (_diskMode == DiskSelections.Exclude)
+                                        {
+                                            <td>
+                                                <MudCheckBox T="bool" Value="@leftOut" ValueChanged="@(on => ToggleDisk(disk, on))" Disabled="@(disk.NotBackedUp is not null)" Dense="true"
+                                                             Color="Color.Primary" aria-label="@($"Leave out {disk.Name}")" />
+                                            </td>
+                                        }
+                                        <td>
+                                            @disk.Name
+                                            @if (disk.System)
+                                            {
+                                                <span class="mini-chip info ml-1">System disk</span>
+                                            }
+                                        </td>
+                                        <td class="nowrap">@disk.Key</td>
+                                        <td class="num nowrap">@Fmt.Bytes(disk.CapacityBytes)</td>
+                                        <td>@(disk.StorageName ?? "–")</td>
+                                        <td>@DiskState(disk, leftOut)</td>
+                                    </tr>
+                                }
+                                @foreach (var gone in StaleDisks())
+                                {
+                                    <tr>
+                                        @if (_diskMode == DiskSelections.Exclude)
+                                        {
+                                            <td>
+                                                <MudCheckBox T="bool" Value="true" ValueChanged="@(_ => _leftOut.Remove(gone.SourceDiskId))" Dense="true" Color="Color.Primary"
+                                                             aria-label="@($"Leave out {gone.Name}")" />
+                                            </td>
+                                        }
+                                        <td>@gone.Name</td>
+                                        <td class="nowrap">@gone.Key</td>
+                                        <td class="num nowrap">@Fmt.Bytes(gone.CapacityBytes)</td>
+                                        <td>–</td>
+                                        <td>No longer on the VM; the backup ignores it.</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </MudSimpleTable>
+                    </div>
+                    @if (DiskProblem is { } diskProblem)
+                    {
+                        <MudText Typo="Typo.body2" Color="Color.Error" Class="mt-2">@diskProblem</MudText>
+                    }
+                    @if (SystemDiskLeftOut)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">
+                            The system disk is left out. A restore of this VM creates it empty, and the VM does not start, neither restored nor in instant recovery.
+                        </MudAlert>
+                    }
+                }
+                @if (_diskMode != DiskSelections.All)
+                {
+                    <Hint Class="mt-3" Manual="backup-jobs#settings-per-vm">
+                        A restore creates the disks left out empty: what is on them is not in the restore point.
+                        @(_diskMode == DiskSelections.Exclude ? "A disk added to the VM later is backed up." : null)
+                        @(IsVsphere ? "On vSphere they stay in the VM's snapshot while the backup runs, but they are not read." : null)
+                    </Hint>
+                }
+            </MudTabPanel>
         </MudTabs>
     </DialogContent>
     <DialogActions>
@@ -156,6 +249,14 @@
     /// <summary>The settings to keep; null when nothing differs from the job.</summary>
     [Parameter] public EventCallback<JobObjectSettingsDto?> OnApply { get; set; }
 
+    /// <summary>The pool or vCenter of the VM, for its list of disks.</summary>
+    [Parameter] public Guid ConnectionId { get; set; }
+
+    /// <summary>The VM's id on its platform.</summary>
+    [Parameter] public string VmId { get; set; } = string.Empty;
+
+    [Parameter] public bool IsVsphere { get; set; }
+
     private bool _wasVisible;
     private int _tab;
     private string _guest = Inherit;
@@ -169,6 +270,15 @@
     private int _customMinutes = 120;
     private readonly HashSet<string> _excluded = new(StringComparer.OrdinalIgnoreCase);
     private string? _moreExcluded;
+    private const int DisksTab = 2;
+    private string _diskMode = DiskSelections.All;
+
+    /// <summary>The disks left out, by their id.</summary>
+    private readonly Dictionary<string, JobExcludedDiskDto> _leftOut = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The VM's disks from the platform; null until they are read.</summary>
+    private IReadOnlyList<VmDiskDto>? _disks;
+    private string? _disksError;
 
     protected override void OnParametersSet()
     {
@@ -177,9 +287,33 @@
         {
             Load(Settings);
             _tab = 0;
+            _disks = null;
+            _disksError = null;
         }
 
         _wasVisible = Visible;
+    }
+
+    private async Task TabChangedAsync(int tab)
+    {
+        _tab = tab;
+        if (tab == DisksTab && _disks is null && _disksError is null)
+        {
+            await LoadDisksAsync();
+        }
+    }
+
+    /// <summary>Reads the VM's disks from its platform, as the backup finds them.</summary>
+    private async Task LoadDisksAsync()
+    {
+        try
+        {
+            _disks = await Api.GetAsync<List<VmDiskDto>>($"api/connections/{ConnectionId}/vms/{Uri.EscapeDataString(VmId)}/disks");
+        }
+        catch (ApiException ex)
+        {
+            _disksError = $"The disks of {VmName} could not be read: {ex.Message}";
+        }
     }
 
     private void Load(JobObjectSettingsDto? s)
@@ -202,6 +336,12 @@
         _excluded.UnionWith((s?.SqlExcludedDatabases ?? []).Where(d => Databases.Contains(d, StringComparer.OrdinalIgnoreCase)));
         var more = (s?.SqlExcludedDatabases ?? []).Where(d => !Databases.Contains(d, StringComparer.OrdinalIgnoreCase)).ToList();
         _moreExcluded = more.Count > 0 ? string.Join(", ", more) : null;
+        _diskMode = s?.Disks is DiskSelections.SystemOnly or DiskSelections.Exclude ? s.Disks : DiskSelections.All;
+        _leftOut.Clear();
+        foreach (var disk in s?.ExcludedDisks ?? [])
+        {
+            _leftOut[disk.SourceDiskId] = disk;
+        }
     }
 
     private void Reset() => Load(null);
@@ -223,7 +363,43 @@
             _ => int.Parse(_interval, System.Globalization.CultureInfo.InvariantCulture),
         },
         SqlExcludedDatabases = Excluded() is { Count: > 0 } excluded ? excluded : null,
+        Disks = _diskMode == DiskSelections.All ? null : _diskMode,
+        ExcludedDisks = _diskMode == DiskSelections.Exclude && _leftOut.Count > 0 ? [.. _leftOut.Values] : null,
     };
+
+    /// <summary>Whether the job leaves the disk out: by its id, or by its slot with the same name and size (as the backup finds it).</summary>
+    private bool IsLeftOut(VmDiskDto disk) => _diskMode switch
+    {
+        DiskSelections.SystemOnly => !disk.System,
+        DiskSelections.Exclude => Entry(disk) is not null,
+        _ => false,
+    };
+
+    private JobExcludedDiskDto? Entry(VmDiskDto disk) =>
+        _leftOut.GetValueOrDefault(disk.SourceDiskId)
+        ?? _leftOut.Values.FirstOrDefault(e => e.Key == disk.Key && e.Name == disk.Name && e.CapacityBytes == disk.CapacityBytes);
+
+    /// <summary>Disks the list leaves out that the VM no longer has.</summary>
+    private List<JobExcludedDiskDto> StaleDisks() =>
+        _diskMode != DiskSelections.Exclude || _disks is null ? [] : [.. _leftOut.Values.Where(e => !_disks.Any(d => Entry(d) == e))];
+
+    private void ToggleDisk(VmDiskDto disk, bool on)
+    {
+        if (Entry(disk) is { } entry)
+        {
+            _leftOut.Remove(entry.SourceDiskId);
+        }
+
+        if (on)
+        {
+            _leftOut[disk.SourceDiskId] = new JobExcludedDiskDto(disk.Key, disk.SourceDiskId, disk.Name, disk.CapacityBytes);
+        }
+    }
+
+    private string DiskState(VmDiskDto disk, bool leftOut) =>
+        disk.NotBackedUp is { } why ? $"Never backed up: {why}." : leftOut ? "Left out" : "Backed up";
+
+    private bool SystemDiskLeftOut => _diskMode == DiskSelections.Exclude && _disks?.FirstOrDefault(d => d.System) is { } system && IsLeftOut(system);
 
     private EffectiveVmSettings Effective => EffectiveVmSettings.For(Job, Current(), WithMemory);
 
@@ -237,7 +413,15 @@
     private string? Problem =>
         (Effective.SqlLogBackup || Effective.SqlSnapshotBase) && Effective.SqlCredentialId is null
             ? "SQL Server backups need an account with the right to back up the databases (sysadmin): choose one for this VM, or for the job."
-            : _interval == Custom && _customMinutes is < 60 or > 1440 ? "Back up the logs every 60 to 1440 minutes." : null;
+            : _interval == Custom && _customMinutes is < 60 or > 1440 ? "Back up the logs every 60 to 1440 minutes."
+            : DiskProblem;
+
+    /// <summary>Why the choice of disks cannot be applied; null if it can.</summary>
+    private string? DiskProblem =>
+        _diskMode != DiskSelections.Exclude ? null
+        : _leftOut.Count == 0 ? "Choose the disks to leave out, or back up all disks."
+        : _disks is { } disks && disks.Where(d => d.NotBackedUp is null).All(IsLeftOut) ? "Back up at least one disk of this VM."
+        : null;
 
     private RenderFragment SqlAccountField => @<MudSelect T="Guid?" @bind-Value="_sqlAccount" Label="SQL Server account" Variant="Variant.Outlined"
                                                         Error="@(Problem?.StartsWith("SQL Server backups", StringComparison.Ordinal) == true)" ErrorText="@Problem"

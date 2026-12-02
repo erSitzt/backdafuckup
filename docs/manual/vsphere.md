@@ -106,6 +106,8 @@ it.
   areas again, with a warning that names the reason.
 - Independent disks, raw device mappings and multi-writer disks are left out, with a warning: vSphere does not snapshot
   them.
+- Disks a job leaves out of a VM (see [Settings per VM](backup-jobs.md#settings-per-vm)) stay in the VM's snapshot, because
+  vSphere snapshots all disks of a VM, but they are neither attached to the proxy nor read.
 - With the backdafuckup agent in a Windows VM, guest processing works as for XCP-ng: VSS, SQL Server and Active Directory
   (see [Guest agents](guest-agents.md)). Without the agent, VMware Tools quiesce the snapshot: VSS in Windows
   (application-consistent), frozen file systems in Linux (only file-system-consistent, with a warning). If the Tools

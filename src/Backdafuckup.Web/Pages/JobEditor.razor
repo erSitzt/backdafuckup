@@ -816,7 +816,7 @@ else
     <VmSettingsDialog @bind-Visible="_settingsOpen" VmName="@settingsVm"
                       Settings="@_vmSettings.GetValueOrDefault(settingsFor)" Job="@JobDefaults()" WithMemory="@_withMemory.Contains(settingsFor)"
                       WindowsAccounts="_credentials" SqlAccounts="_sqlAccounts" Databases="@CatalogDatabases(settingsFor)"
-                      OnApply="@(s => ApplySettings(settingsFor, s))" />
+                      ConnectionId="_connectionId" VmId="@settingsFor" IsVsphere="IsVsphere" OnApply="@(s => ApplySettings(settingsFor, s))" />
 }
 
 @code {
@@ -1108,10 +1108,25 @@ else
     private string? AccountName(Guid id) =>
         _credentials.FirstOrDefault(c => c.Id == id)?.UserName ?? _sqlAccounts.FirstOrDefault(a => a.Id == id).Label;
 
-    private string DiskSummary(string nativeId) =>
-        _vms.FirstOrDefault(v => v.NativeId == nativeId) is { } vm
-            ? $"{vm.Properties.GetValueOrDefault("diskCount")} ({Fmt.Bytes(long.TryParse(vm.Properties.GetValueOrDefault("diskBytes"), out var bytes) ? bytes : null)})"
-            : "–";
+    /// <summary>The VM's disks from the inventory, with what its settings leave out: "3 (580 GiB)", "2 of 3, 120 GiB left out".</summary>
+    private string DiskSummary(string nativeId)
+    {
+        if (_vms.FirstOrDefault(v => v.NativeId == nativeId) is not { } vm)
+        {
+            return "–";
+        }
+
+        var count = vm.Properties.GetValueOrDefault("diskCount");
+        var size = Fmt.Bytes(long.TryParse(vm.Properties.GetValueOrDefault("diskBytes"), out var bytes) ? bytes : null);
+        var settings = _vmSettings.GetValueOrDefault(nativeId);
+        return settings?.Disks switch
+        {
+            DiskSelections.SystemOnly => $"System disk of {count}",
+            DiskSelections.Exclude when settings.ExcludedDisks is { Count: > 0 } left && int.TryParse(count, out var all) =>
+                $"{Math.Max(all - left.Count, 0)} of {all}, {Fmt.Bytes(left.Sum(d => d.CapacityBytes))} left out",
+            _ => $"{count} ({size})",
+        };
+    }
 
     private void Move(string nativeId, int by)
     {

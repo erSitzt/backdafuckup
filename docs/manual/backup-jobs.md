@@ -89,6 +89,19 @@ follow their job.
   - **Every:** this VM's own interval.
   - **Databases the log backups leave out:** in addition to the job's. The list shows the VM's databases once a backup
     has found them; the job's own are checked and greyed out.
+- **Disks:** which disks of this VM the backup reads. The job has no setting of its own for this.
+  - **All disks:** the default.
+  - **Only the system disk:** the disk the VM boots from, marked *System disk*. On vSphere this is the disk in slot
+    `scsi0:0`, otherwise the first disk.
+  - **Leave out selected disks:** tick the disks to leave out. The list comes from the pool or vCenter when you open the
+    tab. A disk added to the VM later is backed up. Disks that no backup reads (marked `[NOBAK]`, independent disks)
+    cannot be ticked.
+
+  A restore creates the disks left out empty, so what is on them is not in the restore point. If you leave out the system
+  disk, the dialog warns: the restored VM does not start. On vSphere, the disks left out stay in the VM's snapshot while
+  the backup runs, but they are not read. A disk you take in again is read in full at the next backup. When a restore
+  replaces the VM at its original location, the job leaves out the restored VM's disks in the same slots. A disk the list
+  names but the VM no longer has is ignored, and the session log warns about it.
 
 Under **Guest processing** and **SQL Server backups (log chain)**, a note names the VMs with settings of their own there.
 Saving refuses settings that cannot work and names the VM, for example SQL Server backups without an account. Each

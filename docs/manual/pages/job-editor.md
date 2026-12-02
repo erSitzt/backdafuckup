@@ -15,7 +15,7 @@ schedule and a summary.
 - **Restore points to keep** decides how many restore points of each VM or computer stay; **Weekly**, **Monthly** and
   **Yearly** keep some for longer.
 - **Selected (N)** in the second step lists the chosen VMs in the order the job starts them; the arrows change it, and
-  **Settings** sets what differs from the job for one VM.
+  **Settings** sets what differs from the job for one VM, and which of its disks the backup leaves out.
 - **Transport and performance**, **Guest processing** and **SQL Server backups (log chain)** are the optional sections of
   the step **Storage and processing**.
 - **Job enabled** in the summary: turned off, the job is saved but does not run on its schedule.
