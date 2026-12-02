@@ -812,7 +812,8 @@ else
 
 @if (_settingsFor is { } settingsFor && _selected.TryGetValue(settingsFor, out var settingsVm))
 {
-    <VmSettingsDialog Visible="true" VisibleChanged="@(open => { if (!open) { _settingsFor = null; } })" VmName="@settingsVm"
+    @* Stays rendered after it closes: the dialog closes when Visible turns false, not when it leaves the page. *@
+    <VmSettingsDialog @bind-Visible="_settingsOpen" VmName="@settingsVm"
                       Settings="@_vmSettings.GetValueOrDefault(settingsFor)" Job="@JobDefaults()" WithMemory="@_withMemory.Contains(settingsFor)"
                       WindowsAccounts="_credentials" SqlAccounts="_sqlAccounts" Databases="@CatalogDatabases(settingsFor)"
                       OnApply="@(s => ApplySettings(settingsFor, s))" />
@@ -1014,8 +1015,9 @@ else
     /// <summary>Step 1 shows the selected objects in start order instead of the inventory.</summary>
     private bool _showSelected;
 
-    /// <summary>The VM whose settings dialog is open.</summary>
+    /// <summary>The VM whose settings dialog is open, or was open last.</summary>
     private string? _settingsFor;
+    private bool _settingsOpen;
 
     /// <summary>The SQL Server catalog, loaded when a settings dialog opens first.</summary>
     private List<SqlCatalogDatabaseDto>? _catalog;
@@ -1141,6 +1143,7 @@ else
         }
 
         _settingsFor = nativeId;
+        _settingsOpen = true;
     }
 
     private List<string> CatalogDatabases(string nativeId) =>

@@ -136,6 +136,28 @@ public sealed class JobEditorPageTests : BunitContext
         Assert.Null(applied);
     }
 
+    [Fact]
+    public void The_settings_dialog_of_a_vm_closes_with_cancel_and_with_apply()
+    {
+        Job(PoolId, new JobObjectDto("vm-1", "app01"), new JobObjectDto("vm-2", "app02"));
+        Render<MudPopoverProvider>();
+        var dialogs = Render<MudDialogProvider>();
+        var cut = Render<JobEditor>(p => p.Add(e => e.Id, JobId));
+        cut.WaitForAssertion(() => Assert.Contains("Nightly", cut.Markup, StringComparison.Ordinal));
+        Button(cut, "Next").Click();
+        cut.WaitForAssertion(() => Button(cut, "Selected (2)").Click());
+
+        foreach (var close in new[] { "Cancel", "Apply", "Cancel" })
+        {
+            Row(cut, "app01").QuerySelectorAll("button").Single(b => b.TextContent.Trim() == "Settings").Click();
+            dialogs.WaitForAssertion(() => Assert.Contains("Settings of app01", dialogs.Markup, StringComparison.Ordinal));
+
+            dialogs.FindAll("button").Single(b => b.TextContent.Trim() == close).Click();
+
+            dialogs.WaitForAssertion(() => Assert.DoesNotContain("Settings of app01", dialogs.Markup, StringComparison.Ordinal));
+        }
+    }
+
     private void Job(Guid connection, params JobObjectDto[] objects) =>
         _api.Answers[$"api/jobs/{JobId}"] = new JobDto(
             JobId, "Nightly", null, true, connection, "Lab pool", RepositoryId, "Local", 7, new ScheduleDto("Daily", "22:00", [], "UTC"), objects, null, null, null, false,
