@@ -66,6 +66,29 @@ public sealed class SqlSnapshotTests(SqlServerFixture sql) : IClassFixture<SqlSe
     }
 
     [Fact]
+    public async Task A_database_the_vm_snapshot_does_not_contain_is_neither_suspended_nor_recorded()
+    {
+        Assert.SkipUnless(SqlServerFixture.Enabled, "Tests against a SQL Server container need about 2 GB of memory. Set BDFU_SQL_TESTS=1 for the run to enable them.");
+        await CreateDatabasesAsync("nib");
+        var environment = new ContainerSql(sql);
+        var log = new List<string>();
+        var notInBackup = new Dictionary<string, string> { [@"mssqlserver\NIB_A"] = @"its files lie on Z:\, an iSCSI disk that the guest connects itself" };
+        using var suspend = new SqlSnapshotSuspend(environment, Sa, log.Add, path => sql.ReadFileAsync(path).GetAwaiter().GetResult(), path => sql.DeleteFileAsync(path).GetAwaiter().GetResult(),
+            notInBackup: notInBackup);
+
+        var progress = suspend.Suspend(environment.Instances());
+
+        Assert.DoesNotContain(Assert.Single(progress.Instances).Databases, d => d.Name == "nib_a");
+        Assert.Equal(["nib_closed"], await SuspendedAsync("nib_"));
+        Assert.Contains(@"MSSQLSERVER\nib_a is not suspended: it is not in the VM snapshot (its files lie on Z:\, an iSCSI disk that the guest connects itself).", log);
+
+        suspend.Record("backdafuckup restore point nib", Guid.Parse("00000000-0000-0000-0000-00000000beef"));
+        var history = await RowsAsync("SELECT database_name FROM msdb.dbo.backupset WHERE name = N'backdafuckup restore point nib' ORDER BY database_name");
+        Assert.DoesNotContain("nib_a", history);
+        Assert.Contains("nib_closed", history);
+    }
+
+    [Fact]
     public async Task Resumes_without_a_record_when_there_is_no_snapshot_and_when_the_connection_closes()
     {
         Assert.SkipUnless(SqlServerFixture.Enabled, "Tests against a SQL Server container need about 2 GB of memory. Set BDFU_SQL_TESTS=1 for the run to enable them.");

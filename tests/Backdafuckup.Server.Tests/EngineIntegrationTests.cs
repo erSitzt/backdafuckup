@@ -347,6 +347,72 @@ public sealed partial class EngineIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_database_on_an_iscsi_disk_of_the_guest_is_not_in_the_restore_point_nor_in_the_sql_catalog()
+    {
+        var (vmUuid, _) = _pool.AddVm("sql01", DiskSize);
+        var (jobId, _) = await SeedAsync(vmUuid, retention: 2);
+        await EnableGuestProcessingAsync(jobId, GuestFailurePolicy.CrashConsistentWithWarning);
+        await using var agent = new FakeGuestAgent(Services, vmUuid) { IncludeIscsiDatabase = true };
+        await agent.StartAsync(Ct);
+
+        var session = await RunAsync(Services.GetRequiredService<SessionQueue>().EnqueueBackupAsync(jobId, SessionRunMode.Incremental, "test", Ct));
+
+        // The VM's own volumes were frozen: the restore point is application-consistent, the database on Z: is missing.
+        Assert.Equal(SessionState.Warning, session.State);
+        var point = await LatestRestorePointAsync();
+        Assert.Equal(("application", false), (point.Consistency, point.ConsistencyWarning));
+        Assert.Equal((2, 1), (point.SqlUserDatabaseCount, point.SqlConsistentCount));
+        var repository = await Services.GetRequiredService<RepositoryManager>().GetAsync(point.RepositoryId, Ct);
+        await using (var reader = await repository.OpenRestorePointAsync(point.Id, Ct))
+        {
+            var remote = (await StoredGuestMetadata.ReadAsync(reader, Ct))!.SqlDatabases.Single(d => d.Database == "remote");
+            Assert.Equal(("crash", @"Z:\"), (remote.Consistency, remote.LeftOutVolume));
+            Assert.Equal(@"its files lie on Z:\, an iSCSI disk that the guest connects itself, not a disk of the VM: the VM's backup does not contain them", remote.ConsistencyReason);
+        }
+
+        await using var db = await DbAsync();
+        var log = await db.SessionLog.Where(l => l.SessionId == session.Id).Select(l => l.Message).ToListAsync(Ct);
+        Assert.Contains(log, m => m.Contains("volumes C:\\; left out of VSS and not in the backup: Z:\\ (an iSCSI disk that the guest connects itself, not a disk of the VM).", StringComparison.Ordinal));
+        Assert.Contains(log, m => m.Contains(@"SQL database MSSQLSERVER\remote is not in the restore point: its files lie on Z:\, an iSCSI disk", StringComparison.Ordinal));
+        Assert.DoesNotContain(log, m => m.Contains(@"remote is only crash-consistent", StringComparison.Ordinal));
+
+        // Only the database the restore point contains goes into the SQL catalog.
+        Assert.Equal(["shop"], await db.SqlDatabases.Select(d => d.Name).ToListAsync(Ct));
+    }
+
+    [Fact]
+    public async Task A_sql_server_snapshot_leaves_a_database_on_an_iscsi_disk_of_the_guest_alone()
+    {
+        var (vmUuid, _) = _pool.AddVm("sql01", DiskSize);
+        var (jobId, _) = await SeedAsync(vmUuid, retention: 2);
+        await EnableGuestProcessingAsync(jobId, GuestFailurePolicy.CrashConsistentWithWarning);
+        await EnableSqlSnapshotAsync(jobId, "bdfu_backup", "Sql-Secret-1");
+        await using var agent = new FakeGuestAgent(Services, vmUuid) { IncludeIscsiDatabase = true, SqlSnapshotCapable = true };
+        await agent.StartAsync(Ct);
+
+        var session = await RunAsync(Services.GetRequiredService<SessionQueue>().EnqueueBackupAsync(jobId, SessionRunMode.Incremental, "test", Ct));
+
+        // Not suspended, so msdb records no backup of it that the restore point cannot restore.
+        var (key, reason) = Assert.Single(agent.LastSqlNotInBackup!);
+        Assert.Equal(@"MSSQLSERVER\remote", key);
+        Assert.StartsWith(@"its files lie on Z:\, an iSCSI disk", reason, StringComparison.Ordinal);
+        Assert.Equal(SessionState.Warning, session.State);
+        var point = await LatestRestorePointAsync();
+        Assert.False(point.ConsistencyWarning);
+        var repository = await Services.GetRequiredService<RepositoryManager>().GetAsync(point.RepositoryId, Ct);
+        await using (var reader = await repository.OpenRestorePointAsync(point.Id, Ct))
+        {
+            var stored = (await StoredGuestMetadata.ReadAsync(reader, Ct))!;
+            Assert.Equal(("crash", reason), stored.SqlDatabases.Where(d => d.Database == "remote").Select(d => (d.Consistency, d.ConsistencyReason)).Single());
+            Assert.Equal("application", stored.SqlDatabases.Single(d => d.Database == "shop").Consistency);
+        }
+
+        await using var db = await DbAsync();
+        var log = await db.SessionLog.Where(l => l.SessionId == session.Id).Select(l => l.Message).ToListAsync(Ct);
+        Assert.Contains(log, m => m.Contains(@"SQL database MSSQLSERVER\remote is not in the restore point: ", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_domain_controller_gets_a_vss_full_backup_and_its_directory_facts_in_the_restore_point()
     {
         var (vmUuid, _) = _pool.AddVm("dc01", DiskSize);

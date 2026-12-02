@@ -57,7 +57,7 @@ internal sealed class NativeVss : IVssBridge
         var native = JsonSerializer.Deserialize<NativePrepare>(text ?? "{}", AgentJson.Options) ?? new NativePrepare();
         var info = new GuestBackupInfo
         {
-            Volumes = WindowsHostInfo.Volumes(),
+            Volumes = WithLeftOut(WindowsHostInfo.Volumes(), native.LeftOutVolumes),
             Writers = native.Writers.Select(w => w.ToWriter()).ToList(),
             SqlDatabases = native.Writers.Where(w => IsSqlWriter(w.Name))
                 .SelectMany(w => w.Components)
@@ -71,6 +71,7 @@ internal sealed class NativeVss : IVssBridge
                     LogFiles = c.LogFiles,
                     OtherFiles = c.OtherFiles,
                     InBackup = c.Added,
+                    LeftOutVolume = c.LeftOutVolume,
                     ComponentFlags = c.Flags,
                 })
                 .ToList(),
@@ -127,6 +128,24 @@ internal sealed class NativeVss : IVssBridge
         {
             WindowsAdIfm.Delete(_log);
         }
+    }
+
+    /// <summary>The volumes VSS left out get their reason; one that WMI did not list is added as the DLL saw it.</summary>
+    private static List<GuestVolume> WithLeftOut(List<GuestVolume> volumes, List<NativeLeftOutVolume> leftOut)
+    {
+        foreach (var left in leftOut)
+        {
+            var volume = volumes.FirstOrDefault(v => string.Equals(v.Name, left.Volume, StringComparison.OrdinalIgnoreCase));
+            if (volume is null)
+            {
+                volume = new GuestVolume { Name = left.Volume, MountPoints = left.MountPoints };
+                volumes.Add(volume);
+            }
+
+            volume.LeftOut = left.Reason;
+        }
+
+        return volumes;
     }
 
     private static bool IsSqlWriter(string name) => string.Equals(name, "SqlServerWriter", StringComparison.OrdinalIgnoreCase);
@@ -226,6 +245,17 @@ internal sealed class NativeVss : IVssBridge
     private sealed class NativePrepare
     {
         public List<NativeWriter> Writers { get; set; } = new List<NativeWriter>();
+
+        public List<NativeLeftOutVolume> LeftOutVolumes { get; set; } = new List<NativeLeftOutVolume>();
+    }
+
+    private sealed class NativeLeftOutVolume
+    {
+        public string Volume { get; set; } = string.Empty;
+
+        public List<string> MountPoints { get; set; } = new List<string>();
+
+        public string Reason { get; set; } = string.Empty;
     }
 
     private sealed class NativeThaw
@@ -280,6 +310,8 @@ internal sealed class NativeVss : IVssBridge
         public List<string> Files { get; set; } = new List<string>();
 
         public bool? Added { get; set; }
+
+        public string? LeftOutVolume { get; set; }
 
         public int Flags { get; set; }
 

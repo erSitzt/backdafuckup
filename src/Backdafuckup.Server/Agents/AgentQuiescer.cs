@@ -143,6 +143,7 @@ public sealed class AgentQuiescer(
                     LockWaitMs = (int)options.SqlSnapshotLockWait.TotalMilliseconds,
                     BackupName = settings.BackupName,
                     CopyOnly = settings.CopyOnly,
+                    NotInBackup = NotInBackup(Prepared),
                 },
                 cancellationToken).ConfigureAwait(false);
             var (progress, failed) = await job.WaitForProgressAsync(options.PrepareTimeout + options.SqlSnapshotLockWait, cancellationToken).ConfigureAwait(false);
@@ -219,6 +220,22 @@ public sealed class AgentQuiescer(
     internal static string DescribeSuspended(IEnumerable<SqlSnapshotInstance> instances) => string.Join("; ", instances
         .Where(i => i.Databases.Any(d => d.State is SqlSnapshotStates.Suspended or SqlSnapshotStates.Recorded))
         .Select(i => $"{i.Name} ({i.ProductVersion}): {string.Join(", ", i.Databases.Where(d => d.State is SqlSnapshotStates.Suspended or SqlSnapshotStates.Recorded).Select(d => d.Name))}"));
+
+    /// <summary>The databases the VM snapshot does not contain, for the SQL Server snapshot to leave alone; null if none.</summary>
+    private static Dictionary<string, string>? NotInBackup(GuestBackupInfo? prepared)
+    {
+        if (prepared is null)
+        {
+            return null;
+        }
+
+        var missing = prepared.SqlDatabases
+            .Select(d => (Key: $"{d.Instance}\\{d.Database}", Reason: StoredGuestMetadata.NotInBackupReason(d, prepared.Volumes)))
+            .Where(d => d.Reason is not null)
+            .DistinctBy(d => d.Key, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(d => d.Key, d => d.Reason!, StringComparer.OrdinalIgnoreCase);
+        return missing.Count == 0 ? null : missing;
+    }
 
     internal static string DescribeProblems(IEnumerable<SqlSnapshotInstance> instances) => string.Join("; ", instances
         .SelectMany(i => (i.Error is null ? [] : new[] { $"{i.Name}: {i.Error}" })
@@ -352,8 +369,11 @@ public sealed class AgentQuiescer(
         var writers = info.Writers.Count == 0 ? "no VSS writers" : $"{info.Writers.Count} VSS writer(s): {string.Join(", ", info.Writers.Select(w => w.Name).Distinct().Take(12))}";
         var sql = info.SqlDatabases.Count == 0 ? string.Empty
             : $"; {info.SqlDatabases.Count} SQL database(s) in {string.Join(", ", info.SqlDatabases.Select(d => d.Instance).Distinct())}";
-        var volumes = info.Volumes.Count == 0 ? string.Empty : $"; volumes {string.Join(", ", info.Volumes.SelectMany(v => v.MountPoints).Take(12))}";
-        return writers + sql + volumes + ".";
+        var volumes = info.Volumes.Count == 0 ? string.Empty : $"; volumes {string.Join(", ", info.Volumes.Where(v => v.LeftOut is null).SelectMany(v => v.MountPoints).Take(12))}";
+        var leftOut = info.Volumes.Where(v => v.LeftOut is not null).ToList();
+        var outside = leftOut.Count == 0 ? string.Empty
+            : $"; left out of VSS and not in the backup: {string.Join(", ", leftOut.Select(v => $"{v.MountPoints.FirstOrDefault() ?? v.Name} ({v.LeftOut})"))}";
+        return writers + sql + volumes + outside + ".";
     }
 
     private static string Seconds(TimeSpan time) => time.TotalSeconds.ToString("0 s", CultureInfo.InvariantCulture);

@@ -36,18 +36,29 @@ public sealed class SqlSnapshotSuspend : IDisposable
     private readonly List<Held> _held = new List<Held>();
     private readonly Stopwatch _suspended = new Stopwatch();
     private readonly bool _copyOnly;
+    private readonly Dictionary<string, string> _notInBackup = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     private long _suspendedMs;
 
     /// <param name="readMetadata">Reads the <c>.bkm</c> SQL Server wrote (tests map the container's path).</param>
     /// <param name="deleteMetadata">Deletes it after reading.</param>
     /// <param name="copyOnly">Copy-only backups (outside the backup chain) instead of regular full backups.</param>
+    /// <param name="notInBackup">
+    /// Databases the VM snapshot does not contain (<c>Instance\Database</c>, with the reason): they are left alone, so msdb
+    /// records no backup of them that the restore point cannot restore.
+    /// </param>
     public SqlSnapshotSuspend(
-        ISqlEnvironment sql, SqlAccount account, Action<string> log, Func<string, byte[]>? readMetadata = null, Action<string>? deleteMetadata = null, bool copyOnly = true)
+        ISqlEnvironment sql, SqlAccount account, Action<string> log, Func<string, byte[]>? readMetadata = null, Action<string>? deleteMetadata = null, bool copyOnly = true,
+        IReadOnlyDictionary<string, string>? notInBackup = null)
     {
         _sql = sql;
         _account = account;
         _log = log;
         _copyOnly = copyOnly;
+        foreach (var pair in notInBackup ?? new Dictionary<string, string>())
+        {
+            _notInBackup[pair.Key] = pair.Value;
+        }
+
         _readMetadata = readMetadata ?? File.ReadAllBytes;
         _deleteMetadata = deleteMetadata ?? File.Delete;
     }
@@ -246,8 +257,15 @@ public sealed class SqlSnapshotSuspend : IDisposable
             }
         }
 
-        foreach (var (name, state, readOnly, isSnapshot, model, chain, logAge) in databases)
+        foreach (var (name, state, readOnly, isSnapshot, model, chain, logAge) in databases.ToList())
         {
+            if (_notInBackup.TryGetValue(held.Info.Name + "\\" + name, out var leftOut))
+            {
+                _log($"{held.Info.Name}\\{name} is not suspended: it is not in the VM snapshot ({leftOut}).");
+                databases.RemoveAll(d => d.Name == name);
+                continue;
+            }
+
             var database = new SqlSnapshotDatabase { Name = name, RecoveryModel = model, HadLogChain = chain, LogBackupAgeMinutes = logAge };
             held.Instance.Databases.Add(database);
             if (isSnapshot)

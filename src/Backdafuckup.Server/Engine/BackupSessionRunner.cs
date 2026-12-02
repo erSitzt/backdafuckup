@@ -609,7 +609,14 @@ internal sealed class VmBackupTask(
                     vssBlob = await writer.WriteBlobAsync("vss-documents", StoredVssDocuments.Format, new MemoryStream(documents.Serialize()), cancellationToken).ConfigureAwait(false);
                 }
 
-                foreach (var database in stored.SqlDatabases.Where(d => d.Consistency != "application" && consistency == "application"))
+                // A database on a volume VSS left out (an iSCSI disk of the guest) is not in the restore point at all.
+                foreach (var database in stored.SqlDatabases.Where(d => d.LeftOutVolume is not null))
+                {
+                    _log.Warning($"SQL database {database.Instance}\\{database.Database} is not in the restore point: {database.ConsistencyReason}.");
+                    warnings = true;
+                }
+
+                foreach (var database in stored.SqlDatabases.Where(d => d.LeftOutVolume is null && d.Consistency != "application" && consistency == "application"))
                 {
                     _log.Warning($"SQL database {database.Instance}\\{database.Database} is only crash-consistent: {database.ConsistencyReason}.");
                     warnings = true;

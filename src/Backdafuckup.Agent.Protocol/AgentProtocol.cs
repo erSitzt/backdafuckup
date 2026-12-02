@@ -465,6 +465,12 @@ public sealed class GuestVolume
     public string? Label { get; set; }
 
     public long SizeBytes { get; set; }
+
+    /// <summary>
+    /// Why VSS left the volume out of a VM backup: it is not on a disk of the VM (an iSCSI disk that the guest connects
+    /// itself), so the VM snapshot does not contain it. Null for the VM's own volumes and from older agents.
+    /// </summary>
+    public string? LeftOut { get; set; }
 }
 
 public sealed class GuestWriter
@@ -507,6 +513,12 @@ public sealed class GuestSqlDatabase
 
     /// <summary>True if the component was part of the VSS backup (selectable and added); null for older agents.</summary>
     public bool? InBackup { get; set; }
+
+    /// <summary>
+    /// A volume with files of the database that VSS left out (see <see cref="GuestVolume.LeftOut"/>): its mount point,
+    /// else its volume GUID path. The VM's backup does not contain the database then.
+    /// </summary>
+    public string? LeftOutVolume { get; set; }
 
     /// <summary>VSS_COMPONENT_FLAGS of the component.</summary>
     public int ComponentFlags { get; set; }
@@ -1067,6 +1079,13 @@ public sealed class SqlJobRequest
     /// differential backups); true or null (a server before this setting) copy-only ones (<c>MODE = COPY_ONLY</c>).
     /// </summary>
     public bool? CopyOnly { get; set; }
+
+    /// <summary>
+    /// SnapshotSuspend: databases the VM snapshot does not contain (files on a volume VSS left out), as
+    /// <c>Instance\Database</c> with the reason. They are not suspended, so msdb records no backup of them that the
+    /// restore point cannot restore.
+    /// </summary>
+    public Dictionary<string, string>? NotInBackup { get; set; }
 
     /// <summary>ReplaceFiles: keep the database's previous files as <c>*.bdfu-replaced</c> instead of deleting them.</summary>
     public bool KeepReplaced { get; set; }

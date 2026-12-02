@@ -365,7 +365,7 @@ public sealed class SqlJobRunner
         var limit = TimeSpan.FromMilliseconds(request.HoldLimitMs > 0 ? request.HoldLimitMs : 120000);
         var waiting = System.Diagnostics.Stopwatch.StartNew();
         using (var held = HoldInstances(request, log, stop))
-        using (var suspend = new SqlSnapshotSuspend(_sql, request.Account!, log, copyOnly: request.CopyOnly ?? true))
+        using (var suspend = new SqlSnapshotSuspend(_sql, request.Account!, log, copyOnly: request.CopyOnly ?? true, notInBackup: request.NotInBackup))
         {
             var waited = waiting.ElapsedMilliseconds;
             var progress = suspend.Suspend(_sql.Instances(), request.Instance);

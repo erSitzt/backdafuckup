@@ -28,6 +28,15 @@ internal sealed class FakeGuestAgent : IAsyncDisposable
     /// <summary>Also reports a database that the SQL writer did not include in the VSS backup.</summary>
     public bool IncludeUnselectedDatabase { get; set; }
 
+    /// <summary>
+    /// Also reports a database on Z:, an iSCSI disk that the guest connects itself: VSS left that volume and the
+    /// database out, as the agent's DLL does.
+    /// </summary>
+    public bool IncludeIscsiDatabase { get; set; }
+
+    /// <summary>The databases the server told the last snapshot-suspend job to leave alone.</summary>
+    public Dictionary<string, string>? LastSqlNotInBackup { get; private set; }
+
     /// <summary>The SQL databases to report instead of the default "shop".</summary>
     public List<GuestSqlDatabase>? SqlDatabases { get; set; }
 
@@ -194,6 +203,21 @@ internal sealed class FakeGuestAgent : IAsyncDisposable
                     };
                 }
 
+                if (IncludeIscsiDatabase)
+                {
+                    result.Prepare.Volumes.Add(new GuestVolume
+                    {
+                        Name = @"\\?\Volume{2}\", MountPoints = [@"Z:\"], FileSystem = "NTFS", SizeBytes = 8L << 30,
+                        LeftOut = "an iSCSI disk that the guest connects itself, not a disk of the VM",
+                    });
+                    result.Prepare.SqlDatabases.Add(new GuestSqlDatabase
+                    {
+                        Instance = "MSSQLSERVER", Server = "SQL01", Database = "remote", Files = [@"Z:\SQL\remote.mdf"],
+                        DataFiles = [new GuestSqlFile { Path = @"Z:\SQL\", Spec = "remote.mdf" }],
+                        InBackup = false, LeftOutVolume = @"Z:\",
+                    });
+                }
+
                 if (IncludeUnselectedDatabase)
                 {
                     result.Prepare.SqlDatabases.Add(new GuestSqlDatabase
@@ -249,6 +273,7 @@ internal sealed class FakeGuestAgent : IAsyncDisposable
         }
 
         LastSqlCopyOnly = request.CopyOnly;
+        LastSqlNotInBackup = request.NotInBackup;
         var copyOnly = request.CopyOnly ?? true;
         var instance = new SqlSnapshotInstance { Name = "MSSQLSERVER", ProductVersion = SqlOlderThan2022 ? "15.0.4382.1" : "16.0.4135.4" };
         if (SqlOlderThan2022)
@@ -256,7 +281,10 @@ internal sealed class FakeGuestAgent : IAsyncDisposable
             instance.Error = "SQL Server 15.0.4382.1 has no T-SQL snapshot backup (SQL Server 2022 or later)";
         }
 
-        foreach (var name in SqlOlderThan2022 ? [] : new[] { "shop", "notselected" })
+        // Like the agent: the databases the VM snapshot does not contain are left alone.
+        var names = new[] { "shop", "notselected" }.Concat(IncludeIscsiDatabase ? ["remote"] : Array.Empty<string>())
+            .Where(n => request.NotInBackup?.ContainsKey($"MSSQLSERVER\\{n}") != true);
+        foreach (var name in SqlOlderThan2022 ? [] : names)
         {
             instance.Databases.Add(SqlDatabasesFailingSuspend.Contains(name)
                 ? new SqlSnapshotDatabase { Name = name, State = SqlSnapshotStates.Failed, Reason = "suspending failed: permission denied" }

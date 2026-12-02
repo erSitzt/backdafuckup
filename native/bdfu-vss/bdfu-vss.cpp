@@ -3,7 +3,8 @@
 // Two roles in one DLL:
 //  1. A VSS *requester* used by the agent through C exports (bdfu_vss_*). For a VM backup it prepares a copy-only
 //     backup with the writers, starts DoSnapshotSet and reports "frozen" as soon as our provider holds the writes, then
-//     thaws and reports the writer states. For a computer backup (bdfu_vss_snapshot_*) it takes real, non-persistent
+//     thaws and reports the writer states. Volumes on iSCSI disks that the guest connects itself are left out, with the
+//     components that have files on them: the VM snapshot does not contain them. For a computer backup (bdfu_vss_snapshot_*) it takes real, non-persistent
 //     shadow copies with the Microsoft software provider, which the agent reads, and completes the backup afterwards.
 //  2. A VSS *software provider* (COM class, loaded by VSS in a COM+ application): in CommitSnapshots – inside the VSS
 //     flush-and-hold window – it signals "frozen" and blocks until the agent signals "thaw" (after the hypervisor took the
@@ -26,7 +27,9 @@
 #include <vsprov.h>
 #include <vsadmin.h>
 #include <comadmin.h>
+#include <winioctl.h>
 
+#include <cstddef>
 #include <cstdio>
 #include <new>
 #include <string>
@@ -281,6 +284,16 @@ struct Component
     std::wstring name;
 };
 
+// A fixed volume that is not on a disk of the VM: a VM backup leaves it out of VSS (see NotAVmDisk).
+struct LeftOutVolume
+{
+    std::wstring volume;  // The volume GUID path, as FindFirstVolumeW returns it.
+    std::vector<std::wstring> mountPoints;
+    std::wstring reason;
+
+    std::wstring Display() const { return mountPoints.empty() ? volume : mountPoints.front(); }
+};
+
 struct RequesterState
 {
     IVssBackupComponents* backup = nullptr;
@@ -293,6 +306,8 @@ struct RequesterState
     // A computer backup: shadow copies of the system provider that live until bdfu_vss_snapshot_finish.
     bool systemSnapshot = false;
     std::vector<Component> components;
+    // A VM backup: the volumes it leaves out, found before the writers are described.
+    std::vector<LeftOutVolume> leftOut;
 };
 
 SRWLOCK g_lock = SRWLOCK_INIT;
@@ -344,6 +359,7 @@ void Cleanup(bool abort)
 
     CloseFrozenEvents();
     g_state.components.clear();
+    g_state.leftOut.clear();
     g_state.setId = GUID_NULL;
     g_state.isFrozen = false;
     g_state.systemSnapshot = false;
@@ -418,8 +434,243 @@ std::wstring FileDescs(IVssWMComponent* component, UINT count, HRESULT (STDMETHO
     return out;
 }
 
-// Writer metadata as JSON; adds the selectable components to the backup. For the SQL Server writer the whole writer
-// metadata document is included (SaveAsXML): a later VSS restore through the writer needs it.
+// A fixed volume with a file system: one that a backup snapshots.
+bool IsFixedWithFileSystem(const wchar_t* volume)
+{
+    wchar_t fileSystem[MAX_PATH + 1] = L"";
+    return GetDriveTypeW(volume) == DRIVE_FIXED && GetVolumeInformationW(volume, nullptr, 0, nullptr, nullptr, nullptr, fileSystem, MAX_PATH);
+}
+
+// The bus of a disk or volume device (\\.\PhysicalDriveN, \\?\Volume{…}); BusTypeUnknown if it cannot be read.
+STORAGE_BUS_TYPE DeviceBus(const std::wstring& device)
+{
+    HANDLE handle = CreateFileW(device.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+    {
+        return BusTypeUnknown;
+    }
+
+    STORAGE_PROPERTY_QUERY query = {};
+    query.PropertyId = StorageDeviceProperty;
+    query.QueryType = PropertyStandardQuery;
+    BYTE buffer[1024] = {};
+    DWORD returned = 0;
+    STORAGE_BUS_TYPE bus = BusTypeUnknown;
+    if (DeviceIoControl(handle, IOCTL_STORAGE_QUERY_PROPERTY, &query, sizeof(query), buffer, sizeof(buffer), &returned, nullptr) &&
+        returned >= offsetof(STORAGE_DEVICE_DESCRIPTOR, BusType) + sizeof(STORAGE_BUS_TYPE))
+    {
+        bus = reinterpret_cast<const STORAGE_DEVICE_DESCRIPTOR*>(buffer)->BusType;
+    }
+
+    CloseHandle(handle);
+    return bus;
+}
+
+// Why a volume is not on a disk of the VM, or empty. An iSCSI disk is connected by the guest itself: the hypervisor's
+// snapshot does not contain it, and freezing it together with the VM's volumes can deadlock (an iSCSI target in the
+// same guest then writes its disk file to a volume that is already held: VSS_E_FLUSH_WRITES_TIMEOUT).
+std::wstring NotAVmDisk(const wchar_t* volume)
+{
+    std::wstring device = volume;
+    if (!device.empty() && device.back() == L'\\')
+    {
+        device.pop_back();
+    }
+
+    // Every disk of the volume (a spanned volume has several), else the volume itself.
+    std::vector<STORAGE_BUS_TYPE> buses;
+    HANDLE handle = CreateFileW(device.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (handle != INVALID_HANDLE_VALUE)
+    {
+        const DWORD most = 32;
+        std::vector<BYTE> buffer(sizeof(VOLUME_DISK_EXTENTS) + most * sizeof(DISK_EXTENT));
+        DWORD returned = 0;
+        if (DeviceIoControl(handle, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nullptr, 0, buffer.data(), static_cast<DWORD>(buffer.size()), &returned, nullptr))
+        {
+            const auto* extents = reinterpret_cast<const VOLUME_DISK_EXTENTS*>(buffer.data());
+            const DISK_EXTENT* extent = extents->Extents;
+            for (DWORD i = 0; i < extents->NumberOfDiskExtents && i < most; i++, extent++)
+            {
+                wchar_t disk[64];
+                swprintf(disk, 64, L"\\\\.\\PhysicalDrive%lu", static_cast<unsigned long>(extent->DiskNumber));
+                buses.push_back(DeviceBus(disk));
+            }
+        }
+
+        CloseHandle(handle);
+    }
+
+    if (buses.empty())
+    {
+        buses.push_back(DeviceBus(device));
+    }
+
+    for (STORAGE_BUS_TYPE bus : buses)
+    {
+        if (bus == BusTypeiScsi)
+        {
+            return L"an iSCSI disk that the guest connects itself, not a disk of the VM";
+        }
+    }
+
+    return std::wstring();
+}
+
+// The mount points of a volume ("C:\", "D:\Data\"); empty for a volume without one.
+std::vector<std::wstring> MountPoints(const wchar_t* volume)
+{
+    std::vector<std::wstring> points;
+    std::vector<wchar_t> names(1024);
+    DWORD length = 0;
+    if (!GetVolumePathNamesForVolumeNameW(volume, names.data(), static_cast<DWORD>(names.size()), &length))
+    {
+        if (GetLastError() != ERROR_MORE_DATA)
+        {
+            return points;
+        }
+
+        names.resize(length);
+        if (!GetVolumePathNamesForVolumeNameW(volume, names.data(), static_cast<DWORD>(names.size()), &length))
+        {
+            return points;
+        }
+    }
+
+    for (const wchar_t* name = names.data(); *name != L'\0'; name += wcslen(name) + 1)
+    {
+        points.push_back(name);
+    }
+
+    return points;
+}
+
+// The fixed volumes with a file system that are not on a disk of the VM.
+std::vector<LeftOutVolume> FindLeftOutVolumes()
+{
+    std::vector<LeftOutVolume> found;
+    wchar_t volume[MAX_PATH + 1];
+    HANDLE find = FindFirstVolumeW(volume, MAX_PATH);
+    if (find == INVALID_HANDLE_VALUE)
+    {
+        return found;
+    }
+
+    do
+    {
+        if (!IsFixedWithFileSystem(volume))
+        {
+            continue;
+        }
+
+        std::wstring reason = NotAVmDisk(volume);
+        if (!reason.empty())
+        {
+            found.push_back({volume, MountPoints(volume), reason});
+        }
+    } while (FindNextVolumeW(find, volume, MAX_PATH));
+
+    FindVolumeClose(find);
+    return found;
+}
+
+const LeftOutVolume* LeftOutByName(const wchar_t* volume)
+{
+    for (const LeftOutVolume& left : g_state.leftOut)
+    {
+        if (_wcsicmp(left.volume.c_str(), volume) == 0)
+        {
+            return &left;
+        }
+    }
+
+    return nullptr;
+}
+
+// The left-out volume a path lies on, or null.
+const LeftOutVolume* LeftOutVolumeOf(const std::wstring& path)
+{
+    if (g_state.leftOut.empty() || path.empty())
+    {
+        return nullptr;
+    }
+
+    wchar_t expanded[MAX_PATH + 1];
+    DWORD length = ExpandEnvironmentStringsW(path.c_str(), expanded, MAX_PATH);
+    if (length == 0 || length > MAX_PATH)
+    {
+        return nullptr;
+    }
+
+    wchar_t root[MAX_PATH + 1];
+    wchar_t name[MAX_PATH + 1];
+    if (!GetVolumePathNameW(expanded, root, MAX_PATH) || !GetVolumeNameForVolumeMountPointW(root, name, MAX_PATH))
+    {
+        return nullptr;
+    }
+
+    return LeftOutByName(name);
+}
+
+// The first left-out volume that a file of the component lies on, or null.
+const LeftOutVolume* ComponentLeftOut(IVssWMComponent* component, PVSSCOMPONENTINFO info)
+{
+    if (g_state.leftOut.empty())
+    {
+        return nullptr;
+    }
+
+    struct Kind
+    {
+        UINT count;
+        HRESULT (STDMETHODCALLTYPE IVssWMComponent::*get)(UINT, IVssWMFiledesc**);
+    };
+    for (const Kind& kind : {Kind{info->cFileCount, &IVssWMComponent::GetFile}, Kind{info->cDatabases, &IVssWMComponent::GetDatabaseFile},
+                             Kind{info->cLogFiles, &IVssWMComponent::GetDatabaseLogFile}})
+    {
+        for (UINT i = 0; i < kind.count; i++)
+        {
+            IVssWMFiledesc* file = nullptr;
+            if (FAILED((component->*kind.get)(i, &file)) || file == nullptr)
+            {
+                continue;
+            }
+
+            BSTR path = nullptr;
+            file->GetPath(&path);
+            std::wstring text = Bstr(path);
+            SysFreeString(path);
+            file->Release();
+            if (const LeftOutVolume* left = LeftOutVolumeOf(text))
+            {
+                return left;
+            }
+        }
+    }
+
+    return nullptr;
+}
+
+std::wstring LeftOutJson()
+{
+    std::wstring out;
+    for (const LeftOutVolume& left : g_state.leftOut)
+    {
+        std::wstring points;
+        for (const std::wstring& point : left.mountPoints)
+        {
+            points += (points.empty() ? L"" : L",") + JsonString(point);
+        }
+
+        out += (out.empty() ? L"" : L",") + std::wstring(L"{\"volume\":") + JsonString(left.volume) + L",\"mountPoints\":[" + points + L"],\"reason\":" +
+               JsonString(left.reason) + L"}";
+    }
+
+    return out;
+}
+
+// Writer metadata as JSON; adds the selectable components to the backup, except those with files on a left-out
+// volume. For the SQL Server writer the whole writer metadata document is included (SaveAsXML): a later VSS restore
+// through the writer needs it.
 HRESULT DescribeWriters(std::wstring& json)
 {
     UINT writers = 0;
@@ -495,8 +746,9 @@ HRESULT DescribeWriters(std::wstring& json)
                     }
                 }
 
+                const LeftOutVolume* leftOut = ComponentLeftOut(component, info);
                 bool added = false;
-                if (info->bSelectable)
+                if (info->bSelectable && leftOut == nullptr)
                 {
                     added = SUCCEEDED(g_state.backup->AddComponent(instanceId, writerId, info->type, info->bstrLogicalPath, info->bstrComponentName));
                     if (added)
@@ -510,6 +762,7 @@ HRESULT DescribeWriters(std::wstring& json)
                 json += std::wstring(first ? L"" : L",") + L"{\"logicalPath\":" + JsonString(logical) + L",\"name\":" + JsonString(componentName) +
                         L",\"files\":[" + all + L"]" + numbers + L",\"selectable\":" + (info->bSelectable ? L"true" : L"false") +
                         L",\"added\":" + (added ? L"true" : L"false") +
+                        (leftOut != nullptr ? L",\"leftOutVolume\":" + JsonString(leftOut->Display()) : std::wstring()) +
                         L",\"dataFiles\":[" + FileDescs(component, info->cDatabases, &IVssWMComponent::GetDatabaseFile) +
                         L"],\"logFiles\":[" + FileDescs(component, info->cLogFiles, &IVssWMComponent::GetDatabaseLogFile) +
                         L"],\"otherFiles\":[" + FileDescs(component, info->cFileCount, &IVssWMComponent::GetFile) + L"]}";
@@ -525,7 +778,7 @@ HRESULT DescribeWriters(std::wstring& json)
         metadata->Release();
     }
 
-    json += L"]}";
+    json += L"],\"leftOutVolumes\":[" + LeftOutJson() + L"]}";
     return S_OK;
 }
 
@@ -592,7 +845,7 @@ std::wstring CompleteBackup()
     return components;
 }
 
-// Adds every fixed volume with a file system to the snapshot set, with our provider.
+// Adds every fixed volume with a file system to the snapshot set, with our provider; not the left-out ones.
 HRESULT AddVolumes(std::wstring& error)
 {
     wchar_t volume[MAX_PATH + 1];
@@ -606,9 +859,7 @@ HRESULT AddVolumes(std::wstring& error)
     int added = 0;
     do
     {
-        wchar_t fileSystem[MAX_PATH + 1] = L"";
-        if (GetDriveTypeW(volume) != DRIVE_FIXED ||
-            !GetVolumeInformationW(volume, nullptr, 0, nullptr, nullptr, nullptr, fileSystem, MAX_PATH))
+        if (!IsFixedWithFileSystem(volume) || LeftOutByName(volume) != nullptr)
         {
             continue;
         }
@@ -630,7 +881,8 @@ HRESULT AddVolumes(std::wstring& error)
     FindVolumeClose(find);
     if (added == 0)
     {
-        error = L"No volume can be frozen (no fixed volume with a file system)";
+        error = g_state.leftOut.empty() ? L"No volume can be frozen (no fixed volume with a file system)"
+                                         : L"No volume can be frozen (no fixed volume with a file system on a disk of the VM)";
         return VSS_E_VOLUME_NOT_SUPPORTED;
     }
 
@@ -698,6 +950,8 @@ extern "C" __declspec(dllexport) int bdfu_vss_prepare(int copyOnly, wchar_t** js
             break;
         }
 
+        // Volumes on disks the guest connects itself are not in the VM snapshot: they and their components stay out.
+        g_state.leftOut = FindLeftOutVolumes();
         if (FAILED(hr = DescribeWriters(writers)))
         {
             error = L"Reading the VSS writer metadata failed";

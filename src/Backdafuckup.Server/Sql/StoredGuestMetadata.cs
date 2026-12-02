@@ -83,12 +83,30 @@ public sealed class StoredGuestMetadata
                 : null,
             SqlDatabases = prepared.SqlDatabases.Select(d =>
             {
-                var (consistency, reason) = sqlSnapshot is not null
+                var (consistency, reason) = NotInBackupReason(d, prepared.Volumes) is { } missing
+                    ? ("crash", missing)
+                    : sqlSnapshot is not null
                     ? SnapshotConsistency(d, sqlSnapshot)
                     : DatabaseConsistency(d, sqlWriter, thawed is not null, pointConsistency, pointReason);
                 return StoredSqlDatabase.From(d, consistency, reason);
             }).ToList(),
         };
+    }
+
+    /// <summary>
+    /// Why the VM snapshot does not contain the database, or null: its files lie on a volume that VSS left out, because
+    /// it is not on a disk of the VM (an iSCSI disk that the guest connects itself).
+    /// </summary>
+    public static string? NotInBackupReason(GuestSqlDatabase database, IReadOnlyList<GuestVolume> volumes)
+    {
+        if (database.LeftOutVolume is not { } name)
+        {
+            return null;
+        }
+
+        var volume = volumes.FirstOrDefault(v => v.LeftOut is not null &&
+            (string.Equals(v.Name, name, StringComparison.OrdinalIgnoreCase) || v.MountPoints.Contains(name, StringComparer.OrdinalIgnoreCase)));
+        return $"its files lie on {name}, {volume?.LeftOut ?? "a volume that is not on a disk of the VM"}: the VM's backup does not contain them";
     }
 
     public static async Task<StoredGuestMetadata?> ReadAsync(IRestorePointReader reader, CancellationToken cancellationToken)
@@ -295,6 +313,9 @@ public sealed class StoredSqlDatabase
 
     public bool? InBackup { get; set; }
 
+    /// <summary>The volume VSS left out that holds files of the database: the restore point does not contain it.</summary>
+    public string? LeftOutVolume { get; set; }
+
     public int ComponentFlags { get; set; }
 
     /// <summary>"application" or "crash".</summary>
@@ -312,6 +333,7 @@ public sealed class StoredSqlDatabase
         LogFiles = d.LogFiles,
         OtherFiles = d.OtherFiles,
         InBackup = d.InBackup,
+        LeftOutVolume = d.LeftOutVolume,
         ComponentFlags = d.ComponentFlags,
         Consistency = consistency,
         ConsistencyReason = reason,
