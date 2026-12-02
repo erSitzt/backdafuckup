@@ -482,7 +482,7 @@ $RECYCLE.BIN/
 *.swp
 
 # --- backdafuckup ---
-# research/ holds proprietary third-party material (e.g. Veeam binaries). Never commit or publish it.
+# research/ holds proprietary third-party material (e.g. binaries of commercial products). Never commit or publish it.
 research/
 # local runtime data
 .data/

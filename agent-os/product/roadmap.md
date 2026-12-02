@@ -2,7 +2,7 @@
 
 ## Phase 1: MVP
 
-- **Web UI:** easy-to-use web console on par with Veeam, so admins can switch easily. It covers the dashboard, backup job setup, browsing restore points, guided restore wizards, and job status/history. Backups & Restore stays usable with hundreds of VMs: one row per VM grouped by job, filters in the address, VMs that missed a scheduled run or have no restore point marked
+- **Web UI:** easy-to-use web console on par with the established commercial suites, so admins can switch easily. It covers the dashboard, backup job setup, browsing restore points, guided restore wizards, and job status/history. Backups & Restore stays usable with hundreds of VMs: one row per VM grouped by job, filters in the address, VMs that missed a scheduled run or have no restore point marked
   - Settings per VM in the job (user request 2026-12-02; spec `2026-12-02-1238-per-vm-job-settings`, in progress): a VM can deviate from its job in guest processing (off, failure policy, mode, credentials, copy-only) and SQL Server log backup (on/off, interval, databases left out); disks can be left out per VM (an exclusion list, or only the system disk; a restore can create them empty or leave them out); the VMs start in the order of the list. Pre-freeze/post-thaw scripts and guest file exclusions follow in their own spec
 - **VM backup (XCP-ng / XenServer):** VM snapshot via XAPI, disks read over NBD into our own chunk repository (compressed, deduplicated). Full backups plus **CBT-based incrementals** (forever-incremental: every restore point is complete on its own). Built on a hypervisor-agnostic core so other platforms can be added later
   - Snapshot with memory, per VM in the job (spec `2026-11-10-1654-snapshot-with-memory`): `VM.checkpoint` pauses the VM, writes its RAM to a memory image and captures all its disks at one moment, so they match without VSS. The memory image goes into the restore point; a restore boots the VM cold, or resumes it where it was (only in the pool it was backed up in, a copy without network connections, never a domain controller). The pause is the price: about 2 minutes for 8 GiB RAM on shared storage in the lab, and VSS cannot hold writes that long, so such VMs get no guest processing
@@ -99,8 +99,8 @@
 - **File-level restore, follow-ups:**
   - search for files across a restore point (recursive)
   - versions of a file: the same path in all restore points of the VM (size, modification time, changed or not by
-    comparing the file's chunk ids, so no data is read), with download and restore of a chosen version. Veeam's
-    backup browser offers something similar (user request 2026-11-02).
+    comparing the file's chunk ids, so no data is read), with download and restore of a chosen version
+    (user request 2026-11-02).
   - another VM as restore target in the console (the API already accepts one)
   - symbolic links, junctions and alternate data streams into Windows VMs
   - striped and thin LVM volumes, ReFS
@@ -115,4 +115,4 @@
     - Bundle chunks into pack files (e.g. 64 MiB) with an index, as restic, Kopia and Borg do. Deduplication and forever-incremental stay.
     - The GC repacks (compaction).
     - Quick interim option: 4 MiB chunks (4× fewer files; coarser dedup and CBT).
-  - **Comparison:** Proxmox Backup Server uses one file per chunk as we do. Veeam writes large container files per job/VM (`.vbk`/`.vib`); on S3 it writes one object per block.
+  - **Comparison:** Proxmox Backup Server uses one file per chunk as we do. Commercial products often write large container files per job or VM; on S3 some write one object per block.

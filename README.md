@@ -3,7 +3,7 @@
 <img src="src/Backdafuckup.Web/wwwroot/img/backdafuckup-banner-512x128.png" alt="backdafuckup" width="512" />
 
 **Open-source, self-hosted backup for XCP-ng / XenServer, VMware vSphere, Kubernetes and Windows computers, with a web
-console that admins coming from Veeam can use without relearning their workflows.**
+console that admins coming from other backup products can use without relearning their workflows.**
 
 backdafuckup makes application-aware backups of Windows servers, SQL Server and domain controllers. It stores them
 deduplicated and compressed on a local volume, on backup proxies, in S3 buckets or on tape. From these backups it

@@ -15,7 +15,7 @@ Contributor License Agreement before a pull request can be merged.
 
 - **Integration policy:** only publicly documented APIs. Open-source dependencies are fine if they are
   compatible with AGPL-3.0. Never add code, binaries or tools that are only obtainable through a purchased
-  product (for example Veeam components or VMware VDDK), partner-gated SDKs, or undocumented protocols.
+  product (for example components of commercial backup products or VMware VDDK), partner-gated SDKs, or undocumented protocols.
 - Never commit anything from `research/` (proprietary reference material, excluded via `.gitignore`).
 - Add every new dependency to `Directory.Packages.props` **and** `THIRD-PARTY-NOTICES.md`.
 - Code: .NET 10, nullable enabled, warnings are errors, async I/O with a trailing `CancellationToken`.

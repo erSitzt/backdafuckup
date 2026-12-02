@@ -8,7 +8,7 @@ public enum LogSeverity
 }
 
 /// <summary>
-/// User-visible operation log of a session/task (shown live in the UI, Veeam style).
+/// User-visible operation log of a session/task (shown live in the UI).
 /// Entries with the same <c>key</c> replace each other (e.g. a progress line that updates in place).
 /// </summary>
 public interface IOperationLog

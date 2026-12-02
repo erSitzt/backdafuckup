@@ -106,7 +106,7 @@ public sealed record TransferMetricsDto
     /// <summary>Per-disk details (VM tasks only).</summary>
     public List<DiskMetricsDto>? Disks { get; init; }
 
-    /// <summary>Processed bytes per second (Veeam-style processing rate).</summary>
+    /// <summary>Processed bytes per second (the processing rate).</summary>
     [JsonIgnore]
     public double ProcessingRate => Seconds > 0 ? ProcessedBytes / Seconds : 0;
 

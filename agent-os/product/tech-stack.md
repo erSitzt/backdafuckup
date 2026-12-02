@@ -3,7 +3,7 @@
 ## Frontend
 
 - **Blazor WebAssembly (C#):** web management console (MVP), hosted by the backend server. It talks to the backend only through the REST API and SignalR (live progress). One language and toolchain shared with the backend
-- **UI goal:** easy to use and on par with Veeam in look and feel and workflows
+- **UI goal:** easy to use and on par with the established commercial suites in look and feel and workflows
 - **Component library:** MudBlazor (MIT)
 
 ## Backend
@@ -40,7 +40,7 @@
 - **HPE Alletra Storage MP B10000 (MVP):** on-array Web Services API (WSAPI) v3 REST at `https://<array>/api/v3`
   - API is public: the OpenAPI 3.1 spec is downloadable without login from developer.hpe.com/ws/api-spec (file `ws-open-api.json`, "WS-APIv3" v3 2.5.0, 2025-05-29). Each array also serves it for its own OS version under `/docs`; use the array's copy as the reference. Our reference array serves v3 2.5.50 (2025-10-01), which is newer than the public copy. For now, development uses the public v3 2.5.0, stored at `research/HPE-Alletra/ws-open-api-2.5.0.json`
   - Endpoints for backup: `credentials` (session), `volumes` (`CREATE_SNAPSHOT_VOLUME`, `PROMOTE_SNAPSHOT_VOLUME`), `applicationsets` (`CREATE_SNAPSHOT_APPSET` for consistent snapshots across several volumes), `vluns`, `hosts` / `hostsets` (present the snapshot to the proxy), `tasks` (track async jobs)
-  - Check whether the array needs a Virtual Copy (snapshot) licence. Veeam lists one as a requirement for this array family
+  - Check whether the array needs a Virtual Copy (snapshot) licence. Other backup products list one as a requirement for this array family
 - **XCP-ng data path from an array snapshot:**
   - A Linux backup proxy gets the snapshot LUN over iSCSI/FC
   - The proxy parses the LVM metadata of the snapshot LUN in user space and reads the VHD chains from the logical volumes. It never activates or imports the volume group (`vgimportclone` would write to the PVs). LVM and the VHD format are openly documented; the LVHD layout is read from the open-source `sm` code
@@ -68,7 +68,7 @@ The product is open source under **AGPL-3.0**. Outside contributors sign a CLA, 
 We use only publicly available, documented APIs and documentation. That means:
 
 - **Open-source dependencies are fine,** including copyleft licences (GPL, LGPL, AGPL), as long as they are compatible with AGPL-3.0
-- **Nothing from purchased products:** no code, binaries, tools or libraries that are obtainable only through a purchased product (e.g. Veeam binaries or VDDK)
+- **Nothing from purchased products:** no code, binaries, tools or libraries that are obtainable only through a purchased product (e.g. binaries of commercial backup products or VDDK)
 - **No vendor partner programs:** no Broadcom TAP or similar
 - **No gated SDKs:** no VDDK
 - **Nothing undocumented:** no internal or undocumented APIs and protocols, such as VMware NFC or `RetrieveInternalContent`
@@ -80,4 +80,4 @@ Background: `reports/VMware vSphere integration access.md`.
 
 ## Reference Material
 
-`research/` holds third-party material only as a reference for how Xen / XCP-ng integration can work. Everything is our own implementation; no code or binaries from it are used. `research/` contains proprietary files (Veeam binaries) and is **never committed or published** (excluded via `.gitignore`).
+`research/` holds third-party material only as a reference for how Xen / XCP-ng integration can work. Everything is our own implementation; no code or binaries from it are used. `research/` contains proprietary files (binaries of commercial products) and is **never committed or published** (excluded via `.gitignore`).
