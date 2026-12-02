@@ -116,20 +116,13 @@ try
     builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationHandler, ScopedRoleHandler>();
 
     // Sign-in through Active Directory (phase D), and the limits on sign-in attempts: per user name (LoginThrottle) and
-    // per client address (rate limiter on the login endpoint).
+    // per client address (LoginAddressLimit on the login endpoint).
     builder.Services.AddSingleton<AdSettingsStore>();
     builder.Services.AddSingleton<IDirectoryClient, LdapDirectoryClient>();
     builder.Services.AddSingleton<LoginThrottle>();
     builder.Services.AddSingleton<DirectoryRecheck>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<DirectoryRecheck>());
-    var loginsPerMinute = builder.Configuration.GetValue("Auth:LoginsPerMinutePerAddress", 30);
-    builder.Services.AddRateLimiter(options =>
-    {
-        options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-        options.AddPolicy(LoginThrottle.Policy, context => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
-            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-            _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = loginsPerMinute, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
-    });
+    builder.Services.AddSingleton<LoginAddressLimit>();
     builder.Services.Configure<AuditOptions>(builder.Configuration.GetSection("Audit"));
     builder.Services.AddSingleton<AuditLog>();
     builder.Services.AddSingleton<IAuditLog>(sp => sp.GetRequiredService<AuditLog>());
@@ -207,7 +200,6 @@ try
     app.UseWhen(context => !ResponseCompressionPaths.CarriesSecrets(context.Request.Path), branch => branch.UseResponseCompression());
     app.UseStatusCodePages();
     app.UseRouting();
-    app.UseRateLimiter();
     app.UseAuthentication();
     app.UseAuthorization();
     app.UseMiddleware<CsrfHeaderMiddleware>();

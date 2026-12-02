@@ -378,9 +378,6 @@ public sealed class LdapDirectoryClient(ILogger<LdapDirectoryClient> logger) : I
 /// </summary>
 public sealed class LoginThrottle(TimeProvider time)
 {
-    /// <summary>The rate limiter policy of the login endpoint (per client address).</summary>
-    public const string Policy = "login";
-
     private const int Limit = 10;
     private static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
     private readonly ConcurrentDictionary<string, Queue<DateTimeOffset>> _failures = new(StringComparer.OrdinalIgnoreCase);

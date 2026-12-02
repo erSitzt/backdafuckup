@@ -105,7 +105,12 @@ Requires the .NET 10 SDK. The integration tests and the demo instance need Docke
 dotnet build backdafuckup.slnx
 dotnet test --solution backdafuckup.slnx                                             # unit + integration (needs Docker)
 dotnet test --solution backdafuckup.slnx --filter-not-trait "Category=Integration"   # unit only
+scripts/test.sh                                                                      # unit + integration, on fewer cores and with less memory
 ```
+
+The whole suite takes every core and many gigabytes. `scripts/test.sh` runs it at the lowest priority on half of
+the cores (at most 6), two test projects at a time, with at most 4 GB of managed heap per process; the script's
+header names the variables that change these limits.
 
 **Demo instance.** This command runs the real server and console against simulated systems (an XCP-ng pool, a vCenter,
 a Kubernetes cluster, a tape library, volumes), with a made-up company and two weeks of history:

@@ -182,7 +182,10 @@ public static class AuthEndpoints
             return result.Succeeded ? Results.NoContent()
                 : result.IsLockedOut ? Results.Problem("Too many failed attempts. Try again in 15 minutes.", statusCode: StatusCodes.Status423Locked)
                 : Results.Problem("Invalid user name or password.", statusCode: StatusCodes.Status401Unauthorized);
-        }).AllowAnonymous().RequireRateLimiting(Security.LoginThrottle.Policy);
+        }).AllowAnonymous().AddEndpointFilter(async (context, next) =>
+            context.HttpContext.RequestServices.GetRequiredService<Security.LoginAddressLimit>().TryAcquire(context.HttpContext)
+                ? await next(context)
+                : Results.StatusCode(StatusCodes.Status429TooManyRequests));
         auth.MapPost("/logout", async (SignInManager<AppUser> signIn) =>
         {
             await signIn.SignOutAsync();
