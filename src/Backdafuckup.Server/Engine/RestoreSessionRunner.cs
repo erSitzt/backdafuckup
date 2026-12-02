@@ -68,6 +68,11 @@ public sealed partial class RestoreSessionRunner(
             if (resume)
             {
                 await CheckResumeAsync(manifest, point, targetConnection, cancellationToken).ConfigureAwait(false);
+                if (request.LeaveOutDisksNotBackedUp && manifest.ExcludedDisks.Count > 0)
+                {
+                    throw new InvalidOperationException($"The VM resumes with every disk it had at the backup: the disks not in the restore point ({string.Join(", ", manifest.ExcludedDisks.Select(d => d.Name))}) " +
+                        "cannot be left out then. Create them empty, or restore without memory.");
+                }
             }
 
             // A resume creates the VM from the snapshot with memory's own metadata: suspended, with the RAM image.
@@ -99,6 +104,7 @@ public sealed partial class RestoreSessionRunner(
             var plan = new VmRestorePlan
             {
                 Mode = originalLocation ? RestoreMode.OriginalLocation : RestoreMode.AlternateLocation,
+                LeaveOutExcludedDisks = request.LeaveOutDisksNotBackedUp && manifest.ExcludedDisks.Count > 0,
                 Manifest = manifest,
                 Metadata = new VmMetadataBlob(metadataBlob.Format, metadata),
                 VmName = string.IsNullOrWhiteSpace(request.VmName) ? manifest.Vm.Name : request.VmName,
@@ -188,6 +194,8 @@ public sealed partial class RestoreSessionRunner(
             {
                 warnings |= DomainControllerNotes(manifest, plan, log);
             }
+
+            warnings |= LeftOutDiskNotes(manifest, plan, log);
 
             // A namespace restore of selected objects restores only their volumes.
             var disks = manifest.Disks.Where(d => restore.RestoresDisk(d.Key)).ToList();
@@ -284,7 +292,7 @@ public sealed partial class RestoreSessionRunner(
                     .ConfigureAwait(false);
             }
 
-            foreach (var disk in manifest.ExcludedDisks)
+            foreach (var disk in plan.LeaveOutExcludedDisks ? [] : manifest.ExcludedDisks)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 mapping[MetadataId(disk.Key, disk.SourceDiskId)] = await restore.CreateEmptyDiskAsync(
@@ -404,6 +412,42 @@ public sealed partial class RestoreSessionRunner(
             throw new InvalidOperationException($"{point.VmName} resumes only in the pool it was backed up in ({source}), not in '{names.GetValueOrDefault(targetConnection, targetConnection.ToString())}': " +
                 "its memory needs the same kind of CPUs. Restore it to that pool, or without memory.");
         }
+    }
+
+    /// <summary>
+    /// What a restore of a VM with disks the restore point does not contain means for the VM; true when a warning was logged.
+    /// </summary>
+    private static bool LeftOutDiskNotes(RestorePointManifest manifest, VmRestorePlan plan, IOperationLog log)
+    {
+        if (manifest.ExcludedDisks.Count == 0 || plan.Kubernetes is not null)
+        {
+            return false;
+        }
+
+        var warned = false;
+        var names = string.Join(", ", manifest.ExcludedDisks.Select(d => d.Name));
+        log.Info(plan.LeaveOutExcludedDisks
+            ? $"The disk(s) {names} are not in the restore point and are left out of the restored VM."
+            : $"The disk(s) {names} are not in the restore point: the restored VM gets them empty.");
+        if (manifest.ExcludedDisks.FirstOrDefault(d => d.Bootable) is { } boot)
+        {
+            warned = true;
+            log.Warning($"The restore point does not contain {boot.Name}, the disk {manifest.Vm.Name} boots from: the restored VM does not start.");
+        }
+
+        if (plan.Mode == RestoreMode.OriginalLocation && plan.ReplaceExisting)
+        {
+            warned = true;
+            log.Warning($"The disk(s) {names} are not in the restore point: their data is only on the VM this restore replaces" +
+                        (plan.DeleteReplaced ? ", which it deletes afterwards." : " (kept, renamed and shut down)."));
+        }
+
+        if (plan.LeaveOutExcludedDisks && manifest.Vm.OsName?.Contains("Windows", StringComparison.OrdinalIgnoreCase) != true)
+        {
+            log.Info("A Linux VM that mounts the disks left out at boot needs \"nofail\" for them in /etc/fstab, or it stops at boot.");
+        }
+
+        return warned;
     }
 
     /// <summary>

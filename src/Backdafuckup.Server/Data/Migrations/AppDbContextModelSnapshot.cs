@@ -1306,6 +1306,10 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_io_utc");
 
+                    b.Property<bool>("LeaveOutDisksNotBackedUp")
+                        .HasColumnType("boolean")
+                        .HasColumnName("leave_out_disks_not_backed_up");
+
                     b.Property<string>("Message")
                         .HasColumnType("text")
                         .HasColumnName("message");

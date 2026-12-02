@@ -99,7 +99,7 @@ internal sealed class VSphereInstantRecovery(VSphereHypervisorSession owner)
         : metadata.Format == VSphereArtifactKinds.MetadataFormat ? JsonSerializer.Deserialize<VSphereConfig>(metadata.Content)
         : null;
 
-    public InstantRecoveryVmLayout PlanVm(RestorePointManifest manifest, VmMetadataBlob metadata, bool keepDiskIdentity, MachineVmSpec? machine = null)
+    public InstantRecoveryVmLayout PlanVm(RestorePointManifest manifest, VmMetadataBlob metadata, bool keepDiskIdentity, MachineVmSpec? machine = null, bool leaveOutExcludedDisks = false)
     {
         ArgumentNullException.ThrowIfNull(manifest);
         ArgumentNullException.ThrowIfNull(metadata);
@@ -128,8 +128,9 @@ internal sealed class VSphereInstantRecovery(VSphereHypervisorSession owner)
         }
 
         var disks = new List<InstantRecoveryDiskLayout>();
+        // Disks left out of the VM have no file: the VM's configuration without them has no such disk.
         var all = manifest.Disks.Select(d => (d.Key, d.SourceDiskId, d.Name, d.CapacityBytes, Empty: false))
-            .Concat(manifest.ExcludedDisks.Select(d => (d.Key, d.SourceDiskId, d.Name, d.CapacityBytes, Empty: true)));
+            .Concat(leaveOutExcludedDisks ? [] : manifest.ExcludedDisks.Select(d => (d.Key, d.SourceDiskId, d.Name, d.CapacityBytes, Empty: true)));
         foreach (var (key, sourceDiskId, name, capacity, empty) in all)
         {
             if (capacity <= 0 || capacity % VSphereVmdkDescriptor.SectorSize != 0)
@@ -226,7 +227,8 @@ internal sealed class VSphereInstantRecovery(VSphereHypervisorSession owner)
 
         var builder = new VSphereVmSpecBuilder(Vim, config, log);
         var files = spec.Disks.ToDictionary(d => d.SourceDiskId, d => $"[{spec.DatastoreName}] {spec.Directory}/{d.Descriptor}", StringComparer.Ordinal);
-        var changes = await builder.DeviceChangesAsync(files, networkMap, spec.ConnectNics, keepMacs: false, cancellationToken).ConfigureAwait(false);
+        var changes = await builder.DeviceChangesAsync(files, networkMap, spec.ConnectNics, keepMacs: false, [.. spec.Manifest.ExcludedDisks.Select(d => d.SourceDiskId)], cancellationToken)
+            .ConfigureAwait(false);
         var vmx = $"[{spec.DatastoreName}] {spec.Directory}/{VSphereRestoreSession.SafeName(spec.Name)}.vmx";
         var annotation = $"Instant recovery of {config.Name} from its restore point of {spec.Manifest.CreatedUtc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC, " +
                          $"running from datastore {spec.DatastoreName} that the backup server serves. Migrate it to production storage or stop it in the backup console.";

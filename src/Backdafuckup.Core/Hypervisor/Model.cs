@@ -261,6 +261,12 @@ public sealed record VmRestorePlan
 {
     public required RestoreMode Mode { get; init; }
 
+    /// <summary>
+    /// The disks the restore point does not contain (<see cref="Repository.RestorePointManifest.ExcludedDisks"/>) are left out
+    /// of the VM instead of being created empty.
+    /// </summary>
+    public bool LeaveOutExcludedDisks { get; init; }
+
     public required Repository.RestorePointManifest Manifest { get; init; }
 
     public required VmMetadataBlob Metadata { get; init; }

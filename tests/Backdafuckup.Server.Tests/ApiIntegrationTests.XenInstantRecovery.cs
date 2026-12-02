@@ -138,6 +138,48 @@ public sealed partial class ApiIntegrationTests
     }
 
     [Fact]
+    public async Task An_instant_recovery_on_xcpng_can_leave_out_a_disk_the_restore_point_does_not_contain()
+    {
+        var client = await SignedInClientAsync();
+        var (vmUuid, disks) = _pool.AddVm("app08", 4L << 20, 2L << 20);
+        _pool.RenameDisk(disks[1], "app08 scratch [NOBAK]");
+        var connection = await Read<ConnectionDto>(client.PostAsJsonAsync("/api/connections", new CreateConnectionDto { DisplayName = "Lab pool", Address = "xcp1", UserName = "root", Password = "secret" }, Ct));
+        var repository = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "Local", Path = Path.Combine(_root, "repo") }, Ct));
+        var job = await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", new SaveJobDto
+        {
+            Name = "Lean", ConnectionId = connection.Id, RepositoryId = repository.Id, RetentionPoints = 3, Schedule = new ScheduleDto("None", "22:00", [], "Europe/Berlin"),
+            Objects = [new JobObjectDto(vmUuid, "app08")], RetryCount = 0,
+        }, Ct));
+        var backup = await Read<StartedDto>(client.PostAsJsonAsync($"/api/jobs/{job.Id}/run", new RunJobDto(), Ct));
+        Assert.Equal("Succeeded", (await WaitForSessionAsync(client, backup.SessionId)).Session.State);
+        var point = Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!);
+        var hostUuid = XapiRecord.Str(_pool.Records("host").Single(), "uuid");
+        var nfs = _factory!.Services.GetRequiredService<NfsServerHost>();
+        _pool.ScanNfsSr = (srUuid, config) => ScanExport(nfs, config["serverpath"], srUuid);
+
+        var sessionId = (await Read<StartedDto>(client.PostAsJsonAsync("/api/instant-recoveries", new StartInstantRecoveryDto
+        {
+            ConnectionId = connection.Id, HostId = hostUuid, Vms = [new InstantRecoveryVmRequestDto(point.Id)], LeaveOutDisksNotBackedUp = true,
+        }, Ct))).SessionId;
+        await WaitForRecoveryAsync(sessionId, InstantRecoveryState.Running);
+
+        // The import needed the empty disk; the VM runs without it.
+        var vm = _pool.Records("VM").Single(v => XapiRecord.Str(v, "name_label") == "app08 (instant)");
+        var vbds = _pool.Records("VBD").Where(b => XapiRecord.Str(b, "VM") == _pool.RefOf("VM", XapiRecord.Str(vm, "uuid")) && XapiRecord.Str(b, "type") == "Disk").ToList();
+        Assert.Equal("0", XapiRecord.Str(Assert.Single(vbds), "userdevice"));
+        // The session runs on: its log may come a moment later.
+        var log = await SessionLogAsync(client, sessionId);
+        for (var wait = 0; wait < 100 && !log.Any(l => l.Contains("is left out of the VM", StringComparison.Ordinal)); wait++)
+        {
+            await Task.Delay(100, Ct);
+            log = await SessionLogAsync(client, sessionId);
+        }
+
+        Assert.Contains(log, l => l.Contains("app08 (instant): disk app08 scratch [NOBAK] is not in the restore point and is left out of the VM.", StringComparison.Ordinal));
+        Assert.DoesNotContain(log, l => l.Contains("in the instant recovery it starts empty", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_computer_runs_as_an_instant_recovery_vm_on_xcpng_from_the_template_of_its_windows_keeping_its_xen_drivers()
     {
         var client = await SignedInClientAsync();

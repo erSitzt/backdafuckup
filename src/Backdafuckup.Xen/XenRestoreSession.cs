@@ -59,7 +59,7 @@ internal sealed class XenRestoreSession(XenHypervisorSession owner, XapiSession 
         // Disks left out of the backup are created empty, but on LVM storage they still take their full size.
         var needed = new Dictionary<string, long>(StringComparer.Ordinal);
         var images = plan.Manifest.Disks.Select(d => (d.Key, d.Name, d.CapacityBytes))
-            .Concat(plan.Manifest.ExcludedDisks.Select(d => (d.Key, d.Name, d.CapacityBytes)));
+            .Concat(plan.LeaveOutExcludedDisks ? [] : plan.Manifest.ExcludedDisks.Select(d => (d.Key, d.Name, d.CapacityBytes)));
         if (plan.Resume && plan.Manifest.Memory is { } memory)
         {
             images = images.Append((memory.Key, "the memory image", memory.CapacityBytes));
@@ -167,7 +167,7 @@ internal sealed class XenRestoreSession(XenHypervisorSession owner, XapiSession 
     public async Task<string> CreateEmptyDiskAsync(RestoreDiskTarget target, CancellationToken cancellationToken) =>
         (await CreateVdiAsync(target, cancellationToken).ConfigureAwait(false)).VdiUuid;
 
-    private async Task<(string SrRef, string VdiRef, string VdiUuid)> CreateVdiAsync(RestoreDiskTarget target, CancellationToken cancellationToken)
+    private async Task<(string SrRef, string VdiRef, string VdiUuid)> CreateVdiAsync(RestoreDiskTarget target, CancellationToken cancellationToken, bool standIn = false)
     {
         var srRef = await xapi.TryGetByUuidAsync("SR", target.StorageId, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"Storage {target.StorageId} does not exist.");
@@ -190,8 +190,12 @@ internal sealed class XenRestoreSession(XenHypervisorSession owner, XapiSession 
         var artifact = await ledger.RecordAsync(XenArtifactKinds.RestoredVdi, vdi.Str("uuid"), vdiRef, null, cancellationToken).ConfigureAwait(false);
         _createdVdis.Add((vdiRef, vdi.Str("uuid"), artifact));
 
-        var srName = (await xapi.GetRecordAsync("SR", srRef, cancellationToken).ConfigureAwait(false)).Str("name_label");
-        log.Info($"Created disk {target.Name} ({XenFormat.Bytes(target.CapacityBytes)}) on storage '{srName}' ({target.StorageId}).");
+        if (!standIn)
+        {
+            var srName = (await xapi.GetRecordAsync("SR", srRef, cancellationToken).ConfigureAwait(false)).Str("name_label");
+            log.Info($"Created disk {target.Name} ({XenFormat.Bytes(target.CapacityBytes)}) on storage '{srName}' ({target.StorageId}).");
+        }
+
         return (srRef, vdiRef, vdi.Str("uuid"));
     }
 
@@ -218,6 +222,23 @@ internal sealed class XenRestoreSession(XenHypervisorSession owner, XapiSession 
             keepIdentity = false; // the old VM still owns the UUID
         }
 
+        // Disks left out of the VM: import_metadata needs every disk, so each gets a small stand-in that goes right after.
+        var mapping = new Dictionary<string, string>(sourceToNewDiskId, StringComparer.Ordinal);
+        var standIns = new List<(string Name, string VdiRef)>();
+        if (plan.LeaveOutExcludedDisks)
+        {
+            var nextTo = plan.Manifest.Disks.Select(d => plan.DiskStorage.GetValueOrDefault(d.Key)).FirstOrDefault(s => !string.IsNullOrEmpty(s));
+            foreach (var disk in plan.Manifest.ExcludedDisks.Where(d => !mapping.ContainsKey(d.SourceDiskId)))
+            {
+                var storage = plan.DiskStorage.GetValueOrDefault(disk.Key) is { Length: > 0 } chosen ? chosen : nextTo
+                    ?? throw new InvalidOperationException($"No storage for the stand-in of disk {disk.Name}.");
+                var (_, vdiRef, vdiUuid) = await CreateVdiAsync(
+                    new RestoreDiskTarget(disk.Key, disk.SourceDiskId, $"{disk.Name} (stand-in)", StandInBytes, storage), cancellationToken, standIn: true).ConfigureAwait(false);
+                mapping[disk.SourceDiskId] = vdiUuid;
+                standIns.Add((disk.Name, vdiRef));
+            }
+        }
+
         var taskRef = await xapi.CreateTaskAsync("backdafuckup restore: import VM metadata", cancellationToken).ConfigureAwait(false);
         try
         {
@@ -234,7 +255,7 @@ internal sealed class XenRestoreSession(XenHypervisorSession owner, XapiSession 
                 query.Add("check_cpu=true");
             }
 
-            query.AddRange(sourceToNewDiskId.Select(kv => $"vdi:{Uri.EscapeDataString(kv.Key)}={Uri.EscapeDataString(kv.Value)}"));
+            query.AddRange(mapping.Select(kv => $"vdi:{Uri.EscapeDataString(kv.Key)}={Uri.EscapeDataString(kv.Value)}"));
 
             using var content = new ByteArrayContent(plan.Metadata.Content);
             using var response = await xapi.Transport.SendHandlerAsync(HttpMethod.Put, "import_metadata?" + string.Join('&', query), content, cancellationToken).ConfigureAwait(false);
@@ -262,6 +283,11 @@ internal sealed class XenRestoreSession(XenHypervisorSession owner, XapiSession 
 
         // The metadata carries the original's name: renamed at once, so the pool never shows a second VM under it.
         await xapi.CallAsync("VM.set_name_label", cancellationToken, _vmRef, plan.VmName).ConfigureAwait(false);
+        foreach (var (name, vdiRef) in standIns)
+        {
+            await RemoveStandInAsync(vm, vdiRef, cancellationToken).ConfigureAwait(false);
+            log.Info($"Disk {name} is not in the restore point and is left out of the VM.");
+        }
         if (plan.Resume)
         {
             await CheckSuspendedAsync(vm, sourceToNewDiskId, cancellationToken).ConfigureAwait(false);
@@ -272,6 +298,30 @@ internal sealed class XenRestoreSession(XenHypervisorSession owner, XapiSession 
         }
 
         return new RestoredVm(vm.Str("uuid"), plan.VmName, vm.Str("generation_id"));
+    }
+
+    /// <summary>The size of a stand-in for a disk left out of the VM (see <see cref="CreateVmAsync"/>).</summary>
+    private const long StandInBytes = 1L << 20;
+
+    /// <summary>Detaches a stand-in from the new VM and removes it.</summary>
+    private async Task RemoveStandInAsync(JsonObject vm, string vdiRef, CancellationToken cancellationToken)
+    {
+        foreach (var vbdRef in vm.Set("VBDs"))
+        {
+            var vbd = await xapi.GetRecordAsync("VBD", vbdRef, cancellationToken).ConfigureAwait(false);
+            if (vbd.Str("VDI") == vdiRef)
+            {
+                await xapi.CallAsync("VBD.destroy", cancellationToken, vbdRef).ConfigureAwait(false);
+            }
+        }
+
+        await xapi.CallAsync("VDI.destroy", cancellationToken, vdiRef).ConfigureAwait(false);
+        var index = _createdVdis.FindIndex(v => v.VdiRef == vdiRef);
+        if (index >= 0)
+        {
+            await ledger.UpdateAsync(_createdVdis[index].Artifact, ArtifactState.Done, null, cancellationToken).ConfigureAwait(false);
+            _createdVdis.RemoveAt(index);
+        }
     }
 
     /// <summary>

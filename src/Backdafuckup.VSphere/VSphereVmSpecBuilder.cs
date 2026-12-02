@@ -50,9 +50,12 @@ internal sealed class VSphereVmSpecBuilder(VimSession vim, VSphereConfig config,
     /// <param name="networkMap">Network per NIC device key; NICs not listed keep their network (a distributed port group by its key, vCenter picks a free port).</param>
     /// <param name="connectNics">Whether the NICs start connected (as they were) or disconnected.</param>
     /// <param name="keepMacs">Keep the original MAC addresses, else let vCenter generate new ones.</param>
+    /// <param name="leftOut">The ids of disks the restore point does not contain and that are left out on purpose (no warning for them).</param>
     public async Task<List<XElement>> DeviceChangesAsync(
-        IReadOnlyDictionary<string, string> sourceToFile, IReadOnlyDictionary<string, string> networkMap, bool connectNics, bool keepMacs, CancellationToken cancellationToken)
+        IReadOnlyDictionary<string, string> sourceToFile, IReadOnlyDictionary<string, string> networkMap, bool connectNics, bool keepMacs, IReadOnlyCollection<string> leftOut,
+        CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(leftOut);
         ArgumentNullException.ThrowIfNull(sourceToFile);
         ArgumentNullException.ThrowIfNull(networkMap);
         var changes = new List<XElement>();
@@ -76,7 +79,15 @@ internal sealed class VSphereVmSpecBuilder(VimSession vim, VSphereConfig config,
                 .Where(id => id is not null).Select(id => sourceToFile.GetValueOrDefault(id!)).FirstOrDefault(f => f is not null);
             if (file is null)
             {
-                log.Warning($"{label} of {config.Name} is not in the restore point; the new VM has no such disk.");
+                if (new[] { root?.Str("uuid"), backing?.Str("uuid") }.Any(id => id is not null && leftOut.Contains(id, StringComparer.OrdinalIgnoreCase)))
+                {
+                    log.Info($"{label} of {config.Name} is not in the restore point and is left out: the new VM has no such disk.");
+                }
+                else
+                {
+                    log.Warning($"{label} of {config.Name} is not in the restore point; the new VM has no such disk.");
+                }
+
                 continue;
             }
 

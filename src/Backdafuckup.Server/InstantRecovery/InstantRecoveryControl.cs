@@ -75,6 +75,7 @@ public sealed class InstantRecoveryControl(
             ResourcePoolId = request.ResourcePoolId,
             ConnectNics = request.ConnectNics,
             KeepDiskIdentity = request.KeepDiskIdentity,
+            LeaveOutDisksNotBackedUp = request.LeaveOutDisksNotBackedUp,
             State = InstantRecoveryState.Starting,
             CreatedUtc = now,
             UpdatedUtc = now,
@@ -196,6 +197,8 @@ public sealed record InstantRecoveryRequest(Guid ConnectionId, string HostId, IR
     public bool KeepDiskIdentity { get; init; }
 
     public long? OverlayLimitBytes { get; init; }
+
+    public bool LeaveOutDisksNotBackedUp { get; init; }
 }
 
 /// <summary>A VM of an instant recovery: its restore point, its name in vCenter, its NICs' networks (NIC device key → network).</summary>

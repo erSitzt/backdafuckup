@@ -204,6 +204,21 @@ same name, addresses and computer account: connect it only to an isolated networ
 
 Single users, groups or group policies come back without restoring the VM: see [Active Directory](active-directory.md).
 
+## Disks not in the restore point
+
+A restore point may lack some of the VM's disks: disks the job leaves out (see
+[Settings per VM](backup-jobs.md#settings-per-vm)), disks marked `[NOBAK]`, and vSphere disks that cannot be
+snapshotted. The step **Target** names them under **Disks not in the restore point**.
+- By default the restore creates them empty, of their original size: on their original storage, otherwise next to the
+  restored disks.
+- **Leave out disks that are not in the backup** restores the VM without them. A Linux VM that mounts them at boot needs
+  `nofail` for them in `/etc/fstab`, otherwise it stops at boot.
+- A VM that resumes with its memory gets every disk it had, so the switch is off then.
+
+The wizard warns when the restore point lacks the disk the VM boots from: the restored VM does not start. It also warns
+when a restore to the original location replaces the VM: the data of the disks not in the restore point is then only on
+the replaced VM, until you delete it.
+
 ## What a vSphere restore leaves out
 
 These are not restored on vSphere:

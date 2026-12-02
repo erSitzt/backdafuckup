@@ -66,8 +66,10 @@ hosts' addresses:
    the host's cluster).
 9. Choose a network for each NIC.
 10. Leave **Connect the NICs at power-on** off while the original VM may still run with the same addresses.
-11. Optionally enter a **Limit for what the VM writes (GiB)**. Empty: the free space of the overlay volume.
-12. Select **Start instant recovery**.
+11. If the restore point lacks disks of the VM (see [Disks not in the restore point](restore-vm.md#disks-not-in-the-restore-point)),
+    they start empty. **Leave out disks that are not in the backup** runs the VM without them.
+12. Optionally enter a **Limit for what the VM writes (GiB)**. Empty: the free space of the overlay volume.
+13. Select **Start instant recovery**.
 
 The session page opens. The VM is listed on **Restore → Instant Recovery** while it runs.
 

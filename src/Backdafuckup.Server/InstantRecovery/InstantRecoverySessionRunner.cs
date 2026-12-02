@@ -260,7 +260,16 @@ public sealed class InstantRecoverySessionRunner(
                     fixups[vm.Id] = patches;
                 }
 
-                var layout = platform.PlanVm(manifest, metadata, recovery.KeepDiskIdentity, machine, recovery.DatastoreName);
+                var layout = platform.PlanVm(manifest, metadata, recovery.KeepDiskIdentity, machine, recovery.DatastoreName, recovery.LeaveOutDisksNotBackedUp);
+                if (recovery.LeaveOutDisksNotBackedUp && manifest.ExcludedDisks.Count > 0)
+                {
+                    log.Info($"{vm.Name}: the disk(s) {string.Join(", ", manifest.ExcludedDisks.Select(d => d.Name))} are not in the restore point and are left out of the VM.");
+                }
+
+                if (manifest.ExcludedDisks.FirstOrDefault(d => d.Bootable) is { } boot)
+                {
+                    log.Warning($"{vm.Name}: the restore point does not contain {boot.Name}, the disk the VM boots from: the VM does not start from it.");
+                }
                 foreach (var warning in layout.Warnings)
                 {
                     log.Warning($"{vm.Name}: {warning}");

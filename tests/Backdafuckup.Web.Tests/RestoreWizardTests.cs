@@ -71,6 +71,28 @@ public sealed class RestoreWizardTests : BunitContext
     }
 
     [Fact]
+    public void Disks_the_restore_point_lacks_are_created_empty_or_left_out_as_chosen()
+    {
+        var cut = RenderWizard(p => p with { LeftOutDisks = [new RestorePointLeftOutDiskDto("scsi0:1", "Hard disk 2", 50L << 30, false, "Job")] });
+        cut.WaitForAssertion(() => Assert.Contains("app-template", cut.Markup, StringComparison.Ordinal));
+        NextButton(cut).Click();
+
+        cut.WaitForAssertion(() => Assert.Contains("Disks not in the restore point", cut.Markup, StringComparison.Ordinal));
+        Assert.Contains("left out by the job)", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("They are created empty", cut.Markup, StringComparison.Ordinal);
+        cut.FindAll("input[type=checkbox]").Single(i => i.Closest("label")?.TextContent.Contains("Leave out disks that are not in the backup", StringComparison.Ordinal) == true).Change(true);
+        cut.WaitForAssertion(() => Assert.Contains("The restored VM has no such disks.", cut.Markup, StringComparison.Ordinal));
+
+        NextButton(cut).Click();
+        cut.WaitForAssertion(() => Assert.Contains("Was on VM Network", cut.Markup, StringComparison.Ordinal));
+        NextButton(cut).Click();
+        cut.WaitForAssertion(() => Assert.Contains("Hard disk 2: left out", cut.Markup, StringComparison.Ordinal));
+        cut.FindAll("button").Single(b => b.TextContent.Trim() == "Restore").Click();
+        cut.WaitForAssertion(() => Assert.NotNull(_api.Posted));
+        Assert.True(_api.Posted!.LeaveOutDisksNotBackedUp);
+    }
+
+    [Fact]
     public void Targets_are_vcenters_only_and_every_choice_shows_its_name()
     {
         var cut = RenderWizard();
@@ -203,7 +225,7 @@ public sealed class RestoreWizardTests : BunitContext
         Assert.Equal(RoleNeeds.ComputerAsVmText, cut.Find("span.role-gate").GetAttribute("title"));
     }
 
-    private IRenderedComponent<IComponent> RenderWizard()
+    private IRenderedComponent<IComponent> RenderWizard(Func<RestorePointDto, RestorePointDto>? change = null)
     {
         _api.Point = new RestorePointDto(
             PointId, Guid.NewGuid(), Guid.NewGuid(), "Template backup", VcenterId, "5003ab12-original", "app-template", DateTimeOffset.Parse("2026-11-19T08:53:00Z"), "Full", "Available",
@@ -211,6 +233,7 @@ public sealed class RestoreWizardTests : BunitContext
             [new RestorePointDiskDto("scsi0:0", "Hard disk 1", 100L << 30, "datastore-12", "alletra-ds1", "Full", null, 0, 0)],
             [new RestorePointNicDto("4000", "00:50:56:aa:bb:01", "network-101", "VM Network")],
             2, 8L << 30, "efi");
+        _api.Point = change?.Invoke(_api.Point) ?? _api.Point;
         return Render(builder =>
         {
             builder.OpenComponent<MudPopoverProvider>(0);

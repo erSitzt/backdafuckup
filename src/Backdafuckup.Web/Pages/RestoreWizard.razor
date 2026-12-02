@@ -255,6 +255,27 @@ else
                         }
                     </MudSelect>
                 }
+                @if (_point.LeftOutDisks is { Count: > 0 } leftOut && !QuickRollback)
+                {
+                    <MudText Typo="Typo.subtitle1" Class="mt-2 mb-1">Disks not in the restore point</MudText>
+                    <MudText Typo="Typo.body2" Class="mb-2">@string.Join(", ", leftOut.Select(d => $"{d.Name} ({Fmt.Bytes(d.CapacityBytes)}, {LeftOutReason(d.Reason)})"))</MudText>
+                    <MudSwitch T="bool" @bind-Value="_leaveOut" Disabled="_resume" Color="Color.Primary" Label="Leave out disks that are not in the backup" />
+                    <Hint Manual="restore-vm#disks-not-in-the-restore-point" Class="mt-1">
+                        @(_resume ? "A VM that resumes with its memory gets every disk it had: they are created empty."
+                          : _leaveOut ? "The restored VM has no such disks. A Linux VM that mounts them at boot needs \"nofail\" for them in /etc/fstab, or it stops at boot."
+                          : "They are created empty, on their original storage or next to the restored disks.")
+                    </Hint>
+                    @if (leftOut.Any(d => d.Bootable))
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">The restore point does not contain the disk the VM boots from: the restored VM does not start.</MudAlert>
+                    }
+                    @if (_mode == RestoreModeDto.OriginalLocation && _replace)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
+                            Their data is only on the VM this restore replaces@(_deleteReplaced ? ", which it deletes afterwards" : " (kept, renamed and shut down)").
+                        </MudAlert>
+                    }
+                }
                 break;
 
             case 2:
@@ -327,6 +348,10 @@ else
                         else
                         {
                             <tr><td>Disks</td><td>@string.Join(", ", _point.Disks.Select(d => $"{d.Name} → {StorageName(_storage.GetValueOrDefault(d.Key))}"))</td></tr>
+                        }
+                        @if (_point.LeftOutDisks is { Count: > 0 } missing && !QuickRollback)
+                        {
+                            <tr><td>Disks not in the restore point</td><td>@string.Join(", ", missing.Select(d => d.Name)): @(_leaveOut && !_resume ? "left out" : "created empty")</td></tr>
                         }
                         @if (IsComputer)
                         {
@@ -413,6 +438,9 @@ else
     private bool _regenerateMacs = true;
     private bool _powerOn;
     private bool _resume;
+
+    /// <summary>Leave the disks the restore point does not contain out of the VM instead of creating them empty.</summary>
+    private bool _leaveOut;
     private bool _quickRollback;
     private bool _keepSafetySnapshot;
     private string? _folder;
@@ -648,6 +676,7 @@ else
                 ReplaceExisting = !alternate && !QuickRollback && _replace,
                 DeleteReplaced = !alternate && !QuickRollback && _replace && _deleteReplaced,
                 ResumeWithMemory = _resume,
+                LeaveOutDisksNotBackedUp = _leaveOut && !_resume,
                 QuickRollback = QuickRollback,
                 KeepSafetySnapshot = QuickRollback && _keepSafetySnapshot,
                 TargetFolderId = alternate && TargetIsVsphere ? _folder : null,
@@ -668,4 +697,12 @@ else
             _busy = false;
         }
     }
+
+    private static string LeftOutReason(string? reason) => reason switch
+    {
+        "Job" => "left out by the job",
+        "Marker" => "marked [NOBAK]",
+        "Unsupported" => "the platform cannot back it up",
+        _ => "not backed up",
+    };
 }

@@ -123,9 +123,23 @@ public sealed partial class ApiIntegrationTests
             Assert.Empty(lab.Snapshots());
 
             var store = await _factory.Services.GetRequiredService<RepositoryManager>().GetAsync(repository.Id, Ct);
-            await using var reader = await store.OpenRestorePointAsync(point.Id, Ct);
-            var excluded = Assert.Single(reader.Manifest.ExcludedDisks);
-            Assert.Equal(("scsi0:1", disks[1], 8L << 20, Core.Hypervisor.DiskExclusions.Job), (excluded.Key, excluded.SourceDiskId, excluded.CapacityBytes, excluded.Reason));
+            await using (var reader = await store.OpenRestorePointAsync(point.Id, Ct))
+            {
+                var excluded = Assert.Single(reader.Manifest.ExcludedDisks);
+                Assert.Equal(("scsi0:1", disks[1], 8L << 20, Core.Hypervisor.DiskExclusions.Job), (excluded.Key, excluded.SourceDiskId, excluded.CapacityBytes, excluded.Reason));
+            }
+
+            // The restore wizard learns which disks are missing, and a restore can leave them out of the new VM.
+            var detail = (await client.GetFromJsonAsync<RestorePointDto>($"/api/restore-points/{point.Id}", Ct))!;
+            Assert.Equal([new RestorePointLeftOutDiskDto("scsi0:1", "Hard disk 2", 8L << 20, false, Core.Hypervisor.DiskExclusions.Job)], detail.LeftOutDisks!);
+            var lean = await RestoreVsphereAsync(client, new RestoreRequestDto
+            {
+                RestorePointId = point.Id, Mode = RestoreModeDto.AlternateLocation, VmName = "app02-lean", LeaveOutDisksNotBackedUp = true,
+                TargetFolderId = lab.TestFolder.Value, TargetResourcePoolId = lab.ResourcePool.Value,
+            });
+            Assert.Contains(lean.Log, l => l.Contains("Hard disk 2 of app02 is not in the restore point and is left out: the new VM has no such disk.", StringComparison.Ordinal));
+            Assert.DoesNotContain(lean.Log, l => l.StartsWith("Warning:", StringComparison.Ordinal) && l.Contains("Hard disk 2", StringComparison.Ordinal));
+            Assert.Equal(2, lab.VmDisks(lab.FindVm("app02-lean")!.Value).Count);
         }
         finally
         {

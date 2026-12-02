@@ -213,6 +213,7 @@ public static class InstantRecoveryEndpoints
                     ConnectNics = request.ConnectNics,
                     KeepDiskIdentity = request.KeepDiskIdentity,
                     OverlayLimitBytes = request.OverlayLimitBytes is > 0 ? request.OverlayLimitBytes : null,
+                    LeaveOutDisksNotBackedUp = request.LeaveOutDisksNotBackedUp,
                 }, http.User.Identity?.Name ?? "user", ct);
                 return Results.Ok(new StartedDto(sessionId));
             }

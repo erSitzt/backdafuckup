@@ -69,6 +69,9 @@ public sealed class InstantRecoveryEntity
     /// <summary>Keep the disks' identity (ddb.uuid) instead of new ones.</summary>
     public bool KeepDiskIdentity { get; set; }
 
+    /// <summary>The disks the restore points do not contain are left out of the VMs instead of starting empty.</summary>
+    public bool LeaveOutDisksNotBackedUp { get; set; }
+
     /// <summary>Where a migration asked for moves the VMs; kept so that a migration carries on after a restart.</summary>
     public Core.Hypervisor.InstantRecoveryMigration? MigrationTarget { get; set; }
 

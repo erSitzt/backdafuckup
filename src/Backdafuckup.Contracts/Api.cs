@@ -495,6 +495,10 @@ public sealed record RestorePointNicDto(string Device, string Mac, string Networ
 /// Only from <c>GET /api/restore-points/{id}</c>, for a restore point with memory, which has no guest details: why the VM is
 /// known to be a domain controller anyway (its agent, or another restore point of it); null if nothing shows it.
 /// </param>
+/// <param name="LeftOutDisks">
+/// Only from <c>GET /api/restore-points/{id}</c>: the VM's disks the restore point does not contain; null when not known
+/// (the restore point could not be read).
+/// </param>
 public sealed record RestorePointDto(
     Guid Id,
     Guid RepositoryId,
@@ -528,7 +532,13 @@ public sealed record RestorePointDto(
     Guid? SessionId = null,
     IReadOnlyList<string>? OnTape = null,
     Guid? CopyJobId = null,
-    Guid? CopiedFromId = null);
+    Guid? CopiedFromId = null,
+    IReadOnlyList<RestorePointLeftOutDiskDto>? LeftOutDisks = null);
+
+/// <summary>A disk of the VM that its restore point does not contain; a restore creates it empty or leaves it out.</summary>
+/// <param name="Bootable">The VM boots from it: without it, the restored VM does not start.</param>
+/// <param name="Reason">Job (left out by the job), Marker ([NOBAK] in its name) or Unsupported (the platform cannot back it up); null in older restore points.</param>
+public sealed record RestorePointLeftOutDiskDto(string Key, string Name, long CapacityBytes, bool Bootable, string? Reason);
 
 /// <summary>What a restore point holds: a VM, or a Kubernetes namespace (its objects and volumes).</summary>
 public static class RestorePointObjectKinds

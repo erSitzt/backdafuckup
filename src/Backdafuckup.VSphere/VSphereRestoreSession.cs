@@ -94,7 +94,8 @@ internal sealed partial class VSphereRestoreSession : IVmRestoreSession
         var datastores = (await Vim.RetrieveAllAsync("Datastore", ["summary.name", "summary.freeSpace", "summary.accessible"], cancellationToken).ConfigureAwait(false))
             .ToDictionary(d => d.Obj.Value, StringComparer.Ordinal);
         var needed = new Dictionary<string, long>(StringComparer.Ordinal);
-        foreach (var (key, name, capacity) in _plan.Manifest.Disks.Select(d => (d.Key, d.Name, d.CapacityBytes)).Concat(_plan.Manifest.ExcludedDisks.Select(d => (d.Key, d.Name, d.CapacityBytes))))
+        var excluded = _plan.LeaveOutExcludedDisks ? [] : _plan.Manifest.ExcludedDisks.Select(d => (d.Key, d.Name, d.CapacityBytes));
+        foreach (var (key, name, capacity) in _plan.Manifest.Disks.Select(d => (d.Key, d.Name, d.CapacityBytes)).Concat(excluded))
         {
             if (!_plan.DiskStorage.TryGetValue(key, out var id) || string.IsNullOrEmpty(id))
             {
@@ -253,7 +254,8 @@ internal sealed partial class VSphereRestoreSession : IVmRestoreSession
         var vmx = first.FileName[..(first.FileName.LastIndexOf('/') + 1)] + SafeName(_plan.VmName) + ".vmx";
         var builder = new VSphereVmSpecBuilder(Vim, config, _log);
         var connect = await ConnectNicsAsync(cancellationToken).ConfigureAwait(false);
-        var changes = await builder.DeviceChangesAsync(sourceToNewDiskId, NetworkMap, connect, keepMacs: !_plan.RegenerateMacs, cancellationToken).ConfigureAwait(false);
+        var leftOut = _plan.LeaveOutExcludedDisks ? _plan.Manifest.ExcludedDisks.Select(d => d.SourceDiskId).ToList() : [];
+        var changes = await builder.DeviceChangesAsync(sourceToNewDiskId, NetworkMap, connect, keepMacs: !_plan.RegenerateMacs, leftOut, cancellationToken).ConfigureAwait(false);
         var spec = builder.ConfigSpec(_plan.VmName, vmx, changes, _plan.Mode == RestoreMode.OriginalLocation ? config.BiosUuid : null);
 
         _vmArtifact = await _ledger.RecordAsync(VSphereArtifactKinds.RestoredVm, string.Empty, _plan.VmName, null, cancellationToken).ConfigureAwait(false);

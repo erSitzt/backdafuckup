@@ -61,6 +61,12 @@ public sealed record RestoreRequestDto
     /// </summary>
     public bool ResumeWithMemory { get; init; }
 
+    /// <summary>
+    /// The disks the restore point does not contain (left out by the job, marked [NOBAK], not supported by the platform)
+    /// are left out of the restored VM instead of being created empty. Not with <see cref="ResumeWithMemory"/>.
+    /// </summary>
+    public bool LeaveOutDisksNotBackedUp { get; init; }
+
     /// <summary>A restore point of a Kubernetes namespace: where and what to restore. <see cref="TargetConnectionId"/> is the cluster.</summary>
     public KubernetesRestoreDto? Kubernetes { get; init; }
 

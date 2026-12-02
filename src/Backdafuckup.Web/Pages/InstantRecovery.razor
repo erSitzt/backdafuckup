@@ -141,6 +141,19 @@ else if (_server is { Listening: false })
                         ? "The NICs pass no traffic (new MAC addresses, locking mode 'disabled'): the original may still run with the same addresses. Switch them on in Xen Orchestra once that is sorted out."
                         : "The NICs start disconnected (new MAC addresses): the original may still run with the same addresses. Connect them in vCenter once that is sorted out.")
             </FieldNote>
+            @if (_point.LeftOutDisks is { Count: > 0 } leftOut)
+            {
+                <MudCheckBox @bind-Value="_leaveOut" Label="Leave out disks that are not in the backup" />
+                <FieldNote>
+                    @(_leaveOut
+                        ? $"The VM runs without {string.Join(", ", leftOut.Select(d => d.Name))}. A Linux VM that mounts them at boot needs \"nofail\" for them in /etc/fstab, or it stops at boot."
+                        : $"{string.Join(", ", leftOut.Select(d => d.Name))} start empty: the restore point does not contain them.")
+                </FieldNote>
+                @if (leftOut.Any(d => d.Bootable))
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">The restore point does not contain the disk the VM boots from: the VM does not start.</MudAlert>
+                }
+            }
             <MudNumericField T="int?" @bind-Value="_overlayLimitGiB" Label="Limit for what the VM writes (GiB)" Variant="Variant.Outlined" Min="1" Clearable="true" Class="mb-3"
                              HelperText="Empty: the free space of this server's overlay volume. Beyond the limit the VM's writes fail with &quot;no space&quot;." />
 
@@ -365,6 +378,7 @@ else
     private string? _pool;
     private string? _name;
     private bool _connectNics;
+    private bool _leaveOut;
     private int? _overlayLimitGiB;
     private bool _busy;
     private InstantRecoveryDto? _migrate;
@@ -602,6 +616,7 @@ else
                 FolderId = _folder,
                 ResourcePoolId = _pool,
                 ConnectNics = _connectNics,
+                LeaveOutDisksNotBackedUp = _leaveOut,
                 OverlayLimitBytes = _overlayLimitGiB is > 0 and var gib ? gib * (1L << 30) : null,
             });
             Navigation.NavigateTo($"/sessions/{started.SessionId}");

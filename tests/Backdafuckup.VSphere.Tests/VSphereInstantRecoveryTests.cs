@@ -89,6 +89,20 @@ public sealed class VSphereInstantRecoveryTests : IDisposable
         // A configuration that is not vSphere's is refused, naming the format.
         var xen = session.PlanVm(manifest, new VmMetadataBlob("xapi-v1", []), keepDiskIdentity: false);
         Assert.Contains("format xapi-v1", Assert.Single(xen.Problems), StringComparison.Ordinal);
+
+        // A disk the restore point lacks starts empty, or is left out of the VM when asked.
+        var second = manifest.Disks[1];
+        var lacking = manifest with
+        {
+            Disks = [manifest.Disks[0]],
+            ExcludedDisks = [new ManifestExcludedDisk(second.Key, second.SourceDiskId, second.Name, second.CapacityBytes, false, null, null, Core.Hypervisor.DiskExclusions.Job)],
+        };
+        var empty = session.PlanVm(lacking, metadata, keepDiskIdentity: false);
+        Assert.Equal([false, true], empty.Disks.Select(d => d.Empty));
+        Assert.Contains($"Disk {second.Name} was left out of the backup; in the instant recovery it starts empty.", empty.Warnings);
+        var without = session.PlanVm(lacking, metadata, keepDiskIdentity: false, leaveOutExcludedDisks: true);
+        Assert.Equal([manifest.Disks[0].Key], without.Disks.Select(d => d.DiskKey));
+        Assert.Empty(without.Warnings);
     }
 
     [Fact]

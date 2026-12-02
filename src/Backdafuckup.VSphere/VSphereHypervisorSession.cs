@@ -146,8 +146,9 @@ internal sealed partial class VSphereHypervisorSession(VSphereProvider provider,
     public Task<InstantRecoveryHost> GetHostAsync(string hostId, CancellationToken cancellationToken) => Instant.GetHostAsync(hostId, cancellationToken);
 
     public InstantRecoveryVmLayout PlanVm(
-        Core.Repository.RestorePointManifest manifest, VmMetadataBlob metadata, bool keepDiskIdentity, MachineVmSpec? machine = null, string? datastoreName = null) =>
-        Instant.PlanVm(manifest, metadata, keepDiskIdentity, machine);
+        Core.Repository.RestorePointManifest manifest, VmMetadataBlob metadata, bool keepDiskIdentity, MachineVmSpec? machine = null, string? datastoreName = null,
+        bool leaveOutExcludedDisks = false) =>
+        Instant.PlanVm(manifest, metadata, keepDiskIdentity, machine, leaveOutExcludedDisks);
 
     public Task<string> MountDatastoreAsync(string hostId, InstantRecoveryDatastore datastore, IArtifactLedger ledger, IOperationLog log, CancellationToken cancellationToken) =>
         Instant.MountDatastoreAsync(hostId, datastore, ledger, log, cancellationToken);

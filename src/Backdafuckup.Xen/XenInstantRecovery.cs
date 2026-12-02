@@ -26,8 +26,9 @@ internal sealed partial class XenHypervisorSession : IInstantRecoveryPlatform
 
     public Task<InstantRecoveryHost> GetHostAsync(string hostId, CancellationToken cancellationToken) => Instant.GetHostAsync(hostId, cancellationToken);
 
-    public InstantRecoveryVmLayout PlanVm(RestorePointManifest manifest, VmMetadataBlob metadata, bool keepDiskIdentity, MachineVmSpec? machine = null, string? datastoreName = null) =>
-        XenInstantRecovery.PlanVm(manifest, metadata, keepDiskIdentity, machine, datastoreName);
+    public InstantRecoveryVmLayout PlanVm(
+        RestorePointManifest manifest, VmMetadataBlob metadata, bool keepDiskIdentity, MachineVmSpec? machine = null, string? datastoreName = null, bool leaveOutExcludedDisks = false) =>
+        XenInstantRecovery.PlanVm(manifest, metadata, keepDiskIdentity, machine, datastoreName, leaveOutExcludedDisks);
 
     public Task<string> MountDatastoreAsync(string hostId, InstantRecoveryDatastore datastore, IArtifactLedger ledger, IOperationLog log, CancellationToken cancellationToken) =>
         Instant.MountDatastoreAsync(hostId, datastore, ledger, log, cancellationToken);
@@ -117,7 +118,8 @@ internal sealed class XenInstantRecovery(XenHypervisorSession owner)
         return new InstantRecoveryHost(hostId, name, null, null, addresses, mounts, null, problems);
     }
 
-    public static InstantRecoveryVmLayout PlanVm(RestorePointManifest manifest, VmMetadataBlob metadata, bool keepDiskIdentity, MachineVmSpec? machine, string? datastoreName)
+    public static InstantRecoveryVmLayout PlanVm(
+        RestorePointManifest manifest, VmMetadataBlob metadata, bool keepDiskIdentity, MachineVmSpec? machine, string? datastoreName, bool leaveOutExcludedDisks = false)
     {
         ArgumentNullException.ThrowIfNull(manifest);
         ArgumentNullException.ThrowIfNull(metadata);
@@ -155,8 +157,10 @@ internal sealed class XenInstantRecovery(XenHypervisorSession owner)
             }
 
             var uuid = Guid.NewGuid();
-            disks.Add(new InstantRecoveryDiskLayout(key, sourceDiskId, name, capacity, string.Empty, $"{uuid:D}.vhd", [], empty, VhdId: uuid));
-            if (empty)
+
+            // A disk to leave out is still an (empty, sparse) VHD: XCP-ng's import needs every disk of the VM. It is detached after.
+            disks.Add(new InstantRecoveryDiskLayout(key, sourceDiskId, name, capacity, string.Empty, $"{uuid:D}.vhd", [], empty, VhdId: uuid, Detach: empty && leaveOutExcludedDisks));
+            if (empty && !leaveOutExcludedDisks)
             {
                 warnings.Add($"Disk {name} was left out of the backup; in the instant recovery it starts empty.");
             }
@@ -282,6 +286,22 @@ internal sealed class XenInstantRecovery(XenHypervisorSession owner)
         catch (XapiException ex)
         {
             throw new InvalidOperationException($"The pool {owner.Platform.PlatformName} could not create VM {spec.Name} from SR {spec.DatastoreName}: {ex.Message}", ex);
+        }
+
+        // Disks the VM is not to have were attached for the import only (it needs every disk): detached, their VHDs stay on the SR.
+        foreach (var disk in spec.Disks.Where(d => d.Detach))
+        {
+            var vdiUuid = Path.GetFileNameWithoutExtension(disk.FlatFile);
+            foreach (var vbdRef in (await Xapi.GetRecordAsync("VM", vmRef, cancellationToken).ConfigureAwait(false)).Set("VBDs"))
+            {
+                var vbd = await Xapi.GetRecordAsync("VBD", vbdRef, cancellationToken).ConfigureAwait(false);
+                if (!XapiRecord.IsNullRef(vbd.Str("VDI")) && (await Xapi.GetRecordAsync("VDI", vbd.Str("VDI"), cancellationToken).ConfigureAwait(false)).Str("uuid") == vdiUuid)
+                {
+                    await Xapi.CallAsync("VBD.destroy", cancellationToken, vbdRef).ConfigureAwait(false);
+                }
+            }
+
+            log.Info($"{spec.Name}: disk {disk.Name} is not in the restore point and is left out of the VM.");
         }
 
         // Its disks are on an SR of one host: HA could not restart it elsewhere (the original's priority may come with the metadata).

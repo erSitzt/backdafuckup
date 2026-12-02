@@ -29,7 +29,9 @@ public interface IInstantRecoveryPlatform
     /// </summary>
     /// <param name="machine">A physical computer's restore point: the VM is built from this, not from <paramref name="metadata"/>.</param>
     /// <param name="datastoreName">The instant recovery's datastore (XCP-ng: its SR's identity follows from it).</param>
-    InstantRecoveryVmLayout PlanVm(RestorePointManifest manifest, VmMetadataBlob metadata, bool keepDiskIdentity, MachineVmSpec? machine = null, string? datastoreName = null);
+    /// <param name="leaveOutExcludedDisks">The disks the restore point does not contain are left out of the VM instead of starting empty.</param>
+    InstantRecoveryVmLayout PlanVm(
+        RestorePointManifest manifest, VmMetadataBlob metadata, bool keepDiskIdentity, MachineVmSpec? machine = null, string? datastoreName = null, bool leaveOutExcludedDisks = false);
 
     /// <summary>Mounts the export as an NFS datastore on the host (a ledger row first) and returns the datastore's id.</summary>
     Task<string> MountDatastoreAsync(string hostId, InstantRecoveryDatastore datastore, IArtifactLedger ledger, IOperationLog log, CancellationToken cancellationToken);
@@ -85,8 +87,13 @@ public sealed record InstantRecoveryHost(
 /// </param>
 /// <param name="Empty">The disk was left out of the backup: its data file starts empty (zeros).</param>
 /// <param name="VhdId">The data file is the disk as a dynamic VHD with this unique id (XCP-ng), not the plain disk.</param>
+/// <param name="Detach">
+/// An empty disk the VM is not to have: XCP-ng's import needs every disk of the VM, so it is attached for the import and
+/// detached right after.
+/// </param>
 public sealed record InstantRecoveryDiskLayout(
-    string DiskKey, string SourceDiskId, string Name, long CapacityBytes, string Descriptor, string FlatFile, byte[] DescriptorContent, bool Empty = false, Guid? VhdId = null);
+    string DiskKey, string SourceDiskId, string Name, long CapacityBytes, string Descriptor, string FlatFile, byte[] DescriptorContent, bool Empty = false, Guid? VhdId = null,
+    bool Detach = false);
 
 /// <param name="MemoryBytes">The VM's memory: the size of its swap file (0: the platform makes none on the datastore).</param>
 /// <param name="Directory">Where the VM's files go in the datastore; null: a directory of its own (XCP-ng: the SR's directory, shared).</param>

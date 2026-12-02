@@ -744,7 +744,7 @@ public static class OperationEndpoints
         }).WithSummary("One row per VM: its jobs, the newest restore point in each and whether it missed a scheduled run")
           .WithDescription("Filters (all optional, repeatable where noted): q (part of the VM's or a job's name), jobId (repeatable; 00000000-0000-0000-0000-000000000000 = restore points without a job, i.e. of a deleted job), repositoryId, content (repeatable: ad, sql), consistency (application, crash, warning), state (repeatable: stale, nopoint, ok), olderThanDays. A VM keeps only the jobs that match. The restore points of a VM: GET /api/restore-points?vmId=…&jobId=… (for a namespace also &platformId=… of its row).");
 
-        points.MapGet("/{id:guid}", async (Guid id, AppDbContext db, HttpContext http, CancellationToken ct) =>
+        points.MapGet("/{id:guid}", async (Guid id, AppDbContext db, RestorePointAccess access, HttpContext http, ILoggerFactory loggers, CancellationToken ct) =>
         {
             if (await db.RestorePoints.Include(r => r.Disks).FirstOrDefaultAsync(r => r.Id == id, ct) is not { } point)
             {
@@ -757,9 +757,10 @@ public static class OperationEndpoints
             }
 
             // A restore point with memory has no guest details: the wizard must still know a DC, which never resumes.
-            return Results.Ok(point.MemoryImageBytes is > 0 && point.DomainController != true
+            var dto = point.MemoryImageBytes is > 0 && point.DomainController != true
                 ? point.ToDto() with { DomainControllerEvidence = await DomainControllerEvidence.FindAsync(db, point, ct) }
-                : point.ToDto());
+                : point.ToDto();
+            return Results.Ok(dto with { LeftOutDisks = await LeftOutDisksAsync(point, access, loggers.CreateLogger("Backdafuckup.Server.RestorePoints"), ct) });
         });
 
         points.MapPost("/{id:guid}/verify", async (Guid id, bool? full, AppDbContext db, RestorePointAccess access, HttpContext http, CancellationToken ct) =>
@@ -1121,6 +1122,31 @@ public static class OperationEndpoints
         if (clashes.Count > 0)
         {
             errors["sqlBackup"] = [$"SQL Server log backups of a VM run in one job only; another job already takes them for {string.Join(", ", clashes)}."];
+        }
+    }
+
+    /// <summary>
+    /// The disks a VM's restore point does not contain, from its manifest (the catalog has only the disks it holds); null
+    /// when the restore point cannot be read now (on tape only, its repository offline).
+    /// </summary>
+    private static async Task<IReadOnlyList<RestorePointLeftOutDiskDto>?> LeftOutDisksAsync(RestorePointEntity point, RestorePointAccess access, ILogger logger, CancellationToken ct)
+    {
+        if (point.ObjectKind is not (RestorePointObjectKinds.Vm or RestorePointObjectKinds.Computer) || point.State != RestorePointState.Available)
+        {
+            return null;
+        }
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            await using var opened = await access.OpenRestorePointAsync(point, timeout.Token);
+            return [.. opened.Reader.Manifest.ExcludedDisks.Select(d => new RestorePointLeftOutDiskDto(d.Key, d.Name, d.CapacityBytes, d.Bootable, d.Reason))];
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogInformation(ex, "The disks left out of restore point {Id} could not be read.", point.Id);
+            return null;
         }
     }
 

@@ -152,7 +152,10 @@ public sealed partial class EngineIntegrationTests
         var restore = await RunAsync(queue.EnqueueRestoreAsync(
             new RestoreRequestDto { RestorePointId = point.Id, Mode = RestoreModeDto.OriginalLocation, ReplaceExisting = true, DiskStorage = new Dictionary<string, string>() },
             "data01", "test", Ct));
-        Assert.Equal(SessionState.Succeeded, restore.State);
+
+        // It warns that the left-out disk's data is now only on the replaced VM.
+        Assert.Equal(SessionState.Warning, restore.State);
+        Assert.Contains(await LogAsync(restore.Id), m => m.Contains("their data is only on the VM this restore replaces", StringComparison.Ordinal));
         var restored = _pool.Records("VM").Single(v => v.Str("name_label") == "data01").Str("uuid");
         await using (var db = await DbAsync())
         {

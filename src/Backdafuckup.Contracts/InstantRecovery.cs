@@ -28,6 +28,9 @@ public sealed record StartInstantRecoveryDto
 
     /// <summary>The most bytes the VMs may write before their writes fail; null for the overlay volume's free space.</summary>
     public long? OverlayLimitBytes { get; init; }
+
+    /// <summary>The disks the restore points do not contain are left out of the VMs instead of starting empty.</summary>
+    public bool LeaveOutDisksNotBackedUp { get; init; }
 }
 
 /// <summary>A VM of an instant recovery: its restore point, its name in vCenter (default "&lt;name&gt; (instant)"), its NICs' networks (NIC device key → network).</summary>
