@@ -237,6 +237,10 @@ public sealed record KubernetesContainerWriteRecord(string Pod, string Workload,
 public sealed record KubernetesHookRecord(string Phase, string Pod, string Container, string Command, int? ExitCode, string? Error, double Seconds);
 
 /// <summary>A disk that was left out of the backup (e.g. marked [NOBAK]): what is needed to create it empty again.</summary>
+/// <param name="Reason">
+/// Why: <see cref="Hypervisor.DiskExclusions"/> (the job, the [NOBAK] marker, a disk the platform cannot back up); null in
+/// restore points from before it was recorded.
+/// </param>
 public sealed record ManifestExcludedDisk(
     string Key,
     string SourceDiskId,
@@ -244,7 +248,8 @@ public sealed record ManifestExcludedDisk(
     long CapacityBytes,
     bool Bootable,
     string? StorageId,
-    string? StorageName);
+    string? StorageName,
+    string? Reason = null);
 
 public sealed record ManifestJob(Guid Id, string Name);
 

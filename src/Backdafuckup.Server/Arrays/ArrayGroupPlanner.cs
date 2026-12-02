@@ -44,7 +44,7 @@ public sealed class ArrayGroupPlanner(IDbContextFactory<AppDbContext> dbFactory)
         {
             try
             {
-                located.Add((vm, await locator.GetVmStorageIdsAsync(vm.NativeId, cancellationToken).ConfigureAwait(false), null));
+                located.Add((vm, await locator.GetVmStorageIdsAsync(vm.NativeId, Engine.JobVmSettings.DisksToRead(vm), cancellationToken).ConfigureAwait(false), null));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

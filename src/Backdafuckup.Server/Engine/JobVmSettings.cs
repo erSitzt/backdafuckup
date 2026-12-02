@@ -61,6 +61,8 @@ public static class JobVmSettings
             SqlLogBackup = settings.SqlLogBackup,
             SqlLogIntervalMinutes = settings.SqlLogIntervalMinutes,
             SqlExcludedDatabases = settings.SqlExcludedDatabases,
+            Disks = settings.Disks is { } disks and not DiskSelection.All ? disks.ToString() : null,
+            ExcludedDisks = settings.Disks == DiskSelection.Exclude ? settings.ExcludedDisks?.Select(d => new JobExcludedDiskDto(d.Key, d.SourceDiskId, d.Name, d.CapacityBytes)).ToList() : null,
         };
         return dto.IsEmpty ? null : dto;
     }
@@ -77,6 +79,16 @@ public static class JobVmSettings
         }
 
         var excluded = (dto.SqlExcludedDatabases ?? []).Select(d => d.Trim()).Where(d => d.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var disks = ParseEnum<DiskSelection>(dto.Disks);
+        var excludedDisks = disks == DiskSelection.Exclude
+            ? (dto.ExcludedDisks ?? []).Where(d => !string.IsNullOrWhiteSpace(d.SourceDiskId)).DistinctBy(d => d.SourceDiskId, StringComparer.OrdinalIgnoreCase)
+                .Select(d => new JobExcludedDisk(d.Key.Trim(), d.SourceDiskId.Trim(), d.Name, d.CapacityBytes)).ToList()
+            : [];
+        if (disks == DiskSelection.Exclude && excludedDisks.Count == 0)
+        {
+            disks = null;
+        }
+
         return new()
         {
             GuestProcessing = dto.GuestProcessing == false ? false : null,
@@ -88,6 +100,24 @@ public static class JobVmSettings
             SqlLogBackup = dto.SqlLogBackup,
             SqlLogIntervalMinutes = dto.SqlLogIntervalMinutes,
             SqlExcludedDatabases = excluded.Count > 0 ? excluded : null,
+            Disks = disks is DiskSelection.All ? null : disks,
+            ExcludedDisks = excludedDisks.Count > 0 ? excludedDisks : null,
+        };
+    }
+
+    /// <summary>
+    /// The disks the backup of a VM leaves out, for its request; null: none. The disks belong to the VM: the job has no
+    /// setting of its own for them.
+    /// </summary>
+    public static Core.Hypervisor.VmDiskSelection? DisksToRead(this BackupJobObject vm)
+    {
+        ArgumentNullException.ThrowIfNull(vm);
+        return vm.Settings.Disks switch
+        {
+            DiskSelection.SystemOnly => new(true, []),
+            DiskSelection.Exclude when vm.Settings.ExcludedDisks is { Count: > 0 } disks =>
+                new(false, [.. disks.Select(d => new Core.Hypervisor.VmDiskRef(d.Key, d.SourceDiskId, d.Name, d.CapacityBytes))]),
+            _ => null,
         };
     }
 
@@ -156,6 +186,8 @@ public static class JobVmSettings
             EffectiveVmSettings.Settings.SqlLogBackup => $"SQL Server log backups {d.Value}",
             EffectiveVmSettings.Settings.SqlLogInterval => $"log backups every {d.Value} minutes",
             EffectiveVmSettings.Settings.SqlExcludedDatabases => $"log backups also leave out {d.Value}",
+            EffectiveVmSettings.Settings.SystemDiskOnly => "only the system disk",
+            EffectiveVmSettings.Settings.ExcludedDisks => $"leaves out the disks {d.Value}",
             _ => $"{d.Setting} {d.Value}",
         }));
     }

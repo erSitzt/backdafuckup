@@ -4350,6 +4350,15 @@ namespace Backdafuckup.Server.Data.Migrations
                                 .HasColumnType("uuid")
                                 .HasColumnName("id");
 
+                            b1.Property<string>("Disks")
+                                .HasMaxLength(16)
+                                .HasColumnType("character varying(16)")
+                                .HasColumnName("settings_disks");
+
+                            b1.Property<string>("ExcludedDisks")
+                                .HasColumnType("jsonb")
+                                .HasColumnName("settings_excluded_disks");
+
                             b1.Property<Guid?>("GuestCredentialId")
                                 .HasColumnType("uuid")
                                 .HasColumnName("settings_guest_credential_id");

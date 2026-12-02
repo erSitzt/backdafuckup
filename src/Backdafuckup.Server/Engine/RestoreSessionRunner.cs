@@ -309,7 +309,7 @@ public sealed partial class RestoreSessionRunner(
             warnings |= restored.Warnings is { Count: > 0 };
             if (restored.ReplacedVmId is { } replaced && replaced != restored.VmId)
             {
-                warnings |= await FollowRestoredVmAsync(session.Id, point.VmName, targetConnection, replaced, restored, log).ConfigureAwait(false);
+                warnings |= await FollowRestoredVmAsync(session.Id, point.VmName, targetConnection, replaced, restored, hypervisor as IVmDiskSource, log).ConfigureAwait(false);
             }
 
             var final = Metrics(done, transferred) with { CurrentBytesPerSecond = 0 };
@@ -436,8 +436,10 @@ public sealed partial class RestoreSessionRunner(
     /// VM's jobs back up the restored one: otherwise their next run backs up the renamed original (lab check H13). The
     /// restored VM starts a new chain, so its first backup is a full one.
     /// </summary>
+    /// <param name="disks">The platform's disks, to point the disks a job leaves out to the restored VM's; null: the platform cannot list them.</param>
     /// <returns>True when the catalog could not be changed (a warning was logged).</returns>
-    private async Task<bool> FollowRestoredVmAsync(Guid sessionId, string vmName, Guid connectionId, string replacedVmId, RestoredVm restored, IOperationLog log)
+    private async Task<bool> FollowRestoredVmAsync(
+        Guid sessionId, string vmName, Guid connectionId, string replacedVmId, RestoredVm restored, IVmDiskSource? disks, IOperationLog log)
     {
         try
         {
@@ -452,16 +454,36 @@ public sealed partial class RestoreSessionRunner(
             var jobIds = members.Select(m => m.Member.JobId).ToList();
             var already = await db.JobObjects.Where(o => jobIds.Contains(o.JobId) && o.NativeId == restored.VmId).Select(o => o.JobId)
                 .ToListAsync(CancellationToken.None).ConfigureAwait(false);
+            var warned = false;
+            IReadOnlyList<VmDiskInfo>? restoredDisks = null;
             foreach (var member in members)
             {
                 if (already.Contains(member.Member.JobId))
                 {
                     db.JobObjects.Remove(member.Member);
+                    if (member.Member.Settings.ToDto() is not null)
+                    {
+                        log.Info($"Job '{member.Job}' has the restored VM '{restored.Name}' already: it keeps that VM's settings; those of the replaced VM in the job are dropped.");
+                    }
+
+                    continue;
                 }
-                else
+
+                member.Member.NativeId = restored.VmId;
+                member.Member.CachedName = restored.Name;
+                if (member.Member.Settings is { Disks: DiskSelection.Exclude, ExcludedDisks: { Count: > 0 } excluded })
                 {
-                    member.Member.NativeId = restored.VmId;
-                    member.Member.CachedName = restored.Name;
+                    // The restored VM's disks have new ids: the job finds the ones it leaves out by their slot.
+                    restoredDisks ??= await RestoredDisksAsync().ConfigureAwait(false);
+                    var moved = excluded.Select(d => restoredDisks.FirstOrDefault(r => r.Key == d.Key) is { } now ? d with { SourceDiskId = now.SourceDiskId, Name = now.Name, CapacityBytes = now.CapacityBytes } : d).ToList();
+                    var lost = excluded.Where(d => restoredDisks.All(r => r.Key != d.Key)).Select(d => $"{d.Name} ({d.Key})").ToList();
+                    member.Member.Settings.ExcludedDisks = moved;
+                    if (lost.Count > 0)
+                    {
+                        warned = true;
+                        log.Warning($"Job '{member.Job}' leaves out the disk(s) {string.Join(", ", lost)} of the VM, which the restored VM '{restored.Name}' does not have in the same slot: " +
+                                    "its next backup reads all disks. Choose the disks to leave out again in the job's settings of the VM.");
+                    }
                 }
             }
 
@@ -471,7 +493,20 @@ public sealed partial class RestoreSessionRunner(
                 log.Info($"Job '{job}' now backs up the restored VM '{restored.Name}' ({restored.VmId}) instead of the replaced one ({replacedVmId}); its next run is a full backup.");
             }
 
-            return false;
+            return warned;
+
+            async Task<IReadOnlyList<VmDiskInfo>> RestoredDisksAsync()
+            {
+                try
+                {
+                    return disks is null ? [] : await disks.GetVmDisksAsync(restored.VmId, CancellationToken.None).ConfigureAwait(false) ?? [];
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    log.Warning($"The disks of the restored VM '{restored.Name}' could not be read ({ex.Message}).");
+                    return [];
+                }
+            }
         }
         catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException or Npgsql.NpgsqlException)
         {

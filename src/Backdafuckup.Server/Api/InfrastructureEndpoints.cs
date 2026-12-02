@@ -382,6 +382,46 @@ public static class InfrastructureEndpoints
             return Results.Ok(items.Select(i => i.ToDto()));
         });
 
+        // A VM's disks as the platform has them now, for the choice of the disks a job leaves out: read live, with the
+        // identity a backup uses, so the choice finds them again.
+        connections.MapGet("/{id:guid}/vms/{nativeId}/disks", async (Guid id, string nativeId, AppDbContext db, ConnectionManager manager, CancellationToken ct) =>
+        {
+            var connection = await db.Connections.AsNoTracking().Where(c => c.Id == id).Select(c => new { c.DisplayName, c.Kind }).FirstOrDefaultAsync(ct);
+            if (connection is null)
+            {
+                return Results.NotFound();
+            }
+
+            if (connection.Kind is not (HypervisorKind.XenServer or HypervisorKind.VSphere))
+            {
+                return Results.Problem($"{connection.DisplayName} has no VM disks to choose from: only VMs of XCP-ng pools and vCenters leave disks out.", statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            IReadOnlyList<VmDiskInfo>? disks;
+            try
+            {
+                await using var session = await manager.OpenAsync(id, ct);
+                if (session is not IVmDiskSource source)
+                {
+                    return Results.Problem($"{connection.DisplayName} cannot list the disks of a VM.", statusCode: StatusCodes.Status400BadRequest);
+                }
+
+                disks = await source.GetVmDisksAsync(nativeId, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                return Results.Problem($"Reading the disks of VM {nativeId} from {connection.DisplayName} failed: {ex.Message}", statusCode: StatusCodes.Status502BadGateway);
+            }
+
+            if (disks is null)
+            {
+                return Results.Problem($"{connection.DisplayName} has no VM {nativeId} (any more).", statusCode: StatusCodes.Status404NotFound);
+            }
+
+            var system = VmDiskSelection.SystemDisk([.. disks.Where(d => d.NotBackedUp is null).Select(d => d.Candidate)]);
+            return Results.Ok(disks.Select(d => new VmDiskDto(d.Key, d.SourceDiskId, d.Name, d.CapacityBytes, d.Key == system && d.NotBackedUp is null, d.StorageName, d.NotBackedUp)));
+        });
+
         // The platform catalog, for setting a cluster's platforms by hand.
         app.MapGet("/api/kubernetes/platforms", () => Backdafuckup.Kubernetes.KubernetesPlatformCatalog.Builtin.Profiles.Where(p => !p.Always).Select(KubernetesPlatformMapping.ToDto));
 

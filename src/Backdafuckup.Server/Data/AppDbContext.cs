@@ -495,6 +495,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
                 s.Property(p => p.GuestProcessingMode).HasConversion<string>().HasMaxLength(16);
                 s.HasOne<Credential>().WithMany().HasForeignKey(p => p.GuestCredentialId).OnDelete(DeleteBehavior.SetNull);
                 s.HasOne<Credential>().WithMany().HasForeignKey(p => p.SqlCredentialId).OnDelete(DeleteBehavior.SetNull);
+                s.Property(p => p.Disks).HasConversion<string>().HasMaxLength(16);
+                ConfigureJsonList(s.Property(p => p.ExcludedDisks));
             });
             e.Navigation(x => x.Settings).IsRequired();
         });

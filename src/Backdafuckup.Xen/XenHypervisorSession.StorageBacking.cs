@@ -8,10 +8,10 @@ namespace Backdafuckup.Xen;
 /// gate of the SRs while an array snapshot of their LUNs is taken: the same per-SR gate our VM snapshots take, so no
 /// VM snapshot of ours is half done in the volume group when the array copies it.
 /// </summary>
-internal sealed partial class XenHypervisorSession : IStorageBackingSource, IStorageSnapshotGate, Core.Hypervisor.IVmStorageLocator
+internal sealed partial class XenHypervisorSession : IStorageBackingSource, IStorageSnapshotGate, Core.Hypervisor.IVmStorageLocator, Core.Hypervisor.IVmDiskSource
 {
-    /// <summary>The SRs of the VM's disks as its backup snapshots them (VBDs of type Disk; [NOBAK] disks left out).</summary>
-    public async Task<IReadOnlyList<string>?> GetVmStorageIdsAsync(string vmNativeId, CancellationToken cancellationToken)
+    /// <summary>The SRs of the VM's disks as its backup snapshots them (VBDs of type Disk; [NOBAK] disks and those the job leaves out left out).</summary>
+    public async Task<IReadOnlyList<string>?> GetVmStorageIdsAsync(string vmNativeId, Core.Hypervisor.VmDiskSelection? disks, CancellationToken cancellationToken)
     {
         var vmRef = await Xapi.TryGetByUuidAsync("VM", vmNativeId, cancellationToken).ConfigureAwait(false);
         if (vmRef is null)
@@ -20,31 +20,26 @@ internal sealed partial class XenHypervisorSession : IStorageBackingSource, ISto
         }
 
         var vm = await Xapi.GetRecordAsync("VM", vmRef, cancellationToken).ConfigureAwait(false);
-        var srUuids = new Dictionary<string, string>(StringComparer.Ordinal);
-        var ids = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var vbdRef in vm.Set("VBDs"))
+        var attached = (await XenBackupSession.DisksAsync(Xapi, vm, new Dictionary<string, System.Text.Json.Nodes.JsonObject>(StringComparer.Ordinal), cancellationToken).ConfigureAwait(false))
+            .Where(d => !XenBackupSession.Marked(d.Vdi)).ToList();
+        var choice = Core.Hypervisor.VmDiskSelection.Choose(disks, [.. attached.Select(d => XenBackupSession.Candidate(d.Vbd, d.Vdi))], vm.Str("name_label"));
+        return [.. attached.Where(d => !choice.Excluded.Contains(d.Vbd.Str("userdevice"))).Select(d => d.Storage.Str("uuid")).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+    }
+
+    /// <summary>The VM's disks by device number; [NOBAK] disks are named as never backed up.</summary>
+    public async Task<IReadOnlyList<Core.Hypervisor.VmDiskInfo>?> GetVmDisksAsync(string vmNativeId, CancellationToken cancellationToken)
+    {
+        var vmRef = await Xapi.TryGetByUuidAsync("VM", vmNativeId, cancellationToken).ConfigureAwait(false);
+        if (vmRef is null)
         {
-            var vbd = await Xapi.GetRecordAsync("VBD", vbdRef, cancellationToken).ConfigureAwait(false);
-            if (vbd.Str("type") != "Disk" || XapiRecord.IsNullRef(vbd.Str("VDI")))
-            {
-                continue;
-            }
-
-            var vdi = await Xapi.GetRecordAsync("VDI", vbd.Str("VDI"), cancellationToken).ConfigureAwait(false);
-            if (vdi.Str("name_label").Contains(XenTags.ExcludeDiskMarker, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (!srUuids.TryGetValue(vdi.Str("SR"), out var srUuid))
-            {
-                srUuids[vdi.Str("SR")] = srUuid = (await Xapi.GetRecordAsync("SR", vdi.Str("SR"), cancellationToken).ConfigureAwait(false)).Str("uuid");
-            }
-
-            ids.Add(srUuid);
+            return null;
         }
 
-        return [.. ids];
+        var vm = await Xapi.GetRecordAsync("VM", vmRef, cancellationToken).ConfigureAwait(false);
+        var attached = await XenBackupSession.DisksAsync(Xapi, vm, new Dictionary<string, System.Text.Json.Nodes.JsonObject>(StringComparer.Ordinal), cancellationToken).ConfigureAwait(false);
+        return [.. attached.Select(d => new Core.Hypervisor.VmDiskInfo(
+            d.Vbd.Str("userdevice"), d.Vdi.Str("uuid"), d.Vdi.Str("name_label"), d.Vdi.Long("virtual_size"), d.Vbd.Bool("bootable"), d.Storage.Str("name_label"),
+            XenBackupSession.Marked(d.Vdi) ? $"its name contains {XenTags.ExcludeDiskMarker}" : null))];
     }
 
     public async Task<IAsyncDisposable> HoldAsync(IReadOnlyCollection<string> storageIds, CancellationToken cancellationToken)

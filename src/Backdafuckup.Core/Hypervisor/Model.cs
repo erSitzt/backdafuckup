@@ -163,6 +163,9 @@ public sealed record SnapshotDisk(
 {
     /// <summary>The key of a RAM image (snapshot with memory) in the reader path and the repository.</summary>
     public const string MemoryKey = "memory";
+
+    /// <summary>A disk left out of the backup (<see cref="IVmBackupSession.ExcludedDisks"/>): why (<see cref="DiskExclusions"/>).</summary>
+    public string? Exclusion { get; init; }
 }
 
 /// <summary>What changed on a disk since a change token, or "read everything" with a reason.</summary>
@@ -201,9 +204,10 @@ public sealed record VmMetadataBlob(string Format, byte[] Content);
 /// No agent of ours froze the guest: let the platform quiesce the snapshot through its guest tools (vSphere: VMware
 /// Tools, VSS on Windows, fsfreeze on Linux).
 /// </param>
+/// <param name="Disks">The disks the job leaves out of this VM's backup; null: none.</param>
 public sealed record VmBackupRequest(
     string VmId, Guid JobId, Guid SessionId, Guid RestorePointId, string SnapshotName, IGuestQuiescer? Quiescer = null, IBackupTelemetry? Telemetry = null, bool WithMemory = false,
-    bool PodVolumes = false, bool PlatformQuiesce = false, Guid? PreferredProxyId = null, IReadOnlyList<Guid>? AllowedProxyIds = null);
+    bool PodVolumes = false, bool PlatformQuiesce = false, Guid? PreferredProxyId = null, IReadOnlyList<Guid>? AllowedProxyIds = null, VmDiskSelection? Disks = null);
 
 public enum RestoreMode
 {

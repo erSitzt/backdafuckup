@@ -119,8 +119,8 @@ a VM with the agent runs like this:
 > with the number of disks. The session log shows the time of every snapshot.
 
 What keeps the snapshot short:
-- fewer disks in the snapshot: mark disks without backup value with `[NOBAK]` (see
-  [Leave disks out of backups](xcp-ng-pools.md#leave-disks-out-of-backups));
+- fewer disks in the snapshot: leave disks without backup value out in the job's settings of the VM, or mark them with
+  `[NOBAK]` (see [Leave disks out of backups](xcp-ng-pools.md#leave-disks-out-of-backups));
 - one snapshot per storage at a time, the default (see
   [One snapshot per storage at a time](xcp-ng-pools.md#one-snapshot-per-storage-at-a-time)).
 

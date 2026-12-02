@@ -643,7 +643,24 @@ public sealed class JobObjectSettings
 
     /// <summary>Databases the VM's log backups leave out besides the job's.</summary>
     public List<string>? SqlExcludedDatabases { get; set; }
+
+    /// <summary>Which disks the backup reads; null: all.</summary>
+    public DiskSelection? Disks { get; set; }
+
+    /// <summary>With <see cref="DiskSelection.Exclude"/>: the disks left out (jsonb).</summary>
+    public List<JobExcludedDisk>? ExcludedDisks { get; set; }
 }
+
+/// <summary>Which disks of a VM its backup reads.</summary>
+public enum DiskSelection
+{
+    All,
+    SystemOnly,
+    Exclude,
+}
+
+/// <summary>A disk of a VM its job leaves out: found by its id, by its slot only when name and size still match.</summary>
+public sealed record JobExcludedDisk(string Key, string SourceDiskId, string Name, long CapacityBytes);
 
 /// <summary>
 /// A VM that replaced another at a restore to the original location. It got a new VM id because the original still held

@@ -6,6 +6,7 @@ using Backdafuckup.Contracts;
 using Backdafuckup.DataMover;
 using Backdafuckup.Proxy;
 using Backdafuckup.Server.Agents;
+using Backdafuckup.Server.Engine;
 using Backdafuckup.Testing.Vim;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -70,6 +71,61 @@ public sealed partial class ApiIntegrationTests
             Assert.Contains("proxy=\"proxy01\"", metrics);
             Assert.Matches(@"bdfu_proxy_connected\{[^}]*proxy=""proxy01""[^}]*\} 1", metrics);
             Assert.Matches(@"bdfu_proxy_open_disks\{[^}]*proxy=""proxy01""[^}]*\} 0", metrics);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await running;
+        }
+    }
+
+    [Fact]
+    public async Task A_disk_the_job_leaves_out_of_a_vsphere_vm_is_listed_with_the_backups_identity_and_is_neither_attached_nor_read()
+    {
+        var client = await SignedInClientAsync();
+        await _factory!.Services.GetRequiredService<AgentSettingsStore>().SetServerUrlAsync("https://localhost/", Ct);
+        var lab = Vsphere;
+        var (_, vmId, disks) = lab.AddVm("app02", 16L << 20, 8L << 20, 8L << 20);
+        lab.Write(disks[1], 0, RandomNumberGenerator.GetBytes(256 << 10));
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var (vcenter, repository, running) = await StartVsphereAsync(client, stop.Token);
+        try
+        {
+            // The list the job editor offers: slot, the id the backup records, the system disk.
+            var listed = (await client.GetFromJsonAsync<List<VmDiskDto>>($"/api/connections/{vcenter.Id}/vms/{vmId}/disks", Ct))!;
+            Assert.Equal(
+                [("scsi0:0", disks[0], "Hard disk 1", true), ("scsi0:1", disks[1], "Hard disk 2", false), ("scsi0:2", disks[2], "Hard disk 3", false)],
+                listed.Select(d => (d.Key, d.SourceDiskId, d.Name, d.System)));
+            Assert.All(listed, d => Assert.Null(d.NotBackedUp));
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/connections/{vcenter.Id}/vms/{Guid.NewGuid()}/disks", Ct)).StatusCode);
+
+            var leftOut = listed[1];
+            var job = await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", new SaveJobDto
+            {
+                Name = "vSphere disks", ConnectionId = vcenter.Id, RepositoryId = repository.Id, RetentionPoints = 7, Schedule = new ScheduleDto("None", "22:00", [], "Europe/Berlin"),
+                Objects =
+                [
+                    new JobObjectDto(vmId, "app02", Settings: new JobObjectSettingsDto
+                    {
+                        Disks = DiskSelections.Exclude, ExcludedDisks = [new JobExcludedDiskDto(leftOut.Key, leftOut.SourceDiskId, leftOut.Name, leftOut.CapacityBytes)],
+                    }),
+                ],
+                RetryCount = 0,
+            }, Ct));
+
+            var run = await RunVsphereJobAsync(client, job.Id);
+            Assert.Contains(run.Log, l => l.Contains("app02: Hard disk 2 (scsi0:1) is not backed up: the job leaves it out. It is in the VM's snapshot all the same, but not read", StringComparison.Ordinal));
+            Assert.Contains(run.Log, l => l.Contains("Settings that differ from the job: leaves out the disks Hard disk 2.", StringComparison.Ordinal));
+            var point = Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!);
+            Assert.Equal(["scsi0:0", "scsi0:2"], point.Disks.Select(d => d.Key).Order(StringComparer.Ordinal));
+            Assert.Equal(2, lab.Events.Count(e => e.StartsWith("attach", StringComparison.Ordinal)));
+            Assert.Empty(lab.Snapshots());
+
+            var store = await _factory.Services.GetRequiredService<RepositoryManager>().GetAsync(repository.Id, Ct);
+            await using var reader = await store.OpenRestorePointAsync(point.Id, Ct);
+            var excluded = Assert.Single(reader.Manifest.ExcludedDisks);
+            Assert.Equal(("scsi0:1", disks[1], 8L << 20, Core.Hypervisor.DiskExclusions.Job), (excluded.Key, excluded.SourceDiskId, excluded.CapacityBytes, excluded.Reason));
         }
         finally
         {

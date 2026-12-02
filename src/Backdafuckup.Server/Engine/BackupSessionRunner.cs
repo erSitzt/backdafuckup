@@ -452,7 +452,7 @@ internal sealed class VmBackupTask(
                 {
                     started = await hypervisor.BeginBackupAsync(
                         new VmBackupRequest(vm.NativeId, job.Id, session.Id, restorePointId, snapshotName, guest?.Quiescer, metrics.ForPool(Pool), vm.WithMemory, job.KubernetesPodVolumes,
-                            guest is { Quiescer: null, PlatformQuiesce: true }, HostProxy(writer), job.ProxyIds.Count > 0 ? job.ProxyIds : null), _log, ledger, cancellationToken).ConfigureAwait(false);
+                            guest is { Quiescer: null, PlatformQuiesce: true }, HostProxy(writer), job.ProxyIds.Count > 0 ? job.ProxyIds : null, vm.DisksToRead()), _log, ledger, cancellationToken).ConfigureAwait(false);
                 }
             }
             finally
@@ -669,7 +669,7 @@ internal sealed class VmBackupTask(
                 SqlSnapshot = sqlSnapshotBlob,
                 Chunking = new ManifestChunking(repository.Info.ChunkSize, repository.Info.Hash, repository.Info.Compression),
                 Disks = manifestDisks,
-                ExcludedDisks = [.. backup.ExcludedDisks.Select(d => new ManifestExcludedDisk(d.Key, d.SourceDiskId, d.Name, d.CapacityBytes, d.Bootable, d.StorageId, d.StorageName))],
+                ExcludedDisks = [.. backup.ExcludedDisks.Select(d => new ManifestExcludedDisk(d.Key, d.SourceDiskId, d.Name, d.CapacityBytes, d.Bootable, d.StorageId, d.StorageName, d.Exclusion))],
                 Memory = memoryImage,
                 MemoryMetadata = memoryMetadata,
                 MemoryDiskIds = memoryImage is null ? null : backup.MemoryDiskIds,

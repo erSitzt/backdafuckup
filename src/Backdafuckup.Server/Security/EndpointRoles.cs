@@ -57,6 +57,7 @@ public static class EndpointRoles
         ["PUT /api/connections/{id:guid}/account"] = Security.Policies.Administer,
         ["GET /api/connections/{id:guid}/inventory"] = Security.Policies.ScopedRead,
         ["PUT /api/connections/{id:guid}/platforms"] = Security.Policies.Administer,
+        ["GET /api/connections/{id:guid}/vms/{nativeId}/disks"] = Security.Policies.Administer, // for the job editor: reads the platform live
         ["POST /api/connections/{id:guid}/rescan"] = Security.Policies.Operate,
         ["DELETE /api/connections/{id:guid}/usage-source"] = Security.Policies.Administer,
         ["PUT /api/connections/{id:guid}/usage-source"] = Security.Policies.Administer,

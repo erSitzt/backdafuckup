@@ -1030,6 +1030,28 @@ public static class OperationEndpoints
             errors["objects"] = [$"{string.Join(", ", twice)}: a VM is in a job once."];
         }
 
+        // A choice of disks that leaves nothing out counts as none, so it is checked before the empty settings are dropped.
+        foreach (var (vm, index) in request.Objects.Select((o, i) => (o, i)))
+        {
+            if (settings[index] is not { Disks: { } disks } s)
+            {
+                continue;
+            }
+
+            if (!DiskSelections.IsKnown(disks))
+            {
+                errors[$"objects[{index}].settings"] = [$"{vm.Name}: unknown choice of disks '{disks}'. Use All, SystemOnly or Exclude."];
+            }
+            else if (disks == DiskSelections.Exclude && s.ExcludedDisks is null or { Count: 0 })
+            {
+                errors[$"objects[{index}].settings"] = [$"{vm.Name}: choose the disks to leave out, or back up all disks."];
+            }
+            else if (disks == DiskSelections.Exclude && s.ExcludedDisks!.Any(d => string.IsNullOrWhiteSpace(d.Key) || string.IsNullOrWhiteSpace(d.SourceDiskId)))
+            {
+                errors[$"objects[{index}].settings"] = [$"{vm.Name}: a disk to leave out needs its slot and its id, as the VM's list of disks names them."];
+            }
+        }
+
         var own = request.Objects.Select((o, i) => (Vm: o, Index: i, Settings: settings[i])).Where(v => v.Settings is { IsEmpty: false }).ToList();
         if (own.Count > 0 && connectionKind is not (HypervisorKind.XenServer or HypervisorKind.VSphere))
         {
@@ -1080,7 +1102,7 @@ public static class OperationEndpoints
 
             if (problems.Count > 0)
             {
-                errors[$"objects[{index}].settings"] = [.. problems];
+                errors[$"objects[{index}].settings"] = [.. errors.GetValueOrDefault($"objects[{index}].settings") ?? [], .. problems];
             }
         }
 

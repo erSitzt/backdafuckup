@@ -38,13 +38,54 @@ public sealed record JobObjectSettingsDto
     /// <summary>Databases of this VM that the log backups leave out, in addition to the job's.</summary>
     public IReadOnlyList<string>? SqlExcludedDatabases { get; init; }
 
+    /// <summary>
+    /// Which disks of the VM the backup reads (<see cref="DiskSelections"/>); null: all. A job has no setting of its own for
+    /// this: the disks belong to the VM.
+    /// </summary>
+    public string? Disks { get; init; }
+
+    /// <summary>With <see cref="DiskSelections.Exclude"/>: the disks the backup leaves out. A disk added to the VM later is backed up.</summary>
+    public IReadOnlyList<JobExcludedDiskDto>? ExcludedDisks { get; init; }
+
     /// <summary>Whether nothing here differs from the job.</summary>
     [JsonIgnore]
     public bool IsEmpty =>
         GuestProcessing is null or true && GuestFailurePolicy is null && GuestProcessingMode is null && GuestCredentialId is null &&
         SqlCredentialId is null && SqlSnapshotCopyOnly is null && SqlLogBackup is null && SqlLogIntervalMinutes is null &&
-        SqlExcludedDatabases is null or { Count: 0 };
+        SqlExcludedDatabases is null or { Count: 0 } && !DiskSelections.LeavesOut(Disks, ExcludedDisks);
 }
+
+/// <summary>Which disks of a VM its backup reads.</summary>
+public static class DiskSelections
+{
+    /// <summary>Every disk the platform can back up.</summary>
+    public const string All = "All";
+
+    /// <summary>Only the disk the VM boots from.</summary>
+    public const string SystemOnly = "SystemOnly";
+
+    /// <summary>All but the disks in the list.</summary>
+    public const string Exclude = "Exclude";
+
+    public static bool IsKnown(string? value) => value is null or All or SystemOnly or Exclude;
+
+    /// <summary>Whether the selection leaves any disk out.</summary>
+    public static bool LeavesOut(string? mode, IReadOnlyList<JobExcludedDiskDto>? excluded) =>
+        mode == SystemOnly || (mode == Exclude && excluded is { Count: > 0 });
+}
+
+/// <summary>
+/// A disk of a VM that its job leaves out, as <c>GET /api/connections/{id}/vms/{vm}/disks</c> named it. The backup finds it
+/// by <paramref name="SourceDiskId"/>; by <paramref name="Key"/> only when its name and size still match.
+/// </summary>
+/// <param name="Key">Its slot: XCP-ng the VBD's device number, vSphere the controller and unit (scsi0:1).</param>
+/// <param name="SourceDiskId">XCP-ng the VDI's uuid, vSphere the disk's UUID (of the first disk of its chain).</param>
+public sealed record JobExcludedDiskDto(string Key, string SourceDiskId, string Name, long CapacityBytes);
+
+/// <summary>A disk of a VM as the platform has it now, for the choice of the disks a job leaves out.</summary>
+/// <param name="System">The disk "only the system disk" keeps.</param>
+/// <param name="NotBackedUp">Why no backup reads the disk whatever the job says (marked [NOBAK], an independent disk, …); null if it is read.</param>
+public sealed record VmDiskDto(string Key, string SourceDiskId, string Name, long CapacityBytes, bool System, string? StorageName, string? NotBackedUp);
 
 /// <summary>The job's own values that one of its VMs can differ from.</summary>
 public sealed record JobVmDefaults(
@@ -83,6 +124,12 @@ public sealed record EffectiveVmSettings(
     int SqlLogIntervalMinutes,
     IReadOnlyList<string> SqlExcludedDatabases)
 {
+    /// <summary>Which disks the backup reads (<see cref="DiskSelections"/>).</summary>
+    public string Disks { get; init; } = DiskSelections.All;
+
+    /// <summary>With <see cref="DiskSelections.Exclude"/>: the disks left out.</summary>
+    public IReadOnlyList<JobExcludedDiskDto> ExcludedDisks { get; init; } = [];
+
     public const string OffForVm = "vm";
 
     public const string OffForMemory = "memory";
@@ -99,6 +146,8 @@ public sealed record EffectiveVmSettings(
         public const string SqlLogBackup = "sqlLogBackup";
         public const string SqlLogInterval = "sqlLogInterval";
         public const string SqlExcludedDatabases = "sqlExcludedDatabases";
+        public const string SystemDiskOnly = "systemDiskOnly";
+        public const string ExcludedDisks = "excludedDisks";
     }
 
     /// <summary>Whether the VM's image backup is the base of its SQL Server 2022+ databases (the SQL Server snapshot).</summary>
@@ -138,7 +187,11 @@ public sealed record EffectiveVmSettings(
             vm?.SqlSnapshotCopyOnly ?? job.SqlSnapshotCopyOnly,
             vm?.SqlLogBackup ?? job.SqlLogBackup,
             vm?.SqlLogIntervalMinutes ?? job.SqlLogIntervalMinutes,
-            excluded);
+            excluded)
+        {
+            Disks = DiskSelections.LeavesOut(vm?.Disks, vm?.ExcludedDisks) ? vm!.Disks! : DiskSelections.All,
+            ExcludedDisks = vm?.Disks == DiskSelections.Exclude ? vm.ExcludedDisks ?? [] : [],
+        };
     }
 
     /// <summary>The settings set for the VM whose value differs from the job's, in a fixed order.</summary>
@@ -169,6 +222,15 @@ public sealed record EffectiveVmSettings(
         if (added.Count > 0)
         {
             list.Add(new(Settings.SqlExcludedDatabases, string.Join(", ", added)));
+        }
+
+        if (vm.Disks == DiskSelections.SystemOnly)
+        {
+            list.Add(new(Settings.SystemDiskOnly, "on"));
+        }
+        else if (vm.Disks == DiskSelections.Exclude && vm.ExcludedDisks is { Count: > 0 } disks)
+        {
+            list.Add(new(Settings.ExcludedDisks, string.Join(", ", disks.Select(d => d.Name))));
         }
 
         return list;

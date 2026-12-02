@@ -208,6 +208,56 @@ public sealed partial class ApiIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task The_disks_a_vm_leaves_out_are_chosen_from_the_pools_list_saved_and_checked()
+    {
+        var client = await SignedInClientAsync();
+        var (connection, repository) = await PoolAndRepositoryAsync(client);
+        var (vmUuid, disks) = _pool.AddVm("files01", 4L << 20, 4L << 20, 2L << 20);
+        _pool.RenameDisk(disks[2], "files01 swap [NOBAK]");
+
+        var listed = (await client.GetFromJsonAsync<List<VmDiskDto>>($"/api/connections/{connection}/vms/{vmUuid}/disks", Ct))!;
+        Assert.Equal(
+            [("0", disks[0], true, (string?)null), ("1", disks[1], false, null), ("2", disks[2], false, "its name contains [NOBAK]")],
+            listed.Select(d => (d.Key, d.SourceDiskId, d.System, d.NotBackedUp)));
+        var missing = await client.GetAsync($"/api/connections/{connection}/vms/{Guid.NewGuid()}/disks", Ct);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Contains("has no VM", await missing.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+
+        var data = new JobExcludedDiskDto(listed[1].Key, listed[1].SourceDiskId, listed[1].Name, listed[1].CapacityBytes);
+        SaveJobDto Job(JobObjectSettingsDto? first, JobObjectSettingsDto? second = null) => new()
+        {
+            Name = "Disks", ConnectionId = connection, RepositoryId = repository, RetentionPoints = 3, Schedule = NoSchedule,
+            Objects = [new JobObjectDto(vmUuid, "files01", Settings: first), new JobObjectDto("vm-b", "app02", Settings: second)],
+        };
+
+        var job = await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", Job(
+            new JobObjectSettingsDto { Disks = DiskSelections.Exclude, ExcludedDisks = [data, data] },
+            new JobObjectSettingsDto { Disks = DiskSelections.SystemOnly, ExcludedDisks = [data] }), Ct));
+        var stored = (await client.GetFromJsonAsync<JobDto>($"/api/jobs/{job.Id}", Ct))!;
+        Assert.Equal(DiskSelections.Exclude, stored.Objects[0].Settings!.Disks);
+        Assert.Equal([data], stored.Objects[0].Settings!.ExcludedDisks);
+        Assert.Equal(new JobObjectSettingsDto { Disks = DiskSelections.SystemOnly }, stored.Objects[1].Settings);
+
+        // All disks again: nothing differs from the job any more.
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutAsJsonAsync($"/api/jobs/{job.Id}", Job(new JobObjectSettingsDto { Disks = DiskSelections.All, ExcludedDisks = [data] }, new JobObjectSettingsDto()), Ct)).StatusCode);
+        stored = (await client.GetFromJsonAsync<JobDto>($"/api/jobs/{job.Id}", Ct))!;
+        Assert.All(stored.Objects, o => Assert.Null(o.Settings));
+
+        async Task Refused(JobObjectSettingsDto settings, string expected)
+        {
+            var response = await client.PutAsJsonAsync($"/api/jobs/{job.Id}", Job(settings), Ct);
+            var body = await response.Content.ReadAsStringAsync(Ct);
+            Assert.True(response.StatusCode == HttpStatusCode.BadRequest, $"{response.StatusCode}: {body}");
+            Assert.Contains(expected, body, StringComparison.Ordinal);
+        }
+
+        await Refused(new JobObjectSettingsDto { Disks = "Some" }, "files01: unknown choice of disks 'Some'. Use All, SystemOnly or Exclude.");
+        await Refused(new JobObjectSettingsDto { Disks = DiskSelections.Exclude, ExcludedDisks = [] }, "files01: choose the disks to leave out, or back up all disks.");
+        await Refused(new JobObjectSettingsDto { Disks = DiskSelections.Exclude, ExcludedDisks = [data with { SourceDiskId = " " }] },
+            "files01: a disk to leave out needs its slot and its id, as the VM's list of disks names them.");
+    }
+
     private async Task<(Guid Connection, Guid Repository)> PoolAndRepositoryAsync(HttpClient client)
     {
         var connection = await Read<ConnectionDto>(client.PostAsJsonAsync("/api/connections", new CreateConnectionDto { DisplayName = "Lab pool", Address = "xcp1", UserName = "root", Password = "secret" }, Ct));

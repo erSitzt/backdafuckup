@@ -765,18 +765,95 @@ public sealed class XenProviderTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task A_pool_that_cannot_leave_disks_out_backs_up_the_marked_disks_with_a_warning()
+    public async Task A_pool_that_cannot_leave_disks_out_snapshots_them_and_discards_them_unread()
     {
-        var (vmUuid, disks) = _pool.AddVm("app02", DiskSize, DiskSize);
+        var (vmUuid, disks) = _pool.AddVm("app02", DiskSize, DiskSize, DiskSize);
         _pool.RenameDisk(disks[1], "app02 temp [NOBAK]");
         _pool.SnapshotWithoutIgnoreVdis = true;
         await using var session = await Provider().OpenAsync(Settings(), Ct);
 
-        await using var backup = await session.BeginBackupAsync(Request(vmUuid), Log, _ledger, Ct);
+        await using (var backup = await session.BeginBackupAsync(
+            Request(vmUuid) with { Disks = new VmDiskSelection(false, [new VmDiskRef("2", disks[2], "app02 disk 2", DiskSize)]) }, Log, _ledger, Ct))
+        {
+            Assert.Equal(["0"], backup.Disks.Select(d => d.Key));
+            Assert.Equal([("1", DiskExclusions.Marker), ("2", DiskExclusions.Job)], backup.ExcludedDisks.Select(d => (d.Key, d.Exclusion)));
+            Assert.Contains(_log, l => l.Contains(
+                "cannot leave disks out of a snapshot (MESSAGE_PARAMETER_COUNT_MISMATCH): the snapshot takes app02 temp [NOBAK], app02 disk 2 as well; they are not read", StringComparison.Ordinal));
+            await backup.CommitAsync(Log, Ct);
+        }
 
-        Assert.Equal(2, backup.Disks.Count);
-        Assert.Empty(backup.ExcludedDisks);
-        Assert.Contains(_log, l => l.StartsWith("Warning:", StringComparison.Ordinal) && l.Contains("cannot leave disks out of a snapshot (MESSAGE_PARAMETER_COUNT_MISMATCH); app02 temp [NOBAK] are backed up", StringComparison.Ordinal));
+        // Their snapshots went with the VM's snapshot.
+        Assert.DoesNotContain(_pool.Records("VDI"), v => v.Bool("is_a_snapshot") && v.Str("name_label") is "app02 temp [NOBAK]" or "app02 disk 2");
+        Assert.DoesNotContain(_log, l => l.StartsWith("Warning:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Disks_the_job_leaves_out_are_found_by_their_id_or_by_slot_name_and_size_and_an_entry_for_a_disk_that_is_gone_is_named()
+    {
+        var (vmUuid, disks) = _pool.AddVm("app03", DiskSize, DiskSize, DiskSize, DiskSize);
+        await using var session = await Provider().OpenAsync(Settings(), Ct);
+        var selection = new VmDiskSelection(false,
+        [
+            new VmDiskRef("1", disks[1], "an old name", DiskSize),
+            new VmDiskRef("2", "0b1e0000-0000-4000-8000-000000000002", "app03 disk 2", DiskSize),
+            new VmDiskRef("3", "0b1e0000-0000-4000-8000-000000000003", "app03 disk 3", DiskSize * 2),
+            new VmDiskRef("7", "0b1e0000-0000-4000-8000-000000000007", "scratch", DiskSize),
+        ]);
+
+        await using var backup = await session.BeginBackupAsync(Request(vmUuid) with { Disks = selection }, Log, _ledger, Ct);
+
+        // Disk 3 has another size than the entry for its slot: it is read.
+        Assert.Equal(["0", "3"], backup.Disks.Select(d => d.Key));
+        Assert.Equal([("1", disks[1], DiskExclusions.Job), ("2", disks[2], DiskExclusions.Job)], backup.ExcludedDisks.Select(d => (d.Key, d.SourceDiskId, d.Exclusion)));
+        Assert.Equal(2, _pool.Records("VDI").Count(v => v.Bool("is_a_snapshot")));
+        Assert.False(_pool.Records("VDI").Single(v => v.Str("uuid") == disks[1]).Bool("cbt_enabled"));
+        Assert.Contains(_log, l => l.Contains("Disk app03 disk 1 (8.0 MiB) is not backed up: the job leaves it out. A restore of the VM creates it as an empty disk.", StringComparison.Ordinal));
+        Assert.Contains(_log, l => l.StartsWith("Warning:", StringComparison.Ordinal) && l.Contains(
+            $"app03: the disk app03 disk 2 (2, 8 MiB) that the job leaves out has a new id ({disks[2]}, was 0b1e0000-0000-4000-8000-000000000002)", StringComparison.Ordinal));
+        Assert.Contains(_log, l => l.StartsWith("Warning:", StringComparison.Ordinal) && l.Contains(
+            "app03: the job leaves out the disk app03 disk 3 (3, 16 MiB, id 0b1e0000-0000-4000-8000-000000000003), which the VM no longer has", StringComparison.Ordinal));
+        Assert.Contains(_log, l => l.Contains("the job leaves out the disk scratch (7, 8 MiB", StringComparison.Ordinal));
+        Assert.Contains(_log, l => l.Contains("created in", StringComparison.Ordinal) && l.Contains(": 2 disk(s) on", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Only_the_system_disk_keeps_the_disk_the_vm_boots_from_and_a_job_that_leaves_out_every_disk_takes_no_snapshot()
+    {
+        var (vmUuid, disks) = _pool.AddVm("app04", DiskSize, DiskSize, DiskSize);
+        await using var session = await Provider().OpenAsync(Settings(), Ct);
+
+        await using (var backup = await session.BeginBackupAsync(Request(vmUuid) with { Disks = new VmDiskSelection(true, []) }, Log, _ledger, Ct))
+        {
+            Assert.Equal(["0"], backup.Disks.Select(d => d.Key));
+            Assert.Equal(["1", "2"], backup.ExcludedDisks.Select(d => d.Key));
+            Assert.Contains(_log, l => l.Contains("The job backs up only the system disk of app04: app04 disk 0 (0, 8 MiB).", StringComparison.Ordinal));
+            await backup.CommitAsync(Log, Ct);
+        }
+
+        var all = new VmDiskSelection(false, [.. disks.Select((d, i) => new VmDiskRef(i.ToString(CultureInfo.InvariantCulture), d, $"app04 disk {i}", DiskSize))]);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => session.BeginBackupAsync(Request(vmUuid) with { Disks = all }, Log, _ledger, Ct));
+        Assert.Equal("The job leaves out every disk of app04 (app04 disk 0, app04 disk 1, app04 disk 2): back up at least one of them, or take the VM out of the job.", error.Message);
+        Assert.DoesNotContain(_pool.Records("VM"), v => v.Bool("is_a_snapshot"));
+    }
+
+    [Fact]
+    public async Task The_disks_of_a_vm_and_the_storages_its_backup_reads_follow_the_jobs_choice()
+    {
+        var (vmUuid, disks) = _pool.AddVm("app05", DiskSize, DiskSize);
+        _pool.RenameDisk(disks[1], "app05 swap [NOBAK]");
+        await using var session = await Provider().OpenAsync(Settings(), Ct);
+
+        var listed = (await Assert.IsAssignableFrom<IVmDiskSource>(session).GetVmDisksAsync(vmUuid, Ct))!;
+
+        Assert.Equal(
+            [("0", disks[0], true, (string?)null), ("1", disks[1], false, "its name contains [NOBAK]")],
+            listed.Select(d => (d.Key, d.SourceDiskId, d.Bootable, d.NotBackedUp)));
+        Assert.Equal("Local storage", listed[0].StorageName);
+        Assert.Null(await ((IVmDiskSource)session).GetVmDisksAsync(Guid.NewGuid().ToString(), Ct));
+
+        var locator = Assert.IsAssignableFrom<IVmStorageLocator>(session);
+        Assert.Equal([_pool.Uuid("SR", _pool.SrRef)], await locator.GetVmStorageIdsAsync(vmUuid, null, Ct));
+        Assert.Empty((await locator.GetVmStorageIdsAsync(vmUuid, new VmDiskSelection(false, [new VmDiskRef("0", disks[0], "app05 disk 0", DiskSize)]), Ct))!);
     }
 
     [Fact]

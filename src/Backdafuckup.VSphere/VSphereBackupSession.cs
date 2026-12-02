@@ -206,10 +206,32 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
         var row = (await vim.RetrievePropertiesAsync([vm.Ref], ["config.hardware.device", "config.guestId", "config.version", "config.firmware", "config.hardware.numCoresPerSocket", "config.extraConfig", "parent", "resourcePool", "config.bootOptions.efiSecureBootEnabled"], cancellationToken)
             .ConfigureAwait(false)).First();
         var devices = row["config.hardware.device"];
-        var (usable, excluded) = Classify(devices);
+        var (usable, excluded, choice, _) = Classify(devices, request.Disks, vm.Name);
+        foreach (var note in choice.Notes)
+        {
+            log.Info(note);
+        }
+
+        foreach (var warning in choice.Warnings)
+        {
+            log.Warning(warning);
+        }
+
+        if (choice.NothingLeft)
+        {
+            throw new InvalidOperationException($"The job leaves out every disk of {vm.Name} ({string.Join(", ", excluded.Select(d => d.Name))}): back up at least one of them, or take the VM out of the job.");
+        }
+
         foreach (var disk in excluded)
         {
-            log.Warning($"{vm.Name}: {disk.Name} is not backed up ({disk.Locator["reason"]}); a restore creates it empty.");
+            if (disk.Exclusion == DiskExclusions.Job)
+            {
+                log.Info($"{vm.Name}: {disk.Name} ({disk.Key}) is not backed up: the job leaves it out. It is in the VM's snapshot all the same, but not read; a restore creates it empty.");
+            }
+            else
+            {
+                log.Warning($"{vm.Name}: {disk.Name} is not backed up ({disk.Locator["reason"]}); a restore creates it empty.");
+            }
         }
 
         if (usable.Count == 0)
@@ -578,17 +600,26 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
     /// <summary>The changeId's epoch: the part before "/" (the sequence after it grows with every snapshot).</summary>
     private static string Epoch(string changeId) => changeId.Split('/')[0].Trim();
 
-    /// <summary>Disks that can be backed up (flat, sparse and SE sparse VMDKs in a persistent mode) and those left out.</summary>
-    private static (List<(int DeviceKey, string? DatastoreId)> Usable, List<SnapshotDisk> Excluded) Classify(VimObject? devices)
+    /// <summary>
+    /// Disks that can be backed up (flat, sparse and SE sparse VMDKs in a persistent mode, less those the job leaves out) and
+    /// those left out; and every disk in device order, for the choice of the disks a job leaves out.
+    /// </summary>
+    internal static (List<(int DeviceKey, string? DatastoreId)> Usable, List<SnapshotDisk> Excluded, VmDiskChoice Choice, List<VmDiskInfo> All) Classify(
+        VimObject? devices, VmDiskSelection? selection, string vmName)
     {
-        var usable = new List<(int, string?)>();
         var excluded = new List<SnapshotDisk>();
+        var all = new List<VmDiskInfo>();
+        var candidates = new List<(VmDiskCandidate Candidate, int DeviceKey, string? DatastoreId, string FileName)>();
         var controllers = Controllers(devices);
         foreach (var disk in devices?.Items.Where(d => d.Type == "VirtualDisk") ?? [])
         {
             var backing = disk.Child("backing");
             var mode = backing?.Str("diskMode") ?? "persistent";
             var key = disk.Int("key") ?? 0;
+            var slot = DeviceSlot(disk, controllers);
+            var label = disk.Child("deviceInfo")?.Str("label") ?? $"disk {key}";
+            var capacity = disk.Long("capacityInBytes") ?? (disk.Long("capacityInKB") ?? 0) * 1024;
+            var datastore = backing?.Ref("datastore")?.Value;
             var reason = backing?.Type is "VirtualDiskRawDiskMappingVer1BackingInfo" or "VirtualDiskRawDiskVer2BackingInfo" or "VirtualDiskPartitionedRawDiskVer2BackingInfo"
                 ? "a raw device mapping"
                 : mode.StartsWith("independent", StringComparison.Ordinal) ? $"an independent disk ({mode})"
@@ -596,18 +627,49 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
                 : null;
             if (reason is null)
             {
-                usable.Add((key, backing?.Ref("datastore")?.Value));
+                var root = backing;
+                while (root?.Child("parent") is { } parent)
+                {
+                    root = parent;
+                }
+
+                var candidate = new VmDiskCandidate(slot, root?.Str("uuid") ?? backing?.Str("uuid") ?? key.ToString(CultureInfo.InvariantCulture), label, capacity, IsBootSlot(slot));
+                candidates.Add((candidate, key, datastore, backing?.Str("fileName") ?? string.Empty));
+                all.Add(new VmDiskInfo(candidate.Key, candidate.SourceDiskId, label, capacity, candidate.Bootable, datastore, null));
                 continue;
             }
 
-            var capacity = disk.Long("capacityInBytes") ?? (disk.Long("capacityInKB") ?? 0) * 1024;
-            excluded.Add(new SnapshotDisk(DeviceSlot(disk, controllers), backing?.Str("uuid") ?? key.ToString(CultureInfo.InvariantCulture), string.Empty,
-                disk.Child("deviceInfo")?.Str("label") ?? $"disk {key}", capacity, false, backing?.Ref("datastore")?.Value ?? string.Empty, string.Empty,
-                new Dictionary<string, string> { ["reason"] = reason, ["fileName"] = backing?.Str("fileName") ?? string.Empty }));
+            all.Add(new VmDiskInfo(slot, backing?.Str("uuid") ?? key.ToString(CultureInfo.InvariantCulture), label, capacity, false, datastore, reason));
+            excluded.Add(new SnapshotDisk(slot, backing?.Str("uuid") ?? key.ToString(CultureInfo.InvariantCulture), string.Empty,
+                label, capacity, false, datastore ?? string.Empty, string.Empty,
+                new Dictionary<string, string> { ["reason"] = reason, ["fileName"] = backing?.Str("fileName") ?? string.Empty })
+            {
+                Exclusion = DiskExclusions.Unsupported,
+            });
         }
 
-        return (usable, excluded);
+        var choice = VmDiskSelection.Choose(selection, [.. candidates.Select(c => c.Candidate)], vmName);
+        var usable = new List<(int, string?)>();
+        foreach (var (candidate, deviceKey, datastore, fileName) in candidates)
+        {
+            if (!choice.Excluded.Contains(candidate.Key))
+            {
+                usable.Add((deviceKey, datastore));
+                continue;
+            }
+
+            excluded.Add(new SnapshotDisk(candidate.Key, candidate.SourceDiskId, string.Empty, candidate.Name, candidate.CapacityBytes, candidate.Key == choice.SystemDiskKey,
+                datastore ?? string.Empty, string.Empty, new Dictionary<string, string> { ["reason"] = "the job leaves it out", ["fileName"] = fileName })
+            {
+                Exclusion = DiskExclusions.Job,
+            });
+        }
+
+        return (usable, excluded, choice, all);
     }
+
+    /// <summary>The slot a VM boots from unless its boot order says otherwise.</summary>
+    private static bool IsBootSlot(string slot) => slot == "scsi0:0";
 
     /// <summary>The disks of the snapshot (backing at snapshot time: file, UUID, changeId, the chain's root UUID).</summary>
     private static List<VSphereSnapshotDisk> SnapshotDisks(VimObject? snapshotDevices, VimObject? liveDevices)

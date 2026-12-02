@@ -101,32 +101,34 @@ internal sealed class XenBackupSession : IVmBackupSession, Backdafuckup.Core.Arr
         }
 
         // Make sure every disk tracks changes; disks where CBT was just enabled need a full read this time. Disks marked
-        // [NOBAK] are left out of the snapshot: fewer disks also make the snapshot shorter.
+        // [NOBAK] or left out by the job are left out of the snapshot: fewer disks also make the snapshot shorter.
         var cbtJustEnabled = new HashSet<string>(StringComparer.Ordinal);
         var excluded = new List<(string VdiRef, SnapshotDisk Disk)>();
         var storages = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         var snapshotStorages = new HashSet<string>(StringComparer.Ordinal);
         var diskCount = 0;
-        foreach (var vbdRef in vm.Set("VBDs"))
+        var attached = await DisksAsync(xapi, vm, storages, cancellationToken).ConfigureAwait(false);
+        var choice = VmDiskSelection.Choose(request.Disks, [.. attached.Where(a => !Marked(a.Vdi)).Select(a => Candidate(a.Vbd, a.Vdi))], vm.Str("name_label"));
+        Report(choice, log);
+        if (choice.NothingLeft)
         {
-            var vbd = await xapi.GetRecordAsync("VBD", vbdRef, cancellationToken).ConfigureAwait(false);
-            if (vbd.Str("type") != "Disk" || XapiRecord.IsNullRef(vbd.Str("VDI")))
-            {
-                continue;
-            }
+            throw new InvalidOperationException(
+                $"The job leaves out every disk of {vm.Str("name_label")} ({string.Join(", ", attached.Select(a => a.Vdi.Str("name_label")))}): back up at least one of them, " +
+                "or take the VM out of the job.");
+        }
 
-            var vdi = await xapi.GetRecordAsync("VDI", vbd.Str("VDI"), cancellationToken).ConfigureAwait(false);
-            if (!storages.TryGetValue(vdi.Str("SR"), out var storage))
-            {
-                storages[vdi.Str("SR")] = storage = await xapi.GetRecordAsync("SR", vdi.Str("SR"), cancellationToken).ConfigureAwait(false);
-            }
-
-            if (vdi.Str("name_label").Contains(XenTags.ExcludeDiskMarker, StringComparison.Ordinal))
+        foreach (var (vbd, vdi, storage) in attached)
+        {
+            var marked = Marked(vdi);
+            if (marked || choice.Excluded.Contains(vbd.Str("userdevice")))
             {
                 var key = vbd.Str("userdevice");
                 excluded.Add((vbd.Str("VDI"), new SnapshotDisk(
                     key, vdi.Str("uuid"), string.Empty, vdi.Str("name_label"), vdi.Long("virtual_size"), vbd.Bool("bootable"),
-                    storage.Str("uuid"), storage.Str("name_label"), new Dictionary<string, string> { ["srType"] = storage.Str("type"), ["userdevice"] = key })));
+                    storage.Str("uuid"), storage.Str("name_label"), new Dictionary<string, string> { ["srType"] = storage.Str("type"), ["userdevice"] = key })
+                {
+                    Exclusion = marked ? DiskExclusions.Marker : DiskExclusions.Job,
+                }));
                 continue;
             }
 
@@ -193,6 +195,9 @@ internal sealed class XenBackupSession : IVmBackupSession, Backdafuckup.Core.Arr
         string? snapshotRef = null;
         Guid? taskArtifact = null;
         TimeSpan snapshotTime;
+
+        // The snapshot took the disks left out as well (a checkpoint, or XAPI without ignore_vdis).
+        var allCaptured = false;
         GuestFreezeResult? freezeResult;
         string free;
         try
@@ -226,9 +231,11 @@ internal sealed class XenBackupSession : IVmBackupSession, Backdafuckup.Core.Arr
                 }
                 catch (XapiException ex) when (ex.Code == "MESSAGE_PARAMETER_COUNT_MISMATCH" && excluded.Count > 0)
                 {
-                    // XAPI before XCP-ng 8.3 has no list of disks to leave out (ignore_vdis).
-                    log.Warning($"XAPI on this pool cannot leave disks out of a snapshot ({ex.Code}); {string.Join(", ", excluded.Select(e => e.Disk.Name))} are backed up as well.");
-                    excluded.Clear();
+                    // XAPI before XCP-ng 8.3 has no list of disks to leave out (ignore_vdis): the snapshot takes them, and
+                    // their snapshots are discarded unread, as after a checkpoint.
+                    log.Info($"XAPI on this pool cannot leave disks out of a snapshot ({ex.Code}): the snapshot takes {string.Join(", ", excluded.Select(e => e.Disk.Name))} " +
+                             "as well; they are not read, and their snapshots go with the VM's snapshot.");
+                    allCaptured = true;
                     snapshotRef = await SnapshotAsync(null).ConfigureAwait(false);
                 }
             }
@@ -303,9 +310,9 @@ internal sealed class XenBackupSession : IVmBackupSession, Backdafuckup.Core.Arr
 
                 var snapVdiRef = vbd.Str("VDI");
                 var snapVdi = await xapi.GetRecordAsync("VDI", snapVdiRef, cancellationToken).ConfigureAwait(false);
-                if (checkpoint && excluded.FindIndex(e => e.VdiRef == snapVdi.Str("snapshot_of")) is var nobak and >= 0)
+                if ((checkpoint || allCaptured) && excluded.FindIndex(e => e.VdiRef == snapVdi.Str("snapshot_of")) is var nobak and >= 0)
                 {
-                    // A checkpoint captured the [NOBAK] disk: its snapshot is not backed up and goes at commit.
+                    // A checkpoint (or XAPI without ignore_vdis) captured a disk left out: its snapshot is not backed up and goes at commit.
                     var discardArtifact = await ledger.RecordAsync(XenArtifactKinds.DiscardedVdi, snapVdi.Str("uuid"), snapVdiRef, null, cancellationToken).ConfigureAwait(false);
                     await TagAsync(snapVdiRef).ConfigureAwait(false);
                     var discardKey = $"discard-{vbd.Str("userdevice")}";
@@ -354,7 +361,9 @@ internal sealed class XenBackupSession : IVmBackupSession, Backdafuckup.Core.Arr
 
             foreach (var (_, disk) in excluded)
             {
-                log.Info($"Disk {disk.Name} ({XenFormat.Bytes(disk.CapacityBytes)}) is not backed up: its name contains {XenTags.ExcludeDiskMarker}. A restore of the VM creates it as an empty disk.");
+                log.Info($"Disk {disk.Name} ({XenFormat.Bytes(disk.CapacityBytes)}) is not backed up: " +
+                         (disk.Exclusion == DiskExclusions.Job ? "the job leaves it out" : $"its name contains {XenTags.ExcludeDiskMarker}") +
+                         ". A restore of the VM creates it as an empty disk.");
             }
 
             SnapshotDisk? memory = null;
@@ -438,6 +447,53 @@ internal sealed class XenBackupSession : IVmBackupSession, Backdafuckup.Core.Arr
     /// The storage a checkpoint writes the RAM to, in XAPI's order: the VM's suspend SR, else the pool's suspend image SR,
     /// else the suspend image SR of the host the VM runs on (often its local storage: slow, and the pause gets long).
     /// </summary>
+    /// <summary>The VM's disks (VBDs of type Disk with a VDI), by device number, with their VDI and SR records.</summary>
+    /// <param name="storages">SR records read so far, by reference; filled as SRs are read.</param>
+    internal static async Task<List<(JsonObject Vbd, JsonObject Vdi, JsonObject Storage)>> DisksAsync(
+        XapiSession xapi, JsonObject vm, Dictionary<string, JsonObject> storages, CancellationToken cancellationToken)
+    {
+        var disks = new List<(JsonObject Vbd, JsonObject Vdi, JsonObject Storage)>();
+        foreach (var vbdRef in vm.Set("VBDs"))
+        {
+            var vbd = await xapi.GetRecordAsync("VBD", vbdRef, cancellationToken).ConfigureAwait(false);
+            if (vbd.Str("type") != "Disk" || XapiRecord.IsNullRef(vbd.Str("VDI")))
+            {
+                continue;
+            }
+
+            var vdi = await xapi.GetRecordAsync("VDI", vbd.Str("VDI"), cancellationToken).ConfigureAwait(false);
+            if (!storages.TryGetValue(vdi.Str("SR"), out var storage))
+            {
+                storages[vdi.Str("SR")] = storage = await xapi.GetRecordAsync("SR", vdi.Str("SR"), cancellationToken).ConfigureAwait(false);
+            }
+
+            disks.Add((vbd, vdi, storage));
+        }
+
+        return [.. disks.OrderBy(d => int.TryParse(d.Vbd.Str("userdevice"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : int.MaxValue)
+            .ThenBy(d => d.Vbd.Str("userdevice"), StringComparer.Ordinal)];
+    }
+
+    /// <summary>Whether the disk's name carries the marker [NOBAK]: no backup reads it.</summary>
+    internal static bool Marked(JsonObject vdi) => vdi.Str("name_label").Contains(XenTags.ExcludeDiskMarker, StringComparison.Ordinal);
+
+    internal static VmDiskCandidate Candidate(JsonObject vbd, JsonObject vdi) =>
+        new(vbd.Str("userdevice"), vdi.Str("uuid"), vdi.Str("name_label"), vdi.Long("virtual_size"), vbd.Bool("bootable"));
+
+    /// <summary>Writes what the job's choice of disks says into the session log.</summary>
+    private static void Report(VmDiskChoice choice, IOperationLog log)
+    {
+        foreach (var note in choice.Notes)
+        {
+            log.Info(note);
+        }
+
+        foreach (var warning in choice.Warnings)
+        {
+            log.Warning(warning);
+        }
+    }
+
     private static async Task<string?> SuspendStorageAsync(XapiSession xapi, JsonObject vm, CancellationToken cancellationToken)
     {
         if (!XapiRecord.IsNullRef(vm.Str("suspend_SR")))

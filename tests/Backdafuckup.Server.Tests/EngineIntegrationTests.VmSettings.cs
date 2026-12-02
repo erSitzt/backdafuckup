@@ -1,4 +1,6 @@
 using Backdafuckup.Agent.Protocol;
+using Backdafuckup.Contracts;
+using Backdafuckup.Core.Repository;
 using Backdafuckup.Server.Data;
 using Backdafuckup.Server.Engine;
 using Microsoft.EntityFrameworkCore;
@@ -128,5 +130,59 @@ public sealed partial class EngineIntegrationTests
         var log = await check.SessionLog.Where(l => l.SessionId == session.Id).Select(l => l.Message).ToListAsync(Ct);
         Assert.Contains(log, m => m.Contains("installing the agent with the VM's own Windows credentials", StringComparison.Ordinal));
         Assert.Contains(@"vm: Settings that differ from the job: agent installation with 'CORP\app-admin'.", log);
+    }
+
+    [Fact]
+    public async Task A_disk_the_job_leaves_out_is_not_backed_up_follows_a_restore_in_place_and_is_read_in_full_when_taken_in_again()
+    {
+        var (vmUuid, disks) = _pool.AddVm("data01", DiskSize, DiskSize);
+        var (jobId, _) = await SeedAsync(vmUuid, retention: 5);
+        await SetDisksAsync(jobId, DiskSelection.Exclude, [new JobExcludedDisk("1", disks[1], "data01 disk 1", DiskSize)]);
+        var queue = Services.GetRequiredService<SessionQueue>();
+
+        var first = await RunAsync(queue.EnqueueBackupAsync(jobId, SessionRunMode.Incremental, "test", Ct));
+
+        Assert.Equal(SessionState.Succeeded, first.State);
+        var point = await LatestRestorePointAsync();
+        Assert.Equal([disks[0]], point.Disks.Select(d => d.SourceDiskId));
+        Assert.Contains("vm: Settings that differ from the job: leaves out the disks data01 disk 1.", await LogAsync(first.Id));
+        Assert.Contains(await LogAsync(first.Id), m => m.Contains("Disk data01 disk 1 (6.0 MiB) is not backed up: the job leaves it out.", StringComparison.Ordinal));
+
+        // In place of the original: the restored VM's disk 1 is new, and the job leaves that one out now.
+        var restore = await RunAsync(queue.EnqueueRestoreAsync(
+            new RestoreRequestDto { RestorePointId = point.Id, Mode = RestoreModeDto.OriginalLocation, ReplaceExisting = true, DiskStorage = new Dictionary<string, string>() },
+            "data01", "test", Ct));
+        Assert.Equal(SessionState.Succeeded, restore.State);
+        var restored = _pool.Records("VM").Single(v => v.Str("name_label") == "data01").Str("uuid");
+        await using (var db = await DbAsync())
+        {
+            var member = await db.JobObjects.SingleAsync(o => o.JobId == jobId, Ct);
+            Assert.Equal(restored, member.NativeId);
+            var moved = Assert.Single(member.Settings.ExcludedDisks!);
+            Assert.NotEqual(disks[1], moved.SourceDiskId);
+            Assert.Equal("1", moved.Key);
+        }
+
+        var second = await RunAsync(queue.EnqueueBackupAsync(jobId, SessionRunMode.Incremental, "test", Ct));
+        Assert.Equal(SessionState.Succeeded, second.State);
+        Assert.Equal(["0"], (await LatestRestorePointAsync()).Disks.Select(d => d.DiskKey));
+        Assert.DoesNotContain(await LogAsync(second.Id), m => m.Contains("which the VM no longer has", StringComparison.Ordinal));
+
+        // All disks again: disk 1 has no chain yet and is read in full, disk 0 only for its changes.
+        await SetDisksAsync(jobId, null, null);
+        var third = await RunAsync(queue.EnqueueBackupAsync(jobId, SessionRunMode.Incremental, "test", Ct));
+        // Two disks without guest processing: the point warns that they were captured one after another.
+        Assert.Equal(SessionState.Warning, third.State);
+        var modes = (await LatestRestorePointAsync()).Disks.ToDictionary(d => d.DiskKey, d => d.Mode);
+        Assert.Equal((DiskBackupMode.Cbt, DiskBackupMode.Full), (modes["0"], modes["1"]));
+    }
+
+    private async Task SetDisksAsync(Guid jobId, DiskSelection? disks, List<JobExcludedDisk>? excluded)
+    {
+        await using var db = await DbAsync();
+        var member = await db.JobObjects.SingleAsync(o => o.JobId == jobId, Ct);
+        member.Settings.Disks = disks;
+        member.Settings.ExcludedDisks = excluded;
+        await db.SaveChangesAsync(Ct);
     }
 }
