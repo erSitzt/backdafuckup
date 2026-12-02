@@ -150,8 +150,7 @@ What is backed up, where to and when.
   opening the job.
 - **Nothing silently lost:** a disk the exclusion no longer finds is backed up, with a warning; databases whose files
   are not in the restore point are named and kept out of the SQL catalog.
-- **Public sources only:** the Veeam user guide is used as a feature list. Nothing from purchased products, their
-  binaries or their code.
+- **Nothing from purchased products:** no code, binaries or design from them.
 - **Placeholders** in docs, specs and tests (`backup01.corp.example`, `10.26.x.y`, …), never internal names or
   addresses.
 - **Tests** run with `nice -n 19 ionice -c 3`.

@@ -2,18 +2,18 @@
 
 ## Context
 
-On 2026-12-02 the user asked what Veeam allows per VM inside a backup job, then asked for a spec. Today the settings of one of our jobs apply to all of its VMs. The only exceptions are:
+On 2026-12-02 the user asked for settings per VM inside a backup job. Today the settings of one of our jobs apply to all of its VMs. The only exceptions are:
 - "With memory", per VM;
 - disks marked `[NOBAK]` in their name, which works on XCP-ng only.
 
-Veeam (public user guide) offers per VM:
+What administrators commonly set per VM in a backup job:
 - exclusion of VMs and disks;
 - the processing order;
 - application processing settings: failure behaviour, copy-only, SQL, Oracle and PostgreSQL log handling, guest file exclusions, pre-freeze/post-thaw scripts;
 - guest credentials;
 - indexing.
 
-The goal is to let administrators switch without losing these options. The scope (user, 2026-12-02) is the per-VM settings for what we already have per job, plus disk exclusion and order.
+The scope (user, 2026-12-02) is the per-VM settings for what we already have per job, plus disk exclusion and order.
 
 ## Decisions (user, 2026-12-02)
 
@@ -24,9 +24,9 @@ The goal is to let administrators switch without losing these options. The scope
   4. VM processing order.
 - **Later, in their own spec:** pre-freeze/post-thaw scripts and guest file exclusions. Both need new agent functions.
 - **Disks: an exclusion list.** The user picks the disks that are NOT backed up, or the mode "only the system disk". A disk added to the VM later is backed up automatically. `[NOBAK]` stays as a second way on XCP-ng.
-- **Restore:** excluded disks are still created empty by default. A new option in the restore wizard and in instant recovery leaves them out instead (like Veeam's "Remove excluded disks from VM configuration", but decided at restore time).
+- **Restore:** excluded disks are still created empty by default. A new option in the restore wizard and in instant recovery leaves them out instead, decided at restore time.
 - **UI:** 2–3 drafts of the per-VM settings as a private Artifact first. The user picks one, and the choice goes into shape.md before the UI is built.
-- **Roadmap:** Phase 1, under "Web UI … on par with Veeam", next to "Snapshot with memory, per VM in the job".
+- **Roadmap:** Phase 1, under "Web UI", next to "Snapshot with memory, per VM in the job".
 - **Standards:** `console/help-and-hints` and `docs/manual-style`.
 
 ## Design
@@ -37,7 +37,7 @@ The goal is to let administrators switch without losing these options. The scope
   - `GuestCredentialId` and `SqlCredentialId` are real foreign keys with SetNull, like `AppDbContext.cs:481,483`. The excluded disks are a jsonb list of `{Key, SourceDiskId, Name, CapacityBytes}`.
   - The migration follows `20261110160235_AddSnapshotWithMemory`.
 - **Guest processing:**
-  - The job's switch stays the master: a VM can only turn guest processing off. This is Veeam's model and avoids credentials and SQL schedules that exist only per VM.
+  - The job's switch stays the master: a VM can only turn guest processing off. This avoids credentials and SQL schedules that exist only per VM.
   - Per VM: off, failure policy, mode (Vss or SqlSnapshot), guest credential, SQL credential, copy-only.
 - **SQL log backup:**
   - Per VM: on or off (a VM may turn it on even when the job has it off), log interval, and excluded databases, which are added to the job's list.
@@ -125,7 +125,7 @@ The goal is to let administrators switch without losing these options. The scope
 - `plan.md`: this plan.
 - `shape.md`:
   - scope, the decisions above, what is out and later;
-  - the Veeam feature list from the public user guide as the comparison;
+  - the per-VM feature list as the comparison;
   - the review's edge cases.
 - `standards.md`:
   - `console/help-and-hints` and `docs/manual-style` in full;
@@ -134,9 +134,8 @@ The goal is to let administrators switch without losing these options. The scope
   - the `WithMemory` path end to end (spec `2026-11-10-1654-snapshot-with-memory`);
   - the iSCSI NotInBackup path (`dce2efa`);
   - `KubernetesInventory.cs:173`;
-  - `EngineIntegrationTests.Memory.cs`;
-  - the Veeam help pages (URLs only).
-- Roadmap: a sub-item in Phase 1 under "Web UI … on par with Veeam". Commit.
+  - `EngineIntegrationTests.Memory.cs`.
+- Roadmap: a sub-item in Phase 1 under "Web UI". Commit.
 
 ### Task 2: UI drafts (Artifact), the user picks
 2–3 variants with fictional data:

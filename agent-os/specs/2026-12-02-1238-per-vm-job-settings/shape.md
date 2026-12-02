@@ -27,18 +27,18 @@ the job, as today.
 
 ## Why
 
-The user asked on 2026-12-02 what Veeam allows per VM in a backup job, then for a spec. The product goal is a console on
-par with Veeam so admins can switch easily. Today only "with memory" is per VM; everything else applies to the whole job.
+The user asked on 2026-12-02 for settings per VM in backup jobs. Today only "with memory" is per VM; everything else
+applies to the whole job.
 
-### Veeam's per-VM settings (public user guide, VMware backup job)
+### What administrators commonly set per VM
 
-- **Virtual Machines step:**
+- **VM selection:**
   - exclude VMs from containers;
   - exclude disks per VM (all disks, 0:0 only, or chosen IDE/SCSI/SATA disks), optionally removing them from the VM
     configuration;
   - templates per container;
   - processing order (Up/Down, only for VMs added on their own).
-- **Application-aware processing, per VM:**
+- **Guest processing, per VM:**
   - **General:** require success / ignore failures / disable; process transaction logs or copy only; persistent agent.
   - **SQL:** account; truncate / do not truncate / back up logs every N minutes; log retention; log shipping servers.
   - **Oracle:** account; archived logs kept or deleted by age or size; log backup; retention.
@@ -47,8 +47,8 @@ par with Veeam so admins can switch easily. Today only "with memory" is per VM; 
   - **Scripts:** pre-freeze and post-thaw scripts, required, ignored or off.
 - **Guest OS credentials per VM, and indexing per VM.**
 
-Veeam's own note that VSS still processes disks excluded from the backup is the same trap our iSCSI fix (`dce2efa`)
-closed for disks the guest connects itself.
+VSS still processes disks that are left out of the backup. That is the same trap our iSCSI fix (`dce2efa`) closed for
+disks the guest connects itself.
 
 ## Decisions
 
@@ -57,7 +57,7 @@ closed for disks the guest connects itself.
   - Disks as an exclusion list, so nothing is lost silently when a disk is added.
   - Leaving excluded disks out is a restore-time option, not a job setting.
   - The per-VM part of the job editor is drafted first as 2–3 variants; the user picks one (recorded below).
-  - Roadmap: Phase 1, under "Web UI … on par with Veeam".
+  - Roadmap: Phase 1, under "Web UI".
   - Standards: `console/help-and-hints` and `docs/manual-style`.
 - **Design defaults (mine, after a review of the code):**
   - Overrides are stored per job object as nullable columns (null: as in the job). Credentials stay real foreign keys,
@@ -119,7 +119,7 @@ closed for disks the guest connects itself.
 
 - **Visuals:** the drafts of Task 2 (see `visuals/`).
 - **References:** see `references.md`.
-- **Product alignment:** Phase 1, "Web UI … on par with Veeam, so admins can switch easily".
+- **Product alignment:** Phase 1, "Web UI": backup job setup in an easy-to-use console.
 
 ## Standards Applied
 
