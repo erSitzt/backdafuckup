@@ -113,7 +113,36 @@ disks the guest connects itself.
 
 ## Chosen UI draft
 
-(Filled in after Task 2.)
+User, 2026-12-02: **A, the list with a settings dialog** ("looks simplest for now"). Source of the draft:
+`visuals/draft-a-list-and-dialog.dc.html`. The restore option: `visuals/draft-restore-option.dc.html`.
+
+- **Step Objects:**
+  - a **Selected (N)** view next to **All VMs**, listing the selected VMs in start order;
+  - each row shows the position, name and host, a disk summary ("2 of 3 disks, 580 GiB"), chips for what differs
+    from the job (from `Deviations()`), up and down buttons and **Settings**.
+- **Settings** opens the dialog "Settings of <VM>" with three tabs. Every select starts with "As in the job (<value>)";
+  a field set for the VM names the job's value in its helper text.
+  - **Guest processing:**
+    - guest processing (as in the job, or off);
+    - if guest processing fails;
+    - mode;
+    - guest credential and SQL Server credential;
+    - copy-only backup;
+    - a hint that guest processing is turned on for the whole job and can only be turned off here.
+  - **SQL Server:**
+    - log backup (as in the job, on, off) and its interval (minutes);
+    - the databases of this VM to leave out, as checkboxes from the SQL catalog, with the job's own shown checked and
+      disabled;
+    - the warning about SQL Server snapshot without copy-only.
+  - **Disks:**
+    - **All disks**, **Only the system disk** or **Leave out selected disks**;
+    - a table (leave out, disk, slot, size) from the disks endpoint, with the system disk marked. It may be left out
+      too, with a warning that a restore of this VM does not boot.
+  - The footer has **Reset to the job**, **Cancel** and **Apply**.
+- **Summary step:** one line per VM that differs.
+- **Restore wizard and instant recovery:** the switch "Leave out disks that are not in the backup" with its warnings,
+  as in the restore draft.
+- **Not taken from B and C:** editing several VMs at once. It can be added later if lists get long.
 
 ## Context
 

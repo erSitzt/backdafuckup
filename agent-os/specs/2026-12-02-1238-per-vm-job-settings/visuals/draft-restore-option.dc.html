@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Restore option for left-out disks</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;font-family:Roboto,system-ui,sans-serif;color:#1f2a30;background:#f5f6f7}
+a{color:#00704a}a:hover{color:#00573a}
+.chip{display:inline-flex;align-items:center;padding:2px 10px;border-radius:12px;font-size:12px;line-height:20px;white-space:nowrap}
+.chip-info{background:#eceff1;color:#37474f}
+.chip-out{background:#fff3e0;color:#8a3c00;border:1px solid #ffcc80}
+.help{font-size:12px;color:#546e7a}
+th{font-weight:500;font-size:12px;color:#546e7a;text-align:left;padding:8px 12px;border-bottom:1px solid #eceff1}
+td{padding:10px 12px;border-bottom:1px solid #eceff1;font-size:14px}
+</style>
+</helmet>
+<div style="min-height: 100%; display: flex; flex-direction: column">
+  <header style="background: #000; color: #fff; padding: 0 24px; height: 56px; display: flex; align-items: center; gap: 16px">
+    <strong style="font-size: 18px">backdafuckup</strong>
+    <span style="color: #b0bec5; font-size: 14px">Restore</span>
+  </header>
+  <main style="padding: 24px; max-width: 1100px; width: 100%; box-sizing: border-box; margin: 0 auto; display: flex; flex-direction: column; gap: 16px">
+    <h1 style="margin: 0; font-size: 24px; font-weight: 500">Restore sql01 — step 3: Disks and storage</h1>
+    <section style="background: #fff; border-radius: 8px; box-shadow: 0 1px 2px rgba(0,0,0,0.08); padding: 16px; display: flex; flex-direction: column; gap: 12px">
+      <div style="overflow-x: auto">
+        <table style="width: 100%; border-collapse: collapse">
+          <thead><tr><th>Disk</th><th>Slot</th><th>Size</th><th>In the restore point</th><th>Storage</th></tr></thead>
+          <tbody>
+            <tr><td>Hard disk 1</td><td>scsi0:0</td><td>80 GiB</td><td><span class="chip chip-info">Backed up</span></td><td>datastore-ssd-01</td></tr>
+            <tr><td>Hard disk 2</td><td>scsi0:1</td><td>500 GiB</td><td><span class="chip chip-info">Backed up</span></td><td>datastore-ssd-01</td></tr>
+            <tr><td>Hard disk 3</td><td>scsi0:2</td><td>2 TiB</td><td><span class="chip chip-out">Left out by the job</span></td><td style="color: {{ storageColor }}">{{ storageText }}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <label style="display: flex; gap: 10px; align-items: flex-start; font-size: 14px; cursor: pointer">
+        <input type="checkbox" checked="{{ leaveOut }}" onChange="{{ toggle }}" style="margin-top: 3px">
+        <span style="display: flex; flex-direction: column; gap: 2px">
+          <span>Leave out disks that are not in the backup</span>
+          <span class="help">Off: they are created empty on the storage you choose, so the VM keeps its disk layout.</span>
+        </span>
+      </label>
+      <sc-if value="{{ leaveOut }}" hint-placeholder-val="{{ true }}">
+        <div style="background: #fff3e0; color: #6d3200; border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 19px">The restored VM has no Hard disk 3. A Linux VM that mounts it at boot needs <code>nofail</code> in its fstab, or it stops in emergency mode.</div>
+      </sc-if>
+      <div style="background: #fdecea; color: #5f1412; border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 19px"><strong>Replace the original VM:</strong> the original's Hard disk 3 is deleted with it, and it was never backed up. Its data is lost.</div>
+    </section>
+    <section style="background: #fff; border-radius: 8px; box-shadow: 0 1px 2px rgba(0,0,0,0.08); padding: 16px; display: flex; flex-direction: column; gap: 8px">
+      <h2 style="margin: 0; font-size: 16px; font-weight: 500">Instant recovery</h2>
+      <span style="font-size: 14px">The same switch, "Leave out disks that are not in the backup", is in the instant recovery dialog. It is not offered when a VM is resumed with its memory.</span>
+      <span class="help">If the job left out the boot disk, the restore and instant recovery say so before they start: such a VM does not boot.</span>
+    </section>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":760}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { leaveOut: false }; }
+  renderVals() {
+    const out = this.state.leaveOut;
+    return {
+      leaveOut: out,
+      storageText: out ? 'Not created' : 'datastore-hdd-02 (created empty)',
+      storageColor: out ? '#8a3c00' : '#1f2a30',
+      toggle: () => this.setState({ leaveOut: !out })
+    };
+  }
+}
+</script>
+</body>
+</html>
