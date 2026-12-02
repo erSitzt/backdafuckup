@@ -75,7 +75,7 @@ else
                         <MudTextField @bind-Value="_vmFilter" Placeholder="Filter computers" Variant="Variant.Outlined" Margin="Margin.Dense" Adornment="Adornment.Start"
                                       AdornmentIcon="@Icons.Material.Filled.Search" Immediate="true" Clearable="true" />
                         <div class="field-toolbar-end">
-                            <span class="mini-chip @(_selected.Count > 0 ? "success" : null)">@_selected.Count selected</span>
+                            @ViewToggle
                         </div>
                     </div>
                     @if (_vms.Count == 0)
@@ -83,6 +83,11 @@ else
                         <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
                             No computer yet. Install the agent on a computer (<MudLink Href="/infrastructure/computers">Computers</MudLink>); it is listed here once it is enrolled.
                         </MudAlert>
+                    }
+                    @if (_showSelected)
+                    {
+                        @SelectedList
+                        break;
                     }
                     <div class="table-box">
                         <MudSimpleTable Dense="true" Hover="true" Elevation="0" FixedHeader="true">
@@ -129,7 +134,7 @@ else
                         <div class="field-toolbar-end">
                             @if (!(IsCluster && _wholeCluster))
                             {
-                                <span class="mini-chip @(_selected.Count > 0 ? "success" : null)">@_selected.Count selected</span>
+                                @ViewToggle
                             }
                             @if (_withMemory.Count > 0)
                             {
@@ -173,6 +178,11 @@ else
                         <div class="cell-sub mt-1 mb-2">
                             Backed up now: @(WholeClusterNamespaces() is { Count: > 0 } now ? string.Join(", ", now) : "no namespace") and the cluster-scoped objects.
                         </div>
+                        break;
+                    }
+                    else if (IsCluster && _showSelected)
+                    {
+                        @SelectedList
                         break;
                     }
                     else if (IsCluster)
@@ -222,6 +232,11 @@ else
                             those in <span class="mono nowrap">backup.velero.io/backup-volumes-excludes</span>, hostPath volumes and what a platform adds. Reading them needs the
                             <Term Key="node-agent">node agent</Term> in the cluster.
                         </Hint>
+                        break;
+                    }
+                    @if (_showSelected)
+                    {
+                        @SelectedList
                         break;
                     }
                     <div class="table-box">
@@ -445,6 +460,13 @@ else
                                             <text>In vSphere VMs without the agent, VMware Tools quiesce the snapshot instead.</text>
                                         }
                                     </Hint>
+                                    @if (VmsDiffering(VmSettingsText.IsGuest) is { Count: > 0 } ownGuest)
+                                    {
+                                        <Hint Class="mb-4" Manual="backup-jobs#settings-per-vm">
+                                            @ownGuest.Count VM(s) have guest processing settings of their own: @string.Join(", ", ownGuest). Change them under
+                                            Virtual machines → Selected → Settings.
+                                        </Hint>
+                                    }
                                     @if (_guest)
                                     {
                                         <MudSelect T="string" @bind-Value="_guestMode" Label="Method" Variant="Variant.Outlined"
@@ -507,6 +529,13 @@ else
                                         The agent backs up the transaction logs of every database in FULL or BULK_LOGGED recovery, so databases restore to any second.
                                         backdafuckup owns the <Term Key="log-chain">log chain</Term>: turn off the log backups of other tools; the session warns about them.
                                     </Hint>
+                                    @if (VmsDiffering(VmSettingsText.IsSqlLog) is { Count: > 0 } ownSql)
+                                    {
+                                        <Hint Class="mb-4" Manual="backup-jobs#settings-per-vm">
+                                            @ownSql.Count VM(s) have log backup settings of their own: @string.Join(", ", ownSql). Change them under
+                                            Virtual machines → Selected → Settings.
+                                        </Hint>
+                                    }
                                     @if (_sqlBackup)
                                     {
                                         @if (!(_guest && _guestMode == GuestProcessingModes.SqlSnapshot))
@@ -655,6 +684,16 @@ else
                                             <span class="mini-chip">@vmName@(!IsCluster && _withMemory.Contains(nativeId) ? " · RAM" : null)</span>
                                         }
                                     </dd>
+                                    @if (HasVmSettings && _selected.Keys.Where(k => Deviations(k).Count > 0).ToList() is { Count: > 0 } differing)
+                                    {
+                                        <dt>Settings per VM</dt>
+                                        <dd>
+                                            @foreach (var nativeId in differing)
+                                            {
+                                                <div>@_selected[nativeId]: @VmSettingsText.Line(Deviations(nativeId), AccountName)</div>
+                                            }
+                                        </dd>
+                                    }
                                 }
                                 @if (IsCluster && !string.IsNullOrWhiteSpace(_labelSelector))
                                 {
@@ -769,6 +808,14 @@ else
             }
         </div>
     </MudPaper>
+}
+
+@if (_settingsFor is { } settingsFor && _selected.TryGetValue(settingsFor, out var settingsVm))
+{
+    <VmSettingsDialog Visible="true" VisibleChanged="@(open => { if (!open) { _settingsFor = null; } })" VmName="@settingsVm"
+                      Settings="@_vmSettings.GetValueOrDefault(settingsFor)" Job="@JobDefaults()" WithMemory="@_withMemory.Contains(settingsFor)"
+                      WindowsAccounts="_credentials" SqlAccounts="_sqlAccounts" Databases="@CatalogDatabases(settingsFor)"
+                      OnApply="@(s => ApplySettings(settingsFor, s))" />
 }
 
 @code {
@@ -960,6 +1007,156 @@ else
         }
     }
     private readonly HashSet<string> _withMemory = [];
+
+    /// <summary>The selected VMs' own settings (only those with some); saved with each VM.</summary>
+    private readonly Dictionary<string, JobObjectSettingsDto> _vmSettings = new(StringComparer.Ordinal);
+
+    /// <summary>Step 1 shows the selected objects in start order instead of the inventory.</summary>
+    private bool _showSelected;
+
+    /// <summary>The VM whose settings dialog is open.</summary>
+    private string? _settingsFor;
+
+    /// <summary>The SQL Server catalog, loaded when a settings dialog opens first.</summary>
+    private List<SqlCatalogDatabaseDto>? _catalog;
+
+    /// <summary>VMs of pools and vCenters have settings of their own; namespaces and computers only their order.</summary>
+    private bool HasVmSettings => !IsCluster && !IsComputers;
+
+    private RenderFragment ViewToggle => @<MudToggleGroup T="bool" @bind-Value="_showSelected" SelectionMode="SelectionMode.SingleSelection" Color="Color.Primary"
+                                                          Outlined="true" CheckMark="false" Size="Size.Small">
+        <MudToggleItem T="bool" Value="false" Text="@(IsCluster ? "All namespaces" : IsComputers ? "All computers" : "All VMs")" />
+        <MudToggleItem T="bool" Value="true" Text="@($"Selected ({_selected.Count})")" />
+    </MudToggleGroup>;
+
+    private RenderFragment SelectedList => @<div>
+        @if (_selected.Count == 0)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true">Nothing selected yet. Pick them under @(IsCluster ? "All namespaces" : IsComputers ? "All computers" : "All VMs").</MudAlert>
+        }
+        else
+        {
+            <div class="table-box">
+                <MudSimpleTable Dense="true" Hover="true" Elevation="0">
+                    <thead>
+                        <tr>
+                            <th class="num" style="width:40px">#</th><th>@(IsCluster ? "Namespace" : IsComputers ? "Computer" : "VM")</th>
+                            @if (HasVmSettings)
+                            {
+                                <th>Disks</th><th>Differs from the job</th>
+                            }
+                            <th style="width:1%"></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var (entry, index) in _selected.Select((e, i) => (e, i)).ToList())
+                        {
+                            <tr>
+                                <td class="num">@(index + 1)</td>
+                                <td>@entry.Value</td>
+                                @if (HasVmSettings)
+                                {
+                                    <td class="nowrap">@DiskSummary(entry.Key)</td>
+                                    <td>
+                                        @if (_withMemory.Contains(entry.Key))
+                                        {
+                                            <span class="mini-chip info">With memory</span>
+                                        }
+                                        @foreach (var deviation in Deviations(entry.Key))
+                                        {
+                                            <span class="mini-chip warning">@VmSettingsText.Chip(deviation, AccountName)</span>
+                                        }
+                                    </td>
+                                }
+                                <td class="nowrap">
+                                    <MudTooltip Text="Start earlier">
+                                        <MudIconButton Icon="@Icons.Material.Filled.ArrowUpward" Size="Size.Small" Disabled="@(index == 0)" OnClick="@(() => Move(entry.Key, -1))" aria-label="Start earlier" />
+                                    </MudTooltip>
+                                    <MudTooltip Text="Start later">
+                                        <MudIconButton Icon="@Icons.Material.Filled.ArrowDownward" Size="Size.Small" Disabled="@(index == _selected.Count - 1)" OnClick="@(() => Move(entry.Key, 1))" aria-label="Start later" />
+                                    </MudTooltip>
+                                    @if (HasVmSettings)
+                                    {
+                                        <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Tune" OnClick="@(() => OpenSettingsAsync(entry.Key))">Settings</MudButton>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </MudSimpleTable>
+            </div>
+        }
+        <Hint Class="mt-3" Manual="backup-jobs#start-order">
+            They start in this order: a free place goes to the next one in the list. @(HasVmSettings ? "Settings change what differs from the job for one VM." : null)
+        </Hint>
+    </div>;
+
+    /// <summary>The job's values as the editor has them now, for the VMs' settings.</summary>
+    private JobVmDefaults JobDefaults() => new(
+        _guest, _guestPolicy, _guestMode, _guestCredentialId, _sqlCredentialId, _sqlCopyOnly, _sqlBackup, LogInterval(),
+        [.. (_sqlExcluded ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)]);
+
+    private IReadOnlyList<VmDeviation> Deviations(string nativeId) =>
+        _vmSettings.TryGetValue(nativeId, out var settings) ? EffectiveVmSettings.Deviations(JobDefaults(), settings) : [];
+
+    /// <summary>The names of the selected VMs with a deviation of this kind.</summary>
+    private List<string> VmsDiffering(Func<VmDeviation, bool> kind) =>
+        HasVmSettings ? [.. _selected.Where(s => Deviations(s.Key).Any(kind)).Select(s => s.Value)] : [];
+
+    private string? AccountName(Guid id) =>
+        _credentials.FirstOrDefault(c => c.Id == id)?.UserName ?? _sqlAccounts.FirstOrDefault(a => a.Id == id).Label;
+
+    private string DiskSummary(string nativeId) =>
+        _vms.FirstOrDefault(v => v.NativeId == nativeId) is { } vm
+            ? $"{vm.Properties.GetValueOrDefault("diskCount")} ({Fmt.Bytes(long.TryParse(vm.Properties.GetValueOrDefault("diskBytes"), out var bytes) ? bytes : null)})"
+            : "–";
+
+    private void Move(string nativeId, int by)
+    {
+        var index = _selected.IndexOf(nativeId);
+        var target = index + by;
+        if (index < 0 || target < 0 || target >= _selected.Count)
+        {
+            return;
+        }
+
+        var name = _selected[nativeId];
+        _selected.RemoveAt(index);
+        _selected.Insert(target, nativeId, name);
+    }
+
+    private async Task OpenSettingsAsync(string nativeId)
+    {
+        if (_catalog is null)
+        {
+            try
+            {
+                _catalog = await Api.GetAsync<List<SqlCatalogDatabaseDto>>("api/sql/databases");
+            }
+            catch (ApiException)
+            {
+                // Without the right to see the SQL Server catalog, databases are named by hand.
+                _catalog = [];
+            }
+        }
+
+        _settingsFor = nativeId;
+    }
+
+    private List<string> CatalogDatabases(string nativeId) =>
+        [.. (_catalog ?? []).Where(d => d.VmNativeId == nativeId).Select(d => d.Name).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
+
+    private void ApplySettings(string nativeId, JobObjectSettingsDto? settings)
+    {
+        if (settings is null)
+        {
+            _vmSettings.Remove(nativeId);
+        }
+        else
+        {
+            _vmSettings[nativeId] = settings;
+        }
+    }
     private readonly HashSet<DayOfWeek> _days = [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday];
     private int _step;
     private string _name = string.Empty;
@@ -1119,6 +1316,11 @@ else
                 {
                     _withMemory.Add(o.NativeId);
                 }
+
+                if (o.Settings is { } own)
+                {
+                    _vmSettings[o.NativeId] = own;
+                }
             }
         }
         else if (string.Equals(NewKind, "computers", StringComparison.OrdinalIgnoreCase))
@@ -1147,6 +1349,7 @@ else
         _connectionId = id;
         _selected.Clear();
         _withMemory.Clear();
+        _vmSettings.Clear();
         _labelSelector = string.Empty;
         await LoadVmsAsync();
     }
@@ -1175,6 +1378,7 @@ else
         {
             _selected.Remove(vm.NativeId);
             _withMemory.Remove(vm.NativeId);
+            _vmSettings.Remove(vm.NativeId);
         }
     }
 
@@ -1249,7 +1453,8 @@ else
             Schedule = Schedule(),
             Objects = IsCluster && _wholeCluster
                 ? [new JobObjectDto(KubernetesClusterScope.JobObject(ExcludeList()), KubernetesClusterScope.Describe(ExcludeList()))]
-                : [.. _selected.Select(kv => new JobObjectDto(kv.Key, kv.Value, !IsCluster && _withMemory.Contains(kv.Key))),
+                : [.. _selected.Select(kv => new JobObjectDto(kv.Key, kv.Value, !IsCluster && _withMemory.Contains(kv.Key),
+                        HasVmSettings ? _vmSettings.GetValueOrDefault(kv.Key) ?? new JobObjectSettingsDto() : null)),
                     .. IsCluster && !string.IsNullOrWhiteSpace(_labelSelector)
                         ? [new JobObjectDto(KubernetesLabelSelector.JobObject(_labelSelector), KubernetesLabelSelector.Describe(_labelSelector.Trim()))]
                         : Array.Empty<JobObjectDto>()],
@@ -1265,7 +1470,7 @@ else
             GuestFailurePolicy = _guestPolicy,
             GuestCredentialId = _guest ? _guestCredentialId : null,
             GuestProcessingMode = _guestMode,
-            SqlCredentialId = (_guest && _guestMode == GuestProcessingModes.SqlSnapshot) || _sqlBackup ? _sqlCredentialId : null,
+            SqlCredentialId = (_guest && _guestMode == GuestProcessingModes.SqlSnapshot) || _sqlBackup || VmsDiffering(VmSettingsText.IsGuest).Count + VmsDiffering(VmSettingsText.IsSqlLog).Count > 0 ? _sqlCredentialId : null,
             SqlSnapshotCopyOnly = _sqlCopyOnly,
             SqlBackup = new SqlBackupSettingsDto(
                 _sqlBackup && !IsCluster && !IsComputers,

@@ -52,8 +52,9 @@ still complete on its own.
 ### Virtual machines
 
 1. Choose the **Pool or vCenter**. A job backs up VMs of one pool or vCenter.
-2. Select the VMs. **Filter VMs** narrows the list. The list shows each VM's power state and its disks with their size;
-   the counter at the top shows how many are selected.
+2. Select the VMs. **Filter VMs** narrows the list. The list shows each VM's power state and its disks with their size.
+   **Selected (N)** at the top switches to the chosen VMs in the order the job starts them (see [Start order](#start-order)),
+   with the **Settings** of each VM (see [Settings per VM](#settings-per-vm)).
 3. On XCP-ng, turn on **With memory** for a selected VM to take its snapshot with RAM. The VM pauses during the snapshot,
    gets no guest processing, and every restore point holds its RAM; see
    [Snapshots with memory](xcp-ng-pools.md#snapshots-with-memory). vSphere VMs have no such switch.
@@ -62,6 +63,36 @@ still complete on its own.
 
 The list shows the VMs as of the pool's last scan. After you create VMs, rescan the pool (see
 [Rescan a pool](xcp-ng-pools.md#rescan-a-pool)).
+
+### Start order
+
+**Selected (N)** above the list shows the chosen VMs, namespaces or computers in the order the job starts them. Move one
+earlier or later with the arrows; newly chosen ones go to the end. When fewer can run at once than are chosen (**VMs
+processed in parallel**), a free place goes to the next one in the list. It is the order they start in: a VM further down
+can finish first.
+
+### Settings per VM
+
+**Settings** in the **Selected** view opens what differs from the job for one VM. Every field starts as in the job, and
+only what you change is kept. The list shows it as chips, for example *Fails if not frozen* or *Logs every 15 min*, and
+**Reset to the job** removes it. Only VMs of pools and vCenters have settings of their own; namespaces and computers
+follow their job.
+
+- **Guest processing:**
+  - **Guest processing:** off for this VM. The job's switch turns guest processing on for all its VMs, so a VM cannot
+    turn it on when the job has it off.
+  - **If the guest cannot be frozen**, **Method**, **Install the agent where it is missing, with**, **SQL Server account**
+    and **SQL Server backup type:** as for the job (see [Guest processing](#guest-processing)), for this VM only.
+- **SQL Server:**
+  - **Log backups:** on or off for this VM. On also works when the job has them off; the job's schedules for full and
+    system database backups apply then. The log backups of a VM run in one job only.
+  - **Every:** this VM's own interval.
+  - **Databases the log backups leave out:** in addition to the job's. The list shows the VM's databases once a backup
+    has found them; the job's own are checked and greyed out.
+
+Under **Guest processing** and **SQL Server backups (log chain)**, a note names the VMs with settings of their own there.
+Saving refuses settings that cannot work and names the VM, for example SQL Server backups without an account. Each
+backup's session log has a line for every VM with settings of its own.
 
 ### Computers
 
@@ -153,7 +184,8 @@ Turn on **Application-consistent backups through the backdafuckup agent** for
   during the run. Leave it empty to install agents yourself.
 
 In vSphere VMs without the agent, VMware Tools quiesce the snapshot instead: VSS in Windows, frozen file systems in Linux
-(only file-system-consistent). VMs with **With memory** get no guest processing.
+(only file-system-consistent). VMs with **With memory** get no guest processing. A VM can differ from these settings, or
+turn guest processing off: see [Settings per VM](#settings-per-vm).
 
 ### SQL Server backups (log chain)
 
@@ -238,8 +270,8 @@ New jobs run daily at 22:00.
 
 ### Summary
 
-The summary shows the job, what it backs up, the storage and retention, and the consistency and SQL Server settings.
-Check them, then:
+The summary shows the job, what it backs up in its start order, the settings of VMs that differ from the job, the storage
+and retention, and the consistency and SQL Server settings. Check them, then:
 - **Job enabled:** on by default. A job that is not enabled is saved but does not run on its schedule.
 - Select **Create job** (or **Save job** for a job you changed).
 

@@ -143,6 +143,8 @@ User, 2026-12-02: **A, the list with a settings dialog** ("looks simplest for no
 - **Restore wizard and instant recovery:** the switch "Leave out disks that are not in the backup" with its warnings,
   as in the restore draft.
 - **Not taken from B and C:** editing several VMs at once. It can be added later if lists get long.
+- **Order of the work (user, 2026-12-02):** the console part for guest processing and SQL Server comes right after P2,
+  so P2 can be tried in the browser; the **Disks** tab follows with P3, the restore option with P4.
 
 ## Context
 

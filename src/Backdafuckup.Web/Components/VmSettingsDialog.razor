@@ -1,0 +1,277 @@
+@* The settings of one VM in a backup job (spec 2026-12-02-1238, draft A): every field starts "as in the job"; what is set
+   here applies to this VM only. The disks get their tab with the disk exclusion. *@
+
+<MudDialog Visible="Visible" VisibleChanged="VisibleChanged" Options="@(new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseOnEscapeKey = true })">
+    <TitleContent><MudText Typo="Typo.h6">Settings of @VmName</MudText></TitleContent>
+    <DialogContent>
+        <Hint Class="mb-2" Manual="backup-jobs#settings-per-vm">
+            Every field starts as in the job. What you set here applies to this VM only, and only what differs from the job is kept.
+        </Hint>
+        <MudTabs Elevation="0" Rounded="true" TabPanelsClass="pt-4" @bind-ActivePanelIndex="_tab">
+            <MudTabPanel Text="Guest processing">
+                @if (WithMemory)
+                {
+                    <Hint Class="mb-3">This VM is backed up with memory, so it gets no guest processing, whatever is set here.</Hint>
+                }
+                @if (!Job.GuestProcessing)
+                {
+                    <Hint Class="mb-3" Manual="backup-jobs#guest-processing">
+                        Guest processing is off for the job. Turn it on under Storage and processing → Guest processing; a VM can only turn it off.
+                    </Hint>
+                }
+                else
+                {
+                    <div class="field-grid cols-2">
+                        <MudSelect T="string" @bind-Value="_guest" Label="Guest processing" Variant="Variant.Outlined"
+                                   HelperText="The job turns it on for all its VMs; here it can be turned off for this one.">
+                            <MudSelectItem T="string" Value="@Inherit">As in the job (on)</MudSelectItem>
+                            <MudSelectItem T="string" Value="@Off">Off for this VM</MudSelectItem>
+                        </MudSelect>
+                        @if (_guest != Off)
+                        {
+                            <MudSelect T="string" @bind-Value="_policy" Label="If the guest cannot be frozen" Variant="Variant.Outlined">
+                                <MudSelectItem T="string" Value="@Inherit">As in the job (@PolicyText(Job.GuestFailurePolicy))</MudSelectItem>
+                                <MudSelectItem T="string" Value="@GuestFailurePolicies.CrashConsistentWithWarning">Back up crash-consistently and warn</MudSelectItem>
+                                <MudSelectItem T="string" Value="@GuestFailurePolicies.FailVm">Fail the VM</MudSelectItem>
+                            </MudSelect>
+                            <MudSelect T="string" @bind-Value="_mode" Label="Method" Variant="Variant.Outlined"
+                                       HelperText="@(UsesSqlSnapshot ? "With SQL Server 2022 or later, the databases' writes wait until the snapshot is taken; otherwise VSS." : "Windows holds the writes for at most 10 s.")">
+                                <MudSelectItem T="string" Value="@Inherit">As in the job (@ModeText(Job.GuestProcessingMode))</MudSelectItem>
+                                <MudSelectItem T="string" Value="@GuestProcessingModes.Vss">@ModeText(GuestProcessingModes.Vss)</MudSelectItem>
+                                <MudSelectItem T="string" Value="@GuestProcessingModes.SqlSnapshot">@ModeText(GuestProcessingModes.SqlSnapshot)</MudSelectItem>
+                            </MudSelect>
+                            <MudSelect T="Guid?" @bind-Value="_guestAccount" Label="Install the agent where it is missing, with" Variant="Variant.Outlined"
+                                       HelperText="A Windows administrator account of this VM.">
+                                <MudSelectItem T="Guid?" Value="@((Guid?)null)">As in the job (@(AccountName(Job.GuestCredentialId) ?? "install yourself"))</MudSelectItem>
+                                @foreach (var account in WindowsAccounts)
+                                {
+                                    <MudSelectItem T="Guid?" Value="@account.Id">@account.UserName</MudSelectItem>
+                                }
+                            </MudSelect>
+                            @if (UsesSqlSnapshot)
+                            {
+                                @SqlAccountField
+                                <MudSelect T="string" @bind-Value="_copyOnly" Label="SQL Server backup type" Variant="Variant.Outlined"
+                                           HelperText="Copy-only leaves the databases' backup chains to another tool.">
+                                    <MudSelectItem T="string" Value="@Inherit">As in the job (@(Job.SqlSnapshotCopyOnly ? "copy-only" : "full backup"))</MudSelectItem>
+                                    <MudSelectItem T="string" Value="@On">Copy-only backup</MudSelectItem>
+                                    <MudSelectItem T="string" Value="@Off">Full backup (in the backup chain)</MudSelectItem>
+                                </MudSelect>
+                            }
+                        }
+                    </div>
+                }
+            </MudTabPanel>
+            <MudTabPanel Text="SQL Server">
+                <div class="field-grid cols-2">
+                    <MudSelect T="string" @bind-Value="_logs" Label="Log backups" Variant="Variant.Outlined"
+                               HelperText="On for this VM also when the job has them off; the job's full and system schedules apply then.">
+                        <MudSelectItem T="string" Value="@Inherit">As in the job (@(Job.SqlLogBackup ? "on" : "off"))</MudSelectItem>
+                        <MudSelectItem T="string" Value="@On">On for this VM</MudSelectItem>
+                        <MudSelectItem T="string" Value="@Off">Off for this VM</MudSelectItem>
+                    </MudSelect>
+                    @if (Effective.SqlLogBackup)
+                    {
+                        <MudSelect T="string" @bind-Value="_interval" Label="Every" Variant="Variant.Outlined" HelperText="The most data a restore of this VM's databases can lose.">
+                            <MudSelectItem T="string" Value="@Inherit">As in the job (@Job.SqlLogIntervalMinutes minutes)</MudSelectItem>
+                            @foreach (var minutes in SqlBackupSettingsDto.PresetIntervals)
+                            {
+                                <MudSelectItem T="string" Value="@minutes.ToString(System.Globalization.CultureInfo.InvariantCulture)">@minutes minutes</MudSelectItem>
+                            }
+                            <MudSelectItem T="string" Value="@Custom">Longer (minutes)</MudSelectItem>
+                        </MudSelect>
+                        @if (_interval == Custom)
+                        {
+                            <MudNumericField T="int" @bind-Value="_customMinutes" Label="Minutes" Min="60" Max="1440" Variant="Variant.Outlined" HelperText="60 to 1440." />
+                        }
+                        @if (!UsesSqlSnapshot || !Job.GuestProcessing)
+                        {
+                            @SqlAccountField
+                        }
+                    }
+                </div>
+                @if (Effective.SqlLogBackup)
+                {
+                    <div class="form-subhead mt-2">Databases the log backups leave out</div>
+                    @if (Databases.Count > 0)
+                    {
+                        <div class="check-stack">
+                            @foreach (var name in Databases)
+                            {
+                                var byJob = Job.SqlExcludedDatabases.Contains(name, StringComparer.OrdinalIgnoreCase);
+                                <MudCheckBox T="bool" Value="@(byJob || _excluded.Contains(name))" ValueChanged="@(on => ToggleDatabase(name, on))" Disabled="byJob" Dense="true"
+                                             Color="Color.Primary" Label="@(byJob ? $"{name} (left out by the job)" : name)" />
+                            }
+                        </div>
+                    }
+                    <MudTextField T="string" @bind-Value="_moreExcluded" Label="@(Databases.Count > 0 ? "Also leave out" : "Leave out")" Variant="Variant.Outlined" Class="mt-2"
+                                  HelperText="@(Databases.Count > 0 ? "Names of databases not listed above, separated by commas." : "Names, separated by commas. The list shows the VM's databases once a backup has found them.")" />
+                    @if (Effective.SqlSnapshotBase && !Effective.SqlSnapshotCopyOnly && Excluded().Count + Job.SqlExcludedDatabases.Count > 0)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">
+                            Databases left out of the log backups are in the SQL Server snapshot all the same, and get a full backup in their history. If another tool
+                            backs them up, choose the copy-only backup on the Guest processing tab.
+                        </MudAlert>
+                    }
+                }
+            </MudTabPanel>
+        </MudTabs>
+    </DialogContent>
+    <DialogActions>
+        <MudButton Variant="Variant.Text" OnClick="Reset">Reset to the job</MudButton>
+        <MudSpacer />
+        <MudButton Variant="Variant.Text" OnClick="@(() => VisibleChanged.InvokeAsync(false))">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(Problem is not null)" OnClick="ApplyAsync">Apply</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private const string Inherit = "";
+    private const string On = "on";
+    private const string Off = "off";
+    private const string Custom = "custom";
+
+    [Parameter] public bool Visible { get; set; }
+
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    [Parameter, EditorRequired] public string VmName { get; set; } = string.Empty;
+
+    /// <summary>The VM's own settings so far; null: none.</summary>
+    [Parameter] public JobObjectSettingsDto? Settings { get; set; }
+
+    /// <summary>The job's values as the editor has them now.</summary>
+    [Parameter, EditorRequired] public JobVmDefaults Job { get; set; } = null!;
+
+    [Parameter] public bool WithMemory { get; set; }
+
+    [Parameter] public IReadOnlyList<WindowsCredentialDto> WindowsAccounts { get; set; } = [];
+
+    /// <summary>Windows accounts and SQL Server logins for SQL Server.</summary>
+    [Parameter] public IReadOnlyList<(Guid Id, string Label)> SqlAccounts { get; set; } = [];
+
+    /// <summary>The VM's databases from the SQL Server catalog.</summary>
+    [Parameter] public IReadOnlyList<string> Databases { get; set; } = [];
+
+    /// <summary>The settings to keep; null when nothing differs from the job.</summary>
+    [Parameter] public EventCallback<JobObjectSettingsDto?> OnApply { get; set; }
+
+    private bool _wasVisible;
+    private int _tab;
+    private string _guest = Inherit;
+    private string _policy = Inherit;
+    private string _mode = Inherit;
+    private Guid? _guestAccount;
+    private Guid? _sqlAccount;
+    private string _copyOnly = Inherit;
+    private string _logs = Inherit;
+    private string _interval = Inherit;
+    private int _customMinutes = 120;
+    private readonly HashSet<string> _excluded = new(StringComparer.OrdinalIgnoreCase);
+    private string? _moreExcluded;
+
+    protected override void OnParametersSet()
+    {
+        // The fields start from the VM's settings each time the dialog opens.
+        if (Visible && !_wasVisible)
+        {
+            Load(Settings);
+            _tab = 0;
+        }
+
+        _wasVisible = Visible;
+    }
+
+    private void Load(JobObjectSettingsDto? s)
+    {
+        _guest = s?.GuestProcessing == false ? Off : Inherit;
+        _policy = s?.GuestFailurePolicy ?? Inherit;
+        _mode = s?.GuestProcessingMode ?? Inherit;
+        _guestAccount = s?.GuestCredentialId;
+        _sqlAccount = s?.SqlCredentialId;
+        _copyOnly = s?.SqlSnapshotCopyOnly switch { true => On, false => Off, null => Inherit };
+        _logs = s?.SqlLogBackup switch { true => On, false => Off, null => Inherit };
+        _interval = s?.SqlLogIntervalMinutes switch
+        {
+            null => Inherit,
+            { } m when SqlBackupSettingsDto.PresetIntervals.Contains(m) => m.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            _ => Custom,
+        };
+        _customMinutes = s?.SqlLogIntervalMinutes is { } minutes && !SqlBackupSettingsDto.PresetIntervals.Contains(minutes) ? minutes : 120;
+        _excluded.Clear();
+        _excluded.UnionWith((s?.SqlExcludedDatabases ?? []).Where(d => Databases.Contains(d, StringComparer.OrdinalIgnoreCase)));
+        var more = (s?.SqlExcludedDatabases ?? []).Where(d => !Databases.Contains(d, StringComparer.OrdinalIgnoreCase)).ToList();
+        _moreExcluded = more.Count > 0 ? string.Join(", ", more) : null;
+    }
+
+    private void Reset() => Load(null);
+
+    /// <summary>The settings as the fields have them now.</summary>
+    private JobObjectSettingsDto Current() => new()
+    {
+        GuestProcessing = _guest == Off ? false : null,
+        GuestFailurePolicy = _policy == Inherit ? null : _policy,
+        GuestProcessingMode = _mode == Inherit ? null : _mode,
+        GuestCredentialId = _guestAccount,
+        SqlCredentialId = _sqlAccount,
+        SqlSnapshotCopyOnly = _copyOnly switch { On => true, Off => false, _ => null },
+        SqlLogBackup = _logs switch { On => true, Off => false, _ => null },
+        SqlLogIntervalMinutes = _interval switch
+        {
+            Inherit => null,
+            Custom => _customMinutes,
+            _ => int.Parse(_interval, System.Globalization.CultureInfo.InvariantCulture),
+        },
+        SqlExcludedDatabases = Excluded() is { Count: > 0 } excluded ? excluded : null,
+    };
+
+    private EffectiveVmSettings Effective => EffectiveVmSettings.For(Job, Current(), WithMemory);
+
+    private bool UsesSqlSnapshot => Effective.GuestProcessing && Effective.GuestProcessingMode == GuestProcessingModes.SqlSnapshot;
+
+    /// <summary>The databases this VM leaves out besides the job's.</summary>
+    private List<string> Excluded() =>
+        [.. _excluded.Concat((_moreExcluded ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Distinct(StringComparer.OrdinalIgnoreCase)];
+
+    /// <summary>Why the settings cannot be applied; null if they can.</summary>
+    private string? Problem =>
+        (Effective.SqlLogBackup || Effective.SqlSnapshotBase) && Effective.SqlCredentialId is null
+            ? "SQL Server backups need an account with the right to back up the databases (sysadmin): choose one for this VM, or for the job."
+            : _interval == Custom && _customMinutes is < 60 or > 1440 ? "Back up the logs every 60 to 1440 minutes." : null;
+
+    private RenderFragment SqlAccountField => @<MudSelect T="Guid?" @bind-Value="_sqlAccount" Label="SQL Server account" Variant="Variant.Outlined"
+                                                        Error="@(Problem?.StartsWith("SQL Server backups", StringComparison.Ordinal) == true)" ErrorText="@Problem"
+                                                        HelperText="A Windows account or SQL Server login that is sysadmin on this VM's instances.">
+        <MudSelectItem T="Guid?" Value="@((Guid?)null)">As in the job (@(AccountName(Job.SqlCredentialId) ?? "none"))</MudSelectItem>
+        @foreach (var (id, label) in SqlAccounts)
+        {
+            <MudSelectItem T="Guid?" Value="@id">@label</MudSelectItem>
+        }
+    </MudSelect>;
+
+    private void ToggleDatabase(string name, bool on)
+    {
+        if (on)
+        {
+            _excluded.Add(name);
+        }
+        else
+        {
+            _excluded.Remove(name);
+        }
+    }
+
+    private async Task ApplyAsync()
+    {
+        var settings = Current();
+        await OnApply.InvokeAsync(settings.IsEmpty ? null : settings);
+        await VisibleChanged.InvokeAsync(false);
+    }
+
+    private string? AccountName(Guid? id) =>
+        id is not { } value ? null : WindowsAccounts.FirstOrDefault(a => a.Id == value)?.UserName ?? SqlAccounts.FirstOrDefault(a => a.Id == value).Label ?? "an account that no longer exists";
+
+    private static string PolicyText(string policy) => policy == GuestFailurePolicies.FailVm ? "fail the VM" : "crash-consistent, warn";
+
+    private static string ModeText(string mode) => mode == GuestProcessingModes.SqlSnapshot ? "SQL Server snapshot where SQL Server 2022+ runs" : "VSS";
+}
