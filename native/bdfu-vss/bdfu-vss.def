@@ -5,6 +5,7 @@ EXPORTS
     DllRegisterServer PRIVATE
     DllUnregisterServer PRIVATE
     bdfu_vss_prepare
+    bdfu_vss_leave_out_disks
     bdfu_vss_freeze
     bdfu_vss_thaw
     bdfu_vss_abort

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Backdafuckup.Agent.Protocol;
 
 namespace Backdafuckup.Agent.Core;
@@ -10,7 +11,8 @@ public interface IVssBridge
     string ProviderState { get; }
 
     /// <summary>Starts a backup: writer metadata (with SQL databases from the SQL writer's components).</summary>
-    GuestBackupInfo Prepare(bool copyOnly);
+    /// <param name="leaveOutDisks">Ids of the VM's disks the backup leaves out: volumes on them stay out of VSS.</param>
+    GuestBackupInfo Prepare(bool copyOnly, IReadOnlyList<string> leaveOutDisks);
 
     /// <summary>Returns once our provider holds the writes; the provider releases them by itself after <paramref name="holdTimeoutMs"/>.</summary>
     FreezeReport Freeze(int holdTimeoutMs);
@@ -88,7 +90,7 @@ public sealed class CommandExecutor
 
                         _operation = command.OperationId;
                         _stage = "prepared";
-                        result.Prepare = _vss.Prepare(command.CopyOnly);
+                        result.Prepare = _vss.Prepare(command.CopyOnly, command.LeaveOutDisks ?? new List<string>());
                         _log.Write($"Backup {command.OperationId}: VSS prepared ({result.Prepare.Writers.Count} writer(s), {result.Prepare.SqlDatabases.Count} SQL database(s)).");
                     }
 

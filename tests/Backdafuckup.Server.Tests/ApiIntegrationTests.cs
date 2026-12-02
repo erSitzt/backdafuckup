@@ -3072,7 +3072,7 @@ public sealed partial class ApiIntegrationTests : IAsyncLifetime
 
         public string ProviderState => "registered";
 
-        public GuestBackupInfo Prepare(bool copyOnly)
+        public GuestBackupInfo Prepare(bool copyOnly, IReadOnlyList<string> leaveOutDisks)
         {
             Calls.Add("prepare");
             Assert.Equal(!domainController, copyOnly);

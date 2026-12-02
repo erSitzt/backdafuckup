@@ -177,6 +177,51 @@ public sealed partial class EngineIntegrationTests
         Assert.Equal((DiskBackupMode.Cbt, DiskBackupMode.Full), (modes["0"], modes["1"]));
     }
 
+    [Fact]
+    public async Task A_database_on_a_disk_the_job_leaves_out_stays_out_of_vss_the_restore_point_and_the_sql_catalog()
+    {
+        var (vmUuid, disks) = _pool.AddVm("sql05", DiskSize, DiskSize);
+        var (jobId, _) = await SeedAsync(vmUuid, retention: 2);
+        await EnableGuestProcessingAsync(jobId, GuestFailurePolicy.CrashConsistentWithWarning);
+        await SetDisksAsync(jobId, DiskSelection.Exclude, [new JobExcludedDisk("1", disks[1], "sql05 disk 1", DiskSize)]);
+        await using var agent = new FakeGuestAgent(Services, vmUuid) { ArchiveDiskId = disks[1] };
+        await agent.StartAsync(Ct);
+
+        var session = await RunAsync(Services.GetRequiredService<SessionQueue>().EnqueueBackupAsync(jobId, SessionRunMode.Incremental, "test", Ct));
+
+        // The guest heard which disk is left out; its volume and the database on it stayed out of VSS.
+        Assert.Equal([disks[1]], agent.LastLeaveOutDisks!);
+        Assert.Equal(SessionState.Warning, session.State);
+        Assert.Equal("application", (await LatestRestorePointAsync()).Consistency);
+        var log = await LogAsync(session.Id);
+        Assert.Contains(log, m => m.Contains(@"left out of VSS and not in the backup: E:\ (on a disk left out of the VM's backup).", StringComparison.Ordinal));
+        Assert.Contains(log, m => m.Contains(@"SQL database MSSQLSERVER\archive is not in the restore point: its files lie on E:\, on a disk left out of the VM's backup", StringComparison.Ordinal));
+        await using var db = await DbAsync();
+        Assert.Equal(["shop"], await db.SqlDatabases.Select(d => d.Name).ToListAsync(Ct));
+    }
+
+    [Fact]
+    public async Task When_the_guest_cannot_tell_which_volumes_lie_on_a_disk_left_out_the_session_says_so()
+    {
+        var (vmUuid, disks) = _pool.AddVm("sql06", DiskSize, DiskSize);
+        var (jobId, _) = await SeedAsync(vmUuid, retention: 3);
+        await EnableGuestProcessingAsync(jobId, GuestFailurePolicy.CrashConsistentWithWarning);
+        await SetDisksAsync(jobId, DiskSelection.Exclude, [new JobExcludedDisk("1", disks[1], "sql06 disk 1", DiskSize)]);
+        await using var agent = new FakeGuestAgent(Services, vmUuid) { ArchiveDiskId = disks[1], IgnoresLeftOutDisks = true };
+        await agent.StartAsync(Ct);
+        var queue = Services.GetRequiredService<SessionQueue>();
+
+        var older = await RunAsync(queue.EnqueueBackupAsync(jobId, SessionRunMode.Incremental, "test", Ct));
+        Assert.Contains(await LogAsync(older.Id), m => m.Contains("cannot tell yet which volumes lie on the disks left out of this backup", StringComparison.Ordinal));
+
+        agent.IgnoresLeftOutDisks = false;
+        agent.ArchiveDiskWithoutId = true;
+        var withoutIds = await RunAsync(queue.EnqueueBackupAsync(jobId, SessionRunMode.Incremental, "test", Ct));
+        var log = await LogAsync(withoutIds.Id);
+        Assert.Contains(log, m => m.Contains(@"the disks of E:\ give the guest no id", StringComparison.Ordinal) && m.Contains("disk.EnableUUID = TRUE", StringComparison.Ordinal));
+        Assert.DoesNotContain(log, m => m.Contains("cannot tell yet", StringComparison.Ordinal));
+    }
+
     private async Task SetDisksAsync(Guid jobId, DiskSelection? disks, List<JobExcludedDisk>? excluded)
     {
         await using var db = await DbAsync();

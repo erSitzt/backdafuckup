@@ -40,8 +40,10 @@ internal sealed class NativeVss : IVssBridge
         }
     }
 
-    public GuestBackupInfo Prepare(bool copyOnly)
+    public GuestBackupInfo Prepare(bool copyOnly, IReadOnlyList<string> leaveOutDisks)
     {
+        // Always set, also to none: the DLL keeps the list of the previous backup otherwise.
+        bdfu_vss_leave_out_disks(string.Join("\n", leaveOutDisks));
         // A domain controller: the consistent copy of its directory first, with ntdsutil's own shadow copy (it must not
         // overlap with ours, and it does not depend on our 10 s freeze).
         GuestAdDatabase? ifm = null;
@@ -58,6 +60,8 @@ internal sealed class NativeVss : IVssBridge
         var info = new GuestBackupInfo
         {
             Volumes = WithLeftOut(WindowsHostInfo.Volumes(), native.LeftOutVolumes),
+            LeftOutDisksChecked = native.LeftOutDisksChecked,
+            UnidentifiedVolumes = native.UnidentifiedVolumes,
             Writers = native.Writers.Select(w => w.ToWriter()).ToList(),
             SqlDatabases = native.Writers.Where(w => IsSqlWriter(w.Name))
                 .SelectMany(w => w.Components)
@@ -233,6 +237,9 @@ internal sealed class NativeVss : IVssBridge
     private static extern int bdfu_vss_prepare(int copyOnly, out IntPtr json);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
+    private static extern int bdfu_vss_leave_out_disks(string ids);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
     private static extern int bdfu_vss_freeze(int holdTimeoutMs, int waitTimeoutMs, out IntPtr message);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
@@ -252,6 +259,10 @@ internal sealed class NativeVss : IVssBridge
         public List<NativeWriter> Writers { get; set; } = new List<NativeWriter>();
 
         public List<NativeLeftOutVolume> LeftOutVolumes { get; set; } = new List<NativeLeftOutVolume>();
+
+        public bool LeftOutDisksChecked { get; set; }
+
+        public List<string> UnidentifiedVolumes { get; set; } = new List<string>();
     }
 
     private sealed class NativeLeftOutVolume

@@ -339,6 +339,12 @@ public sealed class AgentCommand
     /// <summary>VSS_BT_COPY: leaves the backup history of other products untouched (default).</summary>
     public bool CopyOnly { get; set; } = true;
 
+    /// <summary>
+    /// PrepareBackup: the ids of the VM's disks the backup leaves out (XCP-ng VDI uuids, vSphere disk UUIDs). Volumes on
+    /// them stay out of VSS, as volumes on iSCSI disks do (<see cref="GuestVolume.LeftOut"/>). Null: none.
+    /// </summary>
+    public List<string>? LeaveOutDisks { get; set; }
+
     /// <summary>RestoreFiles: the transfer to fetch.</summary>
     public Guid TransferId { get; set; }
 
@@ -383,6 +389,18 @@ public sealed class GuestBackupInfo
     /// for a later restore through the writer. Null if the guest has no SQL Server writer or the agent is older.
     /// </summary>
     public string? SqlWriterMetadataXml { get; set; }
+
+    /// <summary>
+    /// Whether the agent looked for volumes on the disks the backup leaves out (<see cref="AgentCommand.LeaveOutDisks"/>);
+    /// null from older agents, which cannot.
+    /// </summary>
+    public bool? LeftOutDisksChecked { get; set; }
+
+    /// <summary>
+    /// Volumes whose disks give the guest no id (vSphere without disk.EnableUUID), so the agent cannot tell whether they
+    /// lie on a disk the backup leaves out; by mount point. Null from older agents.
+    /// </summary>
+    public List<string>? UnidentifiedVolumes { get; set; }
 
     /// <summary>On a domain controller: its directory database and the facts a restore needs. Null on other machines.</summary>
     public GuestAdDatabase? ActiveDirectory { get; set; }

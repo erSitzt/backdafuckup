@@ -52,6 +52,13 @@ public sealed class AgentCoreTests : IDisposable
         Assert.True(executor.Execute(Command(AgentCommandKinds.PrepareBackup, operation)).Success);
         Assert.False(executor.Execute(Command(AgentCommandKinds.Freeze, Guid.NewGuid())).Success); // other operation
         Assert.True(executor.Execute(Command(AgentCommandKinds.PrepareBackup, operation)).Success);
+        Assert.Empty(vss.LeftOut!);
+
+        // The disks the backup leaves out go to the requester, whose VSS set leaves their volumes out.
+        var prepare = Command(AgentCommandKinds.PrepareBackup, operation);
+        prepare.LeaveOutDisks = ["1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"];
+        Assert.True(executor.Execute(prepare).Success);
+        Assert.Equal(["1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"], vss.LeftOut!);
         Assert.True(executor.Execute(Command(AgentCommandKinds.Freeze, operation)).Success);
         var thaw = executor.Execute(Command(AgentCommandKinds.Thaw, operation));
         Assert.True(thaw.Success);
@@ -266,9 +273,12 @@ public sealed class AgentCoreTests : IDisposable
 
         public string ProviderState => "registered";
 
-        public GuestBackupInfo Prepare(bool copyOnly)
+        public IReadOnlyList<string>? LeftOut { get; private set; }
+
+        public GuestBackupInfo Prepare(bool copyOnly, IReadOnlyList<string> leaveOutDisks)
         {
             Calls.Add("prepare");
+            LeftOut = leaveOutDisks;
             return new GuestBackupInfo();
         }
 

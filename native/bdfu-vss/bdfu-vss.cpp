@@ -29,8 +29,10 @@
 #include <comadmin.h>
 #include <winioctl.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdio>
+#include <cstring>
 #include <new>
 #include <string>
 #include <vector>
@@ -308,10 +310,15 @@ struct RequesterState
     std::vector<Component> components;
     // A VM backup: the volumes it leaves out, found before the writers are described.
     std::vector<LeftOutVolume> leftOut;
+    // A VM backup that leaves disks out: volumes whose disks give no id, so it cannot tell whether they are among them.
+    std::vector<std::wstring> unidentified;
 };
 
 SRWLOCK g_lock = SRWLOCK_INIT;
 RequesterState g_state;
+// The disks the next VM backup leaves out (bdfu_vss_leave_out_disks), as lower-case hex digits of the ids the platform
+// gave them (XCP-ng the VDI's uuid, vSphere the disk's UUID).
+std::vector<std::wstring> g_leaveOutDisks;
 // The thaw event stays open for the life of the process, so that an abort can signal it without the lock.
 HANDLE g_thaw = nullptr;
 volatile LONG g_abortRequested = 0;
@@ -360,6 +367,7 @@ void Cleanup(bool abort)
     CloseFrozenEvents();
     g_state.components.clear();
     g_state.leftOut.clear();
+    g_state.unidentified.clear();
     g_state.setId = GUID_NULL;
     g_state.isFrozen = false;
     g_state.systemSnapshot = false;
@@ -466,10 +474,150 @@ STORAGE_BUS_TYPE DeviceBus(const std::wstring& device)
     return bus;
 }
 
+// The hex digits of a text, lower case ("XENSRC  1A2B-…" gives "ec1a2b…").
+std::wstring HexDigits(const std::wstring& text)
+{
+    std::wstring hex;
+    for (wchar_t c : text)
+    {
+        if ((c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f'))
+        {
+            hex += c;
+        }
+        else if (c >= L'A' && c <= L'F')
+        {
+            hex += static_cast<wchar_t>(c - L'A' + L'a');
+        }
+    }
+
+    return hex;
+}
+
+// The ids a disk gives the guest, as hex digits: its serial number (SCSI page 0x80; vSphere with disk.EnableUUID: the
+// disk's UUID) and its device identifiers (page 0x83; XCP-ng: "XENSRC" and the VDI's uuid, vSphere: the UUID as NAA).
+// Ids shorter than 16 digits say nothing and are dropped.
+std::vector<std::wstring> DiskIds(const std::wstring& disk)
+{
+    std::vector<std::wstring> ids;
+    HANDLE handle = CreateFileW(disk.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+    {
+        return ids;
+    }
+
+    std::vector<BYTE> buffer(4096);
+    DWORD returned = 0;
+    STORAGE_PROPERTY_QUERY query = {};
+    query.PropertyId = StorageDeviceProperty;
+    query.QueryType = PropertyStandardQuery;
+    if (DeviceIoControl(handle, IOCTL_STORAGE_QUERY_PROPERTY, &query, sizeof(query), buffer.data(), static_cast<DWORD>(buffer.size()), &returned, nullptr) &&
+        returned >= sizeof(STORAGE_DEVICE_DESCRIPTOR))
+    {
+        const auto* device = reinterpret_cast<const STORAGE_DEVICE_DESCRIPTOR*>(buffer.data());
+        if (device->SerialNumberOffset != 0 && device->SerialNumberOffset < returned)
+        {
+            const char* serial = reinterpret_cast<const char*>(buffer.data() + device->SerialNumberOffset);
+            std::wstring text;
+            for (DWORD i = device->SerialNumberOffset; i < returned && buffer[i] != 0; i++)
+            {
+                text += static_cast<wchar_t>(static_cast<unsigned char>(serial[i - device->SerialNumberOffset]));
+            }
+
+            std::wstring hex = HexDigits(text);
+            if (hex.size() >= 16)
+            {
+                ids.push_back(hex);
+            }
+        }
+    }
+
+    // STORAGE_DEVICE_ID_DESCRIPTOR: Version, Size, NumberOfIdentifiers, then STORAGE_IDENTIFIERs of CodeSet, Type,
+    // IdentifierSize (16 bit), NextOffset (16 bit), Association and the identifier at offset 16.
+    std::fill(buffer.begin(), buffer.end(), static_cast<BYTE>(0));
+    query.PropertyId = StorageDeviceIdProperty;
+    if (DeviceIoControl(handle, IOCTL_STORAGE_QUERY_PROPERTY, &query, sizeof(query), buffer.data(), static_cast<DWORD>(buffer.size()), &returned, nullptr) &&
+        returned >= 12)
+    {
+        DWORD count = 0;
+        memcpy(&count, buffer.data() + 8, sizeof(count));
+        DWORD at = 12;
+        for (DWORD i = 0; i < count && at + 16 <= returned; i++)
+        {
+            DWORD codeSet = 0;
+            USHORT size = 0;
+            USHORT next = 0;
+            memcpy(&codeSet, buffer.data() + at, sizeof(codeSet));
+            memcpy(&size, buffer.data() + at + 8, sizeof(size));
+            memcpy(&next, buffer.data() + at + 10, sizeof(next));
+            if (at + 16 + size > returned)
+            {
+                break;
+            }
+
+            const BYTE* value = buffer.data() + at + 16;
+            std::wstring hex;
+            if (codeSet == 1)
+            {
+                // Binary (an NAA or EUI-64 id): its bytes in hex.
+                for (USHORT b = 0; b < size; b++)
+                {
+                    wchar_t pair[3];
+                    swprintf(pair, 3, L"%02x", value[b]);
+                    hex += pair;
+                }
+            }
+            else
+            {
+                std::wstring text;
+                for (USHORT b = 0; b < size && value[b] != 0; b++)
+                {
+                    text += static_cast<wchar_t>(value[b]);
+                }
+
+                hex = HexDigits(text);
+            }
+
+            if (hex.size() >= 16)
+            {
+                ids.push_back(hex);
+            }
+
+            if (next == 0)
+            {
+                break;
+            }
+
+            at += next;
+        }
+    }
+
+    CloseHandle(handle);
+    return ids;
+}
+
+// Whether one of a disk's ids names a disk the backup leaves out.
+bool IsLeftOutDisk(const std::vector<std::wstring>& ids)
+{
+    for (const std::wstring& id : ids)
+    {
+        for (const std::wstring& out : g_leaveOutDisks)
+        {
+            if (!out.empty() && id.find(out) != std::wstring::npos)
+            {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 // Why a volume is not on a disk of the VM, or empty. An iSCSI disk is connected by the guest itself: the hypervisor's
 // snapshot does not contain it, and freezing it together with the VM's volumes can deadlock (an iSCSI target in the
 // same guest then writes its disk file to a volume that is already held: VSS_E_FLUSH_WRITES_TIMEOUT).
-std::wstring NotAVmDisk(const wchar_t* volume)
+// With disks the backup leaves out, also a volume on them, and *unidentified is set when a disk of the volume gives no
+// id: then it cannot tell.
+std::wstring NotAVmDisk(const wchar_t* volume, bool* unidentified)
 {
     std::wstring device = volume;
     if (!device.empty() && device.back() == L'\\')
@@ -479,6 +627,8 @@ std::wstring NotAVmDisk(const wchar_t* volume)
 
     // Every disk of the volume (a spanned volume has several), else the volume itself.
     std::vector<STORAGE_BUS_TYPE> buses;
+    size_t onLeftOut = 0;
+    size_t withoutId = 0;
     HANDLE handle = CreateFileW(device.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
     if (handle != INVALID_HANDLE_VALUE)
     {
@@ -494,6 +644,12 @@ std::wstring NotAVmDisk(const wchar_t* volume)
                 wchar_t disk[64];
                 swprintf(disk, 64, L"\\\\.\\PhysicalDrive%lu", static_cast<unsigned long>(extent->DiskNumber));
                 buses.push_back(DeviceBus(disk));
+                if (!g_leaveOutDisks.empty())
+                {
+                    std::vector<std::wstring> ids = DiskIds(disk);
+                    onLeftOut += IsLeftOutDisk(ids) ? 1 : 0;
+                    withoutId += ids.empty() ? 1 : 0;
+                }
             }
         }
 
@@ -511,6 +667,17 @@ std::wstring NotAVmDisk(const wchar_t* volume)
         {
             return L"an iSCSI disk that the guest connects itself, not a disk of the VM";
         }
+    }
+
+    // A disk the backup leaves out is in the VM snapshot (or not even that) but not in the restore point.
+    if (onLeftOut > 0)
+    {
+        return onLeftOut == buses.size() ? L"on a disk left out of the VM's backup" : L"partly on a disk left out of the VM's backup";
+    }
+
+    if (unidentified != nullptr)
+    {
+        *unidentified = withoutId > 0;
     }
 
     return std::wstring();
@@ -562,10 +729,16 @@ std::vector<LeftOutVolume> FindLeftOutVolumes()
             continue;
         }
 
-        std::wstring reason = NotAVmDisk(volume);
+        bool unidentified = false;
+        std::wstring reason = NotAVmDisk(volume, &unidentified);
         if (!reason.empty())
         {
             found.push_back({volume, MountPoints(volume), reason});
+        }
+        else if (unidentified)
+        {
+            std::vector<std::wstring> points = MountPoints(volume);
+            g_state.unidentified.push_back(points.empty() ? std::wstring(volume) : points.front());
         }
     } while (FindNextVolumeW(find, volume, MAX_PATH));
 
@@ -778,7 +951,13 @@ HRESULT DescribeWriters(std::wstring& json)
         metadata->Release();
     }
 
-    json += L"],\"leftOutVolumes\":[" + LeftOutJson() + L"]}";
+    std::wstring unidentified;
+    for (const std::wstring& volume : g_state.unidentified)
+    {
+        unidentified += (unidentified.empty() ? L"" : L",") + JsonString(volume);
+    }
+
+    json += L"],\"leftOutVolumes\":[" + LeftOutJson() + L"],\"leftOutDisksChecked\":true,\"unidentifiedVolumes\":[" + unidentified + L"]}";
     return S_OK;
 }
 
@@ -989,6 +1168,39 @@ extern "C" __declspec(dllexport) int bdfu_vss_prepare(int copyOnly, wchar_t** js
 
     ReleaseSRWLockExclusive(&g_lock);
     return Out(json, writers);
+}
+
+// The disks the next VM backup leaves out: the ids the platform gave them (XCP-ng VDI uuids, vSphere disk UUIDs), one per
+// line. Volumes on them stay out of the VSS set, with their writer components, as volumes on iSCSI disks do.
+extern "C" __declspec(dllexport) int bdfu_vss_leave_out_disks(const wchar_t* ids)
+{
+    AcquireSRWLockExclusive(&g_lock);
+    g_leaveOutDisks.clear();
+    std::wstring line;
+    for (const wchar_t* c = ids == nullptr ? L"" : ids;; c++)
+    {
+        if (*c == L'\n' || *c == L'\0')
+        {
+            std::wstring hex = HexDigits(line);
+            if (hex.size() >= 16)
+            {
+                g_leaveOutDisks.push_back(hex);
+            }
+
+            line.clear();
+            if (*c == L'\0')
+            {
+                break;
+            }
+
+            continue;
+        }
+
+        line += *c;
+    }
+
+    ReleaseSRWLockExclusive(&g_lock);
+    return S_OK;
 }
 
 extern "C" __declspec(dllexport) int bdfu_vss_freeze(int holdTimeoutMs, int waitTimeoutMs, wchar_t** message)

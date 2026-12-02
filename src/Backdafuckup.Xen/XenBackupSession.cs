@@ -207,6 +207,7 @@ internal sealed class XenBackupSession : IVmBackupSession, Backdafuckup.Core.Arr
             // Guest processing: freeze the guest as late as possible. Everything slow (CBT, record reads, waiting for
             // other snapshots) is done by now, because VSS holds writes for at most 10 s and only the snapshot itself
             // may run in that window.
+            request.Quiescer?.LeaveOutDisks([.. excluded.Select(e => e.Disk.SourceDiskId)]);
             (var freeze, freezeResult) = await GuestFreezeOrchestration.FreezeAsync(request.Quiescer, log, cancellationToken).ConfigureAwait(false);
 
             // Snapshot. The task is recorded before waiting so a crash never leaks the snapshot.

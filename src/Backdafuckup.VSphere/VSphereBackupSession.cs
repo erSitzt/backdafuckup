@@ -252,6 +252,8 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
 
         var description = $"{VSphereInventory.SnapshotDescriptionPrefix}session={request.SessionId:D} job={request.JobId:D} restorepoint={request.RestorePointId:D}";
         var artifact = await ledger.RecordAsync(VSphereArtifactKinds.Snapshot, string.Empty, vm.Ref.Value, description, cancellationToken).ConfigureAwait(false);
+        // The guest sees a disk's UUID (with disk.EnableUUID); for a disk with snapshots that may be the first or the current one of its chain.
+        request.Quiescer?.LeaveOutDisks([.. excluded.SelectMany(d => new[] { d.SourceDiskId, d.Locator.GetValueOrDefault("uuid") }).OfType<string>().Where(id => id.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)]);
         var (freeze, freezeResult) = await GuestFreezeOrchestration.FreezeAsync(request.Quiescer, log, cancellationToken).ConfigureAwait(false);
         var toolsQuiesce = request.Quiescer is null && request.PlatformQuiesce;
         GuestFreezeResult? toolsResult = null;
@@ -609,7 +611,7 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
     {
         var excluded = new List<SnapshotDisk>();
         var all = new List<VmDiskInfo>();
-        var candidates = new List<(VmDiskCandidate Candidate, int DeviceKey, string? DatastoreId, string FileName)>();
+        var candidates = new List<(VmDiskCandidate Candidate, int DeviceKey, string? DatastoreId, string FileName, string Uuid)>();
         var controllers = Controllers(devices);
         foreach (var disk in devices?.Items.Where(d => d.Type == "VirtualDisk") ?? [])
         {
@@ -634,7 +636,7 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
                 }
 
                 var candidate = new VmDiskCandidate(slot, root?.Str("uuid") ?? backing?.Str("uuid") ?? key.ToString(CultureInfo.InvariantCulture), label, capacity, IsBootSlot(slot));
-                candidates.Add((candidate, key, datastore, backing?.Str("fileName") ?? string.Empty));
+                candidates.Add((candidate, key, datastore, backing?.Str("fileName") ?? string.Empty, backing?.Str("uuid") ?? string.Empty));
                 all.Add(new VmDiskInfo(candidate.Key, candidate.SourceDiskId, label, capacity, candidate.Bootable, datastore, null));
                 continue;
             }
@@ -650,7 +652,7 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
 
         var choice = VmDiskSelection.Choose(selection, [.. candidates.Select(c => c.Candidate)], vmName);
         var usable = new List<(int, string?)>();
-        foreach (var (candidate, deviceKey, datastore, fileName) in candidates)
+        foreach (var (candidate, deviceKey, datastore, fileName, uuid) in candidates)
         {
             if (!choice.Excluded.Contains(candidate.Key))
             {
@@ -659,7 +661,7 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
             }
 
             excluded.Add(new SnapshotDisk(candidate.Key, candidate.SourceDiskId, string.Empty, candidate.Name, candidate.CapacityBytes, candidate.Key == choice.SystemDiskKey,
-                datastore ?? string.Empty, string.Empty, new Dictionary<string, string> { ["reason"] = "the job leaves it out", ["fileName"] = fileName })
+                datastore ?? string.Empty, string.Empty, new Dictionary<string, string> { ["reason"] = "the job leaves it out", ["fileName"] = fileName, ["uuid"] = uuid })
             {
                 Exclusion = DiskExclusions.Job,
             });

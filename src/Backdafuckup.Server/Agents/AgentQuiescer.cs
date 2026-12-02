@@ -32,6 +32,7 @@ public sealed class AgentQuiescer(
 {
     private readonly Guid _operation = Guid.NewGuid();
     private IDisposable? _reservation;
+    private List<string> _leaveOutDisks = [];
 
     private TimeSpan ThawTimeout => options.ThawTimeout;
 
@@ -56,6 +57,12 @@ public sealed class AgentQuiescer(
     /// <summary>SQL Server snapshot: how long the databases' writes were suspended.</summary>
     public long SqlSuspendedMs { get; private set; }
 
+    public void LeaveOutDisks(IReadOnlyCollection<string> diskIds)
+    {
+        ArgumentNullException.ThrowIfNull(diskIds);
+        _leaveOutDisks = [.. diskIds];
+    }
+
     public async Task<IGuestFreeze> FreezeAsync(IOperationLog log, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(log);
@@ -73,6 +80,7 @@ public sealed class AgentQuiescer(
 
         Prepared = prepare.Prepare ?? new GuestBackupInfo();
         log.Info($"Guest processing: VSS prepared by the {agentName}. {Describe(Prepared)}");
+        WarnUnchecked(Prepared, log);
         if (sql is not null)
         {
             if (!registry.HasCapability(agentId, AgentProtocol.CapabilitySqlSnapshot))
@@ -237,6 +245,30 @@ public sealed class AgentQuiescer(
         return missing.Count == 0 ? null : missing;
     }
 
+    /// <summary>
+    /// With disks left out of the backup: says when the guest could not tell which volumes lie on them. Databases there
+    /// are then taken as backed up, although the restore point does not contain them.
+    /// </summary>
+    private void WarnUnchecked(GuestBackupInfo prepared, IOperationLog log)
+    {
+        if (_leaveOutDisks.Count == 0)
+        {
+            return;
+        }
+
+        if (prepared.LeftOutDisksChecked != true)
+        {
+            log.Warning($"Guest processing: the {agentName} cannot tell yet which volumes lie on the disks left out of this backup (it updates itself after a server update): " +
+                        "SQL Server databases on them are taken as backed up, although the restore point does not contain them.");
+        }
+        else if (prepared.UnidentifiedVolumes is { Count: > 0 } volumes)
+        {
+            log.Warning($"Guest processing: the disks of {string.Join(", ", volumes)} give the guest no id, so the {agentName} cannot tell whether they are among the disks " +
+                        "left out of this backup; SQL Server databases on them are taken as backed up. On vSphere, set disk.EnableUUID = TRUE in the VM's advanced settings " +
+                        "(it takes effect at the VM's next power cycle).");
+        }
+    }
+
     internal static string DescribeProblems(IEnumerable<SqlSnapshotInstance> instances) => string.Join("; ", instances
         .SelectMany(i => (i.Error is null ? [] : new[] { $"{i.Name}: {i.Error}" })
             .Concat(i.Databases.Where(d => d.State is SqlSnapshotStates.Failed or SqlSnapshotStates.Skipped).Select(d => $"{i.Name}\\{d.Name}: {d.Reason ?? d.State}"))));
@@ -300,6 +332,7 @@ public sealed class AgentQuiescer(
             OperationId = _operation,
             TimeoutMs = (int)options.ProviderHoldLimit.TotalMilliseconds,
             CopyOnly = !vssFull,
+            LeaveOutDisks = kind == AgentCommandKinds.PrepareBackup && _leaveOutDisks.Count > 0 ? _leaveOutDisks : null,
         };
         AgentCommandResult result;
         try

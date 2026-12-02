@@ -130,18 +130,27 @@ The VSS backup is a copy-only backup. SQL Server backup chains of other products
 untouched, and logs are not truncated. Domain controllers are the exception: they get a full VSS backup, so that Active
 Directory records it (see [Active Directory](active-directory.md)).
 
-### iSCSI disks inside the VM
+### Volumes that are not in the backup
 
-A disk that Windows in the VM connects itself with its iSCSI initiator is not a disk of the VM, so the VM snapshot does
-not contain it. The agent leaves volumes on such disks out of VSS, so they cannot hold up the freeze. The session log
-names them after **left out of VSS and not in the backup**.
+Two kinds of volumes are not in a VM's restore point:
+- **iSCSI disks inside the VM:** a disk that Windows in the VM connects itself with its iSCSI initiator is not a disk of
+  the VM, so the VM snapshot does not contain it.
+- **Disks left out of the backup:** disks the job leaves out (see [Settings per VM](backup-jobs.md#settings-per-vm)),
+  disks marked `[NOBAK]`, and vSphere disks that cannot be snapshotted (independent disks, raw device mappings). The
+  server names them to the agent, which finds their volumes by the disks' ids: on XCP-ng the VDI's uuid, on vSphere the
+  disk's UUID. vSphere gives a guest these ids only with `disk.EnableUUID = TRUE` in the VM's advanced settings, which
+  takes effect at the VM's next power cycle. Without them, the session warns that the agent cannot tell which volumes
+  lie on the disks left out.
+
+The agent leaves such volumes out of VSS, so they cannot hold up the freeze. The session log names them after **left out
+of VSS and not in the backup**.
 
 SQL Server databases with files on such a volume are not in the restore point:
 - the session ends with a warning for each of them;
 - they do not go into the SQL Server catalog;
 - the SQL Server snapshot leaves them alone, so SQL Server's backup history records no backup of them.
 
-Back them up another way, or move their files to a disk of the VM.
+Back them up another way, or move their files to a disk the backup contains.
 
 ## The SQL Server snapshot
 

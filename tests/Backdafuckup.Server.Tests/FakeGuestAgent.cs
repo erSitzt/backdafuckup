@@ -37,6 +37,21 @@ internal sealed class FakeGuestAgent : IAsyncDisposable
     /// <summary>The databases the server told the last snapshot-suspend job to leave alone.</summary>
     public Dictionary<string, string>? LastSqlNotInBackup { get; private set; }
 
+    /// <summary>
+    /// Also reports a database "archive" on E:, a volume on the VM's disk with this id: when the server names the disk as
+    /// left out, VSS leaves the volume and the database out, as the agent's DLL does.
+    /// </summary>
+    public string? ArchiveDiskId { get; set; }
+
+    /// <summary>The disk of E: gives the guest no id (vSphere without disk.EnableUUID).</summary>
+    public bool ArchiveDiskWithoutId { get; set; }
+
+    /// <summary>An agent from before the disks left out (it does not look for them).</summary>
+    public bool IgnoresLeftOutDisks { get; set; }
+
+    /// <summary>The disk ids the last prepare named as left out.</summary>
+    public List<string>? LastLeaveOutDisks { get; private set; }
+
     /// <summary>The SQL databases to report instead of the default "shop".</summary>
     public List<GuestSqlDatabase>? SqlDatabases { get; set; }
 
@@ -215,6 +230,29 @@ internal sealed class FakeGuestAgent : IAsyncDisposable
                         Instance = "MSSQLSERVER", Server = "SQL01", Database = "remote", Files = [@"Z:\SQL\remote.mdf"],
                         DataFiles = [new GuestSqlFile { Path = @"Z:\SQL\", Spec = "remote.mdf" }],
                         InBackup = false, LeftOutVolume = @"Z:\",
+                    });
+                }
+
+                LastLeaveOutDisks = command.LeaveOutDisks;
+                if (!IgnoresLeftOutDisks)
+                {
+                    result.Prepare.LeftOutDisksChecked = true;
+                    result.Prepare.UnidentifiedVolumes = ArchiveDiskId is not null && ArchiveDiskWithoutId && command.LeaveOutDisks is { Count: > 0 } ? [@"E:\"] : [];
+                }
+
+                if (ArchiveDiskId is { } archiveDisk)
+                {
+                    var leftOut = !IgnoresLeftOutDisks && !ArchiveDiskWithoutId && command.LeaveOutDisks?.Contains(archiveDisk, StringComparer.OrdinalIgnoreCase) == true;
+                    result.Prepare.Volumes.Add(new GuestVolume
+                    {
+                        Name = @"\\?\Volume{3}\", MountPoints = [@"E:\"], FileSystem = "NTFS", SizeBytes = 16L << 30,
+                        LeftOut = leftOut ? "on a disk left out of the VM's backup" : null,
+                    });
+                    result.Prepare.SqlDatabases.Add(new GuestSqlDatabase
+                    {
+                        Instance = "MSSQLSERVER", Server = "SQL01", Database = "archive", Files = [@"E:\SQL\archive.mdf"],
+                        DataFiles = [new GuestSqlFile { Path = @"E:\SQL\", Spec = "archive.mdf" }],
+                        InBackup = !leftOut, LeftOutVolume = leftOut ? @"E:\" : null,
                     });
                 }
 

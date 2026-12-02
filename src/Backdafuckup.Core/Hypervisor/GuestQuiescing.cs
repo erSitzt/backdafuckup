@@ -14,6 +14,15 @@ public interface IGuestQuiescer
     /// a crash-consistent snapshot and reports the reason.
     /// </summary>
     Task<IGuestFreeze> FreezeAsync(IOperationLog log, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Before <see cref="FreezeAsync"/>: the ids of the VM's disks the backup does not contain (left out by the job,
+    /// marked [NOBAK], not supported by the platform), so that the guest leaves their volumes out of the freeze and
+    /// their databases are not taken as backed up.
+    /// </summary>
+    void LeaveOutDisks(IReadOnlyCollection<string> diskIds)
+    {
+    }
 }
 
 /// <summary>A frozen guest. Disposing without <see cref="ThawAsync"/> aborts the freeze.</summary>
