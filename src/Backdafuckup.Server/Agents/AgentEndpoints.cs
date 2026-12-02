@@ -165,10 +165,23 @@ public static class AgentEndpoints
                 return Results.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
             }
 
-            http.Response.ContentType = "application/zip";
-            http.Response.Headers.ContentDisposition = "attachment; filename=\"backdafuckup-agent-setup.zip\"";
-            await packages.WriteSetupZipAsync(http.Response.Body, config, ct);
-            return Results.Empty;
+            // Into a temporary file first, not into the response: an archive closes its entries with synchronous writes,
+            // which the response refuses, and the download broke off. The file goes away when the response closes it.
+            var file = new FileStream(
+                Path.Combine(Path.GetTempPath(), $"backdafuckup-agent-setup-{Guid.NewGuid():N}.zip"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1 << 16,
+                FileOptions.Asynchronous | FileOptions.DeleteOnClose);
+            try
+            {
+                await packages.WriteSetupZipAsync(file, config, ct);
+                file.Position = 0;
+            }
+            catch
+            {
+                await file.DisposeAsync();
+                throw;
+            }
+
+            return Results.File(file, "application/zip", "backdafuckup-agent-setup.zip");
         });
 
         console.MapPost("/install", async (InstallAgentsDto request, AppDbContext db, AgentSettingsStore settings, AgentPackages packages, SessionQueue queue, HttpContext http, CancellationToken ct) =>

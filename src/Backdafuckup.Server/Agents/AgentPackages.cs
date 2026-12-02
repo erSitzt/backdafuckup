@@ -87,7 +87,7 @@ public sealed class AgentPackages(IOptions<AgentOptions> options, IHostEnvironme
     /// </summary>
     public async Task WriteSetupZipAsync(Stream output, AgentConfig config, CancellationToken cancellationToken)
     {
-        using var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true);
+        await using var zip = await ZipArchive.CreateAsync(output, ZipArchiveMode.Create, leaveOpen: true, entryNameEncoding: null, cancellationToken).ConfigureAwait(false);
         foreach (var build in new[] { AgentProtocol.BuildNet10, AgentProtocol.BuildNet48 }.Select(Get).OfType<AgentBuild>())
         {
             foreach (var file in build.Files)
