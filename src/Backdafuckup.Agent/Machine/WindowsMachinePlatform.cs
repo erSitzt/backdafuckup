@@ -87,7 +87,7 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
             json = Take(output) ?? "{}";
             if (hr != 0)
             {
-                throw new InvalidOperationException($"Taking the shadow copies failed: {Error(json)} (0x{hr:X8})");
+                throw new InvalidOperationException(VssErrorText.DescribeFailure(hr, Error(json), Space(wanted)));
             }
 
             _holding = true;
@@ -409,7 +409,7 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
             json = Take(output) ?? "{}";
             if (hr != 0)
             {
-                throw new InvalidOperationException($"Taking the shadow copies failed: {Error(json)} (0x{hr:X8})");
+                throw new InvalidOperationException(VssErrorText.DescribeFailure(hr, Error(json), Space(trees.Values.Select(t => t.Volume).Distinct())));
             }
 
             _holding = true;
@@ -618,6 +618,15 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
     }
 
     private static string Normalize(string volume) => volume.TrimEnd('\\');
+
+    /// <summary>The volumes as the user knows them (drive letter, mount point, else label), with their space now.</summary>
+    private static List<VolumeSpace> Space(IEnumerable<WindowsDisks.Volume> volumes) =>
+        volumes.Select(v =>
+        {
+            var (total, free) = WindowsDisks.FreeSpace(v.Path);
+            var name = v.MountPoints.FirstOrDefault()?.TrimEnd('\\') ?? (string.IsNullOrEmpty(v.Label) ? "a volume without a letter" : $"volume '{v.Label}'");
+            return new VolumeSpace(name, total, free);
+        }).ToList();
 
     private static string Error(string json)
     {

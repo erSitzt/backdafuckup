@@ -513,6 +513,10 @@ internal static class WindowsDisks
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool GetDiskFreeSpaceExW(string root, out ulong availableToCaller, out ulong total, out ulong free);
 
+    /// <summary>Size and free space of a volume (its GUID path or a root); zeros if Windows does not tell.</summary>
+    public static (long Total, long Free) FreeSpace(string path) =>
+        GetDiskFreeSpaceExW(path.EndsWith("\\", StringComparison.Ordinal) ? path : path + "\\", out _, out var total, out var free) ? ((long)total, (long)free) : (0, 0);
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool GetVolumePathNamesForVolumeNameW(string volume, [Out] char[] names, int length, out uint returned);
 }

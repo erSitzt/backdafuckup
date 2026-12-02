@@ -176,11 +176,16 @@ internal sealed class NativeVss : IVssBridge
             {
             }
 
-            // The DLL names the error itself; otherwise add the name here. Then what Windows logged about it.
+            // The DLL names the error itself; otherwise add the name here. Then what it means, and what Windows logged about it.
             var message = $"{what} failed: {detail ?? text ?? "no details"}";
             if (detail is null || detail.IndexOf("0x", StringComparison.OrdinalIgnoreCase) < 0)
             {
                 message += $" ({VssErrors.Name(hr)})";
+            }
+
+            if (VssErrorText.Explain(hr) is { } meaning)
+            {
+                message += $": {meaning}.";
             }
 
             throw new VssException(message + WindowsEvents.Recent(), hr);
@@ -364,30 +369,8 @@ internal static class WindowsEvents
     }
 }
 
-/// <summary>Names of the VSS HRESULTs that matter for the freeze (vsserror.h).</summary>
+/// <summary>Names of the VSS HRESULTs (vsserror.h); <see cref="VssErrorText"/> holds them with their meaning.</summary>
 internal static class VssErrors
 {
-    public static string Name(int hr)
-    {
-        switch (unchecked((uint)hr))
-        {
-            case 0x80042301: return "VSS_E_BAD_STATE";
-            case 0x80042306: return "VSS_E_PROVIDER_VETO";
-            case 0x8004230C: return "VSS_E_VOLUME_NOT_SUPPORTED";
-            case 0x8004230F: return "VSS_E_UNEXPECTED_PROVIDER_ERROR";
-            case 0x80042313: return "VSS_E_FLUSH_WRITES_TIMEOUT";
-            case 0x80042314: return "VSS_E_HOLD_WRITES_TIMEOUT";
-            case 0x80042315: return "VSS_E_UNEXPECTED_WRITER_ERROR";
-            case 0x80042316: return "VSS_E_SNAPSHOT_SET_IN_PROGRESS";
-            case 0x80042318: return "VSS_E_WRITER_INFRASTRUCTURE";
-            case 0x80042319: return "VSS_E_WRITER_NOT_RESPONDING";
-            case 0x8004231F: return "VSS_E_INSUFFICIENT_STORAGE";
-            case 0x800423F0: return "VSS_E_WRITERERROR_INCONSISTENTSNAPSHOT";
-            case 0x800423F2: return "VSS_E_WRITERERROR_TIMEOUT";
-            case 0x800423F3: return "VSS_E_WRITERERROR_RETRYABLE";
-            case 0x800423F4: return "VSS_E_WRITERERROR_NONRETRYABLE";
-            case 0x80070005: return "E_ACCESSDENIED";
-            default: return $"0x{hr:X8}";
-        }
-    }
+    public static string Name(int hr) => VssErrorText.Name(hr);
 }

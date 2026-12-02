@@ -113,7 +113,7 @@ public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFacto
             var report = await operation.SnapshotAsync(timeout.Token).ConfigureAwait(false);
             if (!report.Success || report.Descriptor is null)
             {
-                throw new InvalidOperationException($"{computer.Name}: the shadow copies could not be taken: {report.Error ?? "no reason given"}");
+                throw new InvalidOperationException($"{computer.Name}: the shadow copies could not be taken: {(report.Error is { } error ? Backdafuckup.Agent.Protocol.VssErrorText.Annotate(error) : "no reason given")}");
             }
 
             foreach (var warning in report.Warnings)
