@@ -1290,6 +1290,23 @@ internal sealed class VmBackupTask(
 
             BeginFlow(disk.Key, ToStore(hereRoute, DataPathNode.Server, holder is null ? "local" : "repository lane"));
 
+            // A computer's agent that sends its chunks straight to the proxy holding the repository (spec 2026-12-03-1937):
+            // its hashes still come here, the chunks go to the proxy's data port.
+            if (source is IDirectSendingSource sending)
+            {
+                sending.DirectChanged = path =>
+                {
+                    if (path is null)
+                    {
+                        BeginFlow(disk.Key, hereRoute);
+                        return;
+                    }
+
+                    var proxy = DataPathNode.Proxy(path.ProxyId, path.ProxyName, path.Endpoint);
+                    BeginFlow(disk.Key, ToStore(new DataPathRoute().Data(origin, proxy, "data port", DataPathMeasure.Read), proxy, "local").Metadata(origin).Metadata(proxy));
+                };
+            }
+
             // A disk on a proxy whose tunnel waited (it might have gone from proxy to proxy) is read through it now.
             if (source is IProxyDiskSource onAProxy)
             {

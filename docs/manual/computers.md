@@ -14,6 +14,8 @@ watch them. The computers need:
 - Windows Server 2016 or later, or Windows 10 or 11 (older systems need .NET Framework 4.8, see
   [What the agent needs](guest-agents.md#what-the-agent-needs));
 - a network path to the backup server on TCP 9555 (see [Requirements and network ports](requirements.md));
+- if the job's repository is on a backup proxy: a network path to that proxy on TCP 9556, so the data goes there
+  directly (without it, the data goes through the backup server);
 - for the installation from the console: SMB (port 445) and the admin share `ADMIN$` open to the backup server, and a
   Windows administrator account under **Administration → Credentials**.
 
@@ -84,6 +86,19 @@ jobs. How many computer sessions run at once is set in the [configuration refere
 
 Every run therefore reads all data in use on the computer, but sends only what changed. The session log says "read in
 full and compared by hash with the previous restore point". The agent reads one disk after the other.
+
+### Repository on a backup proxy
+
+If the job's repository is on a backup proxy, the agent sends the chunks of each disk straight to that proxy, on TCP 9556.
+They do not pass the backup server. The server still gets the hashes, decides which chunks are sent, and saves the
+restore point. The agent tries all addresses of the proxy at once. An address in one of the computer's own subnets
+comes first. The session log names the proxy and the address for each disk.
+
+If the agent cannot reach the proxy, or the connection breaks during a disk, the rest of the run goes through the backup
+server. The session log shows a warning with each address and its error. The next run tries the proxy again.
+
+Agents and proxies of an older version send through the backup server, and the session log says so. Update them under
+**Guest Agents** and **Backup Proxies**. Folder backups always go through the backup server.
 
 A folder backup takes shadow copies of only the folders' volumes and reads the folders file by file. A file unchanged
 since the last run is not read again. Junctions and symbolic links are recorded with their target, not followed.

@@ -14,7 +14,7 @@ namespace Backdafuckup.Server.Computers;
 /// The built-in "hypervisor" of the computers: its objects are computers, their "snapshots" the shadow copies their agents
 /// take, and their disks are read by the agents themselves ("hash first").
 /// </summary>
-public sealed class ComputerProvider(IDbContextFactory<AppDbContext> dbFactory, AgentService agents, MachineBackups backups, TimeProvider time) : IHypervisorProvider
+public sealed class ComputerProvider(IDbContextFactory<AppDbContext> dbFactory, AgentService agents, MachineBackups backups, TimeProvider time, MachineDirectPaths? direct = null) : IHypervisorProvider
 {
     public HypervisorKind Kind => HypervisorKind.Computers;
 
@@ -25,10 +25,10 @@ public sealed class ComputerProvider(IDbContextFactory<AppDbContext> dbFactory, 
         throw new NotSupportedException("The computers' connection is built in; it cannot be added or tested.");
 
     public Task<IHypervisorSession> OpenAsync(ConnectionSettings settings, CancellationToken cancellationToken) =>
-        Task.FromResult<IHypervisorSession>(new ComputerHypervisorSession(settings.ConnectionId, dbFactory, agents, backups, time));
+        Task.FromResult<IHypervisorSession>(new ComputerHypervisorSession(settings.ConnectionId, dbFactory, agents, backups, time, direct));
 }
 
-public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFactory<AppDbContext> dbFactory, AgentService agents, MachineBackups backups, TimeProvider time) : IHypervisorSession
+public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFactory<AppDbContext> dbFactory, AgentService agents, MachineBackups backups, TimeProvider time, MachineDirectPaths? direct = null) : IHypervisorSession
 {
     /// <summary>How long taking the shadow copies may take (VSS with every writer; a domain controller takes longer).</summary>
     public static readonly TimeSpan SnapshotTimeout = TimeSpan.FromMinutes(15);
@@ -131,7 +131,13 @@ public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFacto
                     CancellationToken.None).ConfigureAwait(false);
             }
 
-            return new ComputerBackupSession(operation, computer, report, backups, log);
+            var session = new ComputerBackupSession(operation, computer, report, backups, log);
+            if (direct is not null && report.Trees.Count == 0)
+            {
+                DirectPaths(operation, session, agent, direct, log);
+            }
+
+            return session;
         }
         catch
         {
@@ -144,6 +150,40 @@ public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFacto
         settings.CatchUp ? "; it is backed up when it is online again, until the next scheduled run." : "; the job does not catch up, so it is backed up at the next run.";
 
     /// <summary>The computer's agent once it is online; a computer that stays off for the job's wait fails the task.</summary>
+    /// <summary>
+    /// The agent sends each disk's chunks straight to the proxy that holds the repository when it can (spec
+    /// 2026-12-03-1937); the log says which way the data goes, and why not directly.
+    /// </summary>
+    private static void DirectPaths(MachineOperation operation, ComputerBackupSession session, AgentEntity agent, MachineDirectPaths direct, IOperationLog log)
+    {
+        var said = 0;
+        void Once(string line)
+        {
+            if (Interlocked.Exchange(ref said, 1) == 0)
+            {
+                log.Info(line);
+            }
+        }
+
+        string Disk(string key) => session.Disks.FirstOrDefault(d => d.SourceDiskId == key)?.Name is { Length: > 0 } name ? name : key;
+        operation.DirectFor = (sink, ct) => direct.GrantAsync(agent, sink.Writer, log, Once, ct);
+        operation.DirectReported = (key, report, grant) =>
+        {
+            if (report is { Endpoint: { Length: > 0 } endpoint, Failure: null })
+            {
+                log.Info($"Disk {Disk(key)}: the agent sends the data directly to proxy {grant.Direct.ProxyName} at {endpoint}.");
+            }
+            else if (report.Endpoint is { Length: > 0 } lost)
+            {
+                log.Warning($"Disk {Disk(key)}: the direct connection to proxy {grant.Direct.ProxyName} at {lost} failed ({report.Failure}); the rest goes through the backup server.");
+            }
+            else
+            {
+                log.Warning($"The agent could not reach proxy {grant.Direct.ProxyName} directly ({report.Failure ?? "no reason given"}); the data of disk {Disk(key)} goes through the backup server.");
+            }
+        };
+    }
+
     private async Task<AgentEntity> WaitOnlineAsync(ComputerEntity computer, ComputerBackupSettings settings, IOperationLog log, CancellationToken cancellationToken)
     {
         var deadline = time.GetUtcNow() + TimeSpan.FromMinutes(Math.Max(0, settings.WaitOnlineMinutes));

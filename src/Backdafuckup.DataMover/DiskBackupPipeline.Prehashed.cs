@@ -268,6 +268,73 @@ public static partial class DiskBackupPipeline
             }
         }
 
+        public IRepositoryWriter Writer => state.Job.Writer;
+
+        public async ValueTask<IReadOnlyList<long>> ConfirmStoredAsync(IReadOnlyList<SourceStoredChunk> stored, TimeSpan sending, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(stored);
+            lock (_lock)
+            {
+                foreach (var chunk in stored)
+                {
+                    if (!_pending.TryGetValue(chunk.Chunk, out var wanted))
+                    {
+                        throw new InvalidDataException($"Chunk {chunk.Chunk} was reported as stored, but was not requested (or arrived twice).");
+                    }
+
+                    if (wanted.Id != chunk.Id)
+                    {
+                        throw new InvalidDataException($"Chunk {chunk.Chunk} was stored as {chunk.Id}, but was offered as {wanted.Id}.");
+                    }
+                }
+            }
+
+            // Whether the repository holds them (and keeps them for this restore point): one batch, ids only.
+            var ids = new ChunkId[stored.Count];
+            for (var i = 0; i < ids.Length; i++)
+            {
+                ids[i] = stored[i].Id;
+            }
+
+            var present = new bool[ids.Length];
+            var start = Stopwatch.GetTimestamp();
+            await state.Job.Writer.TryReuseChunksAsync(ids, present, cancellationToken).ConfigureAwait(false);
+            Interlocked.Add(ref state.TargetTicks, (long)(sending.TotalSeconds * Stopwatch.Frequency) + (Stopwatch.GetTimestamp() - start));
+            var missing = new List<long>();
+            lock (_lock)
+            {
+                for (var i = 0; i < stored.Count; i++)
+                {
+                    var chunk = stored[i];
+                    if (!present[i])
+                    {
+                        missing.Add(chunk.Chunk);
+                        continue;
+                    }
+
+                    if (!_pending.Remove(chunk.Chunk, out var wanted) || wanted.Audit)
+                    {
+                        continue;
+                    }
+
+                    var length = ExtentMath.ChunkLength(chunk.Chunk, capacity, chunkSize);
+                    if (chunk.New)
+                    {
+                        state.NewChunks++;
+                        state.NewDataBytes += length;
+                        state.StoredBytes += Math.Max(0, chunk.StoredBytes);
+                    }
+                    else
+                    {
+                        state.DedupedChunks++;
+                        state.DedupedBytes += length;
+                    }
+                }
+            }
+
+            return missing;
+        }
+
         public void ReportSource(TimeSpan reading, TimeSpan processing)
         {
             Interlocked.Add(ref state.SourceTicks, (long)(reading.TotalSeconds * Stopwatch.Frequency));

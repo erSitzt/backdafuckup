@@ -1,4 +1,5 @@
 using Backdafuckup.Agent.Protocol;
+using Backdafuckup.Core.DataMover;
 using Backdafuckup.Core.Repository;
 using Backdafuckup.Server.Agents;
 
@@ -76,6 +77,40 @@ public static class MachineBackupEndpoints
                 return Results.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
             }
         }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(MaxUploadBytes + (1024 * 1024)));
+
+        // The agent sent the disk's chunks to the proxy that holds the repository (spec 2026-12-03-1937): what that proxy stored
+        // is checked here against the repository; the answer lists chunks to send again (through the server).
+        group.MapPost("/{op:guid}/disks/{key}/stored", async (Guid op, string key, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
+        {
+            if (await OperationAsync(op, http, agents, backups, ct) is not { } operation || operation.Sink(key) is not { } sink)
+            {
+                return Gone();
+            }
+
+            try
+            {
+                var (stored, seconds) = MachineWire.ReadStored(await ReadBodyAsync(http, MaxUploadBytes, ct));
+                var missing = await sink.ConfirmStoredAsync(
+                    [.. stored.Select(s => new SourceStoredChunk(s.Chunk, ChunkId.FromBytes(s.Id), s.Stored, s.StoredBytes))], TimeSpan.FromSeconds(Math.Max(0, seconds)), ct);
+                return Results.Bytes(MachineWire.WriteRequests([.. missing.Select(c => new KeyValuePair<long, bool>(c, false))]), MachineWire.ContentType);
+            }
+            catch (InvalidDataException ex)
+            {
+                operation.FailDisk(key, ex);
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
+            }
+        });
+
+        group.MapPost("/{op:guid}/disks/{key}/direct", async (Guid op, string key, MachineDirectReport report, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
+        {
+            if (await OperationAsync(op, http, agents, backups, ct) is not { } operation)
+            {
+                return Gone();
+            }
+
+            operation.ReportDirect(key, report);
+            return Results.NoContent();
+        });
 
         group.MapPost("/{op:guid}/disks/{key}/end", async (Guid op, string key, MachineDiskEnd end, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
             await OperationAsync(op, http, agents, backups, ct) is { } operation && operation.EndDisk(key, end) ? Results.NoContent() : Gone());

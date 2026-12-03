@@ -63,6 +63,17 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
 
     public MachineBackupRequest? LastRequest { get; private set; }
 
+    /// <summary>The agent sends chunks straight to the repository's proxy when the server names it (an older agent cannot).</summary>
+    public bool SendsDirectly { get; init; } = true;
+
+    /// <summary>The addresses the agent reports for the computer.</summary>
+    public IReadOnlyList<string> Addresses { get; init; } = ["10.0.0.77"];
+
+    /// <summary>Chunk records sent through the server (its chunk uploads), over all runs.</summary>
+    public int ChunksThroughServer => Volatile.Read(ref _chunksThroughServer);
+
+    private int _chunksThroughServer;
+
     /// <summary>The disk as the backup must hold it: free clusters as zeros.</summary>
     public byte[] Expected(string key)
     {
@@ -93,15 +104,15 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
                     Build = AgentProtocol.BuildNet10,
                     AgentVersion = "test",
                     OsName = "Windows 11 Pro",
-                    IpAddresses = ["10.0.0.77"],
+                    IpAddresses = [.. Addresses],
                     VssProvider = "registered",
                 },
             },
-            "10.0.0.77",
+            Addresses[0],
             cancellationToken) ?? throw new InvalidOperationException("Enrollment failed.");
         AgentId = enrolled.AgentId;
         _http.DefaultRequestHeaders.Add(AgentProtocol.KeyHeader, enrolled.AgentKey);
-        _services.GetRequiredService<AgentRegistry>().SetCapabilities(AgentId, [MachineProtocol.Capability]);
+        _services.GetRequiredService<AgentRegistry>().SetCapabilities(AgentId, SendsDirectly ? [MachineProtocol.Capability, MachineProtocol.DirectCapability] : [MachineProtocol.Capability]);
         ResumePolling();
     }
 
@@ -182,6 +193,12 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
                 {
                     copy.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
                 }
+            }
+
+            if (request.Method == HttpMethod.Put && request.RequestUri!.OriginalString.EndsWith("/chunks", StringComparison.Ordinal) && copy.Content is ByteArrayContent)
+            {
+                var uploaded = MachineWire.ReadChunks(new MemoryStream(await copy.Content.ReadAsByteArrayAsync(cancellationToken)), 64 << 20).Count();
+                Interlocked.Add(ref agent._chunksThroughServer, uploaded);
             }
 
             var response = await inner.SendAsync(copy, cancellationToken);

@@ -29,6 +29,9 @@ public sealed class MachineBackupRunner
     private readonly AgentLog _log;
     private readonly string _path;
 
+    /// <summary>The direct path to the proxy failed in this run: the following disks go through the server.</summary>
+    private bool _directFailed;
+
     public MachineBackupRunner(HttpClient http, Guid operation, IMachinePlatform platform, AgentLog log)
     {
         _http = http;
@@ -111,7 +114,7 @@ public sealed class MachineBackupRunner
 
                     try
                     {
-                        var end = await ReadDiskAsync(request, plan, next.ChunkSize, stop).ConfigureAwait(false);
+                        var end = await ReadDiskAsync(request, plan, next.ChunkSize, next.Direct, stop).ConfigureAwait(false);
                         await SendJsonAsync($"{_path}/disks/{plan.Key}/end", end, stop).ConfigureAwait(false);
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
@@ -154,7 +157,12 @@ public sealed class MachineBackupRunner
         }
     }
 
-    private async Task<MachineDiskEnd> ReadDiskAsync(MachineBackupRequest request, DiskPlan plan, int chunkSize, CancellationToken stop)
+    /// <summary>Answered chunks reported to the server together (or after <see cref="StoredReportInterval"/>).</summary>
+    private const int StoredReportChunks = 256;
+
+    private static readonly TimeSpan StoredReportInterval = TimeSpan.FromSeconds(10);
+
+    private async Task<MachineDiskEnd> ReadDiskAsync(MachineBackupRequest request, DiskPlan plan, int chunkSize, MachineDirect? grant, CancellationToken stop)
     {
         if (chunkSize <= 0)
         {
@@ -180,85 +188,192 @@ public sealed class MachineBackupRunner
         using var reader = new DiskChunkReader(plan, _platform.OpenDevice);
         var count = reader.ChunkCount(chunkSize);
         _log.Write($"Computer backup {_operation}: reading disk {plan.Key} ({plan.Size / (1024 * 1024)} MiB, {count} chunks of {chunkSize / 1024} KiB).");
-        for (long first = 0; first < count; first += BatchChunks)
+
+        // Straight to the proxy that holds the repository when the server names it (spec 2026-12-03-1937); through the
+        // server when it cannot be reached, and from where the connection fails.
+        var direct = grant is not null && !_directFailed ? await ConnectDirectAsync(plan.Key, grant, stop).ConfigureAwait(false) : null;
+        var directTime = new Stopwatch();
+        var reported = Stopwatch.StartNew();
+        double reportedSeconds = 0;
+
+        async Task ReportStoredAsync()
         {
-            stop.ThrowIfCancellationRequested();
-            var batch = (int)Math.Min(BatchChunks, count - first);
-            readTime.Start();
-            using (request.LowPriority ? _platform.Background() : null)
+            var stored = direct!.TakeStored();
+            var seconds = directTime.Elapsed.TotalSeconds - reportedSeconds;
+            reportedSeconds += seconds;
+            reported.Restart();
+            if (stored.Count == 0)
             {
-                for (var i = 0; i < batch; i++)
-                {
-                    lengths[i] = reader.Read(first + i, chunkSize, buffers[i]);
-                }
+                return;
             }
 
-            readTime.Stop();
-            hashTime.Start();
-            Parallel.For(0, batch, new ParallelOptions { MaxDegreeOfParallelism = workers }, () => _platform.CreateSha256(), (i, _, sha) =>
+            var answer = await SendBytesAsync(HttpMethod.Post, $"{_path}/disks/{plan.Key}/stored", MachineWire.WriteStored(stored, seconds), stop).ConfigureAwait(false);
+            var missing = MachineWire.ReadRequests(answer);
+            if (missing.Count > 0)
             {
-                hashes[i] = IsZero(buffers[i], lengths[i]) ? null : sha.ComputeHash(buffers[i], 0, lengths[i]);
-                return sha;
-            }, sha => sha.Dispose());
-            hashTime.Stop();
-
-            var offers = new List<MachineOffer>();
-            for (var i = 0; i < batch; i++)
-            {
-                var chunk = first + i;
-                if (hashes[i] is null)
+                // Answered by the proxy, but not in the repository as the server sees it: read again and sent through the server.
+                _log.Write($"Computer backup {_operation}: disk {plan.Key}: {missing.Count} chunk(s) the proxy stored are not in the repository; sending them through the server.");
+                var ids = stored.GroupBy(c => c.Chunk).ToDictionary(g => g.Key, g => g.First().Id);
+                var buffer = new byte[chunkSize];
+                var again = new List<(long, byte[], byte[], int)>();
+                using var encoder = new ChunkRecord(request.CompressionLevel);
+                foreach (var chunk in missing.Select(m => m.Key).Where(ids.ContainsKey))
                 {
-                    if (offers.Count > 0 && offers[offers.Count - 1].Id is null && offers[offers.Count - 1].Chunk + offers[offers.Count - 1].Count == chunk)
+                    var length = reader.Read(chunk, chunkSize, buffer);
+                    var record = new byte[ChunkRecord.MaxLength(chunkSize)];
+                    again.Add((chunk, ids[chunk], record, encoder.Encode(buffer, length, record)));
+                }
+
+                uploaded += await UploadRecordsAsync(plan.Key, again, request.UploadBytes, stop).ConfigureAwait(false);
+            }
+        }
+
+        // The connection failed: what the proxy answered is reported, the rest goes through the server; so do the following
+        // disks. Returns the chunks that were sent and unanswered (now sent through the server).
+        async Task<HashSet<long>> FallBackAsync()
+        {
+            var failure = direct!.Failure ?? "the connection failed";
+            _directFailed = true;
+            _log.Write($"Computer backup {_operation}: disk {plan.Key}: the connection to proxy {grant!.ProxyName} at {direct.Endpoint} failed ({failure}); the rest goes through the server.");
+            await SendJsonAsync($"{_path}/disks/{plan.Key}/direct", new MachineDirectReport { Endpoint = direct.Endpoint, Failure = failure }, stop).ConfigureAwait(false);
+            await ReportStoredAsync().ConfigureAwait(false);
+            var unanswered = direct.TakeUnanswered();
+            uploaded += await UploadRecordsAsync(plan.Key, unanswered, request.UploadBytes, stop).ConfigureAwait(false);
+            direct.Dispose();
+            direct = null;
+            return new HashSet<long>(unanswered.Select(u => u.Chunk));
+        }
+
+        try
+        {
+            for (long first = 0; first < count; first += BatchChunks)
+            {
+                stop.ThrowIfCancellationRequested();
+                var batch = (int)Math.Min(BatchChunks, count - first);
+                readTime.Start();
+                using (request.LowPriority ? _platform.Background() : null)
+                {
+                    for (var i = 0; i < batch; i++)
                     {
-                        var last = offers[offers.Count - 1];
-                        offers[offers.Count - 1] = new MachineOffer(last.Chunk, null, last.Count + 1, last.ReadBytes);
+                        lengths[i] = reader.Read(first + i, chunkSize, buffers[i]);
+                    }
+                }
+
+                readTime.Stop();
+                hashTime.Start();
+                Parallel.For(0, batch, new ParallelOptions { MaxDegreeOfParallelism = workers }, () => _platform.CreateSha256(), (i, _, sha) =>
+                {
+                    hashes[i] = IsZero(buffers[i], lengths[i]) ? null : sha.ComputeHash(buffers[i], 0, lengths[i]);
+                    return sha;
+                }, sha => sha.Dispose());
+                hashTime.Stop();
+
+                var offers = new List<MachineOffer>();
+                for (var i = 0; i < batch; i++)
+                {
+                    var chunk = first + i;
+                    if (hashes[i] is null)
+                    {
+                        if (offers.Count > 0 && offers[offers.Count - 1].Id is null && offers[offers.Count - 1].Chunk + offers[offers.Count - 1].Count == chunk)
+                        {
+                            var last = offers[offers.Count - 1];
+                            offers[offers.Count - 1] = new MachineOffer(last.Chunk, null, last.Count + 1, last.ReadBytes);
+                        }
+                        else
+                        {
+                            offers.Add(new MachineOffer(chunk, null, 1, 0));
+                        }
                     }
                     else
                     {
-                        offers.Add(new MachineOffer(chunk, null, 1, 0));
+                        offers.Add(new MachineOffer(chunk, hashes[i], 1, lengths[i]));
                     }
                 }
-                else
+
+                var answer = await SendBytesAsync(HttpMethod.Post, $"{_path}/disks/{plan.Key}/offers", MachineWire.WriteOffers(offers), stop).ConfigureAwait(false);
+                var requested = MachineWire.ReadRequests(answer);
+                if (requested.Count == 0)
                 {
-                    offers.Add(new MachineOffer(chunk, hashes[i], 1, lengths[i]));
-                }
-            }
-
-            var answer = await SendBytesAsync(HttpMethod.Post, $"{_path}/disks/{plan.Key}/offers", MachineWire.WriteOffers(offers), stop).ConfigureAwait(false);
-            var requested = MachineWire.ReadRequests(answer);
-            if (requested.Count == 0)
-            {
-                continue;
-            }
-
-            // Compress what the server asks for, in parallel, then send it in requests of at most the configured size.
-            var wanted = requested.Select(r => (int)(r.Key - first)).Where(i => i >= 0 && i < batch && hashes[i] is not null).ToList();
-            var recordLengths = new int[BatchChunks];
-            compressTime.Start();
-            Parallel.ForEach(wanted, new ParallelOptions { MaxDegreeOfParallelism = workers }, () => new ChunkRecord(request.CompressionLevel), (i, _, encoder) =>
-            {
-                var record = records[i] ??= new byte[ChunkRecord.MaxLength(chunkSize)];
-                recordLengths[i] = encoder.Encode(buffers[i], lengths[i], record);
-                return encoder;
-            }, encoder => encoder.Dispose());
-            compressTime.Stop();
-
-            using var body = new MemoryStream();
-            MachineWire.WriteChunksHeader(body);
-            foreach (var i in wanted)
-            {
-                if (body.Length + recordLengths[i] + 44 > request.UploadBytes && body.Length > 4)
-                {
-                    uploaded += await UploadAsync(plan.Key, body, stop).ConfigureAwait(false);
-                    body.SetLength(0);
-                    MachineWire.WriteChunksHeader(body);
+                    continue;
                 }
 
-                MachineWire.WriteChunk(body, first + i, hashes[i]!, records[i]!, recordLengths[i]);
+                // Compress what the server asks for, in parallel, then send it in requests of at most the configured size.
+                var wanted = requested.Select(r => (int)(r.Key - first)).Where(i => i >= 0 && i < batch && hashes[i] is not null).ToList();
+                var recordLengths = new int[BatchChunks];
+                compressTime.Start();
+                Parallel.ForEach(wanted, new ParallelOptions { MaxDegreeOfParallelism = workers }, () => new ChunkRecord(request.CompressionLevel), (i, _, encoder) =>
+                {
+                    var record = records[i] ??= new byte[ChunkRecord.MaxLength(chunkSize)];
+                    recordLengths[i] = encoder.Encode(buffers[i], lengths[i], record);
+                    return encoder;
+                }, encoder => encoder.Dispose());
+                compressTime.Stop();
+
+                var sent = 0;
+                if (direct is not null)
+                {
+                    directTime.Start();
+                    try
+                    {
+                        for (; sent < wanted.Count; sent++)
+                        {
+                            var i = wanted[sent];
+                            await direct.SendAsync(first + i, hashes[i]!, records[i]!, recordLengths[i], stop).ConfigureAwait(false);
+                            uploaded += recordLengths[i];
+                        }
+                    }
+                    catch (IOException)
+                    {
+                        // The record that failed is among the unanswered ones (sent through the server now), unless it failed before it was sent.
+                        directTime.Stop();
+                        var held = await FallBackAsync().ConfigureAwait(false);
+                        if (sent < wanted.Count && held.Contains(first + wanted[sent]))
+                        {
+                            sent++;
+                        }
+                    }
+                    finally
+                    {
+                        directTime.Stop();
+                    }
+
+                    if (direct is not null && (direct.StoredCount >= StoredReportChunks || reported.Elapsed >= StoredReportInterval))
+                    {
+                        await ReportStoredAsync().ConfigureAwait(false);
+                    }
+                }
+
+                uploaded += await UploadRecordsAsync(plan.Key, wanted.Skip(sent).Select(i => (first + i, hashes[i]!, records[i]!, recordLengths[i])), request.UploadBytes, stop).ConfigureAwait(false);
+                await ThrottleAsync(request.MaxBytesPerSecond, uploaded, throttle, stop).ConfigureAwait(false);
             }
 
-            uploaded += await UploadAsync(plan.Key, body, stop).ConfigureAwait(false);
-            await ThrottleAsync(request.MaxBytesPerSecond, uploaded, throttle, stop).ConfigureAwait(false);
+            if (direct is not null)
+            {
+                directTime.Start();
+                try
+                {
+                    await direct.CompleteAsync(stop).ConfigureAwait(false);
+                }
+                catch (IOException)
+                {
+                    directTime.Stop();
+                    await FallBackAsync().ConfigureAwait(false);
+                }
+                finally
+                {
+                    directTime.Stop();
+                }
+
+                if (direct is not null)
+                {
+                    await ReportStoredAsync().ConfigureAwait(false);
+                    _log.Write($"Computer backup {_operation}: disk {plan.Key}: {direct.SentBytes / (1024 * 1024)} MiB went directly to proxy {grant!.ProxyName} at {direct.Endpoint}.");
+                }
+            }
+        }
+        finally
+        {
+            direct?.Dispose();
         }
 
         end.ReadBytes = reader.BytesRead;
@@ -269,6 +384,54 @@ public sealed class MachineBackupRunner
         end.UploadedBytes = uploaded;
         _log.Write($"Computer backup {_operation}: disk {plan.Key} read ({reader.BytesRead / (1024 * 1024)} MiB in {end.ReadSeconds:0.0} s, hashing {end.HashSeconds:0.0} s), {uploaded / (1024 * 1024)} MiB sent.");
         return end;
+    }
+
+    /// <summary>Reaches the proxy that holds the repository and tells the server which address took the data, or why none did.</summary>
+    private async Task<ProxyUploadClient?> ConnectDirectAsync(string disk, MachineDirect grant, CancellationToken stop)
+    {
+        var (client, failure) = await ProxyUploadClient.ConnectAsync(grant, stop).ConfigureAwait(false);
+        if (client is null)
+        {
+            _directFailed = true;
+            _log.Write($"Computer backup {_operation}: disk {disk}: proxy {grant.ProxyName} cannot be reached directly ({failure}); the data goes through the server.");
+        }
+        else
+        {
+            _log.Write($"Computer backup {_operation}: disk {disk}: sending the data directly to proxy {grant.ProxyName} at {client.Endpoint}.");
+        }
+
+        try
+        {
+            await SendJsonAsync($"{_path}/disks/{disk}/direct", new MachineDirectReport { Endpoint = client?.Endpoint, Failure = failure }, stop).ConfigureAwait(false);
+        }
+        catch
+        {
+            client?.Dispose();
+            throw;
+        }
+
+        return client;
+    }
+
+    /// <summary>Sends chunk records through the server, in requests of at most <paramref name="requestBytes"/>; returns the bytes sent.</summary>
+    private async Task<long> UploadRecordsAsync(string disk, IEnumerable<(long Chunk, byte[] Id, byte[] Record, int Length)> records, long requestBytes, CancellationToken stop)
+    {
+        long uploaded = 0;
+        using var body = new MemoryStream();
+        MachineWire.WriteChunksHeader(body);
+        foreach (var (chunk, id, record, length) in records)
+        {
+            if (body.Length + length + 44 > requestBytes && body.Length > 4)
+            {
+                uploaded += await UploadAsync(disk, body, stop).ConfigureAwait(false);
+                body.SetLength(0);
+                MachineWire.WriteChunksHeader(body);
+            }
+
+            MachineWire.WriteChunk(body, chunk, id, record, length);
+        }
+
+        return uploaded + await UploadAsync(disk, body, stop).ConfigureAwait(false);
     }
 
     private async Task<long> UploadAsync(string disk, MemoryStream body, CancellationToken stop)

@@ -174,8 +174,11 @@ Network ports for this:
   another proxy or the server reads the disk.
 - From proxy to proxy: when one proxy reads a disk and another proxy holds the repository, the reading proxy writes
   straight into the other proxy's data port, TCP 9556. The port is open only while the proxy holds repositories. On
-  Windows the agent adds a firewall rule for it; on Linux, let the port through the host firewall. If the port cannot be
-  reached, the data goes through the server.
+  Windows the agent adds a firewall rule for it; on Linux it opens the port in ufw or firewalld if one of them is
+  active. If the port cannot be reached, the data goes through the server.
+- From computers: the agent on a computer whose job writes into a repository on the proxy sends its data to the same
+  port, TCP 9556 (see [Physical computers](computers.md#repository-on-a-backup-proxy)). If the computer cannot reach
+  it, the data goes through the server.
 
 The proxy's agent updates itself only while none of its repositories is in use. Add repositories on a proxy as described
 in [Add a repository on a backup proxy](repositories.md#add-a-repository-on-a-backup-proxy).

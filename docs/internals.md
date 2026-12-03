@@ -30,6 +30,8 @@
 | Backup server → vCenter | TCP 443 (HTTPS) | vSphere API |
 | Backup server → ESXi hosts | TCP 443 (HTTPS) | Installing the agent through VMware Tools (file copy into the guest) |
 | Backup proxy → backup server | TCP 9555 (HTTPS, WebSockets) | vSphere disk data and the proxy's control connection. Outbound from the proxy only. |
+| Backup proxy → backup proxy | TCP 9556 (TLS) | The data port of a proxy that holds repositories: disks read on another proxy, copy jobs |
+| Computer agent → backup proxy | TCP 9556 (TLS) | The same data port: computer backups into a repository on the proxy; without it they go through the server |
 | Backup server → Windows VMs | TCP 445 (SMB) | Push installation of the agent |
 | Backup server → file servers, domain controllers, DFS namespace servers | TCP 445 (SMB) | File restore to a network share, DFS referrals |
 | Backup server → Linux VMs | TCP 22 (SSH) | File restore into Linux VMs |
@@ -315,6 +317,14 @@ The agent also backs up the computer it runs on: physical Windows workstations a
   4. Once the restore point is committed, the agent completes the VSS backup and drops the shadow copies.
 
   Every run therefore reads all data in use on the computer (there is no change tracking driver), but sends only what changed. The log shows *read in full and compared by hash with the previous restore point*.
+- **Repository on a backup proxy** (disk images; spec `agent-os/specs/2026-12-03-1937-agent-direct-to-proxy`): the chunks go from the agent straight to the proxy's data port (TCP 9556); the server keeps the offers, the disk index and the commit.
+  - **Grant:** when the server hands a disk to the agent (`next`), it adds `Direct`: the proxy's data port addresses, the SHA-256 of its TLS key, and a one-time token from the proxy for the restore point being written (claimed within 5 minutes, void when the server's writer ends). Only if the agent announces `machine-direct-v1` and the proxy `agent-upload-v1`; otherwise the log says once why the data goes through the server. Addresses in a subnet of one of the computer's addresses come first, then the proxy's order; link-local ones are left out.
+  - **Connection:** the agent connects to all addresses at once (3 s) and takes the first in that order that answered; TLS accepts only the named key. After the preamble (`BDFUAGU1`, the token) it sends frames (sequence, chunk id, record length, the chunk's stored record); the proxy decodes each record, checks it against its id, stores it into the lent restore point and answers (stored, already present, or refused with the reason, which ends the connection). At most 32 MiB are unanswered.
+  - **Check:** the agent reports the answered chunks (`POST disks/{key}/stored`, every 256 chunks or 10 seconds and at the end of the disk). The server checks over its own repository connection that the repository holds them (ids only) and counts them; it asks again for any it does not find, which the agent reads again and sends through the server. The disk index names only chunks the server found.
+  - **Fallback:** no address answers, another key, a refused token, a refused record, or a broken connection: the agent reports it (`POST disks/{key}/direct`), the log shows a warning with each address and its error, and the rest of the disk and the following disks of the run go through the server (records sent and unanswered first). The next run tries again.
+  - **Data path:** the disk's flow changes from *computer → server → repository* to *computer → proxy (data port) → repository* when the agent reports the address that took the data.
+  - **Firewall:** a Windows proxy adds its rule itself; a Linux proxy opens the port in ufw or firewalld when one is active (through `systemd-run`), and logs the command to run by hand when it cannot.
+  - Folder backups go through the server.
 - **Consistency:** application-consistent when every VSS writer reports success; a failed writer makes the restore point crash-consistent with a warning.
 - **Files and folders:** *File-level restore*, as for VMs (the images are ordinary disks with partition tables and NTFS volumes; BitLocker volumes are stored readable, as they were read through the unlocked volume). *Restore into the VM* writes them back onto the computer through its agent.
 - **As a VM (P2V):** *Backups → restore point → As a VM (XCP-ng or vSphere)*. A new VM in an XCP-ng pool or a vCenter; the computer is not touched.

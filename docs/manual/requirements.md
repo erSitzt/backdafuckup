@@ -104,6 +104,7 @@ The tables list each connection from the side that opens it. "Outbound only" mea
 | Backup server → Windows VMs and computers | TCP 445 (SMB) | Push installation of the agent. |
 | Backup proxy → backup server | TCP 9555 (HTTPS, WebSockets) | The proxy's control connection, disk data and its repository connection. Outbound only. |
 | Backup proxy → backup proxy | TCP 9556 | The data port: backups and copies from one proxy straight into a repository on another. Open only while the receiving proxy holds repositories. |
+| Computer (agent) → backup proxy | TCP 9556 | Computer backups straight into a repository on the proxy. Without it, the data goes through the backup server. |
 | Tape agent → backup server | TCP 9555 (HTTPS) | The tape agent's connection. Outbound only. |
 
 ### XCP-ng and XenServer hosts

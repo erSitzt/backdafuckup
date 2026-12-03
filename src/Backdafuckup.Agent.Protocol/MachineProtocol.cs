@@ -19,6 +19,10 @@ namespace Backdafuckup.Agent.Protocol;
 /// <item><c>POST {op}/disks/{key}/offers</c>: a batch of chunk offers (<see cref="MachineWire.WriteOffers"/>); the answer lists
 /// the chunks to upload (<see cref="MachineWire.ReadRequests"/>).</item>
 /// <item><c>PUT {op}/disks/{key}/chunks</c>: requested chunks as stored records (<see cref="MachineWire.WriteChunk"/>).</item>
+/// <item>Or, when <see cref="MachineNext.Direct"/> names the proxy that holds the repository (spec 2026-12-03-1937): the
+/// records go to that proxy's data port; <c>POST {op}/disks/{key}/direct</c> says which address took them, or why none
+/// did (<see cref="MachineDirectReport"/>), and <c>POST {op}/disks/{key}/stored</c> reports what the proxy stored
+/// (<see cref="MachineWire.WriteStored"/>); its answer lists chunks to send again, through the server.</item>
 /// <item><c>POST {op}/disks/{key}/end</c>: the disk is read (<see cref="MachineDiskEnd"/>).</item>
 /// <item><c>POST {op}/finish</c>: the shadow copies are released (<see cref="MachineFinish"/>).</item>
 /// </list>
@@ -30,6 +34,9 @@ public static class MachineProtocol
 
     /// <summary>The agent backs up its computer (<see cref="AgentCommandKinds.MachineBackup"/>).</summary>
     public const string Capability = "machine-backup-v1";
+
+    /// <summary>The agent sends a disk's chunks to the proxy that holds the repository when the server names it (<see cref="MachineNext.Direct"/>).</summary>
+    public const string DirectCapability = "machine-direct-v1";
 
     /// <summary>Format of the <see cref="MachineDescriptor"/> blob in a restore point.</summary>
     public const string DescriptorFormat = "machine-v1";
@@ -167,6 +174,56 @@ public sealed class MachineNext
     public int ChunkSize { get; set; }
 
     public string? Reason { get; set; }
+
+    /// <summary>The proxy that holds the repository takes this disk's chunks on its data port; null: send them to the server.</summary>
+    public MachineDirect? Direct { get; set; }
+}
+
+/// <summary>Where to send a disk's chunks directly (spec 2026-12-03-1937): the proxy's data port, its TLS key and a one-time token.</summary>
+public sealed class MachineDirect
+{
+    /// <summary>The proxy's name, for messages.</summary>
+    public string ProxyName { get; set; } = string.Empty;
+
+    /// <summary>host:port (IPv6 in brackets), the most likely reachable first (an address in one of this computer's subnets).</summary>
+    public List<string> Endpoints { get; set; } = new List<string>();
+
+    /// <summary>SHA-256 of the data port's TLS key (SubjectPublicKeyInfo, hex): nothing else is accepted.</summary>
+    public string Pin { get; set; } = string.Empty;
+
+    /// <summary>Lets one connection store chunk records into this restore point (claimed within minutes, void when the backup ends).</summary>
+    public string Token { get; set; } = string.Empty;
+}
+
+/// <summary>How the agent sends a disk's chunks: the proxy address that took them, or why the proxy could not be reached.</summary>
+public sealed class MachineDirectReport
+{
+    /// <summary>The address (host:port) that took the chunks.</summary>
+    public string? Endpoint { get; set; }
+
+    /// <summary>Why the chunks go through the server (from here on): each address tried and its error.</summary>
+    public string? Failure { get; set; }
+}
+
+/// <summary>A chunk the proxy stored (or held already) for this disk, as its answer said.</summary>
+public sealed class MachineStored
+{
+    public MachineStored(long chunk, byte[] id, bool stored, long storedBytes)
+    {
+        Chunk = chunk;
+        Id = id;
+        Stored = stored;
+        StoredBytes = storedBytes;
+    }
+
+    public long Chunk { get; }
+
+    public byte[] Id { get; }
+
+    /// <summary>Stored now (false: the repository held it already).</summary>
+    public bool Stored { get; }
+
+    public long StoredBytes { get; }
 }
 
 /// <summary>A disk was read: the agent's counts and timings.</summary>
@@ -419,6 +476,53 @@ public static class MachineWire
     private static readonly byte[] OffersMagic = Encoding.ASCII.GetBytes("BDFO");
     private static readonly byte[] RequestsMagic = Encoding.ASCII.GetBytes("BDFN");
     private static readonly byte[] ChunksMagic = Encoding.ASCII.GetBytes("BDFC");
+    private static readonly byte[] StoredMagic = Encoding.ASCII.GetBytes("BDFS");
+
+    /// <summary>What the proxy stored since the last report, and the time the agent spent sending it.</summary>
+    public static byte[] WriteStored(IReadOnlyList<MachineStored> stored, double uploadSeconds)
+    {
+        using var memory = new MemoryStream();
+        using (var writer = new BinaryWriter(memory))
+        {
+            writer.Write(StoredMagic);
+            writer.Write(stored.Count);
+            writer.Write(uploadSeconds);
+            foreach (var chunk in stored)
+            {
+                if (chunk.Id.Length != 32)
+                {
+                    throw new ArgumentException("A chunk id has 32 bytes.");
+                }
+
+                writer.Write(chunk.Chunk);
+                writer.Write(chunk.Id);
+                writer.Write(chunk.Stored ? (byte)1 : (byte)0);
+                writer.Write(chunk.StoredBytes);
+            }
+        }
+
+        return memory.ToArray();
+    }
+
+    public static (List<MachineStored> Stored, double UploadSeconds) ReadStored(byte[] body)
+    {
+        using var reader = new BinaryReader(new MemoryStream(body));
+        Expect(reader, StoredMagic, "stored chunks");
+        var count = reader.ReadInt32();
+        if (count < 0 || count > 1_000_000)
+        {
+            throw new InvalidDataException($"A report of {count} stored chunks is not accepted.");
+        }
+
+        var seconds = reader.ReadDouble();
+        var stored = new List<MachineStored>(count);
+        for (var i = 0; i < count; i++)
+        {
+            stored.Add(new MachineStored(reader.ReadInt64(), reader.ReadBytes(32), reader.ReadByte() != 0, reader.ReadInt64()));
+        }
+
+        return (stored, seconds);
+    }
 
     public static byte[] WriteOffers(IReadOnlyList<MachineOffer> offers)
     {

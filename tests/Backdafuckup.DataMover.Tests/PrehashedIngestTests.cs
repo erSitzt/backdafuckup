@@ -130,6 +130,32 @@ public sealed class PrehashedIngestTests : IDisposable
         Assert.Contains("offered twice with different content", sink.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Chunks_the_source_stored_itself_count_once_the_repository_holds_them_and_the_others_are_sent_again()
+    {
+        // A computer's agent that sends its chunks to the repository's proxy (spec 2026-12-03-1937) reports what was stored;
+        // one the repository does not hold (here: "stored" without reaching it) is asked for again.
+        await using var repo = await LocalDirectoryRepository.CreateAsync(_root, Ct, ChunkSize);
+        var content = Content(10, zeroChunks: [2]);
+        var source = new FakeSource(content) { StoresItself = true, LoseStored = 6 };
+        var full = await BackupAsync(repo, source, null);
+        Assert.Equal([6L], source.Missing);
+        Assert.Equal(9, full.Result.Counters.NewChunks);
+        Assert.True(full.Result.Counters.StoredBytes > 0);
+        Assert.Equal(Sha(content), Sha(await RestoreAsync(repo, full.RestorePointId)));
+
+        // The incremental: chunks the repository held already count as deduplicated, not as new.
+        RandomNumberGenerator.Fill(content.AsSpan(4 * ChunkSize, 100));
+        var incremental = await BackupAsync(repo, new FakeSource(content) { StoresItself = true }, full);
+        Assert.Equal(1, incremental.Result.Counters.NewChunks);
+        Assert.Equal(Sha(content), Sha(await RestoreAsync(repo, incremental.RestorePointId)));
+
+        // A chunk reported that was not asked for is refused.
+        await using var writer = repo.BeginWrite(Guid.CreateVersion7(), "vm", null);
+        var refused = await Assert.ThrowsAsync<InvalidDataException>(() => RunAsync(writer, new FakeSource(content) { StoresItself = true, ReportUnrequested = true }, null));
+        Assert.Contains("was reported as stored, but was not requested", refused.Message, StringComparison.Ordinal);
+    }
+
     private static byte[] Content(int chunks, int[] zeroChunks)
     {
         var content = new byte[(chunks * (long)ChunkSize) - 12345];
@@ -210,6 +236,18 @@ public sealed class PrehashedIngestTests : IDisposable
 
         public bool Conflict { get; init; }
 
+        /// <summary>Stores requested chunks into the writer itself and reports them (as an agent sending to the proxy).</summary>
+        public bool StoresItself { get; init; }
+
+        /// <summary>With <see cref="StoresItself"/>: this chunk is reported as stored, but never reaches the repository.</summary>
+        public long LoseStored { get; init; } = -1;
+
+        /// <summary>With <see cref="StoresItself"/>: also reports a chunk that was not requested.</summary>
+        public bool ReportUnrequested { get; init; }
+
+        /// <summary>Chunks the sink asked for again after they were reported as stored.</summary>
+        public List<long> Missing { get; } = [];
+
         public int Uploaded { get; private set; }
 
         public int Audited { get; private set; }
@@ -272,6 +310,12 @@ public sealed class PrehashedIngestTests : IDisposable
             }
 
             batch.Clear();
+            if (StoresItself)
+            {
+                await StoreItselfAsync(sink, requests, ids, cancellationToken);
+                return;
+            }
+
             foreach (var request in requests)
             {
                 if (request.Chunk == SkipUpload)
@@ -292,6 +336,51 @@ public sealed class PrehashedIngestTests : IDisposable
 
                 Uploaded++;
                 Audited += request.Audit ? 1 : 0;
+            }
+        }
+
+        private async Task StoreItselfAsync(IPrehashedDiskSink sink, IReadOnlyList<ChunkRequest> requests, Dictionary<long, ChunkId> ids, CancellationToken cancellationToken)
+        {
+            var stored = new List<SourceStoredChunk>();
+            foreach (var request in requests)
+            {
+                var data = content.AsSpan((int)(request.Chunk * sink.ChunkSize), ExtentMath.ChunkLength(request.Chunk, content.LongLength, sink.ChunkSize));
+                var (buffer, length) = ChunkCodec.Encode(data, 3);
+                try
+                {
+                    var put = request.Chunk == LoseStored
+                        ? new ChunkPutResult(ChunkPutOutcome.Stored, length)
+                        : await sink.Writer.PutEncodedChunkAsync(ids[request.Chunk], buffer.AsMemory(0, length), cancellationToken);
+                    stored.Add(new SourceStoredChunk(request.Chunk, ids[request.Chunk], put.Outcome == ChunkPutOutcome.Stored, put.StoredBytes));
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
+                }
+
+                Uploaded++;
+                Audited += request.Audit ? 1 : 0;
+            }
+
+            if (ReportUnrequested && ids.Keys.FirstOrDefault(c => !ids[c].IsZero && stored.All(s => s.Chunk != c)) is var other && !stored.Any(s => s.Chunk == other))
+            {
+                stored.Add(new SourceStoredChunk(other, ids[other], true, 1));
+            }
+
+            var missing = await sink.ConfirmStoredAsync(stored, TimeSpan.FromMilliseconds(500), cancellationToken);
+            Missing.AddRange(missing);
+            foreach (var chunk in missing)
+            {
+                var data = content.AsSpan((int)(chunk * sink.ChunkSize), ExtentMath.ChunkLength(chunk, content.LongLength, sink.ChunkSize));
+                var (buffer, length) = ChunkCodec.Encode(data, 3);
+                try
+                {
+                    await sink.ReceiveAsync(chunk, ids[chunk], buffer.AsMemory(0, length), cancellationToken);
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
+                }
             }
         }
 

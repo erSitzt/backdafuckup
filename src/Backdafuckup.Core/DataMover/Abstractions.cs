@@ -117,7 +117,32 @@ public interface IPrehashedDiskSink
 
     /// <summary>The source's own time reading the disk and hashing/compressing (for the bottleneck).</summary>
     void ReportSource(TimeSpan reading, TimeSpan processing);
+
+    /// <summary>The restore point the chunks go into (a source that sends them to the repository's proxy gets it lent there).</summary>
+    Repository.IRepositoryWriter Writer { get; }
+
+    /// <summary>
+    /// The source stored requested chunks itself, into the writer lent to it on the proxy that holds the repository (spec
+    /// 2026-12-03-1937): those the repository now holds count as received (<paramref name="sending"/> as the target's time);
+    /// the others stay requested and are returned, to be sent again. One not requested, or under another id, throws.
+    /// </summary>
+    ValueTask<IReadOnlyList<long>> ConfirmStoredAsync(IReadOnlyList<SourceStoredChunk> stored, TimeSpan sending, CancellationToken cancellationToken);
 }
+
+/// <summary>
+/// A source that may send its data straight to the proxy that holds the repository (a computer's agent, spec
+/// 2026-12-03-1937): it says when it does, and when it sends through the server again (for the data path).
+/// </summary>
+public interface IDirectSendingSource
+{
+    Action<SourceDirectPath?>? DirectChanged { get; set; }
+}
+
+/// <summary>The proxy a source sends its data to, and the address (host:port) that took it.</summary>
+public sealed record SourceDirectPath(Guid ProxyId, string ProxyName, string Endpoint);
+
+/// <summary>A requested chunk the source stored itself: <paramref name="New"/> when the repository took it now (else it held it), with its stored size.</summary>
+public readonly record struct SourceStoredChunk(long Chunk, Repository.ChunkId Id, bool New, long StoredBytes);
 
 /// <summary>
 /// A chunk the source read and hashed. <see cref="ChunkId.Zero"/> stands for <paramref name="Count"/> all-zero chunks from

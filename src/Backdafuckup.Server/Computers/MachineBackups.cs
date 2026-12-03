@@ -115,19 +115,49 @@ public sealed class MachineOperation : IDisposable
     public Task<MachineSnapshotReport> SnapshotAsync(CancellationToken cancellationToken) => WhileAliveAsync(_snapshot.Task, "taking the shadow copies", cancellationToken);
 
     /// <summary>
+    /// Where the agent may send a disk's chunks directly: the data port of the proxy that holds the restore point, and a
+    /// token for it (spec 2026-12-03-1937). Null, or a null answer: through the server. Set by the provider; never throws.
+    /// </summary>
+    public Func<IPrehashedDiskSink, CancellationToken, Task<MachineDirectGrant?>>? DirectFor { get; set; }
+
+    /// <summary>How the agent sends a disk's chunks, as it reported it (<see cref="MachineDirectReport"/>), with the proxy it was granted.</summary>
+    public Action<string, MachineDirectReport, MachineDirectGrant>? DirectReported { get; set; }
+
+    /// <summary>
     /// Hands the disk to the agent and feeds what it sends into <paramref name="sink"/>; returns the agent's counts when the
     /// disk is read.
     /// </summary>
-    public Task<MachineDiskEnd> ReadDiskAsync(string key, IPrehashedDiskSink sink, CancellationToken cancellationToken)
+    /// <param name="directChanged">Told the proxy and address the agent sends the chunks to, and null when it sends them through the server again.</param>
+    public async Task<MachineDiskEnd> ReadDiskAsync(string key, IPrehashedDiskSink sink, Action<SourceDirectPath?>? directChanged, CancellationToken cancellationToken)
     {
-        var slot = new DiskSlot(sink);
+        var slot = new DiskSlot(sink) { DirectChanged = directChanged };
         if (!_disks.TryAdd(key, slot))
         {
             throw new InvalidOperationException($"Disk {key} is read already.");
         }
 
+        if (DirectFor is { } direct)
+        {
+            slot.Direct = await direct(sink, cancellationToken).ConfigureAwait(false);
+        }
+
         _work.Writer.TryWrite(key);
-        return WhileAliveAsync(slot.Ended.Task, $"reading disk {key}", cancellationToken);
+        return await WhileAliveAsync(slot.Ended.Task, $"reading disk {key}", cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>The agent says how it sends a disk's chunks (directly to the proxy, or no longer).</summary>
+    public void ReportDirect(string key, MachineDirectReport report)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        if (!_disks.TryGetValue(key, out var slot) || slot.Direct is not { } grant)
+        {
+            return;
+        }
+
+        DirectReported?.Invoke(key, report, grant);
+        slot.DirectChanged?.Invoke(report is { Endpoint: { Length: > 0 } endpoint, Failure: null }
+            ? new SourceDirectPath(grant.ProxyId, grant.Direct.ProxyName, endpoint)
+            : null);
     }
 
     /// <summary>
@@ -229,6 +259,7 @@ public sealed class MachineOperation : IDisposable
             Action = MachineProtocol.NextActions.Disk,
             Disk = key,
             ChunkSize = _disks.TryGetValue(key, out var slot) ? slot.Sink.ChunkSize : 0,
+            Direct = slot?.Direct?.Direct,
         };
 
     /// <summary>The previous run's tree of the volume for the agent; null: none (a full read).</summary>
@@ -377,19 +408,26 @@ public sealed class MachineOperation : IDisposable
     {
         public IPrehashedDiskSink Sink { get; } = sink;
 
+        /// <summary>The proxy the agent may send this disk's chunks to; null: the server.</summary>
+        public MachineDirectGrant? Direct { get; set; }
+
+        public Action<SourceDirectPath?>? DirectChanged { get; init; }
+
         public TaskCompletionSource<MachineDiskEnd> Ended { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 }
 
 /// <summary>A disk of a computer, read by its agent: the pipeline's hash-first source.</summary>
-public sealed class AgentHashedDiskSource(MachineOperation operation, string key, long capacity) : IPrehashedDiskSource
+public sealed class AgentHashedDiskSource(MachineOperation operation, string key, long capacity) : IPrehashedDiskSource, IDirectSendingSource
 {
     public long Capacity => capacity;
 
     public string TransportName => MachineProtocol.Transport;
 
+    public Action<SourceDirectPath?>? DirectChanged { get; set; }
+
     public async Task RunAsync(IPrehashedDiskSink sink, CancellationToken cancellationToken) =>
-        await operation.ReadDiskAsync(key, sink, cancellationToken).ConfigureAwait(false);
+        await operation.ReadDiskAsync(key, sink, DirectChanged, cancellationToken).ConfigureAwait(false);
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

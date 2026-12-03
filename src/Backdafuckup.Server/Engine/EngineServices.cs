@@ -697,8 +697,10 @@ public static class EngineServiceCollectionExtensions
         {
             services.AddSingleton<IHypervisorProvider>(sp => new Computers.ComputerProvider(
                 sp.GetRequiredService<Microsoft.EntityFrameworkCore.IDbContextFactory<Data.AppDbContext>>(), sp.GetRequiredService<Agents.AgentService>(),
-                sp.GetRequiredService<Computers.MachineBackups>(), sp.GetRequiredService<TimeProvider>()));
+                sp.GetRequiredService<Computers.MachineBackups>(), sp.GetRequiredService<TimeProvider>(), sp.GetService<Computers.MachineDirectPaths>()));
         }
+
+        services.AddSingleton<Computers.MachineDirectPaths>();
 
         services.Configure<Agents.AgentOptions>(configuration.GetSection("Agent"));
         services.AddSingleton<Agents.AgentRegistry>();
