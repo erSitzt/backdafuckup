@@ -12,9 +12,16 @@ public sealed record ProxyAgentSettings(Uri ServerUrl, Guid ProxyId, string Agen
 /// <param name="Platform">Where the agent runs (<see cref="Core.Proxies.ProxyPlatforms"/>); null: this process's.</param>
 /// <param name="HotAdd">Whether it offers HotAdd: only the Linux agent, which may run in a VM.</param>
 /// <param name="Interfaces">Its network interfaces (for the data path view); null: not reported.</param>
+/// <param name="ReadNetwork">
+/// Reads the addresses and interfaces as they are now, for each hello and each <see cref="ProxyMessageTypes.Network"/>
+/// question (a card added while the agent runs); null: <paramref name="Addresses"/> and <paramref name="Interfaces"/> stay.
+/// </param>
 public sealed record ProxyHostInfo(
     string HostName, string? SmbiosUuid, string? BiosSerial, IReadOnlyList<string> Addresses, string AgentVersion, string? FilesHash, string? Platform = null, bool HotAdd = true,
-    IReadOnlyList<Core.Proxies.HostInterface>? Interfaces = null);
+    IReadOnlyList<Core.Proxies.HostInterface>? Interfaces = null, Func<ProxyHostNetwork>? ReadNetwork = null);
+
+/// <summary>A machine's addresses and network interfaces at one moment.</summary>
+public sealed record ProxyHostNetwork(IReadOnlyList<string> Addresses, IReadOnlyList<Core.Proxies.HostInterface>? Interfaces);
 
 /// <summary>
 /// The proxy agent's side of the control connection: connects out to the server (and again after a break), reports
@@ -31,13 +38,18 @@ public sealed record ProxyHostInfo(
 /// <param name="tape">Turns the tape role on or off when the server says so (<see cref="ProxyTapeRole.SetAsync"/>); null: the agent has none.</param>
 /// <param name="repositories">The repository role (<see cref="ProxyRepositoryRole"/>): its connection on or off as the server says, and whether it is busy (no self-update then); null: none.</param>
 /// <param name="disks">The machine's repository disks (<see cref="IRepositoryDisks"/>); null: the agent prepares none.</param>
+/// <param name="restart">Ends the agent for its service manager to start it again (<see cref="ProxyMessageTypes.Restart"/>); null: it cannot restart itself.</param>
+/// <param name="otherWork">Other work on the machine a restart must not cut off (tape devices open), or null when there is none.</param>
 public sealed class ProxyAgentClient(
     ProxyAgentSettings settings, ProxyHostInfo host, IBlockDevices devices, Func<Uri, string, CancellationToken, Task<WebSocket>> connect, Action<string> log,
     IIscsiInitiator? iscsi = null, Func<CancellationToken, Task<IReadOnlyList<string>>>? sanCheck = null, Func<ProxyAgentMessage, Task>? update = null,
     Func<CancellationToken, Task>? prepareSan = null, Func<bool, Task>? tape = null, ProxyRepositoryRole? repositories = null, IRepositoryDisks? disks = null,
-    ITapeIscsi? tapeIscsi = null)
+    ITapeIscsi? tapeIscsi = null, Action? restart = null, Func<string?>? otherWork = null)
 {
     private readonly ConcurrentDictionary<string, OpenHandle> _handles = new(StringComparer.Ordinal);
+
+    /// <summary>1 once a restart was accepted: no new command runs until the agent has ended.</summary>
+    private int _restarting;
 
     /// <summary>The missing settings the last preparation ran for (or left behind): not tried again until they change.</summary>
     private string? _preparedFor;
@@ -96,6 +108,7 @@ public sealed class ProxyAgentClient(
                 (prepareSan is null ? " (backdafuckup-proxy prepare-san makes these settings)." : " (left after the agent's own preparation; see above)."));
         }
 
+        var network = Network();
         await ProxyAgentProtocol.SendAsync(socket, send, new ProxyAgentMessage
         {
             Type = ProxyMessageTypes.Hello,
@@ -106,8 +119,8 @@ public sealed class ProxyAgentClient(
             HostName = host.HostName,
             SmbiosUuid = host.SmbiosUuid,
             BiosSerial = host.BiosSerial,
-            Addresses = host.Addresses,
-            Interfaces = host.Interfaces,
+            Addresses = network.Addresses,
+            Interfaces = network.Interfaces,
             Capabilities =
             [
                 .. host.HotAdd ? [ProxyAgentProtocol.CapabilityHotAdd] : Array.Empty<string>(),
@@ -236,34 +249,8 @@ public sealed class ProxyAgentClient(
         ProxyAgentMessage reply;
         try
         {
-            reply = command.Type switch
-            {
-                ProxyMessageTypes.Rescan => await RescanAsync(command, cancellationToken).ConfigureAwait(false),
-                ProxyMessageTypes.WaitDevice => await WaitDeviceAsync(command, cancellationToken).ConfigureAwait(false),
-                ProxyMessageTypes.Open => await OpenAsync(command, cancellationToken).ConfigureAwait(false),
-                ProxyMessageTypes.Tunnel => await TunnelAsync(command, cancellationToken).ConfigureAwait(false),
-                ProxyMessageTypes.Release => await ReleaseAsync(command, cancellationToken).ConfigureAwait(false),
-                ProxyMessageTypes.IscsiLogin => await IscsiLoginAsync(command, cancellationToken).ConfigureAwait(false),
-                ProxyMessageTypes.IscsiProbe => iscsi is null
-                    ? Error(command, $"{host.HostName} has no iSCSI initiator")
-                    : Reply(command) with { PortalReach = await iscsi.ProbeAsync(command.Portals ?? [], cancellationToken).ConfigureAwait(false), Addresses = NetworkAddresses.Ipv4() },
-                ProxyMessageTypes.Update => Update(command),
-                ProxyMessageTypes.Tape when tape is not null => await TapeAsync(command).ConfigureAwait(false),
-                ProxyMessageTypes.Repositories when repositories is not null => await RepositoriesAsync(command).ConfigureAwait(false),
-                ProxyMessageTypes.DiskList when disks is not null => Reply(command) with { RepositoryDisks = disks.List() },
-                ProxyMessageTypes.DiskScan when disks is not null => Reply(command) with
-                {
-                    DiskCandidates = await disks.ScanAsync(command.Portals ?? [], command.TargetIqn ?? string.Empty, cancellationToken).ConfigureAwait(false),
-                },
-                ProxyMessageTypes.DiskPrepare when disks is not null => await DiskPrepareAsync(disks, command, cancellationToken).ConfigureAwait(false),
-                ProxyMessageTypes.DiskRemove when disks is not null => await DiskRemoveAsync(disks, command, cancellationToken).ConfigureAwait(false),
-                ProxyMessageTypes.TapeIscsiDiscover when tapeIscsi is not null => Reply(command) with
-                {
-                    TapeTargets = await tapeIscsi.DiscoverAsync(command.Portal ?? string.Empty, cancellationToken).ConfigureAwait(false),
-                },
-                ProxyMessageTypes.TapeIscsiConnect or ProxyMessageTypes.TapeIscsiDisconnect when tapeIscsi is not null => await TapeIscsiAsync(tapeIscsi, command, cancellationToken).ConfigureAwait(false),
-                _ => Error(command, $"unknown command '{command.Type}'"),
-            };
+            // A restart was accepted: nothing new starts that the exit would cut off.
+            reply = Volatile.Read(ref _restarting) == 1 ? Error(command, $"{host.HostName}: the agent is restarting") : await RunCommandAsync(command, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or WebSocketException or HttpRequestException or TimeoutException)
         {
@@ -295,6 +282,94 @@ public sealed class ProxyAgentClient(
     }
 
     /// <summary>Starts the self-update the server offered (when no disk is open) and replies at once; the update ends with a restart.</summary>
+    /// <summary>The addresses and interfaces now; those of the start if they cannot be read (logged).</summary>
+    private ProxyHostNetwork Network()
+    {
+        if (host.ReadNetwork is { } read)
+        {
+            try
+            {
+                return read();
+            }
+            catch (Exception ex) when (ex is System.Net.NetworkInformation.NetworkInformationException or IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                log($"Reading this machine's network interfaces failed: {ex.Message}; reporting those of the agent's start.");
+            }
+        }
+
+        return new ProxyHostNetwork(host.Addresses, host.Interfaces);
+    }
+
+    private async Task<ProxyAgentMessage> RunCommandAsync(ProxyAgentMessage command, CancellationToken cancellationToken) => command.Type switch
+    {
+        ProxyMessageTypes.Rescan => await RescanAsync(command, cancellationToken).ConfigureAwait(false),
+        ProxyMessageTypes.WaitDevice => await WaitDeviceAsync(command, cancellationToken).ConfigureAwait(false),
+        ProxyMessageTypes.Open => await OpenAsync(command, cancellationToken).ConfigureAwait(false),
+        ProxyMessageTypes.Tunnel => await TunnelAsync(command, cancellationToken).ConfigureAwait(false),
+        ProxyMessageTypes.Release => await ReleaseAsync(command, cancellationToken).ConfigureAwait(false),
+        ProxyMessageTypes.IscsiLogin => await IscsiLoginAsync(command, cancellationToken).ConfigureAwait(false),
+        ProxyMessageTypes.IscsiProbe => iscsi is null
+            ? Error(command, $"{host.HostName} has no iSCSI initiator")
+            : Reply(command) with { PortalReach = await iscsi.ProbeAsync(command.Portals ?? [], cancellationToken).ConfigureAwait(false), Addresses = NetworkAddresses.Ipv4() },
+        ProxyMessageTypes.Update => Update(command),
+        ProxyMessageTypes.Network => NetworkReply(command),
+        ProxyMessageTypes.Restart => Restart(command),
+        ProxyMessageTypes.Tape when tape is not null => await TapeAsync(command).ConfigureAwait(false),
+        ProxyMessageTypes.Repositories when repositories is not null => await RepositoriesAsync(command).ConfigureAwait(false),
+        ProxyMessageTypes.DiskList when disks is not null => Reply(command) with { RepositoryDisks = disks.List() },
+        ProxyMessageTypes.DiskScan when disks is not null => Reply(command) with
+        {
+            DiskCandidates = await disks.ScanAsync(command.Portals ?? [], command.TargetIqn ?? string.Empty, cancellationToken).ConfigureAwait(false),
+        },
+        ProxyMessageTypes.DiskPrepare when disks is not null => await DiskPrepareAsync(disks, command, cancellationToken).ConfigureAwait(false),
+        ProxyMessageTypes.DiskRemove when disks is not null => await DiskRemoveAsync(disks, command, cancellationToken).ConfigureAwait(false),
+        ProxyMessageTypes.TapeIscsiDiscover when tapeIscsi is not null => Reply(command) with
+        {
+            TapeTargets = await tapeIscsi.DiscoverAsync(command.Portal ?? string.Empty, cancellationToken).ConfigureAwait(false),
+        },
+        ProxyMessageTypes.TapeIscsiConnect or ProxyMessageTypes.TapeIscsiDisconnect when tapeIscsi is not null => await TapeIscsiAsync(tapeIscsi, command, cancellationToken).ConfigureAwait(false),
+        _ => Error(command, $"unknown command '{command.Type}'"),
+    };
+
+    private ProxyAgentMessage NetworkReply(ProxyAgentMessage command)
+    {
+        var now = Network();
+        return Reply(command) with { Addresses = now.Addresses, Interfaces = now.Interfaces };
+    }
+
+    /// <summary>Restarts the agent if nothing on it is in use; the reply goes out first, the agent ends a moment later.</summary>
+    private ProxyAgentMessage Restart(ProxyAgentMessage command)
+    {
+        if (restart is null)
+        {
+            return Error(command, $"{host.HostName}: this agent cannot restart itself (it does not run as a service)");
+        }
+
+        if (!_handles.IsEmpty)
+        {
+            return Error(command, $"{host.HostName}: {_handles.Count} disk(s) open for a session; restart it when the session has ended");
+        }
+
+        if (repositories is { Busy: true })
+        {
+            return Error(command, $"{host.HostName}: a repository on this proxy is in use; restart it when it is idle");
+        }
+
+        if (otherWork?.Invoke() is { } work)
+        {
+            return Error(command, $"{host.HostName}: {work}; restart it when that has ended");
+        }
+
+        Volatile.Write(ref _restarting, 1);
+        log("Restarting the agent, as the server asked.");
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(false); // the reply is on its way first
+            restart();
+        });
+        return Reply(command);
+    }
+
     private ProxyAgentMessage Update(ProxyAgentMessage command)
     {
         if (update is null)

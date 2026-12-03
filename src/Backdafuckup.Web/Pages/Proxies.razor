@@ -241,6 +241,12 @@ else if (_proxies.Count > 0)
                                        OnClick="@(() => _disksFor = context)" Disabled="_busy" aria-label="@DisksAction" />
                     </MudTooltip></RoleGate>
                 }
+                @if (context.Online)
+                {
+                    <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="Restart agent">
+                        <MudIconButton Icon="@Icons.Material.Filled.RestartAlt" Size="Size.Small" OnClick="@(() => RestartAsync(context))" Disabled="_busy" aria-label="Restart agent" />
+                    </MudTooltip></RoleGate>
+                }
                 <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="New install token">
                     <MudIconButton Icon="@Icons.Material.Filled.Key" Size="Size.Small" OnClick="@(() => RenewAsync(context))" Disabled="_busy" aria-label="New install token" />
                 </MudTooltip></RoleGate>
@@ -433,6 +439,23 @@ else if (_proxies.Count > 0)
         {
             await Api.PutAsync<ProxyDto>($"api/proxies/{proxy.Id}/automatic", new SetProxyAutomaticDto(exclude));
             Snackbar.Add(exclude ? $"{proxy.Name} is used only by jobs that name it." : $"Automatic selection may pick {proxy.Name} again.", Severity.Success);
+        });
+    }
+
+    private async Task RestartAsync(ProxyDto proxy)
+    {
+        if (await Dialogs.ShowMessageBoxAsync("Restart agent",
+                $"The agent of {proxy.Name} ends and its service starts it again. It connects again within seconds and reports its addresses, devices " +
+                "and repository disks afresh. It refuses while sessions have disks open on it, a repository on it is in use or a tape drive on it is busy.",
+                yesText: "Restart", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            await Api.PostAsync<ProxyDto>($"api/proxies/{proxy.Id}/restart");
+            Snackbar.Add($"The agent of {proxy.Name} restarts; it connects again in a few seconds.", Severity.Success);
         });
     }
 

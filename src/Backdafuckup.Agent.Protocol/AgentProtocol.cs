@@ -321,6 +321,13 @@ public static class AgentCommandKinds
     /// <see cref="AgentProtocol.PublishesPath"/> and unpublishes when the server says stop or goes silent.
     /// </summary>
     public const string Publish = "Publish";
+
+    /// <summary>
+    /// Restart the agent: answered first, then it ends with <see cref="AgentProtocol.RestartExitCode"/> for its service to
+    /// start it again. Refused while it works (a VM backup prepared or frozen, a computer or SQL Server backup, a restore,
+    /// a publish, an Active Directory job).
+    /// </summary>
+    public const string Restart = "Restart";
 }
 
 public sealed class AgentCommand

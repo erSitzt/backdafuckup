@@ -166,6 +166,9 @@ else
                     <RoleGate Min="@UserRoles.Operator"><MudTooltip Text="Test VSS: prepare, freeze for a moment and thaw (no snapshot)">
                         <MudIconButton Size="Size.Small" Icon="@AppIcons.Verify" Disabled="_testing" OnClick="@(() => TestAsync(context.Agent))" aria-label="Test VSS: prepare, freeze for a moment and thaw (no snapshot)" />
                     </MudTooltip></RoleGate>
+                    <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="Restart agent">
+                        <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.RestartAlt" Disabled="_restarting" OnClick="@(() => RestartAsync(context.Agent))" aria-label="Restart agent" />
+                    </MudTooltip></RoleGate>
                 }
                 @if (context.Agent is not null)
                 {
@@ -300,6 +303,34 @@ else
         finally
         {
             _testing = false;
+        }
+    }
+
+    private bool _restarting;
+
+    private async Task RestartAsync(AgentDto agent)
+    {
+        if (await Dialogs.ShowMessageBoxAsync("Restart agent",
+                $"The agent on {agent.HostName} ends and its service starts it again; it connects again within seconds and reports its host afresh. " +
+                "It refuses while it backs up, restores, publishes or runs a SQL Server or Active Directory job.",
+                yesText: "Restart", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        _restarting = true;
+        try
+        {
+            await Api.PostAsync($"api/agents/{agent.Id}/restart");
+            Snackbar.Add($"The agent on {agent.HostName} restarts; it connects again in a few seconds.", Severity.Success);
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _restarting = false;
         }
     }
 

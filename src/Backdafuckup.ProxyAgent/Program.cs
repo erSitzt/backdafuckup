@@ -280,6 +280,8 @@ internal static class Program
 
         var prepare = config.PrepareSan is not false && Environment.GetEnvironmentVariable("BDFU_PROXY_PREPARE_SAN") != "0" && program is not null;
         Func<ProxyAgentMessage, Task>? update = hash is null || program is null ? null : offer => UpdateAsync(server, config, program, offer, restart);
+        // Installed as a service (as for the update): its service manager starts it again after it ends.
+        Action? restartAgent = update is null ? null : () => restart(OperatingSystem.IsWindows() ? WindowsAgent.RestartExitCode : 0);
         // The tape role (off until the console turns tape on for this proxy): the machine's tape drives and changers.
         // The tape drives the server opens here are known to the repository host too: an archive file of a tape job goes
         // from a repository on this proxy to its own drive (tape on the proxy).
@@ -320,7 +322,8 @@ internal static class Program
             var (uuid, serial) = await WindowsHostFacts.ReadAsync(powershell, cancellationToken).ConfigureAwait(false);
             client = new ProxyAgentClient(
                 new ProxyAgentSettings(server, config.ProxyId, config.AgentKey),
-                new ProxyHostInfo(Environment.MachineName, uuid, serial, Addresses(), version, hash, ProxyPlatforms.Windows, HotAdd: false, Interfaces: HostInterfaces.Current()),
+                new ProxyHostInfo(Environment.MachineName, uuid, serial, Addresses(), version, hash, ProxyPlatforms.Windows, HotAdd: false, Interfaces: HostInterfaces.Current(),
+                    ReadNetwork: () => new ProxyHostNetwork(Addresses(), HostInterfaces.Current())),
                 new WindowsBlockDevices(new Win32Disks(), powershell),
                 (uri, bearer, ct) => ConnectAsync(uri, bearer, config.ServerPins, ct),
                 AgentLog.Write,
@@ -331,13 +334,16 @@ internal static class Program
                 tape.SetAsync,
                 repositories,
                 disks,
-                new UnsupportedTapeIscsi());
+                new UnsupportedTapeIscsi(),
+                restartAgent,
+                () => tapeDevices.Any ? "a tape drive is in use" : null);
         }
         else
         {
             client = new ProxyAgentClient(
                 new ProxyAgentSettings(server, config.ProxyId, config.AgentKey),
-                new ProxyHostInfo(Environment.MachineName, ReadDmi("product_uuid"), ReadDmi("product_serial"), Addresses(), version, hash, ProxyPlatforms.Linux, Interfaces: HostInterfaces.Current()),
+                new ProxyHostInfo(Environment.MachineName, ReadDmi("product_uuid"), ReadDmi("product_serial"), Addresses(), version, hash, ProxyPlatforms.Linux, Interfaces: HostInterfaces.Current(),
+                    ReadNetwork: () => new ProxyHostNetwork(Addresses(), HostInterfaces.Current())),
                 new LinuxBlockDevices(),
                 (uri, bearer, ct) => ConnectAsync(uri, bearer, config.ServerPins, ct),
                 AgentLog.Write,
@@ -348,7 +354,9 @@ internal static class Program
                 tape.SetAsync,
                 repositories,
                 disks,
-                new LinuxTapeIscsi(devicesOpen: () => tapeDevices.Any));
+                new LinuxTapeIscsi(devicesOpen: () => tapeDevices.Any),
+                restartAgent,
+                () => tapeDevices.Any ? "a tape drive is in use" : null);
         }
 
         agentClient = client;

@@ -216,6 +216,7 @@ public sealed class ProxyAgents(
         var holds = await HostsRepositoriesAsync(proxy.Id, stop.Token).ConfigureAwait(false);
         var repositories = SendRepositoriesAsync(connection, holds, stop.Token, listen: holds);
         var disks = WatchDisksAsync(connection, stop.Token);
+        var network = WatchNetworkAsync(connection, stop.Token);
         try
         {
             await connection.RunAsync(stop.Token).ConfigureAwait(false);
@@ -228,6 +229,7 @@ public sealed class ProxyAgents(
             await tape.ConfigureAwait(false);
             await repositories.ConfigureAwait(false);
             await disks.ConfigureAwait(false);
+            await network.ConfigureAwait(false);
             await RecordAsync(proxy.Id, null, null).ConfigureAwait(false);
             logger.LogInformation("Proxy {Proxy} ({Remote}) disconnected.", proxy.Name, remote);
         }
@@ -341,6 +343,52 @@ public sealed class ProxyAgents(
         }
 
         logger.LogInformation("Proxy {Proxy}: automatic selection {State}.", proxy.Name, exclude ? "leaves it out" : "may pick it");
+        return ToDto(proxy);
+    }
+
+    /// <summary>
+    /// Restarts the proxy's agent: it ends, and its service manager starts it again, which then connects anew and reports
+    /// itself (addresses, devices, disks) afresh. Refused while sessions have disks open on it or a repository on it is in use.
+    /// </summary>
+    public async Task<ProxyDto> RestartAsync(Guid proxyId, CancellationToken cancellationToken)
+    {
+        ProxyEntity proxy;
+        await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
+        {
+            proxy = await db.Proxies.AsNoTracking().FirstOrDefaultAsync(p => p.Id == proxyId, cancellationToken).ConfigureAwait(false)
+                ?? throw new ProxyRequestException($"Proxy {proxyId} does not exist.", StatusCodes.Status404NotFound);
+        }
+
+        if (!_connections.TryGetValue(proxyId, out var connection))
+        {
+            throw new ProxyRequestException($"Proxy {proxy.Name} is not connected: its agent can only be restarted on the machine.", StatusCodes.Status409Conflict);
+        }
+
+        if (connection.OpenHandles > 0)
+        {
+            throw new ProxyRequestException(
+                $"Proxy {proxy.Name} has {connection.OpenHandles} disk(s) open for sessions; restart its agent when they have ended.", StatusCodes.Status409Conflict);
+        }
+
+        try
+        {
+            await connection.CommandAsync(new ProxyAgentMessage { Type = ProxyMessageTypes.Restart }, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+        }
+        catch (IOException ex) when (ex.Message.Contains($"unknown command '{ProxyMessageTypes.Restart}'", StringComparison.Ordinal))
+        {
+            throw new ProxyRequestException(
+                $"The agent of proxy {proxy.Name} ({connection.Hello.AgentVersion}) cannot restart itself yet; it gets that with its next update.", StatusCodes.Status409Conflict);
+        }
+        catch (IOException ex)
+        {
+            throw new ProxyRequestException(ex.Message, StatusCodes.Status409Conflict);
+        }
+        catch (TimeoutException ex)
+        {
+            throw new ProxyRequestException(ex.Message, StatusCodes.Status504GatewayTimeout);
+        }
+
+        logger.LogInformation("Proxy {Proxy}: its agent restarts, as asked in the console.", proxy.Name);
         return ToDto(proxy);
     }
 
@@ -481,6 +529,58 @@ public sealed class ProxyAgents(
     /// <summary>The mount path of the proxy's repository disk <paramref name="path"/> lies on, or null.</summary>
     public string? RepositoryDiskOf(Guid proxyId, string path) =>
         _connections.TryGetValue(proxyId, out var connection) ? connection.RepositoryDisks?.FirstOrDefault(d => OnDisk(path, d.MountPath))?.MountPath : null;
+
+    /// <summary>How often the server asks a connected proxy for its addresses and network interfaces.</summary>
+    internal static TimeSpan NetworkPollInterval { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Keeps the proxy's addresses and interfaces current while it is connected: a card added, removed or readdressed on the
+    /// machine counts for proxy and address choice, the console and the data path view within a minute, without a restart
+    /// of the agent. An agent too old for the question keeps those of its hello until it takes the update.
+    /// </summary>
+    private async Task WatchNetworkAsync(ProxyConnection connection, CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(NetworkPollInterval, time, cancellationToken).ConfigureAwait(false);
+                ProxyAgentMessage reply;
+                try
+                {
+                    reply = await connection.CommandAsync(new ProxyAgentMessage { Type = ProxyMessageTypes.Network }, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+                }
+                catch (IOException ex) when (ex.Message.Contains($"unknown command '{ProxyMessageTypes.Network}'", StringComparison.Ordinal))
+                {
+                    logger.LogDebug("Proxy {Proxy}: its agent ({Version}) does not report network changes; it keeps the addresses of its hello.", connection.Name, connection.Hello.AgentVersion);
+                    return;
+                }
+                catch (Exception ex) when (ex is IOException or TimeoutException)
+                {
+                    logger.LogDebug("Proxy {Proxy}: its addresses could not be read: {Error}", connection.Name, ex.Message);
+                    continue;
+                }
+
+                var addresses = reply.Addresses ?? [];
+                var was = connection.Addresses ?? [];
+                if (!addresses.Order(StringComparer.Ordinal).SequenceEqual(was.Order(StringComparer.Ordinal), StringComparer.Ordinal))
+                {
+                    var added = addresses.Except(was, StringComparer.Ordinal).ToList();
+                    var gone = was.Except(addresses, StringComparer.Ordinal).ToList();
+                    logger.LogInformation(
+                        "Proxy {Proxy}: its addresses changed ({Added} added, {Gone} gone); now {Addresses}.", connection.Name,
+                        added.Count > 0 ? string.Join(", ", added) : "none", gone.Count > 0 ? string.Join(", ", gone) : "none", addresses.Count > 0 ? string.Join(", ", addresses) : "none");
+                }
+
+                connection.Addresses = addresses;
+                connection.Interfaces = reply.Interfaces ?? connection.Interfaces;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Disconnected.
+        }
+    }
 
     /// <summary>How often the server asks a proxy with repository disks for their state.</summary>
     internal static TimeSpan DiskPollInterval { get; set; } = TimeSpan.FromSeconds(60);
@@ -789,7 +889,7 @@ public sealed class ProxyAgents(
             return null;
         }
 
-        var addresses = connection.Hello.Addresses ?? [];
+        var addresses = connection.Addresses ?? [];
         if (addresses.Count == 0)
         {
             why = "it reported no addresses";
@@ -892,7 +992,7 @@ public sealed class ProxyAgents(
 
     public IReadOnlyList<ProxyInfo> Connected() =>
         [.. _connections.Values.Select(c => new ProxyInfo(c.ProxyId, c.Name, c.Hello.HostName, c.Hello.SmbiosUuid, c.Hello.BiosSerial, c.Hello.Capabilities ?? [], c.Hello.InitiatorName, c.Hello.SanRefusal,
-            ProxyPlatforms.Of(c.Hello.Platform), c.Automatic, c.Hello.Interfaces, c.Hello.Addresses, c.RemoteAddress, c.ServerAddress))];
+            ProxyPlatforms.Of(c.Hello.Platform), c.Automatic, c.Interfaces, c.Addresses, c.RemoteAddress, c.ServerAddress))];
 
     public async Task LoginIscsiAsync(Guid proxyId, IReadOnlyList<string> portals, string targetIqn, CancellationToken cancellationToken)
     {
@@ -1037,7 +1137,7 @@ public sealed class ProxyAgents(
         var hello = connection?.Hello;
         return new ProxyDto(
             proxy.Id, proxy.Name, connection is not null, proxy.KeyHash is not null, hello?.HostName ?? proxy.HostName, hello?.AgentVersion ?? proxy.AgentVersion,
-            hello?.SmbiosUuid ?? proxy.SmbiosUuid, hello?.Addresses ?? [], hello?.Capabilities ?? [], hello?.Devices?.Count ?? 0,
+            hello?.SmbiosUuid ?? proxy.SmbiosUuid, connection?.Addresses ?? [], hello?.Capabilities ?? [], hello?.Devices?.Count ?? 0,
             connection is not null ? time.GetUtcNow() : proxy.LastSeenUtc, proxy.LastAddress, proxy.CreatedUtc, proxy.InstallTokenExpiresUtc, hello?.InitiatorName, hello?.SanRefusal,
             hello is not null ? ProxyPlatforms.Of(hello.Platform) : proxy.Platform, proxy.TapeEnabled, tapeChannels.Connection(proxy.Id) is not null,
             proxy.RepositoryDisksEnabled, (connection?.RepositoryDisks ?? hello?.RepositoryDisks)?.Select(ToDto).ToList(), proxy.ExcludeFromAutomatic);
@@ -1209,6 +1309,12 @@ internal sealed class ProxyConnection(Guid proxyId, string name, WebSocket socke
 
     /// <summary>The proxy's repository disks as last reported (the hello, then every disk list or preparation).</summary>
     public IReadOnlyList<ProxyRepositoryDisk>? RepositoryDisks { get; set; } = hello.RepositoryDisks;
+
+    /// <summary>The machine's addresses as last reported (the hello, then every <see cref="ProxyMessageTypes.Network"/> answer).</summary>
+    public IReadOnlyList<string>? Addresses { get; set; } = hello.Addresses;
+
+    /// <summary>The machine's network interfaces as last reported, like <see cref="Addresses"/>.</summary>
+    public IReadOnlyList<HostInterface>? Interfaces { get; set; } = hello.Interfaces;
 
     /// <summary>Whether automatic proxy selection may pick it (the proxy's setting, kept current while it is connected).</summary>
     public bool Automatic { get; set; } = true;

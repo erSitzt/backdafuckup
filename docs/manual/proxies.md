@@ -217,6 +217,19 @@ run:
 sudo systemctl daemon-reload && sudo systemctl restart backdafuckup-proxy
 ```
 
+## Restart the agent
+
+Select the proxy's restart button (its tooltip is "Restart agent") and confirm with **Restart**. The agent ends, and its
+service (systemd, or the Windows service) starts it again; it connects again within seconds. The button is shown for
+connected proxies. You need the Administrator role.
+
+The agent refuses while sessions have disks open on the proxy, a repository on it is in use or one of its tape drives is
+busy; the message says which. Restart it when that has ended.
+
+A restart is rarely needed. The server asks each connected proxy for its addresses and network interfaces every minute,
+so a network card added or changed on the proxy shows in the **Addresses** column, and counts for proxy and address
+choice and the data path view, within a minute.
+
 ## Renew the install token
 
 Use a new install token when you install the agent again (a new machine, a lost key) or when the token expired before

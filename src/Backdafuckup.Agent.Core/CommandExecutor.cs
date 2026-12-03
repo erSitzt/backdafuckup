@@ -56,6 +56,18 @@ public sealed class CommandExecutor
     private Guid? _operation;
     private string _stage = "idle";
 
+    /// <summary>The VM backup prepared or frozen right now, or null.</summary>
+    public string? Active
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _operation is null ? null : $"a VM backup ({_stage})";
+            }
+        }
+    }
+
     public CommandExecutor(IVssBridge vss, IHostInfoSource host, AgentLog log)
     {
         _vss = vss;

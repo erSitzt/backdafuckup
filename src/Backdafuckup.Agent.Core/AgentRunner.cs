@@ -123,6 +123,12 @@ public sealed class AgentRunner
 
     private static bool IsLane(string? kind) => kind == SqlJobKinds.LogBackup || kind == SqlJobKinds.FullBackup;
 
+    /// <summary>Cancelled once the server's restart was answered: the poll ends and the agent exits for its service to start it again.</summary>
+    private readonly CancellationTokenSource _restartRequested = new();
+
+    /// <summary>1 once a restart was accepted: no new work starts until the agent has ended.</summary>
+    private int _restarting;
+
     /// <summary>Random for this process: tells the server when the agent restarted (<see cref="AgentPollRequest.RunId"/>).</summary>
     public Guid RunId { get; } = Guid.NewGuid();
 
@@ -281,9 +287,27 @@ public sealed class AgentRunner
         _log.Write($"Connected to {http.BaseAddress}.");
         while (!stop.IsCancellationRequested)
         {
+            if (_restartRequested.IsCancellationRequested)
+            {
+                return AgentProtocol.RestartExitCode;
+            }
+
             _ad?.SweepIdle();
             var pollRequest = new AgentPollRequest { Host = HostInfo(force: false), Busy = Busy, RunId = RunId, LeftoverDatabases = LeftoverDatabases() };
-            using (var response = await http.PostAsync(AgentProtocol.PollPath, Json(pollRequest), stop).ConfigureAwait(false))
+            HttpResponseMessage polled;
+            using (var poll = CancellationTokenSource.CreateLinkedTokenSource(stop, _restartRequested.Token))
+            {
+                try
+                {
+                    polled = await http.PostAsync(AgentProtocol.PollPath, Json(pollRequest), poll.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (_restartRequested.IsCancellationRequested && !stop.IsCancellationRequested)
+                {
+                    return AgentProtocol.RestartExitCode;
+                }
+            }
+
+            using (var response = polled)
             {
                 if (response.StatusCode == HttpStatusCode.Unauthorized)
                 {
@@ -342,15 +366,25 @@ public sealed class AgentRunner
 
     private async Task ExecuteAsync(HttpClient http, AgentCommand command, CancellationToken stop)
     {
-        var result = command.Kind switch
+        AgentCommandResult result;
+        if (Volatile.Read(ref _restarting) == 1)
         {
-            AgentCommandKinds.RestoreFiles => await StartTransferAsync(http, command, stop).ConfigureAwait(false),
-            AgentCommandKinds.SqlJob => StartSqlJob(http, command, stop),
-            AgentCommandKinds.AdJob => StartAdJob(http, command, stop),
-            AgentCommandKinds.MachineBackup => StartMachineBackup(http, command, stop),
-            AgentCommandKinds.Publish => await StartPublishAsync(http, command, stop).ConfigureAwait(false),
-            _ => _executor.Execute(command),
-        };
+            // A restart was accepted: nothing new starts that the exit would cut off.
+            result = new AgentCommandResult { CommandId = command.Id, Error = "The agent is restarting; try again once it is online." };
+        }
+        else
+        {
+            result = command.Kind switch
+            {
+                AgentCommandKinds.RestoreFiles => await StartTransferAsync(http, command, stop).ConfigureAwait(false),
+                AgentCommandKinds.SqlJob => StartSqlJob(http, command, stop),
+                AgentCommandKinds.AdJob => StartAdJob(http, command, stop),
+                AgentCommandKinds.MachineBackup => StartMachineBackup(http, command, stop),
+                AgentCommandKinds.Publish => await StartPublishAsync(http, command, stop).ConfigureAwait(false),
+                AgentCommandKinds.Restart => Restart(command),
+                _ => _executor.Execute(command),
+            };
+        }
         for (var attempt = 1; attempt <= 3 && !stop.IsCancellationRequested; attempt++)
         {
             try
@@ -359,6 +393,12 @@ public sealed class AgentRunner
                 {
                     if (response.IsSuccessStatusCode)
                     {
+                        if (command.Kind == AgentCommandKinds.Restart && result.Error is null)
+                        {
+                            _log.Write("Restarting, as the server asked.");
+                            _restartRequested.Cancel();
+                        }
+
                         return;
                     }
                 }
@@ -373,6 +413,23 @@ public sealed class AgentRunner
 
             await DelayAsync(TimeSpan.FromSeconds(1), stop).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Accepts the server's restart unless the agent works; the exit follows once the answer is delivered.</summary>
+    private AgentCommandResult Restart(AgentCommand command)
+    {
+        var result = new AgentCommandResult { CommandId = command.Id };
+        if ((Busy ?? BackupLane ?? _ad?.Active ?? _executor.Active) is { } busy)
+        {
+            result.Error = $"The agent is busy ({busy}); restart it when that has ended.";
+            _log.Write($"Restart refused: {busy}.");
+        }
+        else
+        {
+            Volatile.Write(ref _restarting, 1);
+        }
+
+        return result;
     }
 
     /// <summary>

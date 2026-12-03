@@ -116,6 +116,18 @@ public static class ProxyMessageTypes
     public const string DiskList = "disk-list";
 
     /// <summary>
+    /// Server → agent: the machine's addresses and network interfaces now (<see cref="ProxyAgentMessage.Addresses"/>,
+    /// <see cref="ProxyAgentMessage.Interfaces"/>), so that a card added or changed while the agent runs is seen.
+    /// </summary>
+    public const string Network = "network";
+
+    /// <summary>
+    /// Server → agent: restart the agent (its service manager starts it again). Refused while disks are open or a repository
+    /// on the proxy is in use; the reply comes before the agent ends.
+    /// </summary>
+    public const string Restart = "restart";
+
+    /// <summary>
     /// Server → agent: log in to the target (<see cref="ProxyAgentMessage.TargetIqn"/> at <see cref="ProxyAgentMessage.Portals"/>)
     /// and list its LUNs (<see cref="ProxyAgentMessage.DiskCandidates"/>), each with why it cannot become a repository disk.
     /// </summary>

@@ -289,6 +289,43 @@ public static class AgentEndpoints
             }
         });
 
+        console.MapPost("/{id:guid}/restart", async (Guid id, AppDbContext db, AgentService agents, AgentRegistry registry, ILoggerFactory loggers, CancellationToken ct) =>
+        {
+            var agent = await db.Agents.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, ct);
+            if (agent is null)
+            {
+                return Results.NotFound();
+            }
+
+            var where = $"agent on {agent.HostName} ({agent.RemoteAddress})";
+            if (!agents.IsOnline(id))
+            {
+                return Results.Problem($"The {where} is offline: it can only be restarted on the machine.", statusCode: StatusCodes.Status409Conflict);
+            }
+
+            AgentCommandResult result;
+            try
+            {
+                result = await registry.SendAsync(id, new AgentCommand { Id = Guid.NewGuid(), Kind = AgentCommandKinds.Restart }, TimeSpan.FromSeconds(30), ct);
+            }
+            catch (TimeoutException)
+            {
+                return Results.Problem($"The {where} did not answer the restart within 30 s.", statusCode: StatusCodes.Status504GatewayTimeout);
+            }
+
+            if (result.Error is { } error)
+            {
+                return Results.Problem(
+                    error.StartsWith("Unknown command", StringComparison.Ordinal)
+                        ? $"The {where} ({agent.AgentVersion}) cannot restart itself yet; it gets that with its next update."
+                        : $"The {where} did not restart: {error}",
+                    statusCode: StatusCodes.Status409Conflict);
+            }
+
+            loggers.CreateLogger("Backdafuckup.Server.Agents").LogInformation("The {Agent} restarts, as asked in the console.", where);
+            return Results.NoContent();
+        }).WithDescription("Restarts the agent (its service starts it again, and it reports itself afresh); refused while it backs up, restores, publishes or runs a SQL Server or Active Directory job.");
+
         console.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, CancellationToken ct) =>
         {
             // Forgets the agent: its key stops working; a still installed agent enrolls again with the enrollment secret.

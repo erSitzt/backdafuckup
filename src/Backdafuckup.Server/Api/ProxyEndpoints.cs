@@ -48,6 +48,8 @@ public static class ProxyEndpoints
         proxies.MapPost("/{id:guid}/tape/iscsi/disconnect", (Guid id, ProxyTapeIscsiDto request, ProxyAgents agents, CancellationToken ct) =>
             Run(async () => Results.Ok(await agents.TapeIscsiAsync(id, request, connect: false, ct))))
             .WithDescription("Has the proxy log out of these targets and no longer log in at boot (dryRun: only the commands); refused while the server has tape devices of the proxy open.");
+        proxies.MapPost("/{id:guid}/restart", (Guid id, ProxyAgents agents, CancellationToken ct) => Run(async () => Results.Ok(await agents.RestartAsync(id, ct))))
+            .WithDescription("Restarts the proxy's agent (its service starts it again, and it reports itself afresh); refused while sessions have disks open on it, a repository on it is in use or a tape drive on it is busy.");
         proxies.MapPut("/{id:guid}/automatic", (Guid id, SetProxyAutomaticDto request, ProxyAgents agents, CancellationToken ct) =>
             Run(async () => Results.Ok(await agents.SetAutomaticAsync(id, request.ExcludeFromAutomatic, ct))))
             .WithDescription("Leaves a proxy out of automatic proxy selection (excludeFromAutomatic: true), or lets it be picked again. Left out, it reads sources and moves " +

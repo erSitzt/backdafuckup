@@ -37,6 +37,7 @@ public static class EndpointRoles
         ["POST /api/agents/settings/renew-secret"] = Security.Policies.Administer,
         ["DELETE /api/agents/{id:guid}"] = Security.Policies.Administer,
         ["POST /api/agents/{id:guid}/test"] = Security.Policies.Operate,
+        ["POST /api/agents/{id:guid}/restart"] = Security.Policies.Administer, // ends the agent for its service to start it again
         // auth
         ["POST /api/auth/login"] = Anonymous,
         ["POST /api/auth/logout"] = Security.Policies.SignedIn,
@@ -133,6 +134,7 @@ public static class EndpointRoles
         ["DELETE /api/proxies/{id:guid}"] = Security.Policies.Administer,
         ["PUT /api/proxies/{id:guid}/tape"] = Security.Policies.Administer, // lets the proxy serve its machine's tape devices
         ["POST /api/proxies/{id:guid}/renew"] = Security.Policies.Administer,
+        ["POST /api/proxies/{id:guid}/restart"] = Security.Policies.Administer, // ends the agent for its service to start it again
         ["PUT /api/proxies/{id:guid}/repository-disks"] = Security.Policies.Administer, // lets the proxy partition and format LUNs
         ["PUT /api/proxies/{id:guid}/automatic"] = Security.Policies.Administer, // which proxies jobs pick automatically
         ["POST /api/proxies/{id:guid}/tape/iscsi/discover"] = Security.Policies.Administer,

@@ -95,6 +95,11 @@ To check that VSS works in a VM, select the test button in the agent's row (its 
 agent prepares, freezes for a moment and thaws, without a snapshot. The result and its log lines appear above the list.
 You need the Operator role.
 
+The restart button in the row of an online agent (its tooltip is "Restart agent") ends the agent; its Windows service
+starts it again, and it connects again within seconds. Confirm with **Restart**. The agent refuses while it backs up,
+restores files, publishes a restore point or runs a SQL Server or Active Directory job; the message says which. You
+need the Administrator role.
+
 The unlink button in the row (its tooltip begins with "Forget this agent") removes an agent from the server; confirm with
 **Forget**. The agent's key stops working. The agent stays installed in the VM and registers again with the enrollment
 secret. You need the Administrator role.
