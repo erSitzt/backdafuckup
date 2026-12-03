@@ -65,6 +65,12 @@ public static class ProxyCapabilities
     /// </summary>
     public const string CopyPush = "copy-push-v1";
 
+    /// <summary>
+    /// Takes the chunks of a computer backup straight from the computer's agent on its data port (TCP 9556) into a
+    /// repository it holds (spec 2026-12-03-1937).
+    /// </summary>
+    public const string AgentUpload = "agent-upload-v1";
+
     /// <summary>Holds repositories on S3-compatible object storage, which it reaches itself (spec 2026-11-27-0924).</summary>
     public const string RepositoryObjectStore = "repository-s3-v1";
 }

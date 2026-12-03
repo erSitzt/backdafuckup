@@ -6,14 +6,17 @@ namespace Backdafuckup.Storage.Remote;
 /// <summary>
 /// The first bytes on a repository host's data port (proxy to proxy, spec 2026-11-24-1246, stage 5), inside TLS and
 /// before the lane's WebSocket frames: which connection the lane belongs to, its index and count, and the token the
-/// server issued. The host answers with a status byte and, when it refuses, why.
+/// server issued. The host answers with a status byte and, when it refuses, why. A computer's agent that uploads chunk
+/// records (spec 2026-12-03-1937, <see cref="AgentUpload"/>) says the same with its own magic: 8 bytes magic, 16 bytes
+/// connection, lane, lane count, token length (2, big-endian), the token (ASCII).
 /// </summary>
 public static class ProxyDataPreamble
 {
     private static readonly byte[] Magic = "BDFUP2P1"u8.ToArray();
+    private static readonly byte[] AgentMagic = "BDFUAGU1"u8.ToArray();
 
-    /// <summary>What a lane says first.</summary>
-    public sealed record Hello(Guid Connection, int Lane, int Lanes, string Token);
+    /// <summary>What a lane says first; <paramref name="AgentUpload"/>: an agent's upload (<see cref="AgentUpload"/>), not a lane.</summary>
+    public sealed record Hello(Guid Connection, int Lane, int Lanes, string Token, bool AgentUpload = false);
 
     public static async Task WriteHelloAsync(Stream stream, Hello hello, CancellationToken cancellationToken)
     {
@@ -21,7 +24,7 @@ public static class ProxyDataPreamble
         ArgumentNullException.ThrowIfNull(hello);
         var token = Encoding.ASCII.GetBytes(hello.Token);
         var buffer = new byte[Magic.Length + 16 + 2 + 2 + token.Length];
-        Magic.CopyTo(buffer, 0);
+        (hello.AgentUpload ? AgentMagic : Magic).CopyTo(buffer, 0);
         hello.Connection.TryWriteBytes(buffer.AsSpan(8, 16));
         buffer[24] = checked((byte)hello.Lane);
         buffer[25] = checked((byte)hello.Lanes);
@@ -36,9 +39,10 @@ public static class ProxyDataPreamble
         ArgumentNullException.ThrowIfNull(stream);
         var head = new byte[28];
         await stream.ReadExactlyAsync(head, cancellationToken).ConfigureAwait(false);
-        if (!head.AsSpan(0, 8).SequenceEqual(Magic))
+        var agent = head.AsSpan(0, 8).SequenceEqual(AgentMagic);
+        if (!agent && !head.AsSpan(0, 8).SequenceEqual(Magic))
         {
-            throw new InvalidDataException("This is no backdafuckup proxy-to-proxy connection.");
+            throw new InvalidDataException("This is no backdafuckup data port connection.");
         }
 
         var length = BinaryPrimitives.ReadUInt16BigEndian(head.AsSpan(26));
@@ -49,7 +53,7 @@ public static class ProxyDataPreamble
 
         var token = new byte[length];
         await stream.ReadExactlyAsync(token, cancellationToken).ConfigureAwait(false);
-        return new Hello(new Guid(head.AsSpan(8, 16)), head[24], head[25], Encoding.ASCII.GetString(token));
+        return new Hello(new Guid(head.AsSpan(8, 16)), head[24], head[25], Encoding.ASCII.GetString(token), agent);
     }
 
     /// <summary>The host's answer: null accepted, otherwise why not.</summary>

@@ -1,5 +1,10 @@
 using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
 using Backdafuckup.Core.Repository;
+using Backdafuckup.Core.Tls;
+using Backdafuckup.Storage;
 using Backdafuckup.Storage.Remote;
 using Backdafuckup.Testing.Tape;
 
@@ -101,5 +106,125 @@ public sealed class ProxyDataPortTests : IAsyncDisposable
         // Nobody listening there: named with the socket's error.
         var closed = Attach(repository, writer, port, token: "x") with { Endpoints = ["127.0.0.1:1"] };
         Assert.Contains("127.0.0.1:1: ", (await Assert.ThrowsAsync<DirectSourceUnavailableException>(() => ProxyDataPort.ConnectAsync(closed, Ct))).Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A computer agent's upload connection: TLS with the port's key pinned, the preamble with the token; the host's answer.</summary>
+    private static async Task<(SslStream Tls, string? Refusal)> UploadAsync(ProxyDataPort port, string token)
+    {
+        var tcp = new TcpClient();
+        await tcp.ConnectAsync(IPAddress.Loopback, port.Port, Ct);
+        var tls = new SslStream(tcp.GetStream(), leaveInnerStreamOpen: false, (_, certificate, _, _) => certificate is not null && CertificatePinning.SpkiSha256(certificate) == port.Pin);
+        await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "proxy repo01", EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13 }, Ct);
+        await ProxyDataPreamble.WriteHelloAsync(tls, new ProxyDataPreamble.Hello(Guid.NewGuid(), 0, 1, token, AgentUpload: true), Ct);
+        return (tls, await ProxyDataPreamble.ReadAnswerAsync(tls, Ct));
+    }
+
+    private static (ChunkId Id, byte[] Record) Record(byte fill)
+    {
+        var chunk = new byte[64 * 1024];
+        Array.Fill(chunk, fill, 0, 4096);
+        var (buffer, length) = ChunkCodec.Encode(chunk, 3);
+        return (ChunkId.Compute(chunk), buffer.AsSpan(0, length).ToArray());
+    }
+
+    [Fact]
+    public async Task A_computer_agent_with_the_token_stores_its_records_in_the_lent_restore_point_and_gets_each_answered()
+    {
+        var (repository, writer, grant) = await LendAsync();
+        await using var port = ProxyDataPort.Open(_host, _log.Add, 0, IPAddress.Loopback);
+
+        var (tls, refusal) = await UploadAsync(port, grant.Token);
+        await using (tls)
+        {
+            Assert.Null(refusal);
+            var (first, firstRecord) = Record(1);
+            var (second, secondRecord) = Record(2);
+            await AgentUpload.WriteFrameAsync(tls, 7, first, firstRecord, Ct);
+            await AgentUpload.WriteFrameAsync(tls, 8, second, secondRecord, Ct);
+            var answers = new[] { await AgentUpload.ReadAnswerAsync(tls, Ct), await AgentUpload.ReadAnswerAsync(tls, Ct) }.Select(a => a!.Value).ToList();
+
+            // Each frame answered once (in any order), with what it took on disk.
+            Assert.Equal([7u, 8u], answers.Select(a => a.Sequence).Order());
+            Assert.All(answers, a => Assert.Equal(AgentUpload.Status.Stored, a.Status));
+            Assert.All(answers, a => Assert.True(a.StoredBytes > 0));
+
+            // The same chunk again: there already.
+            await AgentUpload.WriteFrameAsync(tls, 9, first, firstRecord, Ct);
+            var repeat = await AgentUpload.ReadAnswerAsync(tls, Ct);
+            Assert.Equal(new AgentUpload.Answer(9, AgentUpload.Status.Present, 0, null), repeat);
+
+            // Nothing more: the proxy closes.
+            await AgentUpload.WriteEndAsync(tls, Ct);
+            Assert.Null(await AgentUpload.ReadAnswerAsync(tls, Ct));
+
+            // The server's own writer finds them: the restore point being written holds them.
+            Assert.True(writer.TryReuseChunk(first));
+            Assert.True(writer.TryReuseChunk(second));
+        }
+
+        await Until(() => _log.Any(l => l.Contains("ended: 3 chunk(s)", StringComparison.Ordinal)));
+        Assert.Contains(_log, l => l.StartsWith("Data port: the agent upload from 127.0.0.1:", StringComparison.Ordinal) && l.Contains($"restore point {writer.RestorePointId}", StringComparison.Ordinal));
+        Assert.NotNull(repository);
+    }
+
+    [Fact]
+    public async Task A_record_that_does_not_match_its_id_is_refused_with_the_reason_and_ends_the_upload()
+    {
+        var (_, writer, grant) = await LendAsync();
+        await using var port = ProxyDataPort.Open(_host, _log.Add, 0, IPAddress.Loopback);
+
+        var (tls, refusal) = await UploadAsync(port, grant.Token);
+        await using (tls)
+        {
+            Assert.Null(refusal);
+            var (id, _) = Record(1);
+            var (_, otherRecord) = Record(2);
+            await AgentUpload.WriteFrameAsync(tls, 1, id, otherRecord, Ct);
+            var answer = await AgentUpload.ReadAnswerAsync(tls, Ct);
+            Assert.Equal(AgentUpload.Status.Refused, answer!.Value.Status);
+            Assert.Contains($"chunk {id.Prefix}", answer.Value.Reason, StringComparison.Ordinal);
+
+            // Nothing else is taken on this connection; the chunk is not in the repository.
+            Assert.Null(await AgentUpload.ReadAnswerAsync(tls, Ct));
+            Assert.False(writer.TryReuseChunk(id));
+        }
+    }
+
+    [Fact]
+    public async Task An_agent_with_a_spent_or_unknown_token_is_refused_and_an_upload_ends_when_the_servers_writer_ends()
+    {
+        var (_, writer, grant) = await LendAsync();
+        await using var port = ProxyDataPort.Open(_host, _log.Add, 0, IPAddress.Loopback);
+
+        var (unknown, unknownRefusal) = await UploadAsync(port, "not-a-token");
+        await unknown.DisposeAsync();
+        Assert.Contains("the token is unknown here", unknownRefusal, StringComparison.Ordinal);
+
+        var (tls, refusal) = await UploadAsync(port, grant.Token);
+        await using (tls)
+        {
+            Assert.Null(refusal);
+
+            // Another connection with the same token: spent.
+            var (second, secondRefusal) = await UploadAsync(port, grant.Token);
+            await second.DisposeAsync();
+            Assert.Equal("the token was used already", secondRefusal);
+
+            // The server ends its writer: the token is void and the upload ends.
+            await writer.DisposeAsync();
+            Assert.Null(await AgentUpload.ReadAnswerAsync(tls, Ct).WaitAsync(TimeSpan.FromSeconds(30), Ct));
+        }
+
+        await Until(() => _log.Any(l => l.Contains("(the server's writer ended)", StringComparison.Ordinal)));
+    }
+
+    private static async Task Until(Func<bool> condition)
+    {
+        for (var i = 0; i < 300 && !condition(); i++)
+        {
+            await Task.Delay(100, Ct);
+        }
+
+        Assert.True(condition());
     }
 }

@@ -54,6 +54,9 @@ public static class ProxyAgentProtocol
     /// <summary>Writes a disk it reads into another proxy's repository through that proxy's data port, and has one itself (stage 5).</summary>
     public const string CapabilityProxyToProxy = Core.Proxies.ProxyCapabilities.ProxyToProxy;
 
+    /// <summary>Takes a computer agent's chunks on its data port into a repository it holds (spec 2026-12-03-1937).</summary>
+    public const string CapabilityAgentUpload = Core.Proxies.ProxyCapabilities.AgentUpload;
+
     /// <summary>Connects an iSCSI tape library's targets itself (<see cref="ProxyMessageTypes.TapeIscsiConnect"/>).</summary>
     public const string CapabilityTapeIscsi = Core.Proxies.ProxyCapabilities.TapeIscsi;
 

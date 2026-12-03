@@ -255,8 +255,52 @@ internal static class Program
                 AgentLog.Write($"repository: firewall rule backdafuckup-proxy-data added (inbound TCP {port} for {program}).");
             }
         }
+        else if (OperatingSystem.IsLinux())
+        {
+            await OpenLinuxFirewallAsync(port).ConfigureAwait(false);
+        }
 
         return data;
+    }
+
+    /// <summary>
+    /// On Linux the data port is let through an active host firewall (ufw or firewalld) the same way, as root through
+    /// systemd-run (the service's sandbox keeps /etc read-only). Without one nothing is done; what fails is logged with the
+    /// command to run by hand.
+    /// </summary>
+    private static async Task OpenLinuxFirewallAsync(int port)
+    {
+        static Task<(int ExitCode, string Output)> Root(params string[] command) =>
+            Commands.RunAsync("systemd-run", ["--wait", "--pipe", "--collect", "--quiet", .. command], CancellationToken.None);
+
+        var rule = $"{port}/tcp";
+        var (ufwCode, ufw) = await Root("ufw", "status").ConfigureAwait(false);
+        if (ufwCode == 0 && ufw.Contains("Status: active", StringComparison.Ordinal))
+        {
+            if (ufw.Contains(rule, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var (code, output) = await Root("ufw", "allow", rule, "comment", "backdafuckup proxy data port").ConfigureAwait(false);
+            AgentLog.Write(code == 0
+                ? $"repository: ufw lets the data port through now (inbound TCP {port})."
+                : $"repository: ufw is active and the data port could not be let through ({output.Trim()}); other proxies and computers may not reach it. By hand: ufw allow {rule}");
+            return;
+        }
+
+        var (stateCode, state) = await Root("firewall-cmd", "--state").ConfigureAwait(false);
+        if (stateCode != 0 || !state.Contains("running", StringComparison.Ordinal) || (await Root("firewall-cmd", $"--query-port={rule}").ConfigureAwait(false)).ExitCode == 0)
+        {
+            return;
+        }
+
+        var (runtime, runtimeOutput) = await Root("firewall-cmd", $"--add-port={rule}").ConfigureAwait(false);
+        var (permanent, permanentOutput) = await Root("firewall-cmd", "--permanent", $"--add-port={rule}").ConfigureAwait(false);
+        AgentLog.Write(runtime == 0 && permanent == 0
+            ? $"repository: firewalld lets the data port through now (inbound TCP {port})."
+            : $"repository: firewalld is running and the data port could not be let through ({(runtimeOutput + " " + permanentOutput).Trim()}); other proxies and computers may not reach it. "
+              + $"By hand: firewall-cmd --add-port={rule} && firewall-cmd --permanent --add-port={rule}");
     }
 
     /// <summary>The agent's loop; <paramref name="restart"/> ends the process for the service manager to start the updated program.</summary>

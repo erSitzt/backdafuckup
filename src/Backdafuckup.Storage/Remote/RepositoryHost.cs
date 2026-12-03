@@ -119,6 +119,113 @@ public sealed class RepositoryHost(
         }
     }
 
+    /// <summary>Records an agent upload stores at the same time (decoding and checking each).</summary>
+    public const int AgentUploadPutsInFlight = 4;
+
+    /// <summary>
+    /// Serves a computer agent's upload (<see cref="AgentUpload"/>, spec 2026-12-03-1937) on a data port connection that
+    /// claimed <paramref name="token"/>: each record goes into the granted writer after it was checked against its id, and
+    /// is answered; nothing else is possible. Ends when the agent says it has sent everything, the token is revoked (the
+    /// server's writer ended) or a record is refused; then says what it stored and why it ended.
+    /// </summary>
+    public async Task<string> ServeAgentUploadAsync(string token, Stream stream, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        if (!_grants.TryGetValue(token, out var grant))
+        {
+            throw new UnauthorizedAccessException("The token is unknown here.");
+        }
+
+        if (grant.Lent is not IRepositoryWriter writer)
+        {
+            throw new UnauthorizedAccessException($"The token lends {grant.ObjectId} for a copy; an agent writes only into a restore point being backed up.");
+        }
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        grant.Uploads.Add(stop);
+        Interlocked.Increment(ref _sessions);
+        using var send = new SemaphoreSlim(1, 1);
+        using var slots = new SemaphoreSlim(AgentUploadPutsInFlight, AgentUploadPutsInFlight);
+        var header = new byte[AgentUpload.HeaderLength];
+        long chunks = 0;
+        long stored = 0;
+        string? refusal = null;
+
+        async Task PutAsync(AgentUpload.Frame frame, byte[] record)
+        {
+            try
+            {
+                AgentUpload.Answer answer;
+                try
+                {
+                    var put = await writer.PutEncodedChunkAsync(frame.Id, record, stop.Token).ConfigureAwait(false);
+                    Interlocked.Increment(ref chunks);
+                    Interlocked.Add(ref stored, put.StoredBytes);
+                    answer = new AgentUpload.Answer(frame.Sequence, put.Outcome == ChunkPutOutcome.Stored ? AgentUpload.Status.Stored : AgentUpload.Status.Present, put.StoredBytes, null);
+                }
+                catch (Exception ex) when (ex is ChunkCorruptException or InvalidDataException or IOException or InvalidOperationException or UnauthorizedAccessException)
+                {
+                    answer = new AgentUpload.Answer(frame.Sequence, AgentUpload.Status.Refused, 0, $"chunk {frame.Id.Prefix}…: {ex.Message}");
+                    Interlocked.CompareExchange(ref refusal, answer.Reason, null);
+                }
+
+                await send.WaitAsync(stop.Token).ConfigureAwait(false);
+                try
+                {
+                    await AgentUpload.WriteAnswerAsync(stream, answer, stop.Token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    send.Release();
+                }
+
+                if (answer.Status == AgentUpload.Status.Refused)
+                {
+                    await stop.CancelAsync().ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException)
+            {
+                // The connection ends; the agent sends what it has no answer for through the server.
+            }
+            finally
+            {
+                slots.Release();
+            }
+        }
+
+        try
+        {
+            while (await AgentUpload.ReadFrameAsync(stream, header, stop.Token).ConfigureAwait(false) is { } frame)
+            {
+                var record = new byte[frame.Length];
+                await stream.ReadExactlyAsync(record, stop.Token).ConfigureAwait(false);
+                await slots.WaitAsync(stop.Token).ConfigureAwait(false);
+                _ = Task.Run(() => PutAsync(frame, record), CancellationToken.None);
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException or InvalidDataException or ObjectDisposedException)
+        {
+            if (!stop.IsCancellationRequested)
+            {
+                refusal ??= ex.Message;
+            }
+        }
+        finally
+        {
+            // What is being stored still gets its answer.
+            for (var i = 0; i < AgentUploadPutsInFlight; i++)
+            {
+                await slots.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
+            Interlocked.Decrement(ref _sessions);
+        }
+
+        return $"{Interlocked.Read(ref chunks)} chunk(s), {Interlocked.Read(ref stored) / (1024.0 * 1024):0.#} MiB stored into restore point {grant.ObjectId}"
+               + (refusal is not null ? $"; {refusal}" : stop.IsCancellationRequested && !cancellationToken.IsCancellationRequested ? " (the server's writer ended)" : string.Empty);
+    }
+
     /// <summary>The owner's writer handle is gone: its tokens are void and the connections made with them end.</summary>
     private async Task RevokeAsync(Session owner, long? handle)
     {
@@ -129,6 +236,18 @@ public sealed class RepositoryHost(
                 foreach (var served in grant.Served)
                 {
                     await served.StopAsync().ConfigureAwait(false);
+                }
+
+                foreach (var upload in grant.Uploads)
+                {
+                    try
+                    {
+                        await upload.CancelAsync().ConfigureAwait(false);
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        // That upload has ended.
+                    }
                 }
             }
         }
@@ -342,6 +461,9 @@ public sealed class RepositoryHost(
         public Guid? Connection { get; set; }
 
         public ConcurrentBag<Session> Served { get; } = [];
+
+        /// <summary>Agent uploads made with the token (<see cref="ServeAgentUploadAsync"/>): cancelled when it is revoked.</summary>
+        public ConcurrentBag<CancellationTokenSource> Uploads { get; } = [];
     }
 
     /// <summary>The granted writer as a connection on the data port holds it: releasing it there does not end it.</summary>

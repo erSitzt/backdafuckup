@@ -16,8 +16,9 @@ namespace Backdafuckup.Proxy;
 /// <summary>
 /// The data port of a proxy that holds repositories (proxy to proxy, spec 2026-11-24-1246, stage 5): another proxy that
 /// reads a disk writes it here, into the restore point the server lent it with a one-time token, so its data passes
-/// neither the server nor a second network hop. TLS with a key made at each start (the server pins it from the agent's
-/// answer); open only while the proxy holds repositories.
+/// neither the server nor a second network hop. A computer's agent sends the chunks of its backup here the same way
+/// (spec 2026-12-03-1937, <see cref="AgentUpload"/>). TLS with a key made at each start (the server pins it from the
+/// agent's answer); open only while the proxy holds repositories.
 /// </summary>
 public sealed class ProxyDataPort : IAsyncDisposable
 {
@@ -67,7 +68,7 @@ public sealed class ProxyDataPort : IAsyncDisposable
 
         listener.Start();
         var certificate = Certificate();
-        log($"Data port {((IPEndPoint)listener.LocalEndpoint).Port}/tcp open (proxy to proxy), TLS key {CertificatePinning.SpkiSha256(certificate)}.");
+        log($"Data port {((IPEndPoint)listener.LocalEndpoint).Port}/tcp open (other proxies and computer agents), TLS key {CertificatePinning.SpkiSha256(certificate)}.");
         return new ProxyDataPort(host, log, listener, certificate);
     }
 
@@ -128,6 +129,23 @@ public sealed class ProxyDataPort : IAsyncDisposable
                 _log($"Data port: a connection from {remote} was refused: {refusal}.");
                 tls.Dispose();
                 client.Dispose();
+                return;
+            }
+
+            if (hello.AgentUpload)
+            {
+                // A computer's agent: one stream of chunk records into the lent restore point, no lanes.
+                try
+                {
+                    _log($"Data port: the agent at {remote} sends its chunks into a lent restore point.");
+                    _log($"Data port: the agent upload from {remote} ended: {await _host.ServeAgentUploadAsync(hello.Token, tls, _stop.Token).ConfigureAwait(false)}.");
+                }
+                finally
+                {
+                    await tls.DisposeAsync().ConfigureAwait(false);
+                    client.Dispose();
+                }
+
                 return;
             }
 
