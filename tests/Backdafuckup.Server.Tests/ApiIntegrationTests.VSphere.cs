@@ -43,7 +43,7 @@ public sealed partial class ApiIntegrationTests
 
             // Full: CBT is switched on, only the allocated blocks are read, through the proxy.
             var full = await RunVsphereJobAsync(client, job.Id);
-            Assert.Contains(full.Log, l => l.Contains("changed block tracking switched on", StringComparison.Ordinal));
+            Assert.Contains(full.Log, l => l.Contains("Changed block tracking switched on", StringComparison.Ordinal));
             Assert.Contains(full.Log, l => l.Contains("hot-added to proxy proxy01 (VM proxy01 on esx01.corp.example, SCSI 1:0)", StringComparison.Ordinal));
             var fullPoint = Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!);
             await AssertRestorePointMatchesAsync(fullPoint, disks);
