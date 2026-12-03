@@ -131,7 +131,7 @@ public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFacto
                     CancellationToken.None).ConfigureAwait(false);
             }
 
-            var session = new ComputerBackupSession(operation, computer, report, backups, log);
+            var session = new ComputerBackupSession(operation, computer, report, backups, log, operation.Addresses.Agent ?? agent.RemoteAddress, operation.Addresses.Server);
             if (direct is not null && report.Trees.Count == 0)
             {
                 DirectPaths(operation, session, agent, direct, log);
@@ -234,14 +234,15 @@ public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFacto
 public sealed class ComputerOfflineException(string message) : Exception(message);
 
 /// <summary>The shadow copies of a computer, read disk by disk by its agent.</summary>
-public sealed class ComputerBackupSession : IVmBackupSession
+public sealed class ComputerBackupSession : IVmBackupSession, Engine.INetworkHostSession
 {
     private readonly MachineOperation _operation;
     private readonly MachineBackups _backups;
     private readonly IOperationLog _log;
     private bool _committed;
 
-    internal ComputerBackupSession(MachineOperation operation, ComputerEntity computer, MachineSnapshotReport report, MachineBackups backups, IOperationLog log)
+    internal ComputerBackupSession(
+        MachineOperation operation, ComputerEntity computer, MachineSnapshotReport report, MachineBackups backups, IOperationLog log, string? remoteAddress = null, string? serverAddress = null)
     {
         _operation = operation;
         _backups = backups;
@@ -280,6 +281,11 @@ public sealed class ComputerBackupSession : IVmBackupSession
             log.Info($"Disk #{skipped.Number} ({skipped.Model}) is not backed up: {skipped.Skipped}.");
         }
 
+        // Its cards for the data path: those with addresses; a card with a gateway carries the default route.
+        NetworkHost = new Engine.DataPathHost(
+            [.. descriptor.Nics.Where(n => n.Addresses.Count > 0).Select(n => new Core.Proxies.HostInterface(n.Name ?? n.Mac ?? "network card", n.Addresses, n.SpeedBitsPerSecond, n.Gateways.Count > 0))],
+            remoteAddress,
+            serverAddress);
         Metadata = new VmMetadataBlob(MachineProtocol.DescriptorFormat, JsonSerializer.SerializeToUtf8Bytes(descriptor, AgentJson.Options));
         SnapshotId = report.SnapshotSetId ?? string.Empty;
         var failed = report.Writers.Where(w => w.Failure is not null || !string.Equals(w.State, "Stable", StringComparison.OrdinalIgnoreCase) && !w.State.StartsWith("Waiting", StringComparison.OrdinalIgnoreCase)).ToList();
@@ -292,6 +298,8 @@ public sealed class ComputerBackupSession : IVmBackupSession
     }
 
     public VmDescriptor Vm { get; }
+
+    public Engine.DataPathHost? NetworkHost { get; }
 
     public IReadOnlyList<SnapshotDisk> Disks { get; }
 

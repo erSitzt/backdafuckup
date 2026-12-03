@@ -115,7 +115,9 @@ Choose a view:
 - **Collapsed:** each route as one line of machines and hops. A bar under each machine shows how busy it was; the hops
   move while data flows. Hover over a machine or a hop for its numbers.
 - **Stages:** the machines in columns from the source to the target, with a table of every hop.
-- **Networks:** the same, sorted into the networks (IP subnets) the hops use, with the network interface at each end.
+- **Networks:** the same, sorted into the networks (IP subnets) the hops use, with the network interface at each end. A
+  subnet that lies inside a wider one of the same view counts as that network: a server set up with 192.0.2.0/24 and a
+  proxy set up with 192.0.2.128/25 share one band. A computer shows the network cards its agent reported.
 
 For each hop:
 - **Ø since start:** the bytes it carried, divided by the time it carried data. A hop that served one VM of six is not

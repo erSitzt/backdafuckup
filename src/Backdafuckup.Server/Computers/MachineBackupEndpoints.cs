@@ -186,8 +186,16 @@ public static class MachineBackupEndpoints
         });
     }
 
-    private static async Task<MachineOperation?> OperationAsync(Guid op, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
-        await agents.AuthenticateCachedAsync(http.Request.Headers[AgentProtocol.KeyHeader], ct) is { } agentId ? backups.Find(op, agentId) : null;
+    private static async Task<MachineOperation?> OperationAsync(Guid op, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct)
+    {
+        if (await agents.AuthenticateCachedAsync(http.Request.Headers[AgentProtocol.KeyHeader], ct) is not { } agentId || backups.Find(op, agentId) is not { } operation)
+        {
+            return null;
+        }
+
+        operation.Connected(http.Connection.RemoteIpAddress, http.Connection.LocalIpAddress);
+        return operation;
+    }
 
     /// <summary>410: the operation is over (or the key unknown); the agent drops its shadow copies.</summary>
     private static IResult Gone() => Results.Problem("The computer backup is not running (any more).", statusCode: StatusCodes.Status410Gone);

@@ -427,6 +427,9 @@ public sealed class MachineNic
     public List<string> DnsServers { get; set; } = new List<string>();
 
     public string? Driver { get; set; }
+
+    /// <summary>The link speed in bits per second, when the card reports one (for the data path view).</summary>
+    public long? SpeedBitsPerSecond { get; set; }
 }
 
 public sealed class MachineDriver

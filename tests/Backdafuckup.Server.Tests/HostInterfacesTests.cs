@@ -116,6 +116,35 @@ public sealed class HostInterfacesTests
     }
 
     [Fact]
+    public async Task A_computers_hops_get_the_cards_its_agent_reported_once_its_backup_said_them()
+    {
+        var proxyId = Guid.NewGuid();
+        var pool = new Proxies([new ProxyInfo(proxyId, "proxy-a", null, null, null, [], Interfaces: Proxy, Addresses: ["10.0.1.21", "10.20.1.21"], RemoteAddress: "10.0.1.21",
+            ServerAddress: "10.0.1.5")]);
+        var interfaces = new DataPathInterfaces(pool, new FakeTimeProvider())
+        {
+            OwnInterfaces = () => [new HostInterface("Ethernet0", ["10.0.1.5/24"], 10_000_000_000, true), new HostInterface("Ethernet1", ["10.30.3.146/24"], 10_000_000_000, false)],
+            RouteLookup = _ => IPAddress.Parse("10.30.3.146"),
+        };
+        var computer = DataPathNode.Source("computer-1", "PC-07", "agent", "computer:computer-1");
+        var direct = new DataPathLeg(computer, DataPathNode.Proxy(proxyId, "proxy-a"), "data port", DataPathMeasure.Read);
+        Assert.Equal((null, null), await interfaces.ForAsync(direct, CancellationToken.None));
+
+        // Its cards: the one in the proxy's subnet carries the data port hop; the one with the default route the hop to the
+        // server, which it reaches at the address its requests came in on (not where the route back would go).
+        interfaces.Remember("computer:computer-1", new DataPathHost(
+            [new HostInterface("Ethernet", ["10.20.1.77/24"], 1_000_000_000, DefaultRoute: true), new HostInterface("vEthernet (WSL)", ["192.168.80.1/20"], null, DefaultRoute: false)],
+            "10.20.1.77",
+            "10.0.1.5"));
+        Assert.Equal(
+            (new DataPathInterfaceDto("Ethernet", "10.20.1.77", "10.20.1.0/24", 1_000_000_000), new DataPathInterfaceDto("ens224", "10.20.1.21", "10.20.1.0/24", 10_000_000_000)),
+            await interfaces.ForAsync(direct, CancellationToken.None));
+        Assert.Equal(
+            (new DataPathInterfaceDto("Ethernet", "10.20.1.77", "10.20.1.0/24", 1_000_000_000), new DataPathInterfaceDto("Ethernet0", "10.0.1.5", "10.0.1.0/24", 10_000_000_000)),
+            await interfaces.ForAsync(new DataPathLeg(computer, DataPathNode.Server, "agent-vss", DataPathMeasure.Read), CancellationToken.None));
+    }
+
+    [Fact]
     public async Task An_array_snapshot_is_read_over_the_storage_network_from_the_portal_in_the_proxys_subnet()
     {
         var proxyId = Guid.NewGuid();

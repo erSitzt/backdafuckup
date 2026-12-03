@@ -109,6 +109,18 @@ public sealed class MachineOperation : IDisposable
 
     internal void Touch() => Interlocked.Exchange(ref _lastSeenTicks, _time.GetUtcNow().UtcTicks);
 
+    /// <summary>The agent's address as its last request came in, and this server's address it came in on (for the data path).</summary>
+    public (string? Agent, string? Server) Addresses { get; private set; }
+
+    internal void Connected(System.Net.IPAddress? agent, System.Net.IPAddress? server)
+    {
+        static string? Plain(System.Net.IPAddress? address) => address is null ? null : address.IsIPv4MappedToIPv6 ? address.MapToIPv4().ToString() : address.ToString();
+        if (Plain(server) is { } here)
+        {
+            Addresses = (Plain(agent), here);
+        }
+    }
+
     // ------------------------------------------------------------------------------------------------- the server side
 
     /// <summary>Waits for the agent's shadow copies, failing when the agent goes silent for <see cref="MachineBackups.SilenceLimit"/>.</summary>

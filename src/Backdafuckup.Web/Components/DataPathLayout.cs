@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using Backdafuckup.Contracts;
 using Backdafuckup.Web.Services;
 
@@ -22,7 +23,11 @@ public sealed class DataPathLayout
         Metadata = path.Edges.Where(e => e.Kind == DataPathEdgeKinds.Metadata && _nodes.ContainsKey(e.From) && _nodes.ContainsKey(e.To)).ToList();
         Chains = BuildChains();
         Columns = BuildColumns();
+        _networks = BuildNetworks();
     }
+
+    /// <summary>Each subnet the interfaces name, and the network it belongs to (the widest named subnet that holds it).</summary>
+    private readonly Dictionary<string, string> _networks;
 
     public DataPathDto Path { get; }
 
@@ -46,13 +51,17 @@ public sealed class DataPathLayout
 
     /// <summary>
     /// The network band of a node: the subnet of the interface its data leaves (or arrives) by, else that of its metadata (the
-    /// server, reached by a proxy's control connection); null: not resolved, or a hop on one machine.
+    /// server, reached by a proxy's control connection); null: not resolved, or a hop on one machine. Subnets that lie in
+    /// another named one are that network (a server in 192.0.2.0/24 and a proxy configured with 192.0.2.128/25 are one LAN).
     /// </summary>
-    public string? Band(string nodeId) =>
+    public string? Band(string nodeId) => Network(
         _data.Where(e => e.From == nodeId).Select(e => e.FromInterface?.Subnet).FirstOrDefault(s => s is not null)
         ?? _data.Where(e => e.To == nodeId).Select(e => e.ToInterface?.Subnet).FirstOrDefault(s => s is not null)
         ?? Metadata.Where(e => e.To == nodeId).Select(e => e.ToInterface?.Subnet).FirstOrDefault(s => s is not null)
-        ?? Metadata.Where(e => e.From == nodeId).Select(e => e.FromInterface?.Subnet).FirstOrDefault(s => s is not null);
+        ?? Metadata.Where(e => e.From == nodeId).Select(e => e.FromInterface?.Subnet).FirstOrDefault(s => s is not null));
+
+    /// <summary>The network a subnet belongs to: the widest subnet of the path's interfaces that holds it, else itself.</summary>
+    public string? Network(string? subnet) => subnet is null ? null : _networks.GetValueOrDefault(subnet, subnet);
 
     /// <summary>The column of a node: its stage, or for one that only exchanges metadata, that of the first machine it talks to.</summary>
     public int ColumnOf(string nodeId) =>
@@ -68,11 +77,56 @@ public sealed class DataPathLayout
         var edges = _data.Concat(Metadata).ToList();
         foreach (var subnet in Chains.SelectMany(c => c.Nodes).Concat(MetadataOnly).Select(n => Band(n.Id)).OfType<string>().Distinct(StringComparer.Ordinal))
         {
-            var interfaces = edges.SelectMany(e => new[] { e.FromInterface, e.ToInterface }).OfType<DataPathInterfaceDto>().Where(i => i.Subnet == subnet).ToList();
+            var interfaces = edges.SelectMany(e => new[] { e.FromInterface, e.ToInterface }).OfType<DataPathInterfaceDto>().Where(i => Network(i.Subnet) == subnet).ToList();
             bands.Add((subnet, interfaces.Select(i => i.Name).Where(n => n.Length > 0).Distinct(StringComparer.Ordinal).ToList(), interfaces.Max(i => i.SpeedBitsPerSecond)));
         }
 
         return bands;
+    }
+
+    private Dictionary<string, string> BuildNetworks()
+    {
+        var subnets = _data.Concat(Metadata).SelectMany(e => new[] { e.FromInterface?.Subnet, e.ToInterface?.Subnet }).OfType<string>()
+            .Distinct(StringComparer.Ordinal).Select(s => (Text: s, Parsed: ParseCidr(s))).Where(s => s.Parsed is not null).ToList();
+        var networks = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (text, parsed) in subnets)
+        {
+            var widest = subnets.Where(o => Holds(o.Parsed!.Value, parsed!.Value)).OrderBy(o => o.Parsed!.Value.Prefix).ThenBy(o => o.Text, StringComparer.Ordinal).First();
+            networks[text] = widest.Text;
+        }
+
+        return networks;
+    }
+
+    private static (IPAddress Address, int Prefix)? ParseCidr(string cidr)
+    {
+        var parts = cidr.Split('/');
+        return parts.Length == 2 && IPAddress.TryParse(parts[0], out var address) && int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var prefix)
+               && prefix <= address.GetAddressBytes().Length * 8
+            ? (address, prefix)
+            : null;
+    }
+
+    /// <summary>Whether <paramref name="wide"/> holds all of <paramref name="narrow"/>.</summary>
+    private static bool Holds((IPAddress Address, int Prefix) wide, (IPAddress Address, int Prefix) narrow)
+    {
+        if (wide.Address.AddressFamily != narrow.Address.AddressFamily || wide.Prefix > narrow.Prefix)
+        {
+            return false;
+        }
+
+        var a = wide.Address.GetAddressBytes();
+        var b = narrow.Address.GetAddressBytes();
+        for (var bit = 0; bit < wide.Prefix; bit++)
+        {
+            var mask = (byte)(0x80 >> (bit % 8));
+            if ((a[bit / 8] & mask) != (b[bit / 8] & mask))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>"Ø 94 MB/s" (or the transport alone when not recorded).</summary>

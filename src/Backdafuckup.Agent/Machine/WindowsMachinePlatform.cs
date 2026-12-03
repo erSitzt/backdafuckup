@@ -227,6 +227,19 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
         return good;
     }
 
+    /// <summary>The card's link speed; null when it reports none (or throws, as some virtual cards do).</summary>
+    private static long? Speed(NetworkInterface nic)
+    {
+        try
+        {
+            return nic.Speed > 0 ? nic.Speed : null;
+        }
+        catch (Exception ex) when (ex is NetworkInformationException or PlatformNotSupportedException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     private static bool Try(Action read)
     {
         try
@@ -531,6 +544,7 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
                 Gateways = properties.GatewayAddresses.Select(g => g.Address.ToString()).ToList(),
                 DnsServers = properties.DnsAddresses.Where(a => a.AddressFamily == AddressFamily.InterNetwork).Select(a => a.ToString()).ToList(),
                 Driver = nic.Description,
+                SpeedBitsPerSecond = Speed(nic),
             });
         }
 

@@ -259,6 +259,18 @@ public sealed class DataPathRecorder
     /// </summary>
     internal Func<DataPathNode, (DataPathNode Node, string Transport)?>? Backing { get; init; }
 
+    /// <summary>Takes a machine's cards for the interfaces of its hops (a computer's, as its agent reported them).</summary>
+    internal Action<string, DataPathHost>? Hosts { get; init; }
+
+    /// <summary>A computer's cards, as its agent reported them with the backup: the interfaces of its hops are looked up in them.</summary>
+    public void Remember(string machine, DataPathHost host)
+    {
+        if (!Discards)
+        {
+            Hosts?.Invoke(machine, host);
+        }
+    }
+
     /// <summary>The route of a disk, object, archive or restore is decided: its legs join the path, and its counters are read from now on.</summary>
     public DataFlow Begin(DataPathRoute route)
     {
@@ -981,7 +993,7 @@ public sealed class DataPaths : IDisposable
     public async Task<DataPathRecorder> StartAsync(Guid sessionId, CancellationToken cancellationToken)
     {
         var recording = await _settings.RecordingAsync(cancellationToken).ConfigureAwait(false);
-        var recorder = _recorders.GetOrAdd(sessionId, id => new DataPathRecorder(id, recording, _time) { Backing = _interfaces.BackingOf });
+        var recorder = _recorders.GetOrAdd(sessionId, id => new DataPathRecorder(id, recording, _time) { Backing = _interfaces.BackingOf, Hosts = _interfaces.Remember });
         if (recording)
         {
             lock (_timerLock)

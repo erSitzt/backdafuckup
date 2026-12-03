@@ -1247,6 +1247,11 @@ internal sealed class VmBackupTask(
         UpdateDisk(disk.Key, d => d with { Transport = reader.TransportName });
 
         // The data path (spec 2026-11-27-1346): the route each branch takes, as a flow of this disk.
+        if (backup is INetworkHostSession { NetworkHost: { } networkHost })
+        {
+            _dataPath.Remember(ComputerMachine, networkHost);
+        }
+
         var sourceNode = _arrayLease is { } arraySource ? ArraySourceNode(disk, arraySource) : SourceNode(disk);
         var (repositoryNode, bucketNode) = RepositoryNodes(writer);
         DataPathRoute ToStore(DataPathRoute route, DataPathNode from, string transport)
@@ -1296,14 +1301,15 @@ internal sealed class VmBackupTask(
             {
                 sending.DirectChanged = path =>
                 {
+                    // The route given up goes from the view unless data went that way.
                     if (path is null)
                     {
-                        BeginFlow(disk.Key, hereRoute);
+                        ReplaceFlow(disk.Key, hereRoute);
                         return;
                     }
 
                     var proxy = DataPathNode.Proxy(path.ProxyId, path.ProxyName, path.Endpoint);
-                    BeginFlow(disk.Key, ToStore(new DataPathRoute().Data(origin, proxy, "data port", DataPathMeasure.Read), proxy, "local").Metadata(origin).Metadata(proxy));
+                    ReplaceFlow(disk.Key, ToStore(new DataPathRoute().Data(origin, proxy, "data port", DataPathMeasure.Read), proxy, "local").Metadata(origin).Metadata(proxy));
                 };
             }
 
@@ -1618,9 +1624,12 @@ internal sealed class VmBackupTask(
         _ => kind,
     }) + (onHolder ? "-direct" : string.Empty);
 
+    /// <summary>A computer on the data path: its cards are those its agent reported (<see cref="DataPathInterfaces.Remember"/>).</summary>
+    private string ComputerMachine => $"computer:{vm.NativeId}";
+
     /// <summary>Where a disk comes from on the data path: the computer itself, else the pool's storage the disk is on.</summary>
     private DataPathNode SourceNode(SnapshotDisk disk) => job.Connection.Kind == HypervisorKind.Computers
-        ? DataPathNode.Source(vm.NativeId, vm.CachedName, "agent")
+        ? DataPathNode.Source(vm.NativeId, vm.CachedName, "agent", ComputerMachine)
         : string.IsNullOrEmpty(disk.StorageName)
             ? DataPathNode.Source($"{job.ConnectionId:N}", Pool)
             : DataPathNode.Source($"{job.ConnectionId:N}/{disk.StorageName}", disk.StorageName, Pool);
@@ -1652,6 +1661,22 @@ internal sealed class VmBackupTask(
     private string ProxyName(IProxyHostedWriter hosted) =>
         proxies?.Connected().FirstOrDefault(p => p.Id == hosted.HostProxyId)?.Name
         ?? (hosted.HostName.StartsWith("proxy ", StringComparison.Ordinal) ? hosted.HostName["proxy ".Length..] : hosted.HostName);
+
+    /// <summary>The disk takes another route while it runs: the flow of the one given up goes from the path unless data went that way.</summary>
+    private void ReplaceFlow(string diskKey, DataPathRoute route)
+    {
+        DataFlow? previous;
+        lock (_metricsLock)
+        {
+            _flows.TryGetValue(diskKey, out previous);
+        }
+
+        var flow = BeginFlow(diskKey, route);
+        if (previous is not null && !ReferenceEquals(previous, flow))
+        {
+            _dataPath.Abandon(previous);
+        }
+    }
 
     /// <summary>The disk's route is decided: its flow replaces one it had (a refused route abandoned before).</summary>
     private DataFlow BeginFlow(string diskKey, DataPathRoute route)

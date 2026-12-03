@@ -42,11 +42,12 @@ public sealed partial class ApiIntegrationTests
             Assert.Contains(holder.Log, l => l.Contains("the agent upload from 127.0.0.1:", StringComparison.Ordinal) && l.Contains(" chunk(s), ", StringComparison.Ordinal));
             await AssertComputerPointAsync(client, repository, job, agent, system, data);
 
-            // The data path: from the computer through the data port to the proxy, which stores locally; no repository lane.
+            // The data path: from the computer through the data port to the proxy, which stores locally; the route through the
+            // server, set out first, is gone.
             var (path, _) = await LatestDataPathAsync(client, job);
             var port = Assert.Single(path.Edges, e => e.Transport == "data port" && e.Bytes > 0);
             Assert.Equal("direct-repo", path.Nodes.Single(n => n.Id == port.To).Name);
-            Assert.DoesNotContain(path.Edges, e => e.Transport == "repository lane" && e.Bytes > 0);
+            Assert.DoesNotContain(path.Edges, e => e.Transport is "repository lane" or "agent-vss");
 
             // Incremental: two changed chunks travel, directly again.
             RandomNumberGenerator.Fill(system.AsSpan((5 << 20) + 3, 64));
