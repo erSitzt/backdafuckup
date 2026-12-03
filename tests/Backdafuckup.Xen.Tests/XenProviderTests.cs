@@ -857,6 +857,30 @@ public sealed class XenProviderTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task An_hvm_vm_boots_from_its_first_disk_whichever_disk_carries_the_bootable_flag_and_a_pv_vm_from_the_marked_one()
+    {
+        // Xen Orchestra sets the bootable flag on a data disk it adds when it creates a VM; the BIOS still boots disk 0.
+        var (vmUuid, disks) = _pool.AddVm("app06", DiskSize, DiskSize);
+        _pool.SetBootable(disks[0], false);
+        _pool.SetBootable(disks[1], true);
+        await using var session = await Provider().OpenAsync(Settings(), Ct);
+
+        Assert.Equal([("0", true), ("1", false)], (await ((IVmDiskSource)session).GetVmDisksAsync(vmUuid, Ct))!.Select(d => (d.Key, d.Bootable)));
+        await using (var backup = await session.BeginBackupAsync(Request(vmUuid) with { Disks = new VmDiskSelection(true, []) }, Log, _ledger, Ct))
+        {
+            Assert.Equal(["0"], backup.Disks.Select(d => d.Key));
+            Assert.True(backup.Disks[0].Bootable);
+            Assert.False(Assert.Single(backup.ExcludedDisks).Bootable);
+            Assert.Contains(_log, l => l.Contains("The job backs up only the system disk of app06: app06 disk 0 (0, 8 MiB).", StringComparison.Ordinal));
+            await backup.CommitAsync(Log, Ct);
+        }
+
+        // A PV guest boots from the disk marked bootable (pygrub reads it).
+        _pool.SetBootable(disks[1], true, pv: true);
+        Assert.Equal([("0", false), ("1", true)], (await ((IVmDiskSource)session).GetVmDisksAsync(vmUuid, Ct))!.Select(d => (d.Key, d.Bootable)));
+    }
+
+    [Fact]
     public async Task A_nearly_full_storage_is_not_snapshotted_and_the_guest_is_not_frozen()
     {
         var (vmUuid, _) = _pool.AddVm("sql03", DiskSize);

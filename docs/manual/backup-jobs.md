@@ -92,7 +92,8 @@ follow their job.
 - **Disks:** which disks of this VM the backup reads. The job has no setting of its own for this.
   - **All disks:** the default.
   - **Only the system disk:** the disk the VM boots from, marked *System disk*. On vSphere this is the disk in slot
-    `scsi0:0`, otherwise the first disk.
+    `scsi0:0`, otherwise the first disk. On XCP-ng it is the first disk (device 0) of a VM in HVM mode, which is how
+    Windows and most Linux VMs run; only a PV VM boots from the disk marked bootable.
   - **Leave out selected disks:** tick the disks to leave out. The list comes from the pool or vCenter when you open the
     tab. A disk added to the VM later is backed up. Disks that no backup reads (marked `[NOBAK]`, independent disks)
     cannot be ticked.

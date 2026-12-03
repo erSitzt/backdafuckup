@@ -297,7 +297,7 @@ internal sealed class XenInstantRecovery(XenHypervisorSession owner)
                 var vbd = await Xapi.GetRecordAsync("VBD", vbdRef, cancellationToken).ConfigureAwait(false);
                 if (!XapiRecord.IsNullRef(vbd.Str("VDI")) && (await Xapi.GetRecordAsync("VDI", vbd.Str("VDI"), cancellationToken).ConfigureAwait(false)).Str("uuid") == vdiUuid)
                 {
-                    await Xapi.CallAsync("VBD.destroy", cancellationToken, vbdRef).ConfigureAwait(false);
+                    await XenImportedVm.DestroyVbdAsync(Xapi, vmRef, vbdRef, cancellationToken).ConfigureAwait(false);
                 }
             }
 

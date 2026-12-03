@@ -108,7 +108,8 @@ internal sealed class XenBackupSession : IVmBackupSession, Backdafuckup.Core.Arr
         var snapshotStorages = new HashSet<string>(StringComparer.Ordinal);
         var diskCount = 0;
         var attached = await DisksAsync(xapi, vm, storages, cancellationToken).ConfigureAwait(false);
-        var choice = VmDiskSelection.Choose(request.Disks, [.. attached.Where(a => !Marked(a.Vdi)).Select(a => Candidate(a.Vbd, a.Vdi))], vm.Str("name_label"));
+        var bootDisk = BootDiskKey(vm, attached);
+        var choice = VmDiskSelection.Choose(request.Disks, [.. attached.Where(a => !Marked(a.Vdi)).Select(a => Candidate(a.Vbd, a.Vdi, bootDisk))], vm.Str("name_label"));
         Report(choice, log);
         if (choice.NothingLeft)
         {
@@ -124,7 +125,7 @@ internal sealed class XenBackupSession : IVmBackupSession, Backdafuckup.Core.Arr
             {
                 var key = vbd.Str("userdevice");
                 excluded.Add((vbd.Str("VDI"), new SnapshotDisk(
-                    key, vdi.Str("uuid"), string.Empty, vdi.Str("name_label"), vdi.Long("virtual_size"), vbd.Bool("bootable"),
+                    key, vdi.Str("uuid"), string.Empty, vdi.Str("name_label"), vdi.Long("virtual_size"), key == bootDisk,
                     storage.Str("uuid"), storage.Str("name_label"), new Dictionary<string, string> { ["srType"] = storage.Str("type"), ["userdevice"] = key })
                 {
                     Exclusion = marked ? DiskExclusions.Marker : DiskExclusions.Job,
@@ -350,7 +351,7 @@ internal sealed class XenBackupSession : IVmBackupSession, Backdafuckup.Core.Arr
                     snapVdi.Str("uuid"),
                     source.Str("name_label"),
                     snapVdi.Long("virtual_size"),
-                    vbd.Bool("bootable"),
+                    key == bootDisk,
                     sr.Str("uuid"),
                     sr.Str("name_label"),
                     new Dictionary<string, string> { ["srType"] = sr.Str("type"), ["userdevice"] = key });
@@ -478,8 +479,25 @@ internal sealed class XenBackupSession : IVmBackupSession, Backdafuckup.Core.Arr
     /// <summary>Whether the disk's name carries the marker [NOBAK]: no backup reads it.</summary>
     internal static bool Marked(JsonObject vdi) => vdi.Str("name_label").Contains(XenTags.ExcludeDiskMarker, StringComparison.Ordinal);
 
-    internal static VmDiskCandidate Candidate(JsonObject vbd, JsonObject vdi) =>
-        new(vbd.Str("userdevice"), vdi.Str("uuid"), vdi.Str("name_label"), vdi.Long("virtual_size"), vbd.Bool("bootable"));
+    internal static VmDiskCandidate Candidate(JsonObject vbd, JsonObject vdi, string? bootDisk) =>
+        new(vbd.Str("userdevice"), vdi.Str("uuid"), vdi.Str("name_label"), vdi.Long("virtual_size"), vbd.Str("userdevice") == bootDisk);
+
+    /// <summary>
+    /// The device number of the disk the VM boots from, among its disks by device number. An HVM guest (HVM_boot_policy set:
+    /// Windows and most Linux VMs) boots from its first disk: XAPI reads the VBDs' bootable flag for PV guests only, and
+    /// tools set it on other disks too (Xen Orchestra on a data disk added when it creates the VM). A PV guest boots from the
+    /// disk marked bootable, else the first. Null: the VM has no disk.
+    /// </summary>
+    internal static string? BootDiskKey(JsonObject vm, IReadOnlyList<(JsonObject Vbd, JsonObject Vdi, JsonObject Storage)> disks)
+    {
+        if (disks.Count == 0)
+        {
+            return null;
+        }
+
+        var marked = vm.Str("HVM_boot_policy").Length == 0 ? disks.Where(d => d.Vbd.Bool("bootable")).Select(d => d.Vbd).FirstOrDefault() : null;
+        return (marked ?? disks[0].Vbd).Str("userdevice");
+    }
 
     /// <summary>Writes what the job's choice of disks says into the session log.</summary>
     private static void Report(VmDiskChoice choice, IOperationLog log)

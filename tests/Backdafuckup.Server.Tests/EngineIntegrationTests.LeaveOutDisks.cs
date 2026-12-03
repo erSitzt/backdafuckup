@@ -34,6 +34,8 @@ public sealed partial class EngineIntegrationTests
         var vbds = _pool.Records("VBD").Where(b => b.Str("VM") == RefOf("VM", restored.Str("uuid")) && b.Str("type") == "Disk").ToList();
         Assert.Equal("0", Assert.Single(vbds).Str("userdevice"));
         Assert.DoesNotContain(_pool.Records("VDI"), v => v.Str("name_label").EndsWith("(stand-in)", StringComparison.Ordinal));
+        // The import gave the halted VM's disks as attached; the reset let the stand-in's VBD go.
+        Assert.Equal([restored.Str("uuid")], _pool.PowerStateResets);
         var log = await LogAsync(restore.Id);
         Assert.Contains(log, m => m.EndsWith("The disk(s) files02 scratch [NOBAK] are not in the restore point and are left out of the restored VM.", StringComparison.Ordinal));
         Assert.Contains(log, m => m.Contains("needs \"nofail\" for them in /etc/fstab", StringComparison.Ordinal));

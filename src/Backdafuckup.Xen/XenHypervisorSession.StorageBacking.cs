@@ -22,7 +22,8 @@ internal sealed partial class XenHypervisorSession : IStorageBackingSource, ISto
         var vm = await Xapi.GetRecordAsync("VM", vmRef, cancellationToken).ConfigureAwait(false);
         var attached = (await XenBackupSession.DisksAsync(Xapi, vm, new Dictionary<string, System.Text.Json.Nodes.JsonObject>(StringComparer.Ordinal), cancellationToken).ConfigureAwait(false))
             .Where(d => !XenBackupSession.Marked(d.Vdi)).ToList();
-        var choice = Core.Hypervisor.VmDiskSelection.Choose(disks, [.. attached.Select(d => XenBackupSession.Candidate(d.Vbd, d.Vdi))], vm.Str("name_label"));
+        var bootDisk = XenBackupSession.BootDiskKey(vm, attached);
+        var choice = Core.Hypervisor.VmDiskSelection.Choose(disks, [.. attached.Select(d => XenBackupSession.Candidate(d.Vbd, d.Vdi, bootDisk))], vm.Str("name_label"));
         return [.. attached.Where(d => !choice.Excluded.Contains(d.Vbd.Str("userdevice"))).Select(d => d.Storage.Str("uuid")).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
     }
 
@@ -37,8 +38,9 @@ internal sealed partial class XenHypervisorSession : IStorageBackingSource, ISto
 
         var vm = await Xapi.GetRecordAsync("VM", vmRef, cancellationToken).ConfigureAwait(false);
         var attached = await XenBackupSession.DisksAsync(Xapi, vm, new Dictionary<string, System.Text.Json.Nodes.JsonObject>(StringComparer.Ordinal), cancellationToken).ConfigureAwait(false);
+        var bootDisk = XenBackupSession.BootDiskKey(vm, attached);
         return [.. attached.Select(d => new Core.Hypervisor.VmDiskInfo(
-            d.Vbd.Str("userdevice"), d.Vdi.Str("uuid"), d.Vdi.Str("name_label"), d.Vdi.Long("virtual_size"), d.Vbd.Bool("bootable"), d.Storage.Str("name_label"),
+            d.Vbd.Str("userdevice"), d.Vdi.Str("uuid"), d.Vdi.Str("name_label"), d.Vdi.Long("virtual_size"), d.Vbd.Str("userdevice") == bootDisk, d.Storage.Str("name_label"),
             XenBackupSession.Marked(d.Vdi) ? $"its name contains {XenTags.ExcludeDiskMarker}" : null))];
     }
 

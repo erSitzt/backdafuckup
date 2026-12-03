@@ -192,6 +192,7 @@ public sealed class FakeXenPool : IAsyncDisposable
                 ["VBDs"] = new JsonArray(),
                 ["VIFs"] = new JsonArray(),
                 ["other_config"] = new JsonObject(),
+                ["HVM_boot_policy"] = "BIOS order",
                 ["HVM_boot_params"] = new JsonObject { ["firmware"] = "uefi" },
                 ["platform"] = new JsonObject { ["secureboot"] = "false" },
                 ["VTPMs"] = new JsonArray(),
@@ -639,6 +640,7 @@ public sealed class FakeXenPool : IAsyncDisposable
             ("VM", "snapshot") => Snapshot(S(1), S(2), p.Count > 3 ? (JsonArray)p[3]! : null),
             ("VM", "checkpoint") => Checkpoint(S(1), S(2)),
             ("VM", "destroy") => DestroyVm(S(1)),
+            ("VM", "power_state_reset") => PowerStateReset(S(1)),
             ("VM", "set_name_label") => Set(Get("VM", S(1)), "name_label", S(2)),
             ("VM", "set_affinity") => Set(Get("VM", S(1)), "affinity", S(2)),
             ("VM", "set_ha_restart_priority") => Set(Get("VM", S(1)), "ha_restart_priority", S(2)),
@@ -766,6 +768,26 @@ public sealed class FakeXenPool : IAsyncDisposable
         lock (_lock)
         {
             Get("VDI", RefByUuid("VDI", vdiUuid))["name_label"] = name;
+        }
+    }
+
+    /// <summary>
+    /// Sets the bootable flag of the VBDs of a disk (Xen Orchestra, for one, sets it on a data disk added when it creates the
+    /// VM), and with <paramref name="pv"/> makes its VM a PV guest, which boots from the disk so marked.
+    /// </summary>
+    public void SetBootable(string vdiUuid, bool bootable, bool pv = false)
+    {
+        lock (_lock)
+        {
+            var vdiRef = RefByUuid("VDI", vdiUuid);
+            foreach (var vbd in _tables["VBD"].Values.Select(v => v.AsObject()).Where(v => v["VDI"]?.GetValue<string>() == vdiRef))
+            {
+                vbd["bootable"] = bootable;
+                if (pv)
+                {
+                    Get("VM", vbd["VM"]!.GetValue<string>())["HVM_boot_policy"] = string.Empty;
+                }
+            }
         }
     }
 
@@ -1255,6 +1277,32 @@ public sealed class FakeXenPool : IAsyncDisposable
         return null;
     }
 
+    /// <summary>The UUIDs of the VMs whose power state was reset (VM.power_state_reset), in call order.</summary>
+    public List<string> PowerStateResets { get; } = [];
+
+    /// <summary>
+    /// Like XAPI: sets the VM halted and its devices detached, in the database only. XAPI refuses it for a VM whose domain
+    /// runs; the fake for a VM that is Running or Paused.
+    /// </summary>
+    private JsonNode? PowerStateReset(string vmRef)
+    {
+        var vm = Get("VM", vmRef);
+        if (vm["power_state"]?.GetValue<string>() is "Running" or "Paused")
+        {
+            throw new FakeXapiError("OPERATION_NOT_ALLOWED", "the VM is running");
+        }
+
+        vm["power_state"] = "Halted";
+        foreach (var vbdRef in ((JsonArray)vm["VBDs"]!).Select(n => n!.GetValue<string>()))
+        {
+            Get("VBD", vbdRef)["currently_attached"] = false;
+            Get("VBD", vbdRef)["reserved"] = false;
+        }
+
+        PowerStateResets.Add(vm["uuid"]!.GetValue<string>());
+        return null;
+    }
+
     private JsonNode? DestroyVm(string vmRef)
     {
         var vm = Get("VM", vmRef);
@@ -1445,7 +1493,11 @@ public sealed class FakeXenPool : IAsyncDisposable
         {
             var oldUuid = vbd["vdi_uuid"]!.GetValue<string>();
             var newUuid = vdiMap.TryGetValue(oldUuid, out var mapped) ? mapped : throw new FakeXapiError("VDI_MISSING", oldUuid);
-            AddVbd(vmRef, RefByUuid("VDI", newUuid), vbd["userdevice"]!.GetValue<string>(), vbd["bootable"]!.GetValue<bool>());
+            var vbdRef = AddVbd(vmRef, RefByUuid("VDI", newUuid), vbd["userdevice"]!.GetValue<string>(), vbd["bootable"]!.GetValue<bool>());
+
+            // Like XAPI (XCP-ng 8.3, metadata of a VM that ran at the backup): the new, halted VM's disks come "attached", so
+            // XAPI refuses VBD.destroy until VM.power_state_reset.
+            Get("VBD", vbdRef)["currently_attached"] = true;
         }
 
         foreach (var vif in ((JsonArray)export["vifs"]!).OfType<JsonObject>())

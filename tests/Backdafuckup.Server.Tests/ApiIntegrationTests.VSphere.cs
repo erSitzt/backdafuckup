@@ -116,6 +116,7 @@ public sealed partial class ApiIntegrationTests
 
             var run = await RunVsphereJobAsync(client, job.Id);
             Assert.Contains(run.Log, l => l.Contains("app02: Hard disk 2 (scsi0:1) is not backed up: the job leaves it out. It is in the VM's snapshot all the same, but not read", StringComparison.Ordinal));
+            Assert.DoesNotContain(run.Log, l => l.Contains("app02: app02:", StringComparison.Ordinal));
             Assert.Contains(run.Log, l => l.Contains("Settings that differ from the job: leaves out the disks Hard disk 2.", StringComparison.Ordinal));
             var point = Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!);
             Assert.Equal(["scsi0:0", "scsi0:2"], point.Disks.Select(d => d.Key).Order(StringComparer.Ordinal));

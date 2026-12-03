@@ -306,13 +306,9 @@ internal sealed class XenRestoreSession(XenHypervisorSession owner, XapiSession 
     /// <summary>Detaches a stand-in from the new VM and removes it.</summary>
     private async Task RemoveStandInAsync(JsonObject vm, string vdiRef, CancellationToken cancellationToken)
     {
-        foreach (var vbdRef in vm.Set("VBDs"))
+        if (await XenImportedVm.VbdOfAsync(xapi, vm, vdiRef, cancellationToken).ConfigureAwait(false) is { } vbdRef)
         {
-            var vbd = await xapi.GetRecordAsync("VBD", vbdRef, cancellationToken).ConfigureAwait(false);
-            if (vbd.Str("VDI") == vdiRef)
-            {
-                await xapi.CallAsync("VBD.destroy", cancellationToken, vbdRef).ConfigureAwait(false);
-            }
+            await XenImportedVm.DestroyVbdAsync(xapi, _vmRef!, vbdRef, cancellationToken).ConfigureAwait(false);
         }
 
         await xapi.CallAsync("VDI.destroy", cancellationToken, vdiRef).ConfigureAwait(false);

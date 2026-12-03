@@ -226,11 +226,11 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
         {
             if (disk.Exclusion == DiskExclusions.Job)
             {
-                log.Info($"{vm.Name}: {disk.Name} ({disk.Key}) is not backed up: the job leaves it out. It is in the VM's snapshot all the same, but not read; a restore creates it empty.");
+                log.Info($"{disk.Name} ({disk.Key}) is not backed up: the job leaves it out. It is in the VM's snapshot all the same, but not read; a restore creates it empty.");
             }
             else
             {
-                log.Warning($"{vm.Name}: {disk.Name} is not backed up ({disk.Locator["reason"]}); a restore creates it empty.");
+                log.Warning($"{disk.Name} ({disk.Key}) is not backed up ({disk.Locator["reason"]}); a restore creates it empty.");
             }
         }
 
@@ -243,7 +243,7 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
         {
             var enable = await vim.StartTaskAsync("ReconfigVM_Task", vm.Ref, cancellationToken, VimXml.E("spec", VimXml.E("changeTrackingEnabled", "true"))).ConfigureAwait(false);
             await vim.WaitForTaskAsync(enable, cancellationToken).ConfigureAwait(false);
-            log.Info($"{vm.Name}: changed block tracking switched on; this backup reads all allocated blocks, the next ones only the changes.");
+            log.Info($"Changed block tracking switched on; this backup reads all allocated blocks, the next ones only the changes.");
         }
 
         var datastores = await DatastoreNamesAsync(vim, usable.Select(d => d.DatastoreId).OfType<string>(), cancellationToken).ConfigureAwait(false);

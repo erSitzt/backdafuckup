@@ -174,10 +174,14 @@ public sealed partial class EngineIntegrationTests
         // All disks again: disk 1 has no chain yet and is read in full, disk 0 only for its changes.
         await SetDisksAsync(jobId, null, null);
         var third = await RunAsync(queue.EnqueueBackupAsync(jobId, SessionRunMode.Incremental, "test", Ct));
-        // Two disks without guest processing: the point warns that they were captured one after another.
-        Assert.Equal(SessionState.Warning, third.State);
+        // The full of the disk taken in again was asked for, so nothing warns.
+        Assert.Equal(SessionState.Succeeded, third.State);
         var modes = (await LatestRestorePointAsync()).Disks.ToDictionary(d => d.DiskKey, d => d.Mode);
         Assert.Equal((DiskBackupMode.Cbt, DiskBackupMode.Full), (modes["0"], modes["1"]));
+        // That full was asked for: an info line, not a warning about an unexpected full.
+        var thirdLog = await LogAsync(third.Id);
+        Assert.Contains(thirdLog, m => m.EndsWith("Disk data01 disk 1: full backup: the previous backup left it out.", StringComparison.Ordinal));
+        Assert.DoesNotContain(thirdLog, m => m.Contains("full backup because", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -1182,7 +1182,13 @@ internal sealed class VmBackupTask(
             }
         }
 
-        if (changes.IsFull && baseline is not null && session.RunMode != SessionRunMode.ActiveFull && changes.FullReasonCode is not (FullReadReasons.NotTracked or FullReadReasons.HashCompare))
+        // A disk the previous backup left out (the job's choice, [NOBAK]) has no chain yet: its full is expected, not a warning.
+        var leftOutBefore = baseDisk is null ? baseReader?.Manifest.ExcludedDisks.FirstOrDefault(d => d.SourceDiskId == disk.SourceDiskId) : null;
+        if (changes.IsFull && leftOutBefore is not null && session.RunMode != SessionRunMode.ActiveFull)
+        {
+            _log.Info($"{DiskNoun} {disk.Name}: full backup: the previous backup left it out.");
+        }
+        else if (changes.IsFull && baseline is not null && session.RunMode != SessionRunMode.ActiveFull && changes.FullReasonCode is not (FullReadReasons.NotTracked or FullReadReasons.HashCompare))
         {
             _log.Warning($"{DiskNoun} {disk.Name}: full backup because {changes.FullReason}.");
             warned = !string.IsNullOrEmpty(changes.FullReason);
