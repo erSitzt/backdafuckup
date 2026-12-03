@@ -461,6 +461,22 @@ The manual under **Help**, the help drawer, terms, empty states, getting started
 | M4 | As an administrator, Home on a set-up server. | **Getting started** with the steps done from the catalog, **Mark as done** only for the key ring, **Hide**. |
 | M5 | Hover a term, open a page whose list is empty. | The term's tooltip is the glossary's first sentence; an empty list says what would be there, offers the action to roles that may take it, and links the manual. |
 
+### O. Settings per VM in the job
+
+A job with several VMs, one of them with settings of its own (**Backup Jobs → job → VMs → ⚙**). vSphere: the test VM
+with two disks; XCP-ng: a lab VM with a data disk (no disk is created or deleted in the pool for this) and the lab SQL
+Server VM with its log disk.
+
+| Check | Steps | Expected |
+|---|---|---|
+| O1 | One VM with failure policy *Fail VM*, another with guest processing off; a guest error on the first. | The log names each VM's deviations ("Settings that differ from the job: …"); the first VM fails, the second is backed up without guest processing, the rest as the job says. |
+| O2 | vSphere: leave out the second disk, back up, restore as a new VM without and with *Leave out disks not in the backup*. | The disk is neither attached to the HotAdd proxy nor read; the restore point lists it as left out by the job. Without the option the copy gets it empty, with the option it has no such disk; both copies boot, the data of the other disks matches. |
+| O3 | XCP-ng: *Only the system disk* on a VM whose data disk carries the bootable flag (as a management tool sets it). | The first disk is backed up, the log names it; the VM snapshot holds only that disk. |
+| O4 | XCP-ng: leave out the SQL Server VM's log disk; back up; restore as a new VM and an instant recovery, both with the option. | The volume on that disk stays out of VSS and its databases are reported as not in the restore point. The restore and the instant recovery have no such disk and leave no stand-in disk in the pool; stopping the instant recovery removes its VM and SR. |
+| O5 | SQL Server log backup on one VM only, with its own interval (15 minutes), the job's off. | Log backups run for that VM at its interval and for no other VM of the job. |
+| O6 | Start order: three VMs in a chosen order, at most one VM at a time. | The VMs start in the list's order. |
+| O7 | Take a left-out disk in again. | That disk gets a full backup with an info line ("the previous backup left it out"), no warning; the other disks stay incremental. |
+
 ## Results
 
 | Check | Date | Server / agent version | Result | Notes |
@@ -629,3 +645,10 @@ The manual under **Help**, the help drawer, terms, empty states, getting started
 | M3 | 2026-11-29 | 0.3.0 (`6f45351`, `c18d762`) | passed, found, fixed | The tour started once per user and not again. The SQL publisher's tour had 7 stops (SQL Server, API Tokens, Help, About). Found: for the other roles it also stopped at API Tokens and About inside the folded Administration group; a folded entry now counts as hidden, the tour has 20 stops. |
 | M4 | 2026-11-29 | 0.3.0 (`6f45351`) | passed | Getting started "7 of 8 done": repository, source, credentials, job, backup, restore and users from the catalog; only *Back up the server's key ring* open, with **Mark as done**. |
 | M5 | 2026-11-29 | 0.3.0 (`6f45351`) | passed | Terms with the glossary's tooltip on Backups & Restore (restore point), SQL Server (log chain, publish) and Inventory (CBT, NBD); empty states checked in the console tests (no empty list on the test server). |
+| O1 (part) | 2026-12-03 | 0.3.0 (`b7e1cc2`) | passed | vSphere test VMs: the VM with guest processing off was backed up crash-consistent and the log named its deviations. *Fail VM* on a guest error was not provoked live (covered by the engine tests). |
+| O2 | 2026-12-03 | 0.3.0 (`b7e1cc2`, `3e67b24`) | passed, found, fixed | Restores without and with the option, both copies booted, data hashes equal; a restore to the original place kept the exclusion on the replaced disk. Found: the leave-out lines repeated the VM name the log puts in front (`3e67b24`). |
+| O3 | 2026-12-03 | 0.3.0 (`3e67b24`) | passed, found, fixed | A lab Ubuntu VM whose data disk carried the bootable flag: on `b7e1cc2` the data disk was taken as the system disk; now the first disk of an HVM VM is (`3e67b24`), the snapshot held one disk. |
+| O4 | 2026-12-03 | 0.3.0 (`b7e1cc2`, `3e67b24`) | passed, found, fixed | bdfu-lab-sql1: L:\ out of VSS, its 7 databases reported as not in the point; restore without the option created an empty L:. Found: with the option, import_metadata left the stand-in VBDs "attached" and XAPI refused to destroy them; `VM.power_state_reset` first (`3e67b24`), then the restore (70 GB, 2:44) and an instant recovery left out the disk and no stand-in. Whether the SQL catalog leaves those databases out stays open: the lab storage made that point crash-consistent (VSS held writes longer than its 27 s limit). |
+| O5 | 2026-12-03 | 0.3.0 (`b7e1cc2`) | passed | The vSphere Windows test VM only, 15 minutes: its log backup ran at the quarter hour, no other VM of the job got one. |
+| O6 | 2026-12-03 | 0.3.0 (`b7e1cc2`) | passed | Three VMs, at most one at a time: started in the list's order. |
+| O7 | 2026-12-03 | 0.3.0 (`3e67b24`) | passed, found, fixed | On `b7e1cc2` the full of the disk taken in again came with a warning about an unexpected full; now an info line (`3e67b24`). |
