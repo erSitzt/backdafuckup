@@ -18,6 +18,13 @@ namespace Backdafuckup.Server.Computers;
 /// </summary>
 public sealed class MachineDirectPaths(ProxyAgents proxies, AgentRegistry registry)
 {
+    /// <summary>Whether the agent cuts and offers the content of a folder backup itself (and may then send it directly too).</summary>
+    public bool CutsTreeChunks(AgentEntity agent)
+    {
+        ArgumentNullException.ThrowIfNull(agent);
+        return registry.HasCapability(agent.Id, MachineProtocol.TreeChunksCapability);
+    }
+
     /// <summary>
     /// The grant for one disk, or null when its chunks go through the server: a repository on this server, an agent or a
     /// proxy that cannot do it, or a data port that is not open. Says why once per run in <paramref name="log"/> (not for a

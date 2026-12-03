@@ -17,6 +17,9 @@ namespace Backdafuckup.DataMover;
 /// from there. Anything else is a broken stream.</item>
 /// <item>A mover that keeps the connection (heartbeats) but sends nothing new for <see cref="StallTimeout"/> while the
 /// builder waits for it is given up on, naming the path it is stuck at. Time the builder spends storing does not count.</item>
+/// <item>A mover that cuts and stores the content itself (<see cref="Chunks"/>, a computer's agent) names each chunk of a
+/// file (<see cref="TreeChunkRef"/>) at the same boundaries the builder would cut; the tree is only finished when the
+/// ledger has every named chunk in the repository.</item>
 /// </list>
 /// </summary>
 public sealed class FileTreeBuilder(IRepositoryWriter writer, int chunkSize)
@@ -44,6 +47,9 @@ public sealed class FileTreeBuilder(IRepositoryWriter writer, int chunkSize)
 
     /// <summary>The volume's tree in the previous run: files the mover sends as unchanged take their content from it.</summary>
     public FileTreeBase? Previous { get; init; }
+
+    /// <summary>The chunks a mover stores itself; null: content comes only as pieces and holes.</summary>
+    public TreeChunkLedger? Chunks { get; init; }
 
     /// <summary>How long the mover may send nothing new (only heartbeats with the same counts) while the builder waits for it.</summary>
     public TimeSpan StallTimeout { get; init; } = TimeSpan.FromMinutes(10);
@@ -102,7 +108,7 @@ public sealed class FileTreeBuilder(IRepositoryWriter writer, int chunkSize)
         while (true)
         {
             var record = await ReadAsync(reader, cancellationToken).ConfigureAwait(false);
-            if (file is not null && record is not (TreePiece or TreeHole or TreeFileEndRecord or TreeFileAbort or TreeHeartbeat))
+            if (file is not null && record is not (TreePiece or TreeHole or TreeChunkRef or TreeFileEndRecord or TreeFileAbort or TreeHeartbeat))
             {
                 throw new InvalidDataException($"The mover sent {record.GetType().Name} in the middle of the file {Path(file.Name)}.");
             }
@@ -136,6 +142,9 @@ public sealed class FileTreeBuilder(IRepositoryWriter writer, int chunkSize)
                     break;
                 case TreeHole hole:
                     await AppendZerosAsync(file ?? throw Outside("a hole"), hole.Length, cancellationToken).ConfigureAwait(false);
+                    break;
+                case TreeChunkRef chunk:
+                    AddChunk(file ?? throw Outside("a chunk"), chunk);
                     break;
                 case TreeFileEndRecord end:
                     await EndFileAsync(file ?? throw Outside("the end of a file"), end, cancellationToken).ConfigureAwait(false);
@@ -182,6 +191,8 @@ public sealed class FileTreeBuilder(IRepositoryWriter writer, int chunkSize)
                     {
                         throw new InvalidDataException($"The mover's stream ended inside the folder {Path([])}.");
                     }
+
+                    Chunks?.EnsureComplete();
 
                     return await FinishAsync(root, cancellationToken).ConfigureAwait(false);
             }
@@ -278,8 +289,40 @@ public sealed class FileTreeBuilder(IRepositoryWriter writer, int chunkSize)
         }
     }
 
+    /// <summary>A chunk of the file the mover stored itself: at a chunk boundary, of the chunk size (the file's last one may be shorter).</summary>
+    private void AddChunk(FileState file, TreeChunkRef chunk)
+    {
+        if (Chunks is null)
+        {
+            throw new InvalidDataException($"The mover named chunk {chunk.Chunk} of {Path(file.Name)}, but this tree takes file content only as pieces.");
+        }
+
+        if (file.Filled != 0 || file.Sealed || chunk.Length > chunkSize)
+        {
+            throw new InvalidDataException(
+                $"The mover named chunk {chunk.Chunk} of {Path(file.Name)} ({chunk.Length} bytes) at offset {file.Length}, which is no boundary of the chunk size {chunkSize}" +
+                (file.Sealed ? " (after a short chunk)." : "."));
+        }
+
+        if (!chunk.Id.IsZero)
+        {
+            Chunks.Reference(chunk.Chunk, chunk.Id, chunk.Length, Path(file.Name));
+        }
+
+        file.Ids.Add(chunk.Id);
+        file.Length += chunk.Length;
+        file.Sealed = chunk.Length < chunkSize;
+        Interlocked.Add(ref _bytes, chunk.Length);
+        Interlocked.Add(ref _processed, chunk.Length);
+    }
+
     private async Task AppendAsync(FileState file, ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
     {
+        if (file.Sealed && data.Length > 0)
+        {
+            throw new InvalidDataException($"The mover sent content of {Path(file.Name)} after its last chunk.");
+        }
+
         while (data.Length > 0)
         {
             var n = Math.Min(data.Length, chunkSize - file.Filled);
@@ -298,6 +341,11 @@ public sealed class FileTreeBuilder(IRepositoryWriter writer, int chunkSize)
 
     private async Task AppendZerosAsync(FileState file, long length, CancellationToken cancellationToken)
     {
+        if (file.Sealed && length > 0)
+        {
+            throw new InvalidDataException($"The mover sent a hole in {Path(file.Name)} after its last chunk.");
+        }
+
         file.Holes = true;
         while (length > 0)
         {
@@ -400,11 +448,11 @@ public sealed class FileTreeBuilder(IRepositoryWriter writer, int chunkSize)
             new FileTreeStats
             {
                 Files = Files, Directories = _directories, Bytes = folder.Bytes, Issues = _issueCount, ChangedWhileRead = _changed, ReadBytes = Bytes,
-                UnchangedFiles = UnchangedFiles, UnchangedBytes = UnchangedBytes, NewStoredBytes = Interlocked.Read(ref _stored),
+                UnchangedFiles = UnchangedFiles, UnchangedBytes = UnchangedBytes, NewStoredBytes = Interlocked.Read(ref _stored) + (Chunks?.StoredBytes ?? 0),
             },
             _issues,
-            Interlocked.Read(ref _new),
-            Interlocked.Read(ref _deduped));
+            Interlocked.Read(ref _new) + (Chunks?.NewBytes ?? 0),
+            Interlocked.Read(ref _deduped) + (Chunks?.DedupedBytes ?? 0));
     }
 
     /// <summary>Stores a chunk, counting what was new in the repository.</summary>
@@ -448,6 +496,9 @@ public sealed class FileTreeBuilder(IRepositoryWriter writer, int chunkSize)
         public long Length { get; set; }
 
         public bool Holes { get; set; }
+
+        /// <summary>Its last chunk came (shorter than the chunk size): nothing may follow.</summary>
+        public bool Sealed { get; set; }
     }
 
     private sealed class Folder(byte[] name, TreeStat stat)

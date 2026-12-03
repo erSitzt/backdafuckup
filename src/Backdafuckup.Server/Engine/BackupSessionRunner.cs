@@ -1010,7 +1010,16 @@ internal sealed class VmBackupTask(
 
             var previous = await PreviousTreeAsync(tree, baseline, baseReader, cancellationToken).ConfigureAwait(false);
             await using var reader = await backup.OpenFileTreeAsync(tree, previous, cancellationToken).ConfigureAwait(false);
-            var builder = new FileTreeBuilder(writer, repository.Info.ChunkSize) { Previous = previous };
+
+            // A mover that cuts the content itself offers its chunks to the ledger the builder checks the tree against.
+            TreeChunkLedger? chunks = null;
+            if (reader is IChunkingFileTreeReader { CutsChunks: true } chunking)
+            {
+                chunks = new TreeChunkLedger(writer, repository.Info.ChunkSize);
+                chunking.Chunks = chunks;
+            }
+
+            var builder = new FileTreeBuilder(writer, repository.Info.ChunkSize) { Previous = previous, Chunks = chunks };
             FileTreeBuilder.Result? result = null;
             using (var reporting = new CancellationTokenSource())
             {

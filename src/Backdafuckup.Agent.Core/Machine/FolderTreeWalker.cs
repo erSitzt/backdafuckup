@@ -80,6 +80,7 @@ public sealed class FolderTreeWalker
     private readonly List<Regex> _excludes;
     private readonly PreviousTree? _previous;
     private readonly TreeStreamWriter _writer;
+    private readonly ITreeContent _content;
     private readonly FolderTreeCounts _counts = new FolderTreeCounts();
     private readonly byte[] _buffer = new byte[TreeStreamWriter.MaxPiece];
     private readonly Stopwatch _sinceHeartbeat = Stopwatch.StartNew();
@@ -87,19 +88,22 @@ public sealed class FolderTreeWalker
 
     /// <param name="folders">The chosen folders relative to the volume's root ("Users\Alice"; "" for all of it).</param>
     /// <param name="excludeMasks">Names (<c>*.tmp</c>) or paths from the root (<c>Users\*\AppData\Local\Temp</c>), wildcards * and ?, case-insensitive.</param>
-    public FolderTreeWalker(IFolderSource source, IEnumerable<string> folders, IEnumerable<string> excludeMasks, PreviousTree? previous, TreeStreamWriter writer)
+    /// <param name="content">Where file content goes: null for pieces and holes in the stream; a <see cref="TreeChunker"/> cuts it into chunks.</param>
+    public FolderTreeWalker(IFolderSource source, IEnumerable<string> folders, IEnumerable<string> excludeMasks, PreviousTree? previous, TreeStreamWriter writer, ITreeContent? content = null)
     {
         _source = source ?? throw new ArgumentNullException(nameof(source));
         _chosen = folders.Select(f => Split(f)).ToList();
         _excludes = excludeMasks.Where(m => !string.IsNullOrWhiteSpace(m)).Select(Mask).ToList();
         _previous = previous;
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
+        _content = content ?? new PieceContent(writer);
     }
 
     public FolderTreeCounts Walk(CancellationToken cancellationToken)
     {
         _writer.Header(Stat(_source.Root()));
         WalkFolder(new List<string>(), cancellationToken);
+        _content.Finish();
         _writer.End(_counts.Entries, _counts.ReadBytes);
         return _counts;
     }
@@ -190,6 +194,7 @@ public sealed class FolderTreeWalker
         using (stream)
         {
             _writer.FileStart(name, stat);
+            _content.Start();
             long length = 0;
             var holes = false;
             try
@@ -205,12 +210,12 @@ public sealed class FolderTreeWalker
 
                     if (AllZero(read))
                     {
-                        _writer.Hole(read);
+                        _content.Hole(read);
                         holes = true;
                     }
                     else
                     {
-                        _writer.Piece(_buffer, 0, read);
+                        _content.Data(_buffer, read);
                     }
 
                     length += read;
@@ -220,12 +225,14 @@ public sealed class FolderTreeWalker
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                _content.Abort();
                 _writer.FileAbort($"reading failed after {length} bytes: {ex.Message}");
                 _counts.Issues++;
                 return;
             }
 
             // A shadow copy does not change: what was read is the file, unless it is shorter than its size said.
+            _content.End();
             _writer.FileEnd(length < entry.Size ? TreeFileEndKind.Short : TreeFileEndKind.Complete, length, holes, racy: false);
         }
     }

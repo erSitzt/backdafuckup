@@ -101,8 +101,11 @@ public interface IPrehashedDiskSource : IDiskSource
     Task RunAsync(IPrehashedDiskSink sink, CancellationToken cancellationToken);
 }
 
-/// <summary>The receiving side of an <see cref="IPrehashedDiskSource"/>: decides what to upload and checks what arrives.</summary>
-public interface IPrehashedDiskSink
+/// <summary>
+/// The receiving side of a source that cuts and hashes its chunks itself (a computer's agent): decides what to upload and
+/// checks what arrives. Chunks are numbered by the source (a disk's position, or a file tree's running number).
+/// </summary>
+public interface IPrehashedChunkSink
 {
     int ChunkSize { get; }
 
@@ -115,9 +118,6 @@ public interface IPrehashedDiskSink
     /// <summary>Stores a requested chunk from its stored record; one that was not requested or does not match its id throws.</summary>
     ValueTask ReceiveAsync(long chunk, ChunkId id, ReadOnlyMemory<byte> record, CancellationToken cancellationToken);
 
-    /// <summary>The source's own time reading the disk and hashing/compressing (for the bottleneck).</summary>
-    void ReportSource(TimeSpan reading, TimeSpan processing);
-
     /// <summary>The restore point the chunks go into (a source that sends them to the repository's proxy gets it lent there).</summary>
     Repository.IRepositoryWriter Writer { get; }
 
@@ -127,6 +127,13 @@ public interface IPrehashedDiskSink
     /// the others stay requested and are returned, to be sent again. One not requested, or under another id, throws.
     /// </summary>
     ValueTask<IReadOnlyList<long>> ConfirmStoredAsync(IReadOnlyList<SourceStoredChunk> stored, TimeSpan sending, CancellationToken cancellationToken);
+}
+
+/// <summary>The receiving side of an <see cref="IPrehashedDiskSource"/>.</summary>
+public interface IPrehashedDiskSink : IPrehashedChunkSink
+{
+    /// <summary>The source's own time reading the disk and hashing/compressing (for the bottleneck).</summary>
+    void ReportSource(TimeSpan reading, TimeSpan processing);
 }
 
 /// <summary>

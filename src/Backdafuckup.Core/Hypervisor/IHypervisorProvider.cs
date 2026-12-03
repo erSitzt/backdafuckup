@@ -193,3 +193,17 @@ public interface IFileTreeReader : IAsyncDisposable
 
     Task ReadAsync(Func<Stream, CancellationToken, Task> consume, CancellationToken cancellationToken);
 }
+
+/// <summary>
+/// A volume read file by file by a mover that can cut, hash and store the content itself (a computer's agent, spec
+/// 2026-12-03-1937): given <see cref="Chunks"/> before <see cref="IFileTreeReader.ReadAsync"/>, its stream names the
+/// chunks (<see cref="DataMover.TreeChunkRef"/>) the mover offered and stored there.
+/// </summary>
+public interface IChunkingFileTreeReader : IFileTreeReader
+{
+    /// <summary>Whether the mover cuts the chunks itself (an older agent sends the content as pieces).</summary>
+    bool CutsChunks { get; }
+
+    /// <summary>Where the mover offers its chunks and the ones it stored are confirmed.</summary>
+    DataMover.IPrehashedChunkSink? Chunks { get; set; }
+}

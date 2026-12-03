@@ -38,6 +38,12 @@ public static class MachineProtocol
     /// <summary>The agent sends a disk's chunks to the proxy that holds the repository when the server names it (<see cref="MachineNext.Direct"/>).</summary>
     public const string DirectCapability = "machine-direct-v1";
 
+    /// <summary>
+    /// The agent cuts, hashes and offers the content of the files of a folder backup itself and names the chunks in the tree
+    /// stream (spec 2026-12-03-1937); the server says so by a chunk size in <see cref="MachineNext"/> for the tree.
+    /// </summary>
+    public const string TreeChunksCapability = "machine-tree-chunks-v1";
+
     /// <summary>Format of the <see cref="MachineDescriptor"/> blob in a restore point.</summary>
     public const string DescriptorFormat = "machine-v1";
 

@@ -10,6 +10,9 @@ namespace Backdafuckup.Core.DataMover;
 /// <list type="bullet">
 /// <item><c>D</c> enter a folder (name, stat); <c>U</c> leave it.</item>
 /// <item><c>F</c> a file (name, stat), then <c>C</c> pieces and <c>0</c> holes, then <c>Z</c> (how it ended) or <c>X</c> (why not).</item>
+/// <item><c>K</c> instead of content, from a mover that cuts and stores the chunks itself (a computer's agent, spec
+/// 2026-12-03-1937): a chunk of the file at the chunk size's boundary (its number in the stream, id, length; the zero id for
+/// all zeros). Only the file's last chunk may be shorter.</item>
 /// <item><c>S</c> a file unchanged since the previous run (name, stat): its content is taken from there.</item>
 /// <item><c>H</c> another name of a file sent before (name, stat; the same inode).</item>
 /// <item><c>L</c> a symbolic link (name, stat, target); <c>P</c> a FIFO, socket or device (name, stat, type, device number).</item>
@@ -62,6 +65,9 @@ public sealed record TreeFileStart(byte[] Name, TreeStat Stat) : TreeRecord;
 public sealed record TreePiece(ReadOnlyMemory<byte> Data) : TreeRecord;
 
 public sealed record TreeHole(long Length) : TreeRecord;
+
+/// <summary>A chunk of the current file the mover stored itself: its number in the stream, id and length (<see cref="Repository.ChunkId.Zero"/>: all zeros, not stored).</summary>
+public sealed record TreeChunkRef(long Chunk, Repository.ChunkId Id, int Length) : TreeRecord;
 
 /// <summary>The end of the current file: how it ended, its length as sent, and whether it had holes or was read just after a change.</summary>
 public sealed record TreeFileEndRecord(TreeFileEnd End, long Length, bool Holes, bool Racy) : TreeRecord;
@@ -123,6 +129,19 @@ public sealed class MoverTreeWriter(Stream output)
         lock (_lock)
         {
             output.WriteByte((byte)'0');
+            UInt((ulong)length);
+        }
+    }
+
+    public void ChunkRef(long chunk, Repository.ChunkId id, int length)
+    {
+        Span<byte> bytes = stackalloc byte[Repository.ChunkId.Size];
+        id.WriteTo(bytes);
+        lock (_lock)
+        {
+            output.WriteByte((byte)'K');
+            UInt((ulong)chunk);
+            output.Write(bytes);
             UInt((ulong)length);
         }
     }
@@ -310,6 +329,20 @@ public sealed class MoverTreeReader(Stream input)
 
             case '0':
                 return new TreeHole((long)await UIntAsync(cancellationToken).ConfigureAwait(false));
+            case 'K':
+            {
+                var chunk = checked((long)await UIntAsync(cancellationToken).ConfigureAwait(false));
+                var id = new byte[Repository.ChunkId.Size];
+                await ReadExactlyAsync(id, cancellationToken).ConfigureAwait(false);
+                var length = await UIntAsync(cancellationToken).ConfigureAwait(false);
+                if (length is 0 or > 64 * 1024 * 1024)
+                {
+                    throw new InvalidDataException($"The mover named chunk {chunk} with {length} bytes.");
+                }
+
+                return new TreeChunkRef(chunk, Repository.ChunkId.FromBytes(id), (int)length);
+            }
+
             case 'Z':
             {
                 var end = (TreeFileEnd)await ReadByteAsync(cancellationToken).ConfigureAwait(false);

@@ -18,7 +18,7 @@ namespace Backdafuckup.Agent.Core.Machine;
 /// hands out chunk by chunk, offers each by its SHA-256, compresses and uploads only the chunks the server asks for, and
 /// completes the VSS backup once the server says done. A 410 from the server (the run ended) drops the shadow copies.
 /// </summary>
-public sealed class MachineBackupRunner
+public sealed partial class MachineBackupRunner
 {
     /// <summary>Chunks read, hashed and offered together (their buffers are kept until the server answered).</summary>
     public const int BatchChunks = 32;
@@ -133,7 +133,7 @@ public sealed class MachineBackupRunner
 
                     try
                     {
-                        await SendTreeAsync(request, tree, stop).ConfigureAwait(false);
+                        await SendTreeAsync(request, tree, next.ChunkSize, next.Direct, stop).ConfigureAwait(false);
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException or HttpRequestException or System.ComponentModel.Win32Exception)
                     {
@@ -191,7 +191,7 @@ public sealed class MachineBackupRunner
 
         // Straight to the proxy that holds the repository when the server names it (spec 2026-12-03-1937); through the
         // server when it cannot be reached, and from where the connection fails.
-        var direct = grant is not null && !_directFailed ? await ConnectDirectAsync(plan.Key, grant, stop).ConfigureAwait(false) : null;
+        var direct = grant is not null && !_directFailed ? await ConnectDirectAsync($"disks/{plan.Key}", $"disk {plan.Key}", grant, stop).ConfigureAwait(false) : null;
         var directTime = new Stopwatch();
         var reported = Stopwatch.StartNew();
         double reportedSeconds = 0;
@@ -224,7 +224,7 @@ public sealed class MachineBackupRunner
                     again.Add((chunk, ids[chunk], record, encoder.Encode(buffer, length, record)));
                 }
 
-                uploaded += await UploadRecordsAsync(plan.Key, again, request.UploadBytes, stop).ConfigureAwait(false);
+                uploaded += await UploadRecordsAsync($"disks/{plan.Key}", again, request.UploadBytes, stop).ConfigureAwait(false);
             }
         }
 
@@ -238,7 +238,7 @@ public sealed class MachineBackupRunner
             await SendJsonAsync($"{_path}/disks/{plan.Key}/direct", new MachineDirectReport { Endpoint = direct.Endpoint, Failure = failure }, stop).ConfigureAwait(false);
             await ReportStoredAsync().ConfigureAwait(false);
             var unanswered = direct.TakeUnanswered();
-            uploaded += await UploadRecordsAsync(plan.Key, unanswered, request.UploadBytes, stop).ConfigureAwait(false);
+            uploaded += await UploadRecordsAsync($"disks/{plan.Key}", unanswered, request.UploadBytes, stop).ConfigureAwait(false);
             direct.Dispose();
             direct = null;
             return new HashSet<long>(unanswered.Select(u => u.Chunk));
@@ -343,7 +343,7 @@ public sealed class MachineBackupRunner
                     }
                 }
 
-                uploaded += await UploadRecordsAsync(plan.Key, wanted.Skip(sent).Select(i => (first + i, hashes[i]!, records[i]!, recordLengths[i])), request.UploadBytes, stop).ConfigureAwait(false);
+                uploaded += await UploadRecordsAsync($"disks/{plan.Key}", wanted.Skip(sent).Select(i => (first + i, hashes[i]!, records[i]!, recordLengths[i])), request.UploadBytes, stop).ConfigureAwait(false);
                 await ThrottleAsync(request.MaxBytesPerSecond, uploaded, throttle, stop).ConfigureAwait(false);
             }
 
@@ -387,22 +387,24 @@ public sealed class MachineBackupRunner
     }
 
     /// <summary>Reaches the proxy that holds the repository and tells the server which address took the data, or why none did.</summary>
-    private async Task<ProxyUploadClient?> ConnectDirectAsync(string disk, MachineDirect grant, CancellationToken stop)
+    /// <param name="target">The disk's or tree's path under the operation (<c>disks/0</c>, <c>trees/C</c>).</param>
+    /// <param name="what">For the log: "disk 0", "volume C".</param>
+    private async Task<ProxyUploadClient?> ConnectDirectAsync(string target, string what, MachineDirect grant, CancellationToken stop)
     {
         var (client, failure) = await ProxyUploadClient.ConnectAsync(grant, stop).ConfigureAwait(false);
         if (client is null)
         {
             _directFailed = true;
-            _log.Write($"Computer backup {_operation}: disk {disk}: proxy {grant.ProxyName} cannot be reached directly ({failure}); the data goes through the server.");
+            _log.Write($"Computer backup {_operation}: {what}: proxy {grant.ProxyName} cannot be reached directly ({failure}); the data goes through the server.");
         }
         else
         {
-            _log.Write($"Computer backup {_operation}: disk {disk}: sending the data directly to proxy {grant.ProxyName} at {client.Endpoint}.");
+            _log.Write($"Computer backup {_operation}: {what}: sending the data directly to proxy {grant.ProxyName} at {client.Endpoint}.");
         }
 
         try
         {
-            await SendJsonAsync($"{_path}/disks/{disk}/direct", new MachineDirectReport { Endpoint = client?.Endpoint, Failure = failure }, stop).ConfigureAwait(false);
+            await SendJsonAsync($"{_path}/{target}/direct", new MachineDirectReport { Endpoint = client?.Endpoint, Failure = failure }, stop).ConfigureAwait(false);
         }
         catch
         {
@@ -413,8 +415,11 @@ public sealed class MachineBackupRunner
         return client;
     }
 
-    /// <summary>Sends chunk records through the server, in requests of at most <paramref name="requestBytes"/>; returns the bytes sent.</summary>
-    private async Task<long> UploadRecordsAsync(string disk, IEnumerable<(long Chunk, byte[] Id, byte[] Record, int Length)> records, long requestBytes, CancellationToken stop)
+    /// <summary>
+    /// Sends chunk records of a disk or tree (<paramref name="target"/>: <c>disks/0</c>, <c>trees/C</c>) through the server, in
+    /// requests of at most <paramref name="requestBytes"/>; returns the bytes sent.
+    /// </summary>
+    private async Task<long> UploadRecordsAsync(string target, IEnumerable<(long Chunk, byte[] Id, byte[] Record, int Length)> records, long requestBytes, CancellationToken stop)
     {
         long uploaded = 0;
         using var body = new MemoryStream();
@@ -423,7 +428,7 @@ public sealed class MachineBackupRunner
         {
             if (body.Length + length + 44 > requestBytes && body.Length > 4)
             {
-                uploaded += await UploadAsync(disk, body, stop).ConfigureAwait(false);
+                uploaded += await UploadAsync(target, body, stop).ConfigureAwait(false);
                 body.SetLength(0);
                 MachineWire.WriteChunksHeader(body);
             }
@@ -431,17 +436,17 @@ public sealed class MachineBackupRunner
             MachineWire.WriteChunk(body, chunk, id, record, length);
         }
 
-        return uploaded + await UploadAsync(disk, body, stop).ConfigureAwait(false);
+        return uploaded + await UploadAsync(target, body, stop).ConfigureAwait(false);
     }
 
-    private async Task<long> UploadAsync(string disk, MemoryStream body, CancellationToken stop)
+    private async Task<long> UploadAsync(string target, MemoryStream body, CancellationToken stop)
     {
         if (body.Length <= 4)
         {
             return 0;
         }
 
-        await SendBytesAsync(HttpMethod.Put, $"{_path}/disks/{disk}/chunks", body.ToArray(), stop).ConfigureAwait(false);
+        await SendBytesAsync(HttpMethod.Put, $"{_path}/{target}/chunks", body.ToArray(), stop).ConfigureAwait(false);
         return body.Length;
     }
 
@@ -476,7 +481,7 @@ public sealed class MachineBackupRunner
     /// Walks the volume's chosen folders in its shadow copy and streams the tree to the server (one PUT); the previous
     /// run's tree, when the server has one, makes unchanged files go as such.
     /// </summary>
-    private async Task SendTreeAsync(MachineBackupRequest request, TreePlan tree, CancellationToken stop)
+    private async Task SendTreeAsync(MachineBackupRequest request, TreePlan tree, int chunkSize, MachineDirect? grant, CancellationToken stop)
     {
         PreviousTree? previous = null;
         using (var asked = new HttpRequestMessage(HttpMethod.Get, $"{_path}/trees/{tree.Key}/previous"))
@@ -492,6 +497,10 @@ public sealed class MachineBackupRunner
         _log.Write($"Computer backup {_operation}: reading the folders of volume {tree.Key} ({string.Join(", ", tree.Folders.Select(f => f.Length == 0 ? "all" : f))})" +
                    (previous is null ? "." : $"; {previous.Count} file(s) of the previous run can be taken over."));
         FolderTreeCounts? counts = null;
+
+        // With a chunk size from the server, the agent cuts, offers and stores the files' content itself (spec
+        // 2026-12-03-1937), straight to the proxy that holds the repository when it may; else the server cuts it.
+        using var uploader = chunkSize > 0 ? await TreeUploader.StartAsync(this, request, tree.Key, chunkSize, grant, stop).ConfigureAwait(false) : null;
         using (var source = _platform.OpenFolders(tree.Key))
         using (_platform.Background())
         using (var message = new HttpRequestMessage(HttpMethod.Put, $"{_path}/trees/{tree.Key}"))
@@ -499,7 +508,9 @@ public sealed class MachineBackupRunner
             message.Content = new WalkContent(output =>
             {
                 var writer = new TreeStreamWriter(output);
-                counts = new FolderTreeWalker(source, tree.Folders, request.ExcludeMasks, previous, writer).Walk(stop);
+                using var sha = _platform.CreateSha256();
+                var content = uploader is null ? null : new TreeChunker(writer, chunkSize, uploader, sha);
+                counts = new FolderTreeWalker(source, tree.Folders, request.ExcludeMasks, previous, writer, content).Walk(stop);
             });
             message.Headers.TransferEncodingChunked = true;
             using var response = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, stop).ConfigureAwait(false);
@@ -517,7 +528,8 @@ public sealed class MachineBackupRunner
 
         if (counts is { } done)
         {
-            _log.Write($"Computer backup {_operation}: volume {tree.Key}: {done.Files} file(s), {done.UnchangedFiles} unchanged, {done.ReadBytes} bytes read, {done.Issues} issue(s).");
+            _log.Write($"Computer backup {_operation}: volume {tree.Key}: {done.Files} file(s), {done.UnchangedFiles} unchanged, {done.ReadBytes} bytes read, {done.Issues} issue(s)" +
+                       (uploader is null ? "." : $"; {uploader.Summary}."));
         }
     }
 

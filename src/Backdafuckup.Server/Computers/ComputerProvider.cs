@@ -131,8 +131,11 @@ public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFacto
                     CancellationToken.None).ConfigureAwait(false);
             }
 
-            var session = new ComputerBackupSession(operation, computer, report, backups, log, operation.Addresses.Agent ?? agent.RemoteAddress, operation.Addresses.Server);
-            if (direct is not null && report.Trees.Count == 0)
+            // Folders go directly only from an agent that cuts their content into chunks itself (an older one sends it as pieces).
+            var cutsTreeChunks = direct?.CutsTreeChunks(agent) ?? false;
+            var session = new ComputerBackupSession(operation, computer, report, backups, log, operation.Addresses.Agent ?? agent.RemoteAddress, operation.Addresses.Server,
+                cutsTreeChunks);
+            if (direct is not null && (report.Trees.Count == 0 || cutsTreeChunks))
             {
                 DirectPaths(operation, session, agent, direct, log);
             }
@@ -165,24 +168,29 @@ public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFacto
             }
         }
 
-        string Disk(string key) => session.Disks.FirstOrDefault(d => d.SourceDiskId == key)?.Name is { Length: > 0 } name ? name : key;
-        operation.DirectFor = (sink, ct) => direct.GrantAsync(agent, sink.Writer, log, Once, ct);
+        // A disk by its name; a volume of a folder backup (tree:<key>) by its drive.
+        string Disk(string key) => key.StartsWith("tree:", StringComparison.Ordinal)
+            ? $"volume {session.FileTrees.FirstOrDefault(t => t.Key == key[5..])?.Name ?? key[5..]}"
+            : session.Disks.FirstOrDefault(d => d.SourceDiskId == key)?.Name is { Length: > 0 } name ? name : key;
+        operation.DirectFor = (writer, ct) => direct.GrantAsync(agent, writer, log, Once, ct);
         operation.DirectReported = (key, report, grant) =>
         {
             if (report is { Endpoint: { Length: > 0 } endpoint, Failure: null })
             {
-                log.Info($"Disk {Disk(key)}: the agent sends the data directly to proxy {grant.Direct.ProxyName} at {endpoint}.");
+                log.Info($"{Capital(Disk(key))}: the agent sends the data directly to proxy {grant.Direct.ProxyName} at {endpoint}.");
             }
             else if (report.Endpoint is { Length: > 0 } lost)
             {
-                log.Warning($"Disk {Disk(key)}: the direct connection to proxy {grant.Direct.ProxyName} at {lost} failed ({report.Failure}); the rest goes through the backup server.");
+                log.Warning($"{Capital(Disk(key))}: the direct connection to proxy {grant.Direct.ProxyName} at {lost} failed ({report.Failure}); the rest goes through the backup server.");
             }
             else
             {
-                log.Warning($"The agent could not reach proxy {grant.Direct.ProxyName} directly ({report.Failure ?? "no reason given"}); the data of disk {Disk(key)} goes through the backup server.");
+                log.Warning($"The agent could not reach proxy {grant.Direct.ProxyName} directly ({report.Failure ?? "no reason given"}); the data of {Disk(key)} goes through the backup server.");
             }
         };
     }
+
+    private static string Capital(string what) => what.Length > 0 ? char.ToUpperInvariant(what[0]) + what[1..] : what;
 
     private async Task<AgentEntity> WaitOnlineAsync(ComputerEntity computer, ComputerBackupSettings settings, IOperationLog log, CancellationToken cancellationToken)
     {
@@ -237,14 +245,17 @@ public sealed class ComputerOfflineException(string message) : Exception(message
 public sealed class ComputerBackupSession : IVmBackupSession, Engine.INetworkHostSession
 {
     private readonly MachineOperation _operation;
+    private readonly bool _cutsTreeChunks;
     private readonly MachineBackups _backups;
     private readonly IOperationLog _log;
     private bool _committed;
 
     internal ComputerBackupSession(
-        MachineOperation operation, ComputerEntity computer, MachineSnapshotReport report, MachineBackups backups, IOperationLog log, string? remoteAddress = null, string? serverAddress = null)
+        MachineOperation operation, ComputerEntity computer, MachineSnapshotReport report, MachineBackups backups, IOperationLog log, string? remoteAddress = null, string? serverAddress = null,
+        bool cutsTreeChunks = false)
     {
         _operation = operation;
+        _cutsTreeChunks = cutsTreeChunks;
         _backups = backups;
         _log = log;
         var descriptor = report.Descriptor!;
@@ -326,7 +337,7 @@ public sealed class ComputerBackupSession : IVmBackupSession, Engine.INetworkHos
     public Task<IFileTreeReader> OpenFileTreeAsync(FileTreeSource tree, IPreviousFileTree? previous, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(tree);
-        return Task.FromResult<IFileTreeReader>(new AgentTreeReader(_operation, tree, previous));
+        return Task.FromResult<IFileTreeReader>(new AgentTreeReader(_operation, tree, previous, _cutsTreeChunks));
     }
 
     public async Task CommitAsync(IOperationLog log, CancellationToken cancellationToken)
@@ -367,13 +378,23 @@ public sealed class ComputerBackupSession : IVmBackupSession, Engine.INetworkHos
     }
 }
 
-/// <summary>The folders of one volume of a computer, walked by its agent in the shadow copy: hands its tree stream over once.</summary>
-internal sealed class AgentTreeReader(MachineOperation operation, FileTreeSource tree, IPreviousFileTree? previous) : IFileTreeReader
+/// <summary>
+/// The folders of one volume of a computer, walked by its agent in the shadow copy: hands its tree stream over once. An agent
+/// that cuts the content itself offers it to <see cref="Chunks"/> (spec 2026-12-03-1937).
+/// </summary>
+internal sealed class AgentTreeReader(MachineOperation operation, FileTreeSource tree, IPreviousFileTree? previous, bool cutsChunks)
+    : IChunkingFileTreeReader, IDirectSendingSource
 {
     public string TransportName => $"the agent, from the shadow copy of {(tree.Name.Length == 1 ? tree.Name + ":" : tree.Name)}";
 
+    public bool CutsChunks => cutsChunks;
+
+    public IPrehashedChunkSink? Chunks { get; set; }
+
+    public Action<SourceDirectPath?>? DirectChanged { get; set; }
+
     public Task ReadAsync(Func<Stream, CancellationToken, Task> consume, CancellationToken cancellationToken) =>
-        operation.ReadTreeAsync(tree.Key, previous, consume, cancellationToken);
+        operation.ReadTreeAsync(tree.Key, previous, cutsChunks ? Chunks : null, DirectChanged, consume, cancellationToken);
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

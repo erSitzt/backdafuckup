@@ -727,6 +727,11 @@ public sealed class AgentRunner
                 _hostInfo.Capabilities.Add(MachineProtocol.DirectCapability);
             }
 
+            if (_machine is not null && !_hostInfo.Capabilities.Contains(MachineProtocol.TreeChunksCapability))
+            {
+                _hostInfo.Capabilities.Add(MachineProtocol.TreeChunksCapability);
+            }
+
             if (_ad is not null && !_hostInfo.Capabilities.Contains(AgentProtocol.CapabilityAdExplore))
             {
                 _hostInfo.Capabilities.Add(AgentProtocol.CapabilityAdExplore);

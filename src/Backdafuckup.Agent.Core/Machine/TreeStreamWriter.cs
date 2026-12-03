@@ -99,6 +99,23 @@ public sealed class TreeStreamWriter
         }
     }
 
+    /// <summary>A chunk of the current file the agent offered and stores itself (its number, SHA-256, length; an all-zero id for zeros).</summary>
+    public void ChunkRef(long chunk, byte[] id, int length)
+    {
+        if (id is null || id.Length != 32)
+        {
+            throw new ArgumentException("A chunk id has 32 bytes.", nameof(id));
+        }
+
+        lock (_lock)
+        {
+            _output.WriteByte((byte)'K');
+            UInt((ulong)chunk);
+            _output.Write(id, 0, id.Length);
+            UInt((ulong)length);
+        }
+    }
+
     public void FileEnd(TreeFileEndKind end, long length, bool holes, bool racy)
     {
         lock (_lock)

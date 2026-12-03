@@ -66,6 +66,9 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
     /// <summary>The agent sends chunks straight to the repository's proxy when the server names it (an older agent cannot).</summary>
     public bool SendsDirectly { get; init; } = true;
 
+    /// <summary>The agent cuts, offers and stores the content of a folder backup itself (an older agent sends it as pieces).</summary>
+    public bool CutsTreeChunks { get; init; } = true;
+
     /// <summary>The addresses the agent reports for the computer.</summary>
     public IReadOnlyList<string> Addresses { get; init; } = ["10.0.0.77"];
 
@@ -112,7 +115,9 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
             cancellationToken) ?? throw new InvalidOperationException("Enrollment failed.");
         AgentId = enrolled.AgentId;
         _http.DefaultRequestHeaders.Add(AgentProtocol.KeyHeader, enrolled.AgentKey);
-        _services.GetRequiredService<AgentRegistry>().SetCapabilities(AgentId, SendsDirectly ? [MachineProtocol.Capability, MachineProtocol.DirectCapability] : [MachineProtocol.Capability]);
+        _services.GetRequiredService<AgentRegistry>().SetCapabilities(AgentId, [
+            MachineProtocol.Capability, .. SendsDirectly ? [MachineProtocol.DirectCapability] : Array.Empty<string>(),
+            .. CutsTreeChunks ? [MachineProtocol.TreeChunksCapability] : Array.Empty<string>()]);
         ResumePolling();
     }
 

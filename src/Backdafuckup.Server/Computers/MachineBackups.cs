@@ -130,7 +130,7 @@ public sealed class MachineOperation : IDisposable
     /// Where the agent may send a disk's chunks directly: the data port of the proxy that holds the restore point, and a
     /// token for it (spec 2026-12-03-1937). Null, or a null answer: through the server. Set by the provider; never throws.
     /// </summary>
-    public Func<IPrehashedDiskSink, CancellationToken, Task<MachineDirectGrant?>>? DirectFor { get; set; }
+    public Func<IRepositoryWriter, CancellationToken, Task<MachineDirectGrant?>>? DirectFor { get; set; }
 
     /// <summary>How the agent sends a disk's chunks, as it reported it (<see cref="MachineDirectReport"/>), with the proxy it was granted.</summary>
     public Action<string, MachineDirectReport, MachineDirectGrant>? DirectReported { get; set; }
@@ -150,42 +150,56 @@ public sealed class MachineOperation : IDisposable
 
         if (DirectFor is { } direct)
         {
-            slot.Direct = await direct(sink, cancellationToken).ConfigureAwait(false);
+            slot.Direct = await direct(sink.Writer, cancellationToken).ConfigureAwait(false);
         }
 
         _work.Writer.TryWrite(key);
         return await WhileAliveAsync(slot.Ended.Task, $"reading disk {key}", cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>The agent says how it sends a disk's chunks (directly to the proxy, or no longer).</summary>
-    public void ReportDirect(string key, MachineDirectReport report)
+    /// <summary>
+    /// The agent says how it sends a disk's chunks, or a tree's (<paramref name="tree"/>), directly to the proxy or no longer.
+    /// <see cref="DirectReported"/> gets a tree's key as <c>tree:&lt;key&gt;</c>.
+    /// </summary>
+    public void ReportDirect(string key, MachineDirectReport report, bool tree = false)
     {
         ArgumentNullException.ThrowIfNull(report);
-        if (!_disks.TryGetValue(key, out var slot) || slot.Direct is not { } grant)
+        var (grant, changed) = tree
+            ? _trees.TryGetValue(key, out var folders) ? (folders.Direct, folders.DirectChanged) : (null, null)
+            : _disks.TryGetValue(key, out var disk) ? (disk.Direct, disk.DirectChanged) : (null, null);
+        if (grant is null)
         {
             return;
         }
 
-        DirectReported?.Invoke(key, report, grant);
-        slot.DirectChanged?.Invoke(report is { Endpoint: { Length: > 0 } endpoint, Failure: null }
+        DirectReported?.Invoke(tree ? TreeWork + key : key, report, grant);
+        changed?.Invoke(report is { Endpoint: { Length: > 0 } endpoint, Failure: null }
             ? new SourceDirectPath(grant.ProxyId, grant.Direct.ProxyName, endpoint)
             : null);
     }
 
     /// <summary>
     /// A folder backup: hands the volume's folders to the agent and gives the tree stream it PUTs to <paramref name="consume"/>;
-    /// the agent fetches <paramref name="previous"/> first. Ends when the stream is consumed.
+    /// the agent fetches <paramref name="previous"/> first. Ends when the stream is consumed. With <paramref name="chunks"/>
+    /// the agent cuts and offers the content itself there (and may send it straight to the proxy that holds the repository).
     /// </summary>
-    public Task ReadTreeAsync(string key, IPreviousFileTree? previous, Func<Stream, CancellationToken, Task> consume, CancellationToken cancellationToken)
+    public async Task ReadTreeAsync(
+        string key, IPreviousFileTree? previous, IPrehashedChunkSink? chunks, Action<SourceDirectPath?>? directChanged, Func<Stream, CancellationToken, Task> consume,
+        CancellationToken cancellationToken)
     {
-        var slot = new TreeSlot(previous, consume);
+        var slot = new TreeSlot(previous, consume) { Chunks = chunks, DirectChanged = directChanged };
         if (!_trees.TryAdd(key, slot))
         {
             throw new InvalidOperationException($"The folders of volume {key} are read already.");
         }
 
+        if (chunks is not null && DirectFor is { } direct)
+        {
+            slot.Direct = await direct(chunks.Writer, cancellationToken).ConfigureAwait(false);
+        }
+
         _work.Writer.TryWrite(TreeWork + key);
-        return WhileAliveAsync(slot.Ended.Task, $"reading the folders of volume {key}", cancellationToken);
+        await WhileAliveAsync(slot.Ended.Task, $"reading the folders of volume {key}", cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>All disks are handed out (the agent's next poll answers "done" once they are read).</summary>
@@ -265,7 +279,13 @@ public sealed class MachineOperation : IDisposable
     private bool AllDone => _allHandedOut && _disks.Values.All(d => d.Ended.Task.IsCompleted) && _trees.Values.All(t => t.Ended.Task.IsCompleted);
 
     private MachineNext DiskWork(string key) => key.StartsWith(TreeWork, StringComparison.Ordinal)
-        ? new MachineNext { Action = MachineProtocol.NextActions.Tree, Tree = key[TreeWork.Length..] }
+        ? new MachineNext
+        {
+            Action = MachineProtocol.NextActions.Tree,
+            Tree = key[TreeWork.Length..],
+            ChunkSize = _trees.TryGetValue(key[TreeWork.Length..], out var tree) ? tree.Chunks?.ChunkSize ?? 0 : 0,
+            Direct = tree?.Direct?.Direct,
+        }
         : new MachineNext
         {
             Action = MachineProtocol.NextActions.Disk,
@@ -313,6 +333,9 @@ public sealed class MachineOperation : IDisposable
     }
 
     public IPrehashedDiskSink? Sink(string key) => _disks.TryGetValue(key, out var slot) && !slot.Ended.Task.IsCompleted ? slot.Sink : null;
+
+    /// <summary>Where the agent offers a tree's chunks; null: the tree is over, or its content comes as pieces.</summary>
+    public IPrehashedChunkSink? TreeSink(string key) => _trees.TryGetValue(key, out var slot) && !slot.Ended.Task.IsCompleted ? slot.Chunks : null;
 
     /// <summary>The agent read the disk; a sink that refused something has failed it already.</summary>
     public bool EndDisk(string key, MachineDiskEnd end)
@@ -369,6 +392,14 @@ public sealed class MachineOperation : IDisposable
         public IPreviousFileTree? Previous { get; } = previous;
 
         public Func<Stream, CancellationToken, Task> Consume { get; } = consume;
+
+        /// <summary>Where the agent offers the content's chunks; null: it sends the content as pieces.</summary>
+        public IPrehashedChunkSink? Chunks { get; init; }
+
+        /// <summary>The proxy the agent may send the chunks to; null: the server.</summary>
+        public MachineDirectGrant? Direct { get; set; }
+
+        public Action<SourceDirectPath?>? DirectChanged { get; init; }
 
         public TaskCompletionSource<bool> Ended { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }

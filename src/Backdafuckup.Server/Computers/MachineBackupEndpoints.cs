@@ -163,6 +163,84 @@ public static class MachineBackupEndpoints
             }
         }).WithMetadata(new Microsoft.AspNetCore.Mvc.DisableRequestSizeLimitAttribute());
 
+        // A folder backup whose agent cuts the content itself (spec 2026-12-03-1937): its chunks are offered, uploaded and
+        // confirmed like a disk's, numbered by the agent in the order of the tree stream.
+        group.MapPost("/{op:guid}/trees/{key}/offers", async (Guid op, string key, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
+        {
+            if (await OperationAsync(op, http, agents, backups, ct) is not { } operation || operation.TreeSink(key) is not { } sink)
+            {
+                return Gone();
+            }
+
+            try
+            {
+                var offers = MachineWire.ReadOffers(await ReadBodyAsync(http, MaxUploadBytes, ct));
+                var requests = await sink.OfferAsync([.. offers.Select(MachineChunks.ToOffer)], ct);
+                return Results.Bytes(MachineWire.WriteRequests([.. requests.Select(r => new KeyValuePair<long, bool>(r.Chunk, r.Audit))]), MachineWire.ContentType);
+            }
+            catch (InvalidDataException ex)
+            {
+                operation.FailTree(key, ex);
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
+            }
+        });
+
+        group.MapPut("/{op:guid}/trees/{key}/chunks", async (Guid op, string key, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
+        {
+            if (await OperationAsync(op, http, agents, backups, ct) is not { } operation || operation.TreeSink(key) is not { } sink)
+            {
+                return Gone();
+            }
+
+            try
+            {
+                var body = await ReadBodyAsync(http, MaxUploadBytes, ct);
+                foreach (var (chunk, id, record) in MachineWire.ReadChunks(new MemoryStream(body), sink.ChunkSize + 4096))
+                {
+                    await sink.ReceiveAsync(chunk, ChunkId.FromBytes(id), record, ct);
+                }
+
+                return Results.NoContent();
+            }
+            catch (Exception ex) when (ex is InvalidDataException or ChunkCorruptException)
+            {
+                operation.FailTree(key, ex);
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
+            }
+        }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(MaxUploadBytes + (1024 * 1024)));
+
+        group.MapPost("/{op:guid}/trees/{key}/stored", async (Guid op, string key, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
+        {
+            if (await OperationAsync(op, http, agents, backups, ct) is not { } operation || operation.TreeSink(key) is not { } sink)
+            {
+                return Gone();
+            }
+
+            try
+            {
+                var (stored, seconds) = MachineWire.ReadStored(await ReadBodyAsync(http, MaxUploadBytes, ct));
+                var missing = await sink.ConfirmStoredAsync(
+                    [.. stored.Select(s => new SourceStoredChunk(s.Chunk, ChunkId.FromBytes(s.Id), s.Stored, s.StoredBytes))], TimeSpan.FromSeconds(Math.Max(0, seconds)), ct);
+                return Results.Bytes(MachineWire.WriteRequests([.. missing.Select(c => new KeyValuePair<long, bool>(c, false))]), MachineWire.ContentType);
+            }
+            catch (InvalidDataException ex)
+            {
+                operation.FailTree(key, ex);
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
+            }
+        });
+
+        group.MapPost("/{op:guid}/trees/{key}/direct", async (Guid op, string key, MachineDirectReport report, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
+        {
+            if (await OperationAsync(op, http, agents, backups, ct) is not { } operation)
+            {
+                return Gone();
+            }
+
+            operation.ReportDirect(key, report, tree: true);
+            return Results.NoContent();
+        });
+
         group.MapPost("/{op:guid}/trees/{key}/error", async (Guid op, string key, MachineError error, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
         {
             if (await OperationAsync(op, http, agents, backups, ct) is not { } operation)

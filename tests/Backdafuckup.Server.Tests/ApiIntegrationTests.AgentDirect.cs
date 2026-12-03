@@ -140,6 +140,169 @@ public sealed partial class ApiIntegrationTests
     }
 
     [Fact]
+    public async Task A_folder_backup_sends_the_files_chunks_straight_to_the_proxy_and_an_older_agent_gets_the_same_tree_through_the_server()
+    {
+        var client = await SignedInClientAsync();
+        var holder = await StartPeerProxyAsync(client, "folders-repo", ["127.0.0.1"]);
+        try
+        {
+            const long Time = 1_763_000_000_000_000_000;
+            var big = RandomDisk(5L << 20);
+            var sparse = new byte[9L << 20];
+            RandomNumberGenerator.Fill(sparse.AsSpan(4 << 20, 1 << 20));
+            var exact = RandomDisk(2L << 20);
+            void Fill(FakeComputerAgent agent)
+            {
+                agent.Files[@"C:\Data\big.bin"] = (big, Time, Time, 301);
+                agent.Files[@"C:\Data\copy of big.bin"] = (big, Time, Time, 302);
+                agent.Files[@"C:\Data\sparse.vhd"] = (sparse, Time, Time, 303);
+                agent.Files[@"C:\Data\note.txt"] = ("a small note"u8.ToArray(), Time, Time, 304);
+                agent.Files[@"C:\Data\Sub\exact.bin"] = (exact, Time, Time, 305);
+            }
+
+            // The agent that cuts the chunks: every chunk goes to the proxy, none through the server.
+            var http = _factory!.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+            await using var agent = new FakeComputerAgent(_factory.Services, http, Path.Combine(_root, "PC-35-agent.log"), "PC-35");
+            Fill(agent);
+            await agent.StartAsync(Ct);
+            var (job, repository) = await ComputerJobIntoAsync(client, holder.Id, "PC-35", [@"C:\Data"]);
+            var run = await RunComputerJobAsync(client, job);
+            Assert.True(run.State == "Succeeded", run.Log);
+            Assert.True(run.Log.Contains("Volume C: the agent sends the data directly to proxy folders-repo at 127.0.0.1:", StringComparison.Ordinal), run.Log);
+            Assert.Equal(0, agent.ChunksThroughServer);
+            var direct = await FilesAsync(repository, job);
+            Assert.Equal(big, await FileAsync(repository, job, @"Data/copy of big.bin"));
+            Assert.Equal(sparse, await FileAsync(repository, job, @"Data/sparse.vhd"));
+
+            // An older agent sends the content as pieces, the server cuts it: the same tree, entry for entry.
+            var olderHttp = _factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+            await using var older = new FakeComputerAgent(_factory.Services, olderHttp, Path.Combine(_root, "PC-36-agent.log"), "PC-36") { CutsTreeChunks = false };
+            Fill(older);
+            await older.StartAsync(Ct);
+            var (olderJob, olderRepository) = await ComputerJobIntoAsync(client, holder.Id, "PC-36", [@"C:\Data"]);
+            run = await RunComputerJobAsync(client, olderJob);
+            Assert.True(run.State == "Succeeded", run.Log);
+            Assert.DoesNotContain("Volume C: the agent sends the data directly", run.Log, StringComparison.Ordinal);
+            Assert.Equal(direct, await FilesAsync(olderRepository, olderJob));
+
+            // Incremental: one file changes; only its chunk is offered and stored, directly again.
+            RandomNumberGenerator.Fill(big.AsSpan(3 << 20, 64));
+            agent.Files[@"C:\Data\big.bin"] = (big, Time + 1_000_000_000, Time + 1_000_000_000, 301);
+            run = await RunComputerJobAsync(client, job);
+            Assert.True(run.State == "Succeeded", run.Log);
+            Assert.Contains("4 file(s) unchanged since the previous run", run.Log, StringComparison.Ordinal);
+            Assert.Equal(0, agent.ChunksThroughServer);
+            Assert.Equal(big, await FileAsync(repository, job, @"Data/big.bin"));
+            var point = (await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job}", Ct))!.OrderByDescending(p => p.CreatedUtc).First();
+            Assert.True((await Read<VerifyResultDto>(client.PostAsync($"/api/restore-points/{point.Id}/verify?full=true", null, Ct))).Ok);
+        }
+        finally
+        {
+            await holder.StopAsync();
+        }
+
+        // The job's latest tree of C: each entry as its listing stores it (name, stat, flags, size, content).
+        async Task<Dictionary<string, string>> FilesAsync(Guid repository, Guid job)
+        {
+            var (reader, chunkSize) = await TreeAsync(repository, job);
+            await using (reader)
+            {
+                var root = await reader.ReadFileTreeIndexAsync("C", Ct);
+                return FileTreeWalker.Enumerate(ChunkStreamRef.OfIds(root.DiskSize, root.Entries), reader.Chunks, chunkSize)
+                    .ToDictionary(e => e.Path, e => Convert.ToHexString(FileTreeListing.Serialize([e.Entry])));
+            }
+        }
+
+        async Task<byte[]> FileAsync(Guid repository, Guid job, string path)
+        {
+            var (reader, chunkSize) = await TreeAsync(repository, job);
+            await using (reader)
+            {
+                var root = await reader.ReadFileTreeIndexAsync("C", Ct);
+                var entry = FileTreeWalker.Enumerate(ChunkStreamRef.OfIds(root.DiskSize, root.Entries), reader.Chunks, chunkSize).Single(e => e.Path == path).Entry;
+                using var content = new MemoryStream();
+                var piece = new byte[chunkSize];
+                foreach (var id in ChunkStreams.Ids(entry.Content!, reader.Chunks, chunkSize))
+                {
+                    var length = chunkSize;
+                    if (id.IsZero)
+                    {
+                        Array.Clear(piece);
+                    }
+                    else
+                    {
+                        length = await reader.Chunks.ReadAsync(id, piece, Ct);
+                    }
+
+                    content.Write(piece, 0, length);
+                }
+
+                return content.ToArray().AsSpan(0, (int)entry.Size).ToArray();
+            }
+        }
+
+        async Task<(IRestorePointReader Reader, int ChunkSize)> TreeAsync(Guid repository, Guid job)
+        {
+            var point = (await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job}", Ct))!.OrderByDescending(p => p.CreatedUtc).First();
+            var store = await _factory!.Services.GetRequiredService<RepositoryManager>().GetAsync(repository, Ct);
+            return (await store.OpenRestorePointAsync(point.Id, Ct), store.Info.ChunkSize);
+        }
+    }
+
+    [Fact]
+    public async Task A_direct_connection_that_breaks_during_a_folder_backup_leaves_the_rest_to_the_server()
+    {
+        var client = await SignedInClientAsync();
+        var holder = await StartPeerProxyAsync(client, "cut-folders", ["127.0.0.4", "127.0.0.1"]);
+        try
+        {
+            const long Time = 1_763_000_000_000_000_000;
+            var files = Enumerable.Range(0, 4).Select(_ => RandomDisk(3L << 20)).ToList();
+            var http = _factory!.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+            await using var agent = new FakeComputerAgent(_factory.Services, http, Path.Combine(_root, "PC-37-agent.log"), "PC-37");
+            for (var i = 0; i < files.Count; i++)
+            {
+                agent.Files[$@"C:\Work\file{i}.bin"] = (files[i], Time, Time, (ulong)(400 + i));
+            }
+
+            await agent.StartAsync(Ct);
+            var (job, repository) = await ComputerJobIntoAsync(client, holder.Id, "PC-37", [@"C:\Work"]);
+            var port = _factory.Services.GetRequiredService<ProxyAgents>().DataPort(holder.Id, out var why) ?? throw new InvalidOperationException(why);
+            var target = int.Parse(port.Endpoints[1].Split(':')[1], System.Globalization.CultureInfo.InvariantCulture);
+            await using var relay = new CuttingRelay(IPAddress.Parse("127.0.0.4"), target, new IPEndPoint(IPAddress.Loopback, target), 4L << 20);
+
+            var run = await RunComputerJobAsync(client, job);
+            Assert.True(run.State == "Succeeded", run.Log);
+            Assert.Contains("Volume C: the agent sends the data directly to proxy cut-folders at 127.0.0.4:", run.Log, StringComparison.Ordinal);
+            Assert.Contains(run.Log.Split('\n'), l => l.StartsWith("Warning: ", StringComparison.Ordinal) &&
+                                                      l.Contains("Volume C: the direct connection to proxy cut-folders at 127.0.0.4:", StringComparison.Ordinal) &&
+                                                      l.Contains("the rest goes through the backup server.", StringComparison.Ordinal));
+            Assert.True(relay.Cuts >= 1);
+            Assert.InRange(agent.ChunksThroughServer, 1, 12);
+
+            // Every file whole, and the restore point verifies in full.
+            var point = (await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job}", Ct))!.Single();
+            var store = await _factory.Services.GetRequiredService<RepositoryManager>().GetAsync(repository, Ct);
+            await using (var reader = await store.OpenRestorePointAsync(point.Id, Ct))
+            {
+                var root = await reader.ReadFileTreeIndexAsync("C", Ct);
+                var entries = FileTreeWalker.Enumerate(ChunkStreamRef.OfIds(root.DiskSize, root.Entries), reader.Chunks, store.Info.ChunkSize).ToDictionary(e => e.Path, e => e.Entry);
+                for (var i = 0; i < files.Count; i++)
+                {
+                    var ids = ChunkStreams.Ids(entries[$"Work/file{i}.bin"].Content!, reader.Chunks, store.Info.ChunkSize);
+                    Assert.Equal([.. Enumerable.Range(0, 3).Select(c => ChunkId.Compute(files[i].AsSpan(c << 20, 1 << 20)))], ids);
+                }
+            }
+
+            Assert.True((await Read<VerifyResultDto>(client.PostAsync($"/api/restore-points/{point.Id}/verify?full=true", null, Ct))).Ok);
+        }
+        finally
+        {
+            await holder.StopAsync();
+        }
+    }
+
+    [Fact]
     public void The_proxy_addresses_in_a_subnet_of_the_computer_come_first_and_link_local_ones_are_left_out()
     {
         IReadOnlyList<HostInterface> proxy =
@@ -179,7 +342,7 @@ public sealed partial class ApiIntegrationTests
     }
 
     /// <summary>A computer job of one computer into a repository the proxy holds.</summary>
-    private async Task<(Guid Job, Guid Repository)> ComputerJobIntoAsync(HttpClient client, Guid proxyId, string name)
+    private async Task<(Guid Job, Guid Repository)> ComputerJobIntoAsync(HttpClient client, Guid proxyId, string name, IReadOnlyList<string>? folders = null)
     {
         var computer = await WaitAsync(async () => (await client.GetFromJsonAsync<List<ComputerDto>>("/api/computers", Ct))!.SingleOrDefault(c => c.Name == name && c.Online));
         var connection = await Read<ComputerConnectionDto>(client.GetAsync("/api/computers/connection", Ct));
@@ -189,6 +352,7 @@ public sealed partial class ApiIntegrationTests
         {
             Name = $"Direct {name}", ConnectionId = connection.ConnectionId, RepositoryId = repository.Id, Schedule = new ScheduleDto("None", "22:00", [], "Europe/Berlin"),
             Objects = [new JobObjectDto(computer.NativeId, computer.Name)], RetryCount = 0,
+            Computer = folders is null ? null : new ComputerBackupSettingsDto(Folders: [.. folders]),
         }, Ct));
         return (job.Id, repository.Id);
     }
