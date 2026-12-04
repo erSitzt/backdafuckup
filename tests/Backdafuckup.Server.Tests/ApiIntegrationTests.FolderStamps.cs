@@ -33,7 +33,8 @@ public sealed partial class ApiIntegrationTests
 
         var (state, log) = await RunAsync();
         Assert.True(state == "Succeeded", log);
-        Assert.True(log.Contains("Volume C: file(s) read: 2 new.", StringComparison.Ordinal), log);
+        Assert.True(log.Contains("Volume C: no previous restore point of this job has it; every file is read.", StringComparison.Ordinal), log);
+        Assert.False(log.Contains("file(s) read:", StringComparison.Ordinal), log);
 
         (state, log) = await RunAsync();
         Assert.True(state == "Succeeded", log);

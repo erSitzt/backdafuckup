@@ -116,6 +116,12 @@ public sealed class MachineBackupRequest
     /// <summary>Names or paths left out of a folder backup (wildcards * and ?, e.g. <c>*.tmp</c> or <c>AppData\Local\Temp</c>).</summary>
     public List<string> ExcludeMasks { get; set; } = new List<string>();
 
+    /// <summary>
+    /// Names or paths of a folder backup read on every run, whatever their times and stamps say (masks as
+    /// <see cref="ExcludeMasks"/>, e.g. <c>*.pst</c>); the loaded registry hives are read so without being named.
+    /// </summary>
+    public List<string> AlwaysReadMasks { get; set; } = new List<string>();
+
     /// <summary>Chunks per offer batch.</summary>
     public int OfferBatch { get; set; } = 64;
 

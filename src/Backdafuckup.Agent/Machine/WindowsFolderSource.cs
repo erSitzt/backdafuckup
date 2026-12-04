@@ -19,14 +19,17 @@ namespace Backdafuckup.Agent.Machine;
 /// <para>Files are stamped (spec 2026-12-04-1144-folder-change-detection) from the shadow copy itself: on NTFS with a digest
 /// of their file record (FSCTL_GET_NTFS_FILE_RECORD on the shadow copy's volume), on ReFS with their change journal number
 /// (FSCTL_READ_FILE_USN_DATA); other file systems keep no such record.</para>
+/// <para>The loaded registry hives on the volume (the system's hive list, <c>HKLM\SYSTEM\CurrentControlSet\Control\hivelist</c>,
+/// mapped to the volume by its device name) are named for the always-read list: Windows writes them without new times.</para>
 /// </summary>
-internal sealed class WindowsFolderSource : IFolderSource, IFolderStamps
+internal sealed class WindowsFolderSource : IFolderSource, IFolderStamps, IFolderAlwaysRead
 {
     private const long UnixEpochFileTime = 116444736000000000;
 
     private readonly string _root;
     private readonly string? _volume;
     private readonly Lazy<FolderStampInfo> _stamps;
+    private readonly Lazy<FolderAlwaysRead> _alwaysRead;
     private SafeFileHandle? _device;
     private HashAlgorithm? _sha;
     private byte[] _record = new byte[12 + 4096];
@@ -38,10 +41,55 @@ internal sealed class WindowsFolderSource : IFolderSource, IFolderStamps
         _root = root.EndsWith("\\", StringComparison.Ordinal) ? root : root + "\\";
         _volume = volume;
         _stamps = new Lazy<FolderStampInfo>(OpenStamps);
+        _alwaysRead = new Lazy<FolderAlwaysRead>(LoadedHives);
         WindowsRestoreFileSystem.EnablePrivileges();
     }
 
     public FolderStampInfo Stamps => _stamps.Value;
+
+    public FolderAlwaysRead AlwaysRead => _alwaysRead.Value;
+
+    /// <summary>The hives of the system's hive list that lie on the volume this is a copy of.</summary>
+    private FolderAlwaysRead LoadedHives()
+    {
+        if (string.IsNullOrEmpty(_volume))
+        {
+            return new FolderAlwaysRead { Remark = "the volume of the shadow copy is not known" };
+        }
+
+        // \\?\Volume{…}\ → Volume{…} → \Device\HarddiskVolumeN, the form the hive list names files in.
+        var name = _volume!.TrimEnd('\\');
+        name = name.StartsWith(@"\\?\", StringComparison.Ordinal) ? name.Substring(4) : name;
+        var target = new StringBuilder(1024);
+        if (QueryDosDeviceW(name, target, target.Capacity) == 0)
+        {
+            return new FolderAlwaysRead { Remark = $"the device of {_volume} cannot be found: {new Win32Exception(Marshal.GetLastWin32Error()).Message}" };
+        }
+
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\hivelist");
+            if (key is null)
+            {
+                return new FolderAlwaysRead { Remark = @"HKLM\SYSTEM\CurrentControlSet\Control\hivelist does not exist" };
+            }
+
+            var list = new List<string>();
+            foreach (var value in key.GetValueNames())
+            {
+                if (key.GetValue(value) is string file)
+                {
+                    list.Add(file);
+                }
+            }
+
+            return new FolderAlwaysRead { Hives = RegistryHives.OnVolume(list, target.ToString()) };
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException)
+        {
+            return new FolderAlwaysRead { Remark = $@"HKLM\SYSTEM\CurrentControlSet\Control\hivelist cannot be read: {ex.Message}" };
+        }
+    }
 
     public FolderEntry Root()
     {
@@ -447,6 +495,9 @@ internal sealed class WindowsFolderSource : IFolderSource, IFolderStamps
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DeviceIoControl(SafeFileHandle device, uint code, byte[] input, int inputSize, byte[] output, int outputSize, out int returned, IntPtr overlapped);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern int QueryDosDeviceW(string deviceName, StringBuilder targetPath, int max);
 
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]

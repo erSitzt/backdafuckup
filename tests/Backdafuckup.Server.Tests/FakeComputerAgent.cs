@@ -98,6 +98,9 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
     /// <summary>The addresses the agent reports for the computer.</summary>
     public IReadOnlyList<string> Addresses { get; init; } = ["10.0.0.77"];
 
+    /// <summary>The loaded registry hives (absolute paths), as the system's hive list names them.</summary>
+    public List<string> LoadedHives { get; } = [];
+
     /// <summary>Chunk records sent through the server (its chunk uploads), over all runs.</summary>
     public int ChunksThroughServer => Volatile.Read(ref _chunksThroughServer);
 
@@ -363,9 +366,14 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
         public IFolderSource OpenFolders(string treeKey) => new MemoryFolders(agent, treeKey);
 
         /// <summary>The files of one drive in memory, as the shadow copy would show them.</summary>
-        private sealed class MemoryFolders(FakeComputerAgent agent, string drive) : IFolderSource, IFolderStamps
+        private sealed class MemoryFolders(FakeComputerAgent agent, string drive) : IFolderSource, IFolderStamps, IFolderAlwaysRead
         {
             private string Prefix => drive + ":\\";
+
+            public FolderAlwaysRead AlwaysRead => new()
+            {
+                Hives = [.. agent.LoadedHives.Where(h => h.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)).Select(h => h[Prefix.Length..])],
+            };
 
             public FolderStampInfo Stamps => agent.StampKind.Length == 0
                 ? new FolderStampInfo { Missing = "the file system of the volume is FAT32, which keeps no file records to compare" }

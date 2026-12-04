@@ -69,6 +69,9 @@ public sealed class FolderTreeCounts
 
     /// <summary>How files were compared: "stamps", "size and times", "every file read".</summary>
     public string Comparison { get; set; } = "size and times";
+
+    /// <summary>Loaded registry hives on the volume (read on every run with their files).</summary>
+    public int Hives { get; set; }
 }
 
 /// <summary>
@@ -79,6 +82,7 @@ public sealed class FolderTreeCounts
 /// <para>With <see cref="IFolderStamps"/> (spec 2026-12-04-1144-folder-change-detection) a file is unchanged only if its stamp
 /// is the previous run's too; every read file says why it is read. Without comparable stamps in the previous run (none,
 /// another kind or volume) every file is read once; a file system without stamps compares size and times, with a warning.</para>
+/// <para>Files on the always-read list (the loaded registry hives with their files, and the job's masks) are read on every run.</para>
 /// </summary>
 public sealed class FolderTreeWalker
 {
@@ -107,6 +111,8 @@ public sealed class FolderTreeWalker
     private readonly Stopwatch _sinceHeartbeat = Stopwatch.StartNew();
     private readonly HashSet<ulong> _linkedIds = new HashSet<ulong>();
     private readonly IFolderStamps? _stamps;
+    private readonly List<Regex> _alwaysMasks;
+    private readonly HashSet<string> _hives = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     private Comparison _comparison = Comparison.Times;
     private TreeReadReason _allReason;
 
@@ -114,11 +120,13 @@ public sealed class FolderTreeWalker
     /// <param name="excludeMasks">Names (<c>*.tmp</c>) or paths from the root (<c>Users\*\AppData\Local\Temp</c>), wildcards * and ?, case-insensitive.</param>
     /// <param name="content">Where file content goes: null for pieces and holes in the stream; a <see cref="TreeChunker"/> cuts it into chunks.</param>
     /// <param name="stamps">The source's stamps, when the server takes them; null: compare size and times only, as older agents do.</param>
+    /// <param name="alwaysReadMasks">Files read on every run (masks as <paramref name="excludeMasks"/>), besides the loaded registry hives the source names.</param>
     public FolderTreeWalker(
         IFolderSource source, IEnumerable<string> folders, IEnumerable<string> excludeMasks, PreviousTree? previous, TreeStreamWriter writer, ITreeContent? content = null,
-        IFolderStamps? stamps = null)
+        IFolderStamps? stamps = null, IEnumerable<string>? alwaysReadMasks = null)
     {
         _stamps = stamps;
+        _alwaysMasks = (alwaysReadMasks ?? Array.Empty<string>()).Where(m => !string.IsNullOrWhiteSpace(m)).Select(Mask).ToList();
         _source = source ?? throw new ArgumentNullException(nameof(source));
         _chosen = folders.Select(f => Split(f)).ToList();
         _excludes = excludeMasks.Where(m => !string.IsNullOrWhiteSpace(m)).Select(Mask).ToList();
@@ -130,9 +138,18 @@ public sealed class FolderTreeWalker
     public FolderTreeCounts Walk(CancellationToken cancellationToken)
     {
         _writer.Header(Stat(_source.Root()));
+        string? hivesRemark = null;
+        if (_source is IFolderAlwaysRead always)
+        {
+            var known = always.AlwaysRead;
+            _hives.UnionWith(known.Hives);
+            hivesRemark = known.Remark;
+            _counts.Hives = _hives.Count;
+        }
+
         if (_stamps is not null)
         {
-            ChooseComparison(_stamps.Stamps);
+            ChooseComparison(_stamps.Stamps, hivesRemark);
         }
 
         WalkFolder(new List<string>(), cancellationToken);
@@ -142,9 +159,14 @@ public sealed class FolderTreeWalker
     }
 
     /// <summary>How this run compares files with the previous one, told to the server (<c>N</c>) with what to log.</summary>
-    private void ChooseComparison(FolderStampInfo info)
+    private void ChooseComparison(FolderStampInfo info, string? hivesRemark)
     {
         string warning = string.Empty, note = info.Remark ?? string.Empty;
+        if (!string.IsNullOrEmpty(hivesRemark))
+        {
+            note = Sentence(note, $"the loaded registry hives are not known ({hivesRemark}); they are compared like other files.");
+        }
+
         if (info.Kind.Length == 0)
         {
             if (info.ReadAll)
@@ -251,9 +273,10 @@ public sealed class FolderTreeWalker
 
         byte[]? stamp = null;
         var reason = TreeReadReason.None;
+        var always = AlwaysRead(relative);
         if (_stamps is null)
         {
-            if (_previous is not null && _previous.TryGet(PreviousTree.Join(path.Take(path.Count - 1).ToList(), entry.Name), out var before) && before.Matches(stat))
+            if (!always && _previous is not null && _previous.TryGet(PreviousTree.Join(path.Take(path.Count - 1).ToList(), entry.Name), out var before) && before.Matches(stat))
             {
                 _writer.Unchanged(name, stat);
                 _counts.UnchangedFiles++;
@@ -268,9 +291,10 @@ public sealed class FolderTreeWalker
             reason = !known ? TreeReadReason.New
                 : _comparison == Comparison.All ? _allReason
                 : !before.Matches(stat) ? TreeReadReason.Changed
-                : _comparison == Comparison.Times ? TreeReadReason.None
+                : _comparison == Comparison.Times ? (always ? TreeReadReason.Always : TreeReadReason.None)
                 : stamp is null ? TreeReadReason.Unstamped
                 : !before.SameStamp(stamp) ? TreeReadReason.Record
+                : always ? TreeReadReason.Always
                 : TreeReadReason.None;
             if (reason == TreeReadReason.None)
             {
@@ -424,6 +448,9 @@ public sealed class FolderTreeWalker
     }
 
     private bool Excluded(string path) => _excludes.Any(mask => mask.IsMatch(path));
+
+    /// <summary>A file read on every run: a loaded hive or a file of one, or one the job's always-read masks name.</summary>
+    private bool AlwaysRead(string path) => RegistryHives.Covers(_hives, path) || _alwaysMasks.Any(mask => mask.IsMatch(path));
 
     /// <summary>
     /// A mask as a regex over the path from the root: it matches the path's end at a name boundary, so <c>*.tmp</c> leaves

@@ -86,6 +86,7 @@ public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFacto
                     MaxBytesPerSecond = settings.MaxMbps * 125_000L,
                     Folders = settings.Mode == "Folders" ? [.. Api.ApiMapping.Lines(settings.Folders)] : [],
                     ExcludeMasks = [.. Api.ApiMapping.Lines(settings.ExcludeMasks)],
+                    AlwaysReadMasks = [.. Api.ApiMapping.Lines(settings.AlwaysReadMasks)],
                 },
                 agents.MachineAcceptTimeout,
                 cancellationToken).ConfigureAwait(false);

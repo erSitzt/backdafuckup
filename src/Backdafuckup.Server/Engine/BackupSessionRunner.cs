@@ -1003,6 +1003,7 @@ internal sealed class VmBackupTask(
         foreach (var tree in backup.FileTrees)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            var startedUtc = time.GetUtcNow();
             lock (_metricsLock)
             {
                 _transferStarted ??= time.GetUtcNow();
@@ -1065,8 +1066,9 @@ internal sealed class VmBackupTask(
                     : $"{stats.UnchangedFiles:N0} file(s) unchanged since the previous run ({Format(stats.UnchangedBytes)} not read again), {Format(stats.ReadBytes)} read";
             _log.Info($"Volume {tree.Name}: {stats.Files:N0} file(s) in {stats.Directories:N0} folder(s), {Format(stats.Bytes)}, read file by file through {reader.TransportName} " +
                       $"in {elapsed:hh\\:mm\\:ss}; {read}; {Format(stats.NewStoredBytes)} new in the repository.", $"tree-{tree.Key}");
-            if (built.ReadReasons.Count > 0)
+            if (built.ReadReasons.Count > 0 && previous is not null)
             {
+                // Without a previous tree every file is read and the line above says why.
                 _log.Info($"Volume {tree.Name}: {ReadReasonsText(built)}.");
             }
 
@@ -1108,7 +1110,7 @@ internal sealed class VmBackupTask(
                 Key = tree.Key, Name = tree.Name, Kind = tree.Kind, Reader = tree.Reader, Index = index, RootLength = built.Root.DiskSize, Root = built.RootMeta, Stats = stats,
                 BaseRestorePointId = stats.UnchangedFiles > 0 ? previous?.RestorePointId : null,
                 ChangeDetection = built.ChangeDetection is { } compared ? new ManifestChangeDetection(compared.Kind, compared.Identity) : null,
-                AllReadUtc = stats.UnchangedFiles == 0 ? time.GetUtcNow() : baseReader?.Manifest.FileTrees.FirstOrDefault(t => t.Key == tree.Key)?.AllReadUtc,
+                AllReadUtc = stats.UnchangedFiles == 0 ? startedUtc : baseReader?.Manifest.FileTrees.FirstOrDefault(t => t.Key == tree.Key)?.AllReadUtc,
             });
         }
 
@@ -1150,6 +1152,12 @@ internal sealed class VmBackupTask(
         if (baseline is null || baseReader?.Manifest.FileTrees.FirstOrDefault(t => t.Key == tree.Key) is not { } before)
         {
             _log.Info($"Volume {tree.Name}: no previous restore point of this job has it; every file is read.");
+            return null;
+        }
+
+        if (job.Computer.Mode == "Folders" && PeriodicFullRead.Due(before.AllReadUtc, job.Computer.FullReadDays, time.GetUtcNow()) is { } due)
+        {
+            _log.Info($"Volume {tree.Name}: every file is read ({due}).");
             return null;
         }
 

@@ -118,9 +118,20 @@ File permissions, attributes and alternate data streams are not kept.
     session log shows a warning for the volume.
   - The first run of an agent of this version reads every file once, to take the stamps. So does a run after the
     volume's change journal was created anew. The session log says why.
-  - For each volume, the session log counts the files read and why: new, changed, or changed with the same size and
-    times (with a few of their names).
+  - For each volume, the session log counts the files read and why: new, changed, changed with the same size and times
+    (with a few of their names), or on the always-read list.
   - An older agent compares size and times only. Update it under **Guest Agents**.
+- **Always read:** some files are read on every run, whatever their times and stamps say.
+  - The registry hives that Windows has loaded, with their `.LOG`, `.LOG1` and `.LOG2` files and their transaction
+    files. The agent finds them in the system's list of loaded hives; there is nothing to set.
+  - The files named under **Always read, one per line**. These are names or path ends with the wildcards `*` and `?`,
+    as under **Leave out**. New jobs start with `*.ost`, `*.pst`, `*.sqlite` and `*.db`, the files mail programs and
+    databases keep open. An empty list reads only the hives every run.
+  - Their content is still stored only once: what is unchanged is deduplicated.
+- **Read every file every (days):** every so many days (7 for new jobs) a run reads every file instead of taking
+  unchanged ones over. It finds what no comparison sees, such as content written with its times set back. The session
+  log says "every file is read (the periodic full read every 7 days, last …)". 0 turns it off. The first run after an
+  update to this version reads every file once, as the restore points before it do not record their last full read.
 
 ### Computers that are off
 

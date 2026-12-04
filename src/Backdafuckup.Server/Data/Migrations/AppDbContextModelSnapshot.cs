@@ -4164,6 +4164,10 @@ namespace Backdafuckup.Server.Data.Migrations
                                 .HasColumnType("uuid")
                                 .HasColumnName("id");
 
+                            b1.Property<string>("AlwaysReadMasks")
+                                .HasColumnType("text")
+                                .HasColumnName("computer_always_read_masks");
+
                             b1.Property<bool>("CatchUp")
                                 .HasColumnType("boolean")
                                 .HasColumnName("computer_catch_up");
@@ -4183,6 +4187,10 @@ namespace Backdafuckup.Server.Data.Migrations
                             b1.Property<string>("Folders")
                                 .HasColumnType("text")
                                 .HasColumnName("computer_folders");
+
+                            b1.Property<int>("FullReadDays")
+                                .HasColumnType("integer")
+                                .HasColumnName("computer_full_read_days");
 
                             b1.Property<bool>("LowPriority")
                                 .HasColumnType("boolean")

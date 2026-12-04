@@ -1207,6 +1207,9 @@ public static class OperationEndpoints
             job.Computer.Folders = folders.Count > 0 ? string.Join('\n', folders) : null;
             var masks = (computer.ExcludeMasks ?? []).Select(m => m.Trim()).Where(m => m.Length > 0).ToList();
             job.Computer.ExcludeMasks = masks.Count > 0 ? string.Join('\n', masks) : null;
+            var always = (computer.AlwaysReadMasks ?? ComputerBackupSettingsDto.DefaultAlwaysReadMasks).Select(m => m.Trim()).Where(m => m.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            job.Computer.AlwaysReadMasks = always.Count > 0 ? string.Join('\n', always) : null;
+            job.Computer.FullReadDays = Math.Clamp(computer.FullReadDays, 0, ComputerBackupSettingsDto.MaxFullReadDays);
         }
         job.GuestFailurePolicy = Enum.TryParse<GuestFailurePolicy>(request.GuestFailurePolicy, true, out var policy) ? policy : GuestFailurePolicy.CrashConsistentWithWarning;
         job.GuestCredentialId = request.GuestCredentialId;

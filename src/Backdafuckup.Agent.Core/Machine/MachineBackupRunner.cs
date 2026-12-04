@@ -520,7 +520,7 @@ public sealed partial class MachineBackupRunner
                     _log.Write($"Computer backup {_operation}: volume {tree.Key}: stamps {(info.Kind.Length == 0 ? "none (" + info.Missing + ")" : info.Kind + " " + info.Identity)}.");
                 }
 
-                counts = new FolderTreeWalker(source, tree.Folders, request.ExcludeMasks, previous, writer, content, stamper).Walk(stop);
+                counts = new FolderTreeWalker(source, tree.Folders, request.ExcludeMasks, previous, writer, content, stamper, request.AlwaysReadMasks).Walk(stop);
             });
             message.Headers.TransferEncodingChunked = true;
             using var response = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, stop).ConfigureAwait(false);
@@ -541,6 +541,7 @@ public sealed partial class MachineBackupRunner
             var reasons = string.Join(", ", Enumerable.Range(1, done.ReadReasons.Length - 1).Where(i => done.ReadReasons[i] > 0).Select(i => $"{done.ReadReasons[i]} {(TreeReadReason)i}"));
             _log.Write($"Computer backup {_operation}: volume {tree.Key}: {done.Files} file(s), {done.UnchangedFiles} unchanged, {done.ReadBytes} bytes read, {done.Issues} issue(s)" +
                        (stamps ? $"; compared by {done.Comparison}" + (reasons.Length > 0 ? $"; read: {reasons}" : string.Empty) : string.Empty) +
+                       $"; {done.Hives} loaded registry hive(s) on the always-read list" +
                        (uploader is null ? "." : $"; {uploader.Summary}."));
         }
     }

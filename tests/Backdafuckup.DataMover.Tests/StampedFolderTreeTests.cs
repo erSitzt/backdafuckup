@@ -77,9 +77,36 @@ public sealed class StampedFolderTreeTests : IDisposable
         Assert.Contains("files are compared by size and times only", fat.ChangeDetection!.Warning, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Loaded_hives_with_their_files_and_masked_files_are_read_on_every_run_and_the_rest_is_taken_over()
+    {
+        await using var repository = await LocalDirectoryRepository.CreateAsync(_root, Ct, ChunkSize);
+        _source.Files["Users\\Alice\\NTUSER.DAT"] = ("hive"u8.ToArray(), 701, 0);
+        _source.Files["Users\\Alice\\ntuser.dat.LOG1"] = ("log"u8.ToArray(), 702, 0);
+        _source.Files["Users\\Alice\\ntuser.ini"] = ("ini"u8.ToArray(), 703, 0);
+        _source.Files["Users\\Alice\\Mail\\inbox.pst"] = ("mail"u8.ToArray(), 704, 0);
+        _source.Files["Users\\Bob\\NTUSER.DAT"] = ("not loaded"u8.ToArray(), 705, 0);
+        _source.Hives.Add("Users\\Alice\\NTUSER.DAT");
+        string[] masks = ["*.pst"];
+
+        var (first, _) = await BackupAsync(repository, null, masks);
+        var (_, second) = await BackupAsync(repository, first, masks);
+
+        // Nothing changed: the hive, its log and the mail store are read anyway; ntuser.ini and Bob's unloaded hive are not.
+        Assert.Equal(3, second.ReadReasons[ServerReason.Always]);
+        Assert.Equal(2, second.Stats.UnchangedFiles);
+        Assert.Single(second.ReadReasons);
+
+        // So also on a file system without stamps, which compares size and times only.
+        _source.Kind = string.Empty;
+        var (_, fat) = await BackupAsync(repository, first, masks);
+        Assert.Equal(3, fat.ReadReasons[ServerReason.Always]);
+        Assert.Equal(2, fat.Stats.UnchangedFiles);
+    }
+
     /// <summary>One run: the agent's walk (against the previous restore point's tree, served as BDFUPRV2) into a new restore point.</summary>
     private async Task<((Guid Id, ManifestChangeDetection? Detection) Point, FileTreeBuilder.Result Result)> BackupAsync(
-        LocalDirectoryRepository repository, (Guid Id, ManifestChangeDetection? Detection)? before)
+        LocalDirectoryRepository repository, (Guid Id, ManifestChangeDetection? Detection)? before, IEnumerable<string>? alwaysRead = null)
     {
         FileTreeBase? previousTree = null;
         PreviousTree? previous = null;
@@ -98,7 +125,7 @@ public sealed class StampedFolderTreeTests : IDisposable
         try
         {
             using var stream = new MemoryStream();
-            new FolderTreeWalker(_source, [string.Empty], [], previous, new TreeStreamWriter(stream), null, _source).Walk(Ct);
+            new FolderTreeWalker(_source, [string.Empty], [], previous, new TreeStreamWriter(stream), null, _source, alwaysRead).Walk(Ct);
             stream.Position = 0;
 
             var id = Guid.CreateVersion7();
@@ -127,8 +154,12 @@ public sealed class StampedFolderTreeTests : IDisposable
     }
 
     /// <summary>A volume in memory whose files' stamps follow their journal number, as a file record's digest does.</summary>
-    private sealed class Source : IFolderSource, IFolderStamps
+    private sealed class Source : IFolderSource, IFolderStamps, IFolderAlwaysRead
     {
+        public HashSet<string> Hives { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public FolderAlwaysRead AlwaysRead => new() { Hives = Hives };
+
         public Dictionary<string, (byte[] Content, ulong Id, long Usn)> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
 
         public string Kind { get; set; } = FolderStamps.NtfsRecord;

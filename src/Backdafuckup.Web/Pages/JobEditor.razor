@@ -314,9 +314,14 @@ else
                                                   HelperText="Absolute paths on each computer; a folder a computer does not have is left out with a warning." />
                                     <MudTextField T="string" @bind-Value="_computerExcludes" Label="Leave out, one per line" Lines="4" Variant="Variant.Outlined" Placeholder="@("*.tmp\nAppData\\Local\\Temp")"
                                                   HelperText="Names or path ends, with the wildcards * and ?. A path end such as AppData\Local\Temp counts in every profile." />
+                                    <MudTextField T="string" @bind-Value="_computerAlwaysRead" Label="Always read, one per line" Lines="4" Variant="Variant.Outlined" Placeholder="@("*.pst\n*.db")"
+                                                  HelperText="Files read on every run, as programs that keep them open may write them without new times. Masks as above." />
+                                    <MudNumericField @bind-Value="_computerFullReadDays" Label="Read every file every (days)" Min="0" Max="@ComputerBackupSettingsDto.MaxFullReadDays" Variant="Variant.Outlined"
+                                                     HelperText="A run that reads every file finds what no comparison sees; unchanged content is not stored again. 0: never." />
                                 </div>
-                                <Hint Class="mt-2 mb-4" Manual="computers#how-a-run-works">
-                                    The folders are read from a shadow copy of their volumes. A file unchanged since the last run is not read again; a changed one is read whole.
+                                <Hint Class="mt-2 mb-4" Manual="computers#how-changes-are-found">
+                                    The folders are read from a shadow copy of their volumes. A file whose size, times and file record are unchanged since the last run is not
+                                    read again; a changed one is read whole. The loaded registry hives and the files to always read are read on every run.
                                 </Hint>
                             }
                             <div class="form-subhead">On the computers</div>
@@ -866,6 +871,8 @@ else
     private bool _computerFoldersMode;
     private string? _computerFolders;
     private string? _computerExcludes;
+    private string? _computerAlwaysRead = string.Join("\n", ComputerBackupSettingsDto.DefaultAlwaysReadMasks);
+    private int _computerFullReadDays = 7;
 
     private static List<string> LinesOf(string? text) =>
         [.. (text ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
@@ -1264,6 +1271,8 @@ else
                 _computerFoldersMode = computer.Folders is { Count: > 0 };
                 _computerFolders = computer.Folders is { Count: > 0 } folders ? string.Join("\n", folders) : null;
                 _computerExcludes = computer.ExcludeMasks is { Count: > 0 } masks ? string.Join("\n", masks) : null;
+                _computerAlwaysRead = computer.AlwaysReadMasks is { Count: > 0 } always ? string.Join("\n", always) : null;
+                _computerFullReadDays = computer.FullReadDays;
             }
             _repositoryId = job.RepositoryId;
             _retention = job.RetentionPoints;
@@ -1503,7 +1512,8 @@ else
             TransportMode = _transport,
             Computer = IsComputers
                 ? new ComputerBackupSettingsDto(_computerNoUsb, _computerCopyOnly, _computerLowPriority, _computerMaxMbps, _computerWaitMinutes, _computerCatchUp,
-                    _computerFoldersMode ? LinesOf(_computerFolders) : [], _computerFoldersMode ? LinesOf(_computerExcludes) : [])
+                    _computerFoldersMode ? LinesOf(_computerFolders) : [], _computerFoldersMode ? LinesOf(_computerExcludes) : [],
+                    _computerFoldersMode ? LinesOf(_computerAlwaysRead) : null, _computerFullReadDays)
                 : null,
         };
         try

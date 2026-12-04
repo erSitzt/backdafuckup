@@ -255,6 +255,10 @@ For a job that backs up computers, the step **Storage and processing** has these
     computer does not have is left out with a warning.
   - **Leave out, one per line:** names or path ends, with the wildcards `*` and `?`, for example `*.tmp`, or
     `AppData\Local\Temp` for that folder in every profile.
+  - **Always read, one per line:** files read on every run, even when they look unchanged; masks as under **Leave
+    out**. New jobs start with `*.ost`, `*.pst`, `*.sqlite` and `*.db`. The loaded registry hives are read every run
+    anyway (see [How changes are found](computers.md#how-changes-are-found)).
+  - **Read every file every (days):** 7 by default; a run reads every file once in that many days. 0: never.
 
 **On the computers:**
 - **VSS copy-only:** on by default. Off makes it a full

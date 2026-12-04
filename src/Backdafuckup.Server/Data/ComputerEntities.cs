@@ -58,6 +58,12 @@ public sealed class ComputerBackupSettings
     /// <summary>Names or paths left out of a folder backup (wildcards), one per line.</summary>
     public string? ExcludeMasks { get; set; }
 
+    /// <summary>Names or paths a folder backup reads on every run (wildcards), one per line; null: none.</summary>
+    public string? AlwaysReadMasks { get; set; } = string.Join('\n', Contracts.ComputerBackupSettingsDto.DefaultAlwaysReadMasks);
+
+    /// <summary>A folder backup reads every file once in so many days (0: never).</summary>
+    public int FullReadDays { get; set; } = 7;
+
     public bool ExcludeUsbDisks { get; set; } = true;
 
     /// <summary>VSS copy-only: other backup tools and SQL Server log chains are not disturbed.</summary>
