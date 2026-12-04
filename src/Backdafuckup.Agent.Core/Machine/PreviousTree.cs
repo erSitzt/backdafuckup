@@ -1,11 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 
 namespace Backdafuckup.Agent.Core.Machine;
 
-/// <summary>What the previous run saw of a file: it is unchanged when all four are the same now.</summary>
+/// <summary>What the previous run saw of a file: it is unchanged when all four are the same now (and its stamp, if compared).</summary>
 public struct PreviousTreeFile
 {
     public long Size;
@@ -16,16 +17,37 @@ public struct PreviousTreeFile
 
     public ulong Inode;
 
+    /// <summary>Its stamp's 16 bytes, when it has one (<see cref="Stamped"/>).</summary>
+    public ulong StampLow;
+
+    public ulong StampHigh;
+
+    public bool Stamped;
+
     public bool Matches(TreeEntryStat stat) => stat.Size == Size && stat.MtimeNs == MtimeNs && stat.CtimeNs == CtimeNs && stat.Inode == Inode;
+
+    /// <summary>Whether <paramref name="stamp"/> (16 bytes) is the one it had.</summary>
+    public bool SameStamp(byte[]? stamp) => Stamped && stamp is { Length: FolderStamps.Length } && BitConverter.ToUInt64(stamp, 0) == StampLow && BitConverter.ToUInt64(stamp, 8) == StampHigh;
 }
 
 /// <summary>
 /// The files of a volume's previous run whose content can be taken over (the server's <c>BDFUPRV1</c> stream), by their
-/// path from the tree's root ("/"-separated, the names' UTF-8).
+/// path from the tree's root ("/"-separated, the names' UTF-8). <c>BDFUPRV2</c> adds the tree's stamp kind and volume
+/// identity and each file's stamp (spec 2026-12-04-1144-folder-change-detection).
 /// </summary>
 public sealed class PreviousTree
 {
     private static readonly byte[] Magic = Encoding.ASCII.GetBytes("BDFUPRV1");
+
+    private static readonly byte[] StampedMagic = Encoding.ASCII.GetBytes("BDFUPRV2");
+
+    /// <summary>The server sent stamps (v2): <see cref="StampKind"/> and <see cref="StampIdentity"/> say how they were taken.</summary>
+    public bool Stamped { get; private set; }
+
+    /// <summary>The kind of the previous run's stamps ("" for none).</summary>
+    public string StampKind { get; private set; } = string.Empty;
+
+    public string StampIdentity { get; private set; } = string.Empty;
 
     private readonly Dictionary<string, PreviousTreeFile> _files = new Dictionary<string, PreviousTreeFile>(StringComparer.Ordinal);
 
@@ -41,15 +63,24 @@ public sealed class PreviousTree
         }
 
         var reader = new Reader(input);
-        for (var i = 0; i < Magic.Length; i++)
+        var magic = new byte[Magic.Length];
+        for (var i = 0; i < magic.Length; i++)
         {
-            if (reader.Byte() != Magic[i])
-            {
-                throw new InvalidDataException("The server's previous tree has no BDFUPRV1 header.");
-            }
+            magic[i] = reader.Byte();
         }
 
         var tree = new PreviousTree();
+        if (magic.SequenceEqual(StampedMagic))
+        {
+            tree.Stamped = true;
+            tree.StampKind = reader.Name();
+            tree.StampIdentity = reader.Name();
+        }
+        else if (!magic.SequenceEqual(Magic))
+        {
+            throw new InvalidDataException("The server's previous tree has no BDFUPRV1 or BDFUPRV2 header.");
+        }
+
         var path = new List<string>();
         while (true)
         {
@@ -71,6 +102,21 @@ public sealed class PreviousTree
                 {
                     var name = reader.Name();
                     var file = new PreviousTreeFile { Size = reader.Int(), MtimeNs = reader.Int(), CtimeNs = reader.Int(), Inode = reader.UInt() };
+                    if (tree.Stamped)
+                    {
+                        var stamp = reader.Bytes();
+                        if (stamp.Length == FolderStamps.Length)
+                        {
+                            file.Stamped = true;
+                            file.StampLow = BitConverter.ToUInt64(stamp, 0);
+                            file.StampHigh = BitConverter.ToUInt64(stamp, 8);
+                        }
+                        else if (stamp.Length != 0)
+                        {
+                            throw new InvalidDataException($"The server's previous tree has a stamp of {stamp.Length} bytes for {name}.");
+                        }
+                    }
+
                     tree._files[Join(path, name)] = file;
                     break;
                 }
@@ -106,7 +152,9 @@ public sealed class PreviousTree
             return value < 0 ? throw new EndOfStreamException("The server's previous tree ended early.") : (byte)value;
         }
 
-        public string Name()
+        public string Name() => Encoding.UTF8.GetString(Bytes());
+
+        public byte[] Bytes()
         {
             var length = checked((int)UInt());
             if (length > 64 * 1024)
@@ -126,7 +174,7 @@ public sealed class PreviousTree
                 read += n;
             }
 
-            return Encoding.UTF8.GetString(bytes);
+            return bytes;
         }
 
         public long Int()

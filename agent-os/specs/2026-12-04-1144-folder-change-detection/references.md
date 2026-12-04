@@ -25,10 +25,10 @@
   - `src/Backdafuckup.DataMover/FileTreeBuilder.cs` and `FileTreeBase.cs`.
 - **Relevance:** `BDTL` v2 with the optional stamp, the builder storing stamps, the previous tree carrying them back to the agent.
 
-### Our NTFS reader
+### The stamp itself
 
-- **Location:** `src/Backdafuckup.FileLevel/NtfsGuestFileSystem.cs`.
-- **Relevance:** our own parser of MFT records and attributes (`$STANDARD_INFORMATION`, `$FILE_NAME`, attribute lists). It is the reference for which bytes of a record the stamp masks, and for building test records.
+- **Location:** `src/Backdafuckup.Agent.Core/Machine/NtfsRecordStamp.cs` (new), `FolderStamps.cs` (new).
+- **Relevance:** the record masking and digest, platform-independent and tested on records built after the public layout. The file-level restore reads NTFS through an open-source library (`src/Backdafuckup.FileLevel/NtfsGuestFileSystem.cs`); the stamp does not use it, as it needs only the record header and two attribute layouts.
 
 ### Job settings for computers
 

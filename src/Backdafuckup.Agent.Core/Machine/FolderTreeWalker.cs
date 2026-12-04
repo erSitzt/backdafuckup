@@ -63,6 +63,12 @@ public sealed class FolderTreeCounts
     public long ReadBytes { get; set; }
 
     public long Issues { get; set; }
+
+    /// <summary>Files read, by <see cref="TreeReadReason"/> (stamping walks only).</summary>
+    public long[] ReadReasons { get; } = new long[7];
+
+    /// <summary>How files were compared: "stamps", "size and times", "every file read".</summary>
+    public string Comparison { get; set; } = "size and times";
 }
 
 /// <summary>
@@ -70,9 +76,24 @@ public sealed class FolderTreeCounts
 /// to a chosen one and everything in it, minus the excluded names and paths. Entries come in the stream's canonical order
 /// (sorted by their UTF-8 name bytes). A file the previous run has with the same size, times and id is sent as unchanged;
 /// links are recorded, not followed; what cannot be read becomes an issue in the stream (the walk goes on).
+/// <para>With <see cref="IFolderStamps"/> (spec 2026-12-04-1144-folder-change-detection) a file is unchanged only if its stamp
+/// is the previous run's too; every read file says why it is read. Without comparable stamps in the previous run (none,
+/// another kind or volume) every file is read once; a file system without stamps compares size and times, with a warning.</para>
 /// </summary>
 public sealed class FolderTreeWalker
 {
+    private enum Comparison
+    {
+        /// <summary>Size, times and id (no stamping, or a file system without stamps).</summary>
+        Times,
+
+        /// <summary>Size, times, id and stamp.</summary>
+        Stamps,
+
+        /// <summary>Every file is read.</summary>
+        All,
+    }
+
     private static readonly TimeSpan HeartbeatEvery = TimeSpan.FromSeconds(10);
 
     private readonly IFolderSource _source;
@@ -85,12 +106,19 @@ public sealed class FolderTreeWalker
     private readonly byte[] _buffer = new byte[TreeStreamWriter.MaxPiece];
     private readonly Stopwatch _sinceHeartbeat = Stopwatch.StartNew();
     private readonly HashSet<ulong> _linkedIds = new HashSet<ulong>();
+    private readonly IFolderStamps? _stamps;
+    private Comparison _comparison = Comparison.Times;
+    private TreeReadReason _allReason;
 
     /// <param name="folders">The chosen folders relative to the volume's root ("Users\Alice"; "" for all of it).</param>
     /// <param name="excludeMasks">Names (<c>*.tmp</c>) or paths from the root (<c>Users\*\AppData\Local\Temp</c>), wildcards * and ?, case-insensitive.</param>
     /// <param name="content">Where file content goes: null for pieces and holes in the stream; a <see cref="TreeChunker"/> cuts it into chunks.</param>
-    public FolderTreeWalker(IFolderSource source, IEnumerable<string> folders, IEnumerable<string> excludeMasks, PreviousTree? previous, TreeStreamWriter writer, ITreeContent? content = null)
+    /// <param name="stamps">The source's stamps, when the server takes them; null: compare size and times only, as older agents do.</param>
+    public FolderTreeWalker(
+        IFolderSource source, IEnumerable<string> folders, IEnumerable<string> excludeMasks, PreviousTree? previous, TreeStreamWriter writer, ITreeContent? content = null,
+        IFolderStamps? stamps = null)
     {
+        _stamps = stamps;
         _source = source ?? throw new ArgumentNullException(nameof(source));
         _chosen = folders.Select(f => Split(f)).ToList();
         _excludes = excludeMasks.Where(m => !string.IsNullOrWhiteSpace(m)).Select(Mask).ToList();
@@ -102,11 +130,59 @@ public sealed class FolderTreeWalker
     public FolderTreeCounts Walk(CancellationToken cancellationToken)
     {
         _writer.Header(Stat(_source.Root()));
+        if (_stamps is not null)
+        {
+            ChooseComparison(_stamps.Stamps);
+        }
+
         WalkFolder(new List<string>(), cancellationToken);
         _content.Finish();
         _writer.End(_counts.Entries, _counts.ReadBytes);
         return _counts;
     }
+
+    /// <summary>How this run compares files with the previous one, told to the server (<c>N</c>) with what to log.</summary>
+    private void ChooseComparison(FolderStampInfo info)
+    {
+        string warning = string.Empty, note = info.Remark ?? string.Empty;
+        if (info.Kind.Length == 0)
+        {
+            if (info.ReadAll)
+            {
+                _comparison = Comparison.All;
+                _allReason = TreeReadReason.Unstamped;
+                warning = $"the files' records cannot be read ({info.Missing ?? "no reason given"}); every file is read.";
+            }
+            else
+            {
+                _comparison = Comparison.Times;
+                warning = $"{info.Missing ?? "the file system keeps no file records"}: files are compared by size and times only; " +
+                          "content written without new times is found only when every file is read.";
+            }
+        }
+        else if (_previous is not null && !(_previous.Stamped && _previous.StampKind == info.Kind && _previous.StampIdentity == info.Identity))
+        {
+            _comparison = Comparison.All;
+            _allReason = TreeReadReason.Uncompared;
+            note = Sentence(note, _previous.Stamped && _previous.StampKind.Length > 0
+                ? $"the previous run's stamps are of another kind or volume ({_previous.StampKind} {_previous.StampIdentity}, now {info.Kind} {info.Identity}); every file is read once."
+                : "the previous run kept no stamps of the files; every file is read once to take them.");
+        }
+        else
+        {
+            _comparison = Comparison.Stamps;
+        }
+
+        _counts.Comparison = _comparison switch
+        {
+            Comparison.Stamps => $"size, times and stamps ({info.Kind})",
+            Comparison.All => "every file read",
+            _ => "size and times",
+        };
+        _writer.ChangeDetection(info.Kind, info.Identity, warning, note);
+    }
+
+    private static string Sentence(string first, string second) => first.Length == 0 ? second : first.TrimEnd('.') + "; " + second;
 
     /// <summary>A path's names, without an empty one: "Users\Alice\" → [Users, Alice].</summary>
     public static string[] Split(string path) => (path ?? string.Empty).Replace('/', '\\').Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries);
@@ -173,11 +249,43 @@ public sealed class FolderTreeWalker
             return;
         }
 
-        if (_previous is not null && _previous.TryGet(PreviousTree.Join(path.Take(path.Count - 1).ToList(), entry.Name), out var before) && before.Matches(stat))
+        byte[]? stamp = null;
+        var reason = TreeReadReason.None;
+        if (_stamps is null)
         {
-            _writer.Unchanged(name, stat);
-            _counts.UnchangedFiles++;
-            return;
+            if (_previous is not null && _previous.TryGet(PreviousTree.Join(path.Take(path.Count - 1).ToList(), entry.Name), out var before) && before.Matches(stat))
+            {
+                _writer.Unchanged(name, stat);
+                _counts.UnchangedFiles++;
+                return;
+            }
+        }
+        else
+        {
+            stamp = _comparison == Comparison.Times && _stamps.Stamps.Kind.Length == 0 ? null : _stamps.Stamp(relative, entry);
+            var before = default(PreviousTreeFile);
+            var known = _previous is not null && _previous.TryGet(PreviousTree.Join(path.Take(path.Count - 1).ToList(), entry.Name), out before);
+            reason = !known ? TreeReadReason.New
+                : _comparison == Comparison.All ? _allReason
+                : !before.Matches(stat) ? TreeReadReason.Changed
+                : _comparison == Comparison.Times ? TreeReadReason.None
+                : stamp is null ? TreeReadReason.Unstamped
+                : !before.SameStamp(stamp) ? TreeReadReason.Record
+                : TreeReadReason.None;
+            if (reason == TreeReadReason.None)
+            {
+                if (stamp is null)
+                {
+                    _writer.Unchanged(name, stat);
+                }
+                else
+                {
+                    _writer.Unchanged(name, stat, stamp);
+                }
+
+                _counts.UnchangedFiles++;
+                return;
+            }
         }
 
         Stream stream;
@@ -193,7 +301,16 @@ public sealed class FolderTreeWalker
 
         using (stream)
         {
-            _writer.FileStart(name, stat);
+            if (_stamps is null)
+            {
+                _writer.FileStart(name, stat);
+            }
+            else
+            {
+                _writer.FileStart(name, stat, stamp, reason);
+                _counts.ReadReasons[(int)reason]++;
+            }
+
             _content.Start();
             long length = 0;
             var holes = false;

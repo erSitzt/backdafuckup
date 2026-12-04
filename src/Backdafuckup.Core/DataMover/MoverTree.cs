@@ -14,6 +14,9 @@ namespace Backdafuckup.Core.DataMover;
 /// 2026-12-03-1937): a chunk of the file at the chunk size's boundary (its number in the stream, id, length; the zero id for
 /// all zeros). Only the file's last chunk may be shorter.</item>
 /// <item><c>S</c> a file unchanged since the previous run (name, stat): its content is taken from there.</item>
+/// <item>From a mover that stamps files (a computer's agent, spec 2026-12-04-1144): <c>N</c> once before the entries, how it
+/// compares files (stamp kind, volume identity, a warning and a note for the log); <c>G</c> instead of <c>F</c> (name, stat,
+/// why it is read, stamp length and stamp) and <c>T</c> instead of <c>S</c> (name, stat, stamp).</item>
 /// <item><c>H</c> another name of a file sent before (name, stat; the same inode).</item>
 /// <item><c>L</c> a symbolic link (name, stat, target); <c>P</c> a FIFO, socket or device (name, stat, type, device number).</item>
 /// <item><c>I</c> an entry not read (name, reason); <c>B</c> a heartbeat (counts, the path being read); <c>E</c> the end (counts).</item>
@@ -59,7 +62,32 @@ public sealed record TreeLeave : TreeRecord
     public static TreeLeave Instance { get; } = new();
 }
 
-public sealed record TreeFileStart(byte[] Name, TreeStat Stat) : TreeRecord;
+/// <summary>Why a mover that stamps files reads one (<c>G</c>).</summary>
+public enum TreeReadReason : byte
+{
+    None = 0,
+
+    /// <summary>Not in the previous run (or there is none).</summary>
+    New = 1,
+
+    /// <summary>Its size, times or id differ.</summary>
+    Changed = 2,
+
+    /// <summary>Size, times and id are the same, but its file record changed (the stamp differs).</summary>
+    Record = 3,
+
+    /// <summary>On the always-read list (loaded registry hives and their logs, the job's masks).</summary>
+    Always = 4,
+
+    /// <summary>The previous run's stamps cannot be compared (none, another kind, another volume).</summary>
+    Uncompared = 5,
+
+    /// <summary>Its stamp could not be read now.</summary>
+    Unstamped = 6,
+}
+
+/// <param name="Stamp">The file's stamp (<see cref="Repository.FileTreeEntry.StampLength"/> bytes), from a mover that stamps files.</param>
+public sealed record TreeFileStart(byte[] Name, TreeStat Stat, byte[]? Stamp = null, TreeReadReason Reason = TreeReadReason.None) : TreeRecord;
 
 /// <summary>A piece of the current file's content; <see cref="Data"/> is only valid until the next read.</summary>
 public sealed record TreePiece(ReadOnlyMemory<byte> Data) : TreeRecord;
@@ -74,7 +102,10 @@ public sealed record TreeFileEndRecord(TreeFileEnd End, long Length, bool Holes,
 
 public sealed record TreeFileAbort(string Reason) : TreeRecord;
 
-public sealed record TreeUnchanged(byte[] Name, TreeStat Stat) : TreeRecord;
+public sealed record TreeUnchanged(byte[] Name, TreeStat Stat, byte[]? Stamp = null) : TreeRecord;
+
+/// <summary>How the mover compares files with the previous run (<c>N</c>): the stamp kind ("" for size and times only), the volume's identity, and what to log.</summary>
+public sealed record TreeChangeDetection(string Kind, string Identity, string Warning, string Note) : TreeRecord;
 
 public sealed record TreeHardLink(byte[] Name, TreeStat Stat) : TreeRecord;
 
@@ -108,6 +139,32 @@ public sealed class MoverTreeWriter(Stream output)
     public void Leave() => Record((byte)'U');
 
     public void FileStart(ReadOnlySpan<byte> name, TreeStat stat) => Named((byte)'F', name, stat);
+
+    /// <summary>A file a stamping mover reads (<c>G</c>): why, and its stamp if it has one.</summary>
+    public void FileStart(ReadOnlySpan<byte> name, TreeStat stat, ReadOnlySpan<byte> stamp, TreeReadReason reason)
+    {
+        lock (_lock)
+        {
+            output.WriteByte((byte)'G');
+            Bytes(name);
+            WriteStat(stat);
+            output.WriteByte((byte)reason);
+            Bytes(stamp);
+        }
+    }
+
+    /// <summary>How the mover compares files (<c>N</c>), once before the entries.</summary>
+    public void ChangeDetection(string kind, string identity, string warning, string note)
+    {
+        lock (_lock)
+        {
+            output.WriteByte((byte)'N');
+            Bytes(Encoding.UTF8.GetBytes(kind));
+            Bytes(Encoding.UTF8.GetBytes(identity));
+            Bytes(Encoding.UTF8.GetBytes(warning));
+            Bytes(Encoding.UTF8.GetBytes(note));
+        }
+    }
 
     public void Piece(ReadOnlySpan<byte> data)
     {
@@ -167,6 +224,18 @@ public sealed class MoverTreeWriter(Stream output)
     }
 
     public void Unchanged(ReadOnlySpan<byte> name, TreeStat stat) => Named((byte)'S', name, stat);
+
+    /// <summary>An unchanged file with its stamp (<c>T</c>).</summary>
+    public void Unchanged(ReadOnlySpan<byte> name, TreeStat stat, ReadOnlySpan<byte> stamp)
+    {
+        lock (_lock)
+        {
+            output.WriteByte((byte)'T');
+            Bytes(name);
+            WriteStat(stat);
+            Bytes(stamp);
+        }
+    }
 
     public void HardLink(ReadOnlySpan<byte> name, TreeStat stat) => Named((byte)'H', name, stat);
 
@@ -310,6 +379,27 @@ public sealed class MoverTreeReader(Stream input)
                 return TreeLeave.Instance;
             case 'F':
                 return new TreeFileStart(await BytesAsync(cancellationToken).ConfigureAwait(false), await ReadStatAsync(cancellationToken).ConfigureAwait(false));
+            case 'G':
+            {
+                var name = await BytesAsync(cancellationToken).ConfigureAwait(false);
+                var stat = await ReadStatAsync(cancellationToken).ConfigureAwait(false);
+                var reason = (TreeReadReason)await ReadByteAsync(cancellationToken).ConfigureAwait(false);
+                var stamp = await BytesAsync(cancellationToken).ConfigureAwait(false);
+                return new TreeFileStart(name, stat, Stamp(stamp, name), reason);
+            }
+
+            case 'T':
+            {
+                var name = await BytesAsync(cancellationToken).ConfigureAwait(false);
+                var stat = await ReadStatAsync(cancellationToken).ConfigureAwait(false);
+                return new TreeUnchanged(name, stat, Stamp(await BytesAsync(cancellationToken).ConfigureAwait(false), name) ??
+                                                     throw new InvalidDataException($"The mover sent {Encoding.UTF8.GetString(name)} as unchanged with an empty stamp."));
+            }
+
+            case 'N':
+                return new TreeChangeDetection(
+                    Encoding.UTF8.GetString(await BytesAsync(cancellationToken).ConfigureAwait(false)), Encoding.UTF8.GetString(await BytesAsync(cancellationToken).ConfigureAwait(false)),
+                    Encoding.UTF8.GetString(await BytesAsync(cancellationToken).ConfigureAwait(false)), Encoding.UTF8.GetString(await BytesAsync(cancellationToken).ConfigureAwait(false)));
             case 'C':
             {
                 var length = checked((int)await UIntAsync(cancellationToken).ConfigureAwait(false));
@@ -379,6 +469,14 @@ public sealed class MoverTreeReader(Stream input)
                 throw new InvalidDataException($"The mover sent a file tree record of unknown type {type}.");
         }
     }
+
+    /// <summary>A stamp as sent: none (empty) or exactly <see cref="Repository.FileTreeEntry.StampLength"/> bytes.</summary>
+    private static byte[]? Stamp(byte[] stamp, byte[] name) => stamp.Length switch
+    {
+        0 => null,
+        Repository.FileTreeEntry.StampLength => stamp,
+        _ => throw new InvalidDataException($"The mover sent a stamp of {stamp.Length} bytes for {Encoding.UTF8.GetString(name)}."),
+    };
 
     private async ValueTask<TreeStat> ReadStatAsync(CancellationToken cancellationToken) => new(
         (int)await UIntAsync(cancellationToken).ConfigureAwait(false),

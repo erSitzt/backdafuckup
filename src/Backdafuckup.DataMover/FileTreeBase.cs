@@ -8,14 +8,19 @@ namespace Backdafuckup.DataMover;
 /// 2026-11-12-1952-kubernetes-file-level-volumes). It is served to the mover as <c>BDFUPRV1</c> (folders and the files
 /// whose content can be taken over), and the server's builder looks up each file the mover sends as unchanged in it, with
 /// its own cursor, to take the content from there. Listings are read as the walk reaches them; a listing that cannot be
-/// read leaves its folder out (its files are read again).
+/// read leaves its folder out (its files are read again). For an agent that stamps files it is served as <c>BDFUPRV2</c>, with
+/// the tree's <see cref="ChangeDetection"/> and each file's stamp.
 /// </summary>
-public sealed class FileTreeBase(ChunkStreamRef root, IChunkReader chunks, int chunkSize, Guid restorePointId) : IPreviousFileTree
+public sealed class FileTreeBase(ChunkStreamRef root, IChunkReader chunks, int chunkSize, Guid restorePointId, ManifestChangeDetection? changeDetection = null)
+    : IPreviousFileTree
 {
     private const int FlushBytes = 64 * 1024;
 
     /// <summary>The restore point the tree is from (its chunks are pinned while the run takes content from it).</summary>
     public Guid RestorePointId => restorePointId;
+
+    /// <summary>How the files of that tree were compared (their stamps' kind and volume); null: no stamps.</summary>
+    public ManifestChangeDetection? ChangeDetection => changeDetection;
 
     /// <summary>Whether a file's content can be taken over: read in full, not changed while read, not racy.</summary>
     public static bool IsReusable(FileTreeEntry entry)
@@ -25,12 +30,24 @@ public sealed class FileTreeBase(ChunkStreamRef root, IChunkReader chunks, int c
                && (entry.Flags & (FileTreeEntryFlags.Unreadable | FileTreeEntryFlags.Racy | FileTreeEntryFlags.ChangedWhileRead)) == 0;
     }
 
-    public async Task WriteAsync(Stream output, CancellationToken cancellationToken)
+    public Task WriteAsync(Stream output, CancellationToken cancellationToken) => WriteAsync(output, stamped: false, cancellationToken);
+
+    public Task WriteStampedAsync(Stream output, CancellationToken cancellationToken) => WriteAsync(output, stamped: true, cancellationToken);
+
+    private async Task WriteAsync(Stream output, bool stamped, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(output);
         using var buffer = new MemoryStream();
         var writer = new MoverPreviousWriter(buffer);
-        writer.Header();
+        if (stamped)
+        {
+            writer.Header(changeDetection?.Kind ?? string.Empty, changeDetection?.Identity ?? string.Empty);
+        }
+        else
+        {
+            writer.Header();
+        }
+
         var folders = new Stack<(List<FileTreeEntry> Entries, int Next)>();
         folders.Push((Root() ?? [], 0));
         while (folders.TryPop(out var folder))
@@ -53,7 +70,7 @@ public sealed class FileTreeBase(ChunkStreamRef root, IChunkReader chunks, int c
                 var entry = folder.Entries[folder.Next];
                 if (IsReusable(entry))
                 {
-                    writer.File(entry.Name, new PreviousFile(entry.Size, entry.MtimeNs, entry.CtimeNs, entry.Inode));
+                    writer.File(entry.Name, new PreviousFile(entry.Size, entry.MtimeNs, entry.CtimeNs, entry.Inode), entry.Stamp);
                 }
                 else if (entry is { Type: FileTreeEntryType.Directory, Listing: { } listing, SubtreeFiles: > 0 } && Load(listing) is { } entries)
                 {

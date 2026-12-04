@@ -317,7 +317,20 @@ public sealed record ManifestFileTree
 
     /// <summary>The restore point whose tree unchanged files were taken from (their chunks, not the restore point itself).</summary>
     public Guid? BaseRestorePointId { get; init; }
+
+    /// <summary>How the reader told changed files from unchanged ones; null for trees of readers that keep no stamps.</summary>
+    public ManifestChangeDetection? ChangeDetection { get; init; }
+
+    /// <summary>When a run last read every file of this tree (none taken over); null if unknown (trees written before it was kept).</summary>
+    public DateTimeOffset? AllReadUtc { get; init; }
 }
+
+/// <summary>
+/// How a tree's files were compared with the previous run (spec 2026-12-04-1144-folder-change-detection): the kind of their
+/// stamps (<c>ntfs-record-v1</c>, <c>usn-v1</c>, or empty: size and times only) and the volume's identity they hold for. A
+/// later run compares stamps only with a tree of the same kind and identity.
+/// </summary>
+public sealed record ManifestChangeDetection(string Kind, string Identity);
 
 /// <summary>The root folder of a file tree: mode, owner and modification time (nanoseconds since 1970).</summary>
 public sealed record FileTreeRootMeta(int Mode, long Uid, long Gid, long MtimeNs);

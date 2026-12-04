@@ -1065,6 +1065,32 @@ internal sealed class VmBackupTask(
                     : $"{stats.UnchangedFiles:N0} file(s) unchanged since the previous run ({Format(stats.UnchangedBytes)} not read again), {Format(stats.ReadBytes)} read";
             _log.Info($"Volume {tree.Name}: {stats.Files:N0} file(s) in {stats.Directories:N0} folder(s), {Format(stats.Bytes)}, read file by file through {reader.TransportName} " +
                       $"in {elapsed:hh\\:mm\\:ss}; {read}; {Format(stats.NewStoredBytes)} new in the repository.", $"tree-{tree.Key}");
+            if (built.ReadReasons.Count > 0)
+            {
+                _log.Info($"Volume {tree.Name}: {ReadReasonsText(built)}.");
+            }
+
+            if (built.ReadReasons.TryGetValue(TreeReadReason.Unstamped, out var unstamped) && unstamped > 0)
+            {
+                // A fallback is visible: these files were read in full because their file record could not be read.
+                warned = true;
+                _log.Warning($"Volume {tree.Name}: the file record of {unstamped:N0} file(s) could not be read; they were read in full (see the agent's log on the computer).");
+            }
+
+            if (built.ChangeDetection is { } detection)
+            {
+                if (detection.Note.Length > 0)
+                {
+                    _log.Info($"Volume {tree.Name}: {detection.Note}");
+                }
+
+                if (detection.Warning.Length > 0)
+                {
+                    warned = true;
+                    _log.Warning($"Volume {tree.Name}: {detection.Warning}");
+                }
+            }
+
             if (stats.ChangedWhileRead > 0)
             {
                 _log.Warning($"Volume {tree.Name}: {stats.ChangedWhileRead} file(s) changed while they were read; their copies may be torn (the next run reads them again).");
@@ -1081,10 +1107,35 @@ internal sealed class VmBackupTask(
             {
                 Key = tree.Key, Name = tree.Name, Kind = tree.Kind, Reader = tree.Reader, Index = index, RootLength = built.Root.DiskSize, Root = built.RootMeta, Stats = stats,
                 BaseRestorePointId = stats.UnchangedFiles > 0 ? previous?.RestorePointId : null,
+                ChangeDetection = built.ChangeDetection is { } compared ? new ManifestChangeDetection(compared.Kind, compared.Identity) : null,
+                AllReadUtc = stats.UnchangedFiles == 0 ? time.GetUtcNow() : baseReader?.Manifest.FileTrees.FirstOrDefault(t => t.Key == tree.Key)?.AllReadUtc,
             });
         }
 
         return (trees, warned);
+    }
+
+    /// <summary>Why the files of a tree were read, from an agent that says so: "12 new, 3 with a changed file record only (e.g. …)".</summary>
+    private static string ReadReasonsText(FileTreeBuilder.Result built)
+    {
+        var parts = new List<string>();
+        foreach (var (reason, text) in new[]
+                 {
+                     (TreeReadReason.New, "new"), (TreeReadReason.Changed, "changed (size, times or id)"),
+                     (TreeReadReason.Record, "changed with the same size and times (their file record changed)"),
+                     (TreeReadReason.Always, "on the always-read list"), (TreeReadReason.Uncompared, "not comparable with the previous run"),
+                     (TreeReadReason.Unstamped, "without a stamp now"),
+                 })
+        {
+            if (built.ReadReasons.TryGetValue(reason, out var count) && count > 0)
+            {
+                parts.Add($"{count:N0} {text}" + (reason == TreeReadReason.Record && built.RecordChanged.Count > 0
+                    ? $" ({string.Join(", ", built.RecordChanged.Take(5))}{(count > 5 ? ", …" : string.Empty)})"
+                    : string.Empty));
+            }
+        }
+
+        return $"file(s) read: {string.Join("; ", parts)}";
     }
 
     /// <summary>The volume's tree in the previous restore point, if this run is incremental and that restore point has it.</summary>
@@ -1107,7 +1158,7 @@ internal sealed class VmBackupTask(
             var root = await baseReader.ReadFileTreeIndexAsync(tree.Key, cancellationToken).ConfigureAwait(false);
             _log.Info($"Volume {tree.Name}: compared with the restore point of {baseline.CreatedUtc.ToLocalTime():yyyy-MM-dd HH:mm} " +
                       $"({before.Stats.Files:N0} file(s), {Format(before.Stats.Bytes)}); files unchanged since then are not read again.");
-            return new FileTreeBase(ChunkStreamRef.OfIds(root.DiskSize, root.Entries), baseReader.Chunks, repository.Info.ChunkSize, baseline.Id);
+            return new FileTreeBase(ChunkStreamRef.OfIds(root.DiskSize, root.Entries), baseReader.Chunks, repository.Info.ChunkSize, baseline.Id, before.ChangeDetection);
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or KeyNotFoundException)
         {

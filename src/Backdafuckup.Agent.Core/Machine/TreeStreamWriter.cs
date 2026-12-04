@@ -26,6 +26,30 @@ public struct TreeEntryStat
     public long Size;
 }
 
+/// <summary>Why a file is read (the server's <c>TreeReadReason</c>), sent with each stamped file.</summary>
+public enum TreeReadReason : byte
+{
+    None = 0,
+
+    /// <summary>Not in the previous run (or there is none).</summary>
+    New = 1,
+
+    /// <summary>Its size, times or id differ.</summary>
+    Changed = 2,
+
+    /// <summary>Size, times and id are the same, but its file record changed.</summary>
+    Record = 3,
+
+    /// <summary>On the always-read list.</summary>
+    Always = 4,
+
+    /// <summary>The previous run's stamps cannot be compared (none, another kind, another volume).</summary>
+    Uncompared = 5,
+
+    /// <summary>Its stamp could not be read now.</summary>
+    Unstamped = 6,
+}
+
 /// <summary>How a file's content ended.</summary>
 public enum TreeFileEndKind : byte
 {
@@ -74,6 +98,32 @@ public sealed class TreeStreamWriter
     }
 
     public void FileStart(byte[] name, TreeEntryStat stat) => Named((byte)'F', name, stat);
+
+    /// <summary>A file read by an agent that stamps files (<c>G</c>): why, and its stamp (null: none).</summary>
+    public void FileStart(byte[] name, TreeEntryStat stat, byte[]? stamp, TreeReadReason reason)
+    {
+        lock (_lock)
+        {
+            _output.WriteByte((byte)'G');
+            Bytes(name);
+            WriteStat(stat);
+            _output.WriteByte((byte)reason);
+            Bytes(stamp ?? Array.Empty<byte>());
+        }
+    }
+
+    /// <summary>How the agent compares files with the previous run (<c>N</c>), once before the entries.</summary>
+    public void ChangeDetection(string kind, string identity, string warning, string note)
+    {
+        lock (_lock)
+        {
+            _output.WriteByte((byte)'N');
+            Bytes(Encoding.UTF8.GetBytes(kind));
+            Bytes(Encoding.UTF8.GetBytes(identity));
+            Bytes(Encoding.UTF8.GetBytes(warning));
+            Bytes(Encoding.UTF8.GetBytes(note));
+        }
+    }
 
     public void Piece(byte[] data, int offset, int count)
     {
@@ -137,6 +187,18 @@ public sealed class TreeStreamWriter
     }
 
     public void Unchanged(byte[] name, TreeEntryStat stat) => Named((byte)'S', name, stat);
+
+    /// <summary>An unchanged file with its stamp (<c>T</c>).</summary>
+    public void Unchanged(byte[] name, TreeEntryStat stat, byte[] stamp)
+    {
+        lock (_lock)
+        {
+            _output.WriteByte((byte)'T');
+            Bytes(name);
+            WriteStat(stat);
+            Bytes(stamp);
+        }
+    }
 
     public void HardLink(byte[] name, TreeEntryStat stat) => Named((byte)'H', name, stat);
 

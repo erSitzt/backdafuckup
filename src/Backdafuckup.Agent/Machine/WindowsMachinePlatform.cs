@@ -39,6 +39,9 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
     private readonly AgentLog _log;
     private readonly object _lock = new object();
     private readonly Dictionary<string, string> _treeRoots = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>The volume each tree's shadow copy is of (for its change journal).</summary>
+    private readonly Dictionary<string, string> _treeVolumes = new Dictionary<string, string>(StringComparer.Ordinal);
     private bool _holding;
 
     public WindowsMachinePlatform(AgentLog log) => _log = log;
@@ -318,6 +321,7 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
             var hr = bdfu_vss_snapshot_finish(succeeded ? 1 : 0, out var output);
             _holding = false;
             _treeRoots.Clear();
+            _treeVolumes.Clear();
             var json = Take(output) ?? "{}";
             if (hr != 0)
             {
@@ -343,6 +347,7 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
                 bdfu_vss_snapshot_abort();
                 _holding = false;
                 _treeRoots.Clear();
+                _treeVolumes.Clear();
                 _log.Write("Computer backup: shadow copies dropped.");
             }
         }
@@ -355,7 +360,7 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
         lock (_lock)
         {
             return _treeRoots.TryGetValue(treeKey, out var root)
-                ? new WindowsFolderSource(root)
+                ? new WindowsFolderSource(root, _treeVolumes.TryGetValue(treeKey, out var volume) ? volume : null)
                 : throw new InvalidOperationException($"No shadow copy of volume {treeKey} is held.");
         }
     }
@@ -443,6 +448,7 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
             lock (_lock)
             {
                 _treeRoots.Clear();
+                _treeVolumes.Clear();
                 foreach (var pair in trees)
                 {
                     if (!shadows.TryGetValue(Normalize(pair.Value.Volume.Path), out var device))
@@ -453,6 +459,7 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
                     }
 
                     _treeRoots[pair.Key] = device.TrimEnd('\\') + "\\";
+                    _treeVolumes[pair.Key] = pair.Value.Volume.Path;
                     plans[pair.Key] = new TreePlan(pair.Key, pair.Value.Relative);
                     report.Trees.Add(new MachineTree
                     {

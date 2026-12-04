@@ -134,10 +134,10 @@ public static class MachineBackupEndpoints
                 return Gone();
             }
 
-            var previous = operation.PreviousTree(key, out var known);
+            var previous = operation.PreviousTree(key, out var known, out var stamped);
             return !known ? Gone()
                 : previous is null ? Results.NoContent()
-                : Results.Stream(body => previous.WriteAsync(body, ct), "application/octet-stream");
+                : Results.Stream(body => stamped ? previous.WriteStampedAsync(body, ct) : previous.WriteAsync(body, ct), "application/octet-stream");
         });
 
         group.MapPut("/{op:guid}/trees/{key}", async (Guid op, string key, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>

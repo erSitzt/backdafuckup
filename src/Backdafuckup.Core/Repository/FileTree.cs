@@ -36,6 +36,12 @@ public enum FileTreeEntryFlags
 
     /// <summary>Holes were seen while reading (sparse): the content is stored dense, with zero pieces not stored.</summary>
     SparseSeen = 8,
+
+    /// <summary>
+    /// On the wire only (<c>BDTL</c> v2): <see cref="FileTreeEntry.Stamp"/> follows the size. In memory an entry has a stamp or
+    /// not; this flag is never set there.
+    /// </summary>
+    Stamped = 16,
 }
 
 /// <summary>
@@ -186,14 +192,28 @@ public sealed record FileTreeEntry
     /// <summary>Why the entry was not read (<see cref="FileTreeEntryFlags.Unreadable"/>).</summary>
     public string? Reason { get; init; }
 
+    /// <summary>
+    /// A file's stamp from the file system (<see cref="StampLength"/> bytes; spec 2026-12-04-1144-folder-change-detection): a
+    /// digest of its file record, which changes with every write the file system records, even when times and size stay
+    /// the same. Null when the reader keeps none.
+    /// </summary>
+    public byte[]? Stamp { get; init; }
+
+    public const int StampLength = 16;
+
     /// <summary>The name for display (bytes that are no UTF-8 become U+FFFD).</summary>
     public string DisplayName => Encoding.UTF8.GetString(Name);
 }
 
-/// <summary>The listing format <c>BDTL</c> v1: entries sorted by their name bytes (ordinal), integers as varints.</summary>
+/// <summary>
+/// The listing format <c>BDTL</c>: entries sorted by their name bytes (ordinal), integers as varints. v2 adds a file's stamp
+/// after its size (flagged <see cref="FileTreeEntryFlags.Stamped"/>); a listing without stamps stays v1, byte for byte.
+/// </summary>
 public static class FileTreeListing
 {
     private const byte Version = 1;
+
+    private const byte StampedVersion = 2;
 
     private static ReadOnlySpan<byte> Magic => "BDTL"u8;
 
@@ -212,7 +232,7 @@ public static class FileTreeListing
 
         var w = new TreeBufferWriter();
         w.Raw(Magic);
-        w.Byte(Version);
+        w.Byte(sorted.Exists(e => e.Stamp is not null) ? StampedVersion : Version);
         w.UInt((ulong)sorted.Count);
         foreach (var e in sorted)
         {
@@ -221,9 +241,14 @@ public static class FileTreeListing
                 throw new ArgumentException($"\"{e.DisplayName}\" is no file name.", nameof(entries));
             }
 
+            if (e.Stamp is { Length: not FileTreeEntry.StampLength })
+            {
+                throw new ArgumentException($"The stamp of {e.DisplayName} has {e.Stamp.Length} bytes (not {FileTreeEntry.StampLength}).", nameof(entries));
+            }
+
             w.Bytes(e.Name);
             w.Byte((byte)e.Type);
-            w.UInt((ulong)e.Flags);
+            w.UInt((ulong)((e.Flags & ~FileTreeEntryFlags.Stamped) | (e.Stamp is null ? FileTreeEntryFlags.None : FileTreeEntryFlags.Stamped)));
             w.UInt((ulong)e.Mode);
             w.Int(e.Uid);
             w.Int(e.Gid);
@@ -232,6 +257,11 @@ public static class FileTreeListing
             w.UInt(e.Inode);
             w.Int(e.Links);
             w.Int(e.Size);
+            if (e.Stamp is not null)
+            {
+                w.Raw(e.Stamp);
+            }
+
             if (e.Flags.HasFlag(FileTreeEntryFlags.Unreadable))
             {
                 w.Bytes(Encoding.UTF8.GetBytes(e.Reason ?? string.Empty));
@@ -267,10 +297,12 @@ public static class FileTreeListing
             throw new InvalidDataException("A file tree listing is damaged (no BDTL header).");
         }
 
-        if (data[4] != Version)
+        if (data[4] is not (Version or StampedVersion))
         {
-            throw new InvalidDataException($"A file tree listing has version {data[4]}; this version reads version {Version}.");
+            throw new InvalidDataException($"A file tree listing has version {data[4]}; this version reads versions {Version} and {StampedVersion}.");
         }
+
+        var stamped = data[4] == StampedVersion;
 
         var r = new TreeSpanReader(data[5..]);
         var count = checked((int)r.UInt());
@@ -288,6 +320,18 @@ public static class FileTreeListing
             var inode = r.UInt();
             var links = r.Int();
             var size = r.Int();
+            byte[]? stamp = null;
+            if (flags.HasFlag(FileTreeEntryFlags.Stamped))
+            {
+                if (!stamped)
+                {
+                    throw new InvalidDataException("A file tree listing of version 1 has a stamped entry.");
+                }
+
+                stamp = r.Raw(FileTreeEntry.StampLength).ToArray();
+                flags &= ~FileTreeEntryFlags.Stamped;
+            }
+
             ChunkStreamRef? content = null, listing = null;
             long files = 0, bytes = 0, rdev = 0;
             byte[]? target = null;
@@ -325,6 +369,7 @@ public static class FileTreeListing
             {
                 Name = name, Type = type, Flags = flags, Mode = mode, Uid = uid, Gid = gid, MtimeNs = mtime, CtimeNs = ctime, Inode = inode, Links = links,
                 Size = size, Content = content, Listing = listing, SubtreeFiles = files, SubtreeBytes = bytes, LinkTarget = target, Rdev = rdev, Reason = reason,
+                Stamp = stamp,
             });
         }
 

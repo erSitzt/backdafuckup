@@ -44,6 +44,13 @@ public static class MachineProtocol
     /// </summary>
     public const string TreeChunksCapability = "machine-tree-chunks-v1";
 
+    /// <summary>
+    /// The agent stamps the files of a folder backup with their file record (spec 2026-12-04-1144) and compares stamps, not
+    /// only size and times; the server says so by <see cref="MachineNext.Stamps"/> and then serves previous trees as
+    /// <c>BDFUPRV2</c> and takes the stream's stamped records.
+    /// </summary>
+    public const string TreeStampsCapability = "machine-tree-stamps-v1";
+
     /// <summary>Format of the <see cref="MachineDescriptor"/> blob in a restore point.</summary>
     public const string DescriptorFormat = "machine-v1";
 
@@ -178,6 +185,9 @@ public sealed class MachineNext
 
     /// <summary>The repository's chunk size for this disk: chunks are cut at its fixed offsets.</summary>
     public int ChunkSize { get; set; }
+
+    /// <summary>A tree: the server takes stamped files (<see cref="MachineProtocol.TreeStampsCapability"/>).</summary>
+    public bool Stamps { get; set; }
 
     public string? Reason { get; set; }
 

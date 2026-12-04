@@ -69,6 +69,32 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
     /// <summary>The agent cuts, offers and stores the content of a folder backup itself (an older agent sends it as pieces).</summary>
     public bool CutsTreeChunks { get; init; } = true;
 
+    /// <summary>The agent stamps the files of a folder backup (an older agent compares size and times only); takes effect on the next check-in.</summary>
+    public bool StampsFiles
+    {
+        get;
+        set
+        {
+            field = value;
+            if (AgentId != Guid.Empty)
+            {
+                Announce();
+            }
+        }
+    } = true;
+
+    /// <summary>
+    /// A file's change journal number by absolute path (0 when not set): its stamp follows it, as an NTFS file record's
+    /// digest follows the number the file system keeps in it. Content changed with the same size and times needs a new one.
+    /// </summary>
+    public Dictionary<string, long> Usns { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The stamp kind the volumes report ("" for a file system without file records).</summary>
+    public string StampKind { get; set; } = FolderStamps.NtfsRecord;
+
+    /// <summary>The volumes' identity for the stamps (another one makes the next run read every file once).</summary>
+    public string StampIdentity { get; set; } = "0123456789ABCDEF/00000000000000AA";
+
     /// <summary>The addresses the agent reports for the computer.</summary>
     public IReadOnlyList<string> Addresses { get; init; } = ["10.0.0.77"];
 
@@ -115,11 +141,15 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
             cancellationToken) ?? throw new InvalidOperationException("Enrollment failed.");
         AgentId = enrolled.AgentId;
         _http.DefaultRequestHeaders.Add(AgentProtocol.KeyHeader, enrolled.AgentKey);
-        _services.GetRequiredService<AgentRegistry>().SetCapabilities(AgentId, [
-            MachineProtocol.Capability, .. SendsDirectly ? [MachineProtocol.DirectCapability] : Array.Empty<string>(),
-            .. CutsTreeChunks ? [MachineProtocol.TreeChunksCapability] : Array.Empty<string>()]);
+        Announce();
         ResumePolling();
     }
+
+    private void Announce() =>
+        _services.GetRequiredService<AgentRegistry>().SetCapabilities(AgentId, [
+            MachineProtocol.Capability, .. SendsDirectly ? [MachineProtocol.DirectCapability] : Array.Empty<string>(),
+            .. CutsTreeChunks ? [MachineProtocol.TreeChunksCapability] : Array.Empty<string>(),
+            .. StampsFiles ? [MachineProtocol.TreeStampsCapability] : Array.Empty<string>()]);
 
     /// <summary>The computer is switched off right after it reported: it stays "online" for the online window, but takes no command.</summary>
     public async Task StopPollingAsync()
@@ -333,9 +363,19 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
         public IFolderSource OpenFolders(string treeKey) => new MemoryFolders(agent, treeKey);
 
         /// <summary>The files of one drive in memory, as the shadow copy would show them.</summary>
-        private sealed class MemoryFolders(FakeComputerAgent agent, string drive) : IFolderSource
+        private sealed class MemoryFolders(FakeComputerAgent agent, string drive) : IFolderSource, IFolderStamps
         {
             private string Prefix => drive + ":\\";
+
+            public FolderStampInfo Stamps => agent.StampKind.Length == 0
+                ? new FolderStampInfo { Missing = "the file system of the volume is FAT32, which keeps no file records to compare" }
+                : new FolderStampInfo { Kind = agent.StampKind, Identity = agent.StampIdentity };
+
+            public byte[]? Stamp(string path, FolderEntry entry)
+            {
+                var usn = agent.Usns.TryGetValue(Prefix + path, out var number) ? number : 0;
+                return SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{Prefix + path}|{entry.FileId}|{usn}"))[..FolderStamps.Length];
+            }
 
             public FolderEntry Root() => new() { Name = string.Empty, Kind = FolderEntryKind.Directory, MtimeNs = 1_700_000_000_000_000_000 };
 

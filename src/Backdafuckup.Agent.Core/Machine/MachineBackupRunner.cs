@@ -133,7 +133,7 @@ public sealed partial class MachineBackupRunner
 
                     try
                     {
-                        await SendTreeAsync(request, tree, next.ChunkSize, next.Direct, stop).ConfigureAwait(false);
+                        await SendTreeAsync(request, tree, next.ChunkSize, next.Direct, next.Stamps, stop).ConfigureAwait(false);
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException or HttpRequestException or System.ComponentModel.Win32Exception)
                     {
@@ -481,7 +481,7 @@ public sealed partial class MachineBackupRunner
     /// Walks the volume's chosen folders in its shadow copy and streams the tree to the server (one PUT); the previous
     /// run's tree, when the server has one, makes unchanged files go as such.
     /// </summary>
-    private async Task SendTreeAsync(MachineBackupRequest request, TreePlan tree, int chunkSize, MachineDirect? grant, CancellationToken stop)
+    private async Task SendTreeAsync(MachineBackupRequest request, TreePlan tree, int chunkSize, MachineDirect? grant, bool stamps, CancellationToken stop)
     {
         PreviousTree? previous = null;
         using (var asked = new HttpRequestMessage(HttpMethod.Get, $"{_path}/trees/{tree.Key}/previous"))
@@ -495,7 +495,8 @@ public sealed partial class MachineBackupRunner
         }
 
         _log.Write($"Computer backup {_operation}: reading the folders of volume {tree.Key} ({string.Join(", ", tree.Folders.Select(f => f.Length == 0 ? "all" : f))})" +
-                   (previous is null ? "." : $"; {previous.Count} file(s) of the previous run can be taken over."));
+                   (previous is null ? "." : $"; {previous.Count} file(s) of the previous run can be taken over" +
+                                             (previous.Stamped ? $" (stamps {(previous.StampKind.Length == 0 ? "none" : previous.StampKind)})." : ".")));
         FolderTreeCounts? counts = null;
 
         // With a chunk size from the server, the agent cuts, offers and stores the files' content itself (spec
@@ -510,7 +511,16 @@ public sealed partial class MachineBackupRunner
                 var writer = new TreeStreamWriter(output);
                 using var sha = _platform.CreateSha256();
                 var content = uploader is null ? null : new TreeChunker(writer, chunkSize, uploader, sha);
-                counts = new FolderTreeWalker(source, tree.Folders, request.ExcludeMasks, previous, writer, content).Walk(stop);
+
+                // The server takes stamps (spec 2026-12-04-1144): a file is taken over only when its stamp is the same too.
+                var stamper = stamps ? source as IFolderStamps ?? new NoFolderStamps("this agent cannot read file records on this platform", readAll: false) : null;
+                if (stamper is not null)
+                {
+                    var info = stamper.Stamps;
+                    _log.Write($"Computer backup {_operation}: volume {tree.Key}: stamps {(info.Kind.Length == 0 ? "none (" + info.Missing + ")" : info.Kind + " " + info.Identity)}.");
+                }
+
+                counts = new FolderTreeWalker(source, tree.Folders, request.ExcludeMasks, previous, writer, content, stamper).Walk(stop);
             });
             message.Headers.TransferEncodingChunked = true;
             using var response = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, stop).ConfigureAwait(false);
@@ -528,7 +538,9 @@ public sealed partial class MachineBackupRunner
 
         if (counts is { } done)
         {
+            var reasons = string.Join(", ", Enumerable.Range(1, done.ReadReasons.Length - 1).Where(i => done.ReadReasons[i] > 0).Select(i => $"{done.ReadReasons[i]} {(TreeReadReason)i}"));
             _log.Write($"Computer backup {_operation}: volume {tree.Key}: {done.Files} file(s), {done.UnchangedFiles} unchanged, {done.ReadBytes} bytes read, {done.Issues} issue(s)" +
+                       (stamps ? $"; compared by {done.Comparison}" + (reasons.Length > 0 ? $"; read: {reasons}" : string.Empty) : string.Empty) +
                        (uploader is null ? "." : $"; {uploader.Summary}."));
         }
     }

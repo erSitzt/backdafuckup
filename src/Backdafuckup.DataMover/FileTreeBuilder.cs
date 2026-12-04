@@ -26,10 +26,15 @@ public sealed class FileTreeBuilder(IRepositoryWriter writer, int chunkSize)
 {
     private const int MaxIssuesKept = 100;
 
+    private const int MaxExamplesKept = 10;
+
     private readonly Stack<Folder> _folders = new();
     private readonly Stack<List<FileTreeEntry>?> _base = new();
     private readonly Dictionary<ulong, (ChunkStreamRef Content, long Length)> _links = [];
     private readonly List<string> _issues = [];
+    private readonly Dictionary<TreeReadReason, long> _reasons = [];
+    private readonly List<string> _recordChanged = [];
+    private TreeChangeDetection? _changeDetection;
     private readonly byte[] _piece = new byte[chunkSize];
     private long _files;
     private long _directories;
@@ -73,7 +78,17 @@ public sealed class FileTreeBuilder(IRepositoryWriter writer, int chunkSize)
 
     /// <param name="NewBytes">Data of the chunks the repository did not have yet (before compression).</param>
     /// <param name="DedupedBytes">Data of the chunks it had already.</param>
-    public sealed record Result(ChunkIndex Root, FileTreeRootMeta RootMeta, FileTreeStats Stats, IReadOnlyList<string> Issues, long NewBytes = 0, long DedupedBytes = 0);
+    public sealed record Result(ChunkIndex Root, FileTreeRootMeta RootMeta, FileTreeStats Stats, IReadOnlyList<string> Issues, long NewBytes = 0, long DedupedBytes = 0)
+    {
+        /// <summary>How a mover that stamps files compared them (spec 2026-12-04-1144); null from other movers.</summary>
+        public TreeChangeDetection? ChangeDetection { get; init; }
+
+        /// <summary>The files read, by why the mover read them (only from a mover that says so).</summary>
+        public IReadOnlyDictionary<TreeReadReason, long> ReadReasons { get; init; } = new Dictionary<TreeReadReason, long>();
+
+        /// <summary>A few of the files read only because their file record changed (times, size and id the same).</summary>
+        public IReadOnlyList<string> RecordChanged { get; init; } = [];
+    }
 
     public async Task<Result> BuildAsync(Stream stream, CancellationToken cancellationToken)
     {
@@ -135,7 +150,16 @@ public sealed class FileTreeBuilder(IRepositoryWriter writer, int chunkSize)
                     parent.Add(Entry(done.Name, FileTreeEntryType.Directory, done.Stat), listing, done.Files, done.Bytes);
                     break;
                 case TreeFileStart start:
-                    file = new FileState(start.Name, start.Stat);
+                    file = new FileState(start.Name, start.Stat) { Stamp = start.Stamp };
+                    if (start.Reason != TreeReadReason.None)
+                    {
+                        _reasons[start.Reason] = _reasons.GetValueOrDefault(start.Reason) + 1;
+                        if (start.Reason == TreeReadReason.Record && _recordChanged.Count < MaxExamplesKept)
+                        {
+                            _recordChanged.Add(Path(start.Name));
+                        }
+                    }
+
                     break;
                 case TreePiece piece:
                     await AppendAsync(file ?? throw Outside("a piece"), piece.Data, cancellationToken).ConfigureAwait(false);
@@ -185,6 +209,9 @@ public sealed class FileTreeBuilder(IRepositoryWriter writer, int chunkSize)
                     break;
                 case TreeUnchanged unchanged:
                     Unchanged(unchanged);
+                    break;
+                case TreeChangeDetection detection:
+                    _changeDetection = detection;
                     break;
                 case TreeEnd:
                     if (_folders.Count != 1)
@@ -269,6 +296,7 @@ public sealed class FileTreeBuilder(IRepositoryWriter writer, int chunkSize)
         var why = before is null ? "the previous tree has no such file"
             : !FileTreeBase.IsReusable(before) ? "its copy then cannot be taken over (not read in full, or changing while it was read)"
             : !new PreviousFile(before.Size, before.MtimeNs, before.CtimeNs, before.Inode).Matches(record.Stat) ? "its size, times or inode were different then"
+            : record.Stamp is not null && (before.Stamp is null || !before.Stamp.AsSpan().SequenceEqual(record.Stamp)) ? "its stamp was different then"
             : null;
         if (why is not null)
         {
@@ -277,7 +305,7 @@ public sealed class FileTreeBuilder(IRepositoryWriter writer, int chunkSize)
 
         _folders.Peek().AddFile(Entry(record.Name, FileTreeEntryType.File, record.Stat) with
         {
-            Flags = before!.Flags & FileTreeEntryFlags.SparseSeen, Size = before.Size, Content = before.Content,
+            Flags = before!.Flags & FileTreeEntryFlags.SparseSeen, Size = before.Size, Content = before.Content, Stamp = record.Stamp,
         });
         Interlocked.Increment(ref _files);
         Interlocked.Increment(ref _unchanged);
@@ -408,7 +436,7 @@ public sealed class FileTreeBuilder(IRepositoryWriter writer, int chunkSize)
             _changed++;
         }
 
-        _folders.Peek().AddFile(Entry(file.Name, FileTreeEntryType.File, file.Stat) with { Flags = flags, Size = file.Length, Content = content });
+        _folders.Peek().AddFile(Entry(file.Name, FileTreeEntryType.File, file.Stat) with { Flags = flags, Size = file.Length, Content = content, Stamp = file.Stamp });
         Interlocked.Increment(ref _files);
         if (file.Stat.Links > 1)
         {
@@ -452,7 +480,10 @@ public sealed class FileTreeBuilder(IRepositoryWriter writer, int chunkSize)
             },
             _issues,
             Interlocked.Read(ref _new) + (Chunks?.NewBytes ?? 0),
-            Interlocked.Read(ref _deduped) + (Chunks?.DedupedBytes ?? 0));
+            Interlocked.Read(ref _deduped) + (Chunks?.DedupedBytes ?? 0))
+        {
+            ChangeDetection = _changeDetection, ReadReasons = _reasons, RecordChanged = _recordChanged,
+        };
     }
 
     /// <summary>Stores a chunk, counting what was new in the repository.</summary>
@@ -496,6 +527,9 @@ public sealed class FileTreeBuilder(IRepositoryWriter writer, int chunkSize)
         public long Length { get; set; }
 
         public bool Holes { get; set; }
+
+        /// <summary>The file's stamp, from a mover that stamps files.</summary>
+        public byte[]? Stamp { get; init; }
 
         /// <summary>Its last chunk came (shorter than the chunk size): nothing may follow.</summary>
         public bool Sealed { get; set; }

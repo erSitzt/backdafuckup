@@ -6,10 +6,14 @@ namespace Backdafuckup.Core.DataMover;
 /// folder's entries sorted by their name bytes), but only folders and the files whose content can be taken over (read in
 /// full, not changed while read, not racy). <c>D</c> name enters a folder, <c>U</c> leaves it, <c>F</c> name, size, mtime,
 /// ctime and inode is a file, <c>E</c> ends the root folder. Integers are varints (signed ones zig-zag).
+/// <para><c>BDFUPRV2</c> (for an agent that stamps files, spec 2026-12-04-1144-folder-change-detection) has the tree's stamp
+/// kind and volume identity after the magic, and each <c>F</c> ends with the file's stamp (empty if it has none).</para>
 /// </summary>
 public static class MoverPrevious
 {
     public static ReadOnlySpan<byte> Magic => "BDFUPRV1"u8;
+
+    public static ReadOnlySpan<byte> StampedMagic => "BDFUPRV2"u8;
 }
 
 /// <summary>What the previous run saw of a file: it is unchanged when all four are the same now.</summary>
@@ -26,14 +30,24 @@ public enum PreviousRecordKind : byte
     End = (byte)'E',
 }
 
-public readonly record struct PreviousRecord(PreviousRecordKind Kind, byte[] Name, PreviousFile File);
+public readonly record struct PreviousRecord(PreviousRecordKind Kind, byte[] Name, PreviousFile File, byte[]? Stamp = null);
 
 /// <summary>Writes the stream (the server's side), synchronously into a buffer the caller sends on.</summary>
 public sealed class MoverPreviousWriter(Stream output)
 {
     private readonly byte[] _scratch = new byte[10];
+    private bool _stamped;
 
     public void Header() => output.Write(MoverPrevious.Magic);
+
+    /// <summary>A <c>BDFUPRV2</c> stream: the tree's stamp kind and volume identity; files then carry their stamps.</summary>
+    public void Header(string kind, string identity)
+    {
+        output.Write(MoverPrevious.StampedMagic);
+        Bytes(System.Text.Encoding.UTF8.GetBytes(kind));
+        Bytes(System.Text.Encoding.UTF8.GetBytes(identity));
+        _stamped = true;
+    }
 
     public void Enter(ReadOnlySpan<byte> name)
     {
@@ -43,7 +57,7 @@ public sealed class MoverPreviousWriter(Stream output)
 
     public void Leave() => output.WriteByte((byte)PreviousRecordKind.Leave);
 
-    public void File(ReadOnlySpan<byte> name, PreviousFile file)
+    public void File(ReadOnlySpan<byte> name, PreviousFile file, ReadOnlySpan<byte> stamp = default)
     {
         output.WriteByte((byte)PreviousRecordKind.File);
         Bytes(name);
@@ -51,6 +65,10 @@ public sealed class MoverPreviousWriter(Stream output)
         Int(file.MtimeNs);
         Int(file.CtimeNs);
         UInt(file.Inode);
+        if (_stamped)
+        {
+            Bytes(stamp);
+        }
     }
 
     public void End() => output.WriteByte((byte)PreviousRecordKind.End);
@@ -84,6 +102,10 @@ public sealed class MoverPreviousReader(Stream input)
     private int _start;
     private int _end;
     private bool _ended;
+    private bool _stamped;
+
+    /// <summary>A <c>BDFUPRV2</c> stream's stamp kind and volume identity; null for v1.</summary>
+    public (string Kind, string Identity)? Stamps { get; private set; }
 
     public void ReadHeader()
     {
@@ -93,9 +115,14 @@ public sealed class MoverPreviousReader(Stream input)
             magic[i] = Byte();
         }
 
-        if (!magic.SequenceEqual(MoverPrevious.Magic))
+        if (magic.SequenceEqual(MoverPrevious.StampedMagic))
         {
-            throw new InvalidDataException("The server's previous tree has no BDFUPRV1 header.");
+            _stamped = true;
+            Stamps = (System.Text.Encoding.UTF8.GetString(Bytes()), System.Text.Encoding.UTF8.GetString(Bytes()));
+        }
+        else if (!magic.SequenceEqual(MoverPrevious.Magic))
+        {
+            throw new InvalidDataException("The server's previous tree has no BDFUPRV1 or BDFUPRV2 header.");
         }
     }
 
@@ -117,7 +144,9 @@ public sealed class MoverPreviousReader(Stream input)
             case PreviousRecordKind.File:
             {
                 var name = Bytes();
-                return new PreviousRecord(kind, name, new PreviousFile(Int(), Int(), Int(), UInt()));
+                var file = new PreviousFile(Int(), Int(), Int(), UInt());
+                var stamp = _stamped ? Bytes() : [];
+                return new PreviousRecord(kind, name, file, stamp.Length == 0 ? null : stamp);
             }
 
             case PreviousRecordKind.End:

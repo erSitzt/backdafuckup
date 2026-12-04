@@ -105,6 +105,23 @@ A folder backup takes shadow copies of only the folders' volumes and reads the f
 since the last run is not read again. Junctions and symbolic links are recorded with their target, not followed.
 File permissions, attributes and alternate data streams are not kept.
 
+### How changes are found
+
+- **Whole computer:** every run reads all data in use and compares it chunk by chunk with the previous restore point.
+  Every change is found, whatever the files' times say.
+- **Folders:** a file is taken over from the previous restore point only when its size, times, file ID and stamp are
+  the same. The stamp is a digest of the file's record in the file system, read from the shadow copy. Windows writes
+  some files without changing their times, for example the registry hives `NTUSER.DAT` and `UsrClass.dat` and their
+  logs. Their record changes anyway, so they are read again.
+  - On NTFS the stamp covers the file's whole record; on ReFS it is the file's change journal number.
+  - FAT32, exFAT and other file systems keep no such record. Their files are compared by size and times only, and the
+    session log shows a warning for the volume.
+  - The first run of an agent of this version reads every file once, to take the stamps. So does a run after the
+    volume's change journal was created anew. The session log says why.
+  - For each volume, the session log counts the files read and why: new, changed, or changed with the same size and
+    times (with a few of their names).
+  - An older agent compares size and times only. Update it under **Guest Agents**.
+
 ### Computers that are off
 
 A run waits a while for a computer that is off (**Wait for a computer that is off (minutes)**); after that, the

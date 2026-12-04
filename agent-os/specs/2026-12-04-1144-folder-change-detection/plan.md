@@ -49,7 +49,7 @@ files offered on restore (A11).
 - **Listing:** `BDTL` v2 adds an optional 16-byte stamp per file entry, flagged by a new entry flag. A listing without stamps stays v1, byte for byte, so other trees (Kubernetes) keep their listings and their deduplication. The reader takes v1 and v2.
 - **Tree stream:** a new record `M` (stamp) after a file's start; announced by the agent capability `machine-tree-stamps-v1`. Older agents keep sending no stamps.
 - **Previous tree:** `BDFUPRV2` adds the stamp per file and the tree's stamp kind and identity in its header. The server sends v2 only to agents with the capability.
-- **Manifest:** `ManifestFileTree` gets `ChangeDetection` (stamp kind, identity, when all files were last read).
+- **Manifest:** `ManifestFileTree` gets `ChangeDetection` (stamp kind, identity) and `AllReadUtc` (when a run last read all its files, for every reader).
 
 ### Always-read list
 

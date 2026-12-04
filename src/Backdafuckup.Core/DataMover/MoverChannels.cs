@@ -88,6 +88,9 @@ public interface IPreviousFileTree
 {
     /// <summary>Writes the <c>BDFUPRV1</c> stream to <paramref name="output"/>.</summary>
     Task WriteAsync(Stream output, CancellationToken cancellationToken);
+
+    /// <summary>Writes the <c>BDFUPRV2</c> stream (with the tree's stamp kind and each file's stamp) for an agent that stamps files.</summary>
+    Task WriteStampedAsync(Stream output, CancellationToken cancellationToken) => WriteAsync(output, cancellationToken);
 }
 
 /// <summary>

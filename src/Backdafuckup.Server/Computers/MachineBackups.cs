@@ -185,9 +185,9 @@ public sealed class MachineOperation : IDisposable
     /// </summary>
     public async Task ReadTreeAsync(
         string key, IPreviousFileTree? previous, IPrehashedChunkSink? chunks, Action<SourceDirectPath?>? directChanged, Func<Stream, CancellationToken, Task> consume,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool stamps = false)
     {
-        var slot = new TreeSlot(previous, consume) { Chunks = chunks, DirectChanged = directChanged };
+        var slot = new TreeSlot(previous, consume) { Chunks = chunks, DirectChanged = directChanged, Stamps = stamps };
         if (!_trees.TryAdd(key, slot))
         {
             throw new InvalidOperationException($"The folders of volume {key} are read already.");
@@ -285,6 +285,7 @@ public sealed class MachineOperation : IDisposable
             Tree = key[TreeWork.Length..],
             ChunkSize = _trees.TryGetValue(key[TreeWork.Length..], out var tree) ? tree.Chunks?.ChunkSize ?? 0 : 0,
             Direct = tree?.Direct?.Direct,
+            Stamps = tree?.Stamps ?? false,
         }
         : new MachineNext
         {
@@ -294,10 +295,11 @@ public sealed class MachineOperation : IDisposable
             Direct = slot?.Direct?.Direct,
         };
 
-    /// <summary>The previous run's tree of the volume for the agent; null: none (a full read).</summary>
-    public IPreviousFileTree? PreviousTree(string key, out bool known)
+    /// <summary>The previous run's tree of the volume for the agent; null: none (a full read). <paramref name="stamped"/>: serve it as <c>BDFUPRV2</c>.</summary>
+    public IPreviousFileTree? PreviousTree(string key, out bool known, out bool stamped)
     {
         known = _trees.TryGetValue(key, out var slot) && !slot.Ended.Task.IsCompleted;
+        stamped = known && slot!.Stamps;
         return known ? slot!.Previous : null;
     }
 
@@ -395,6 +397,9 @@ public sealed class MachineOperation : IDisposable
 
         /// <summary>Where the agent offers the content's chunks; null: it sends the content as pieces.</summary>
         public IPrehashedChunkSink? Chunks { get; init; }
+
+        /// <summary>The agent stamps files: it gets the previous tree as <c>BDFUPRV2</c>.</summary>
+        public bool Stamps { get; init; }
 
         /// <summary>The proxy the agent may send the chunks to; null: the server.</summary>
         public MachineDirectGrant? Direct { get; set; }

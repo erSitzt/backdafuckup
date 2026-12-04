@@ -56,6 +56,9 @@ public sealed class AgentService(
 
     public bool IsOnline(Guid agentId) => registry.IsOnline(agentId, options.Value.OnlineWindow);
 
+    /// <summary>Whether the agent announced <paramref name="capability"/> when it last checked in.</summary>
+    public bool HasCapability(Guid agentId, string capability) => registry.HasCapability(agentId, capability);
+
     /// <summary>How long a computer's agent may take to accept a backup (<see cref="AgentOptions.MachineAcceptTimeout"/>).</summary>
     public TimeSpan MachineAcceptTimeout => options.Value.MachineAcceptTimeout;
 
