@@ -2,7 +2,7 @@
 audience: [restore-operator]
 group: restore
 order: 70
-translated-from: 0179de5724cc
+translated-from: 365c8b28d488
 ---
 # Kubernetes-Namespaces wiederherstellen
 
@@ -223,7 +223,7 @@ Eine Änderung der Deployment-Revision-Annotation oder des Volume-Namens eines P
    - **Back into the PVC**, gefolgt vom Namen des PVCs: die Voreinstellung;
    - **Copy to a network share (SMB)**: wie bei VMs, siehe [Dateien und Ordner](file-restore.md).
 5. Wählen Sie für den PVC **Original location** oder **Another folder in the PVC** und dessen **Folder in the PVC**.
-6. Wählen Sie **Replace existing files** oder **Keep existing files and restore as `RESTORED-<name>`**.
+6. Wählen Sie **Replace existing files** oder **Keep existing files and restore as RESTORED-\<name\>**.
 7. Lassen Sie **Restore owner and group from the backup** eingeschaltet, oder schalten Sie es aus, damit jeder Eintrag
    den Besitzer und die Gruppe des Ordners bekommt, in den er kommt.
 8. Wählen Sie **Restore**. Das Session-Log listet jeden Eintrag, der sich nicht schreiben ließ.

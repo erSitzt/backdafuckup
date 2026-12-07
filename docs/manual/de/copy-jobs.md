@@ -2,7 +2,7 @@
 audience: [administrator, operator]
 group: back-up
 order: 30
-translated-from: 166aaadd610e
+translated-from: 8cadf5d3c5ba
 ---
 # Backup-Copy-Jobs
 
@@ -30,7 +30,7 @@ einen zu starten. Außerdem brauchen Sie ein zweites Repository neben dem, in da
 
 ### Das Ziel-Repository {#the-target-repository}
 
-Das Ziel muss ein anderes Repository sein als die, in die die Backup-Jobs schreiben, und es muss dieselbe Chunk-Größe
+Das Ziel muss ein anderes Repository sein als die, in die die Backup-Jobs schreiben, und es muss dieselbe Blockgröße
 haben: Eine Kopie behält ihre Chunks. Ein Scale-out-Repository ist in Ordnung; wählen Sie das Scale-out-Repository,
 nicht einen seiner Extents. Die Kopien einer VM bleiben auf einem Extent, solange er sie aufnehmen kann.
 
@@ -104,7 +104,7 @@ Sie aus einer Kopie wie aus jedem Restore-Point wieder her (siehe [Restore](rest
     muss.
 - Wenn der direkte Weg zwischen zwei Proxys fehlschlägt, warnt das Log, und der Rest geht über den Backup-Server.
 
-Was eine unterbrochene Kopie gesendet hat, nutzt noch kein Restore-Point. Die automatische Bereinigung des
+Was eine unterbrochene Kopie gesendet hat, nutzt noch kein Restore-Point. Das automatische Aufräumen des
 Ziel-Repositorys wartet daher einige Tage, damit unterbrochene Kopien fertig werden (siehe
 [Konfigurationsreferenz](configuration.md)).
 

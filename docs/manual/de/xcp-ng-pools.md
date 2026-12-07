@@ -2,7 +2,7 @@
 audience: [administrator]
 group: back-up
 order: 10
-translated-from: 75d2421ed341
+translated-from: 3dadbaa94faa
 ---
 # XCP-ng- und XenServer-Pools
 
@@ -160,9 +160,9 @@ Ein Datenträger mit `[NOBAK]` im Namen kommt nicht in den Snapshot und wird nic
 Scratch-Datenträger oder das cloud-init-Konfigurationslaufwerk. Xen Orchestra verwendet dieselbe Markierung.
 
 Ein Restore der VM legt einen solchen Datenträger wieder an, leer und gleich groß: auf dem Speicher, den Sie dafür
-wählen, sonst an seinem ursprünglichen Ort, sonst neben dem ersten wiederhergestellten Datenträger. Datenträger aus dem
-Snapshot auszulassen, braucht XCP-ng 8.3. In einem älteren Pool nimmt der Snapshot den Datenträger mit, er wird aber
-nicht gelesen, und sein Snapshot wird gelöscht.
+wählen, sonst an seinem ursprünglichen Ort, sonst neben dem ersten wiederhergestellten Datenträger. Ein Snapshot mit
+Arbeitsspeicher nimmt einen solchen Datenträger mit, ebenso ein Pool, dessen XAPI keine Datenträger aus einem Snapshot
+auslassen kann: Der Datenträger wird nicht gelesen, und sein Snapshot wird gelöscht.
 
 Sie können Datenträger auch in einem Job für eine VM auslassen, ohne sie umzubenennen: siehe
 [Einstellungen je VM](backup-jobs.md#settings-per-vm).

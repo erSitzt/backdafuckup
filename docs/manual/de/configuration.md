@@ -2,7 +2,7 @@
 audience: [administrator]
 group: reference
 order: 40
-translated-from: e69cec45e94a
+translated-from: 1b9486d459c0
 ---
 # Konfigurationsreferenz
 
@@ -148,10 +148,10 @@ lassen sich auch in der Konfigurationsdatei setzen. Unter Linux tragen Sie ein g
 | `Engine:SessionHistoryDays` | `180` | Beendete Sessions, die älter sind, werden aus **History** gelöscht. |
 | `Engine:CopyMinInterval` | `00:05:00` | Ein Copy-Job, der direkt nach seinen Backup-Jobs läuft, startet höchstens so oft, sodass aus einer Folge von Läufen eine Kopie wird. |
 | `Engine:CopyCatchUpInterval` | `01:00:00` | Ein Copy-Job mit offener Arbeit (sein Ziel war offline, eine Kopie schlug fehl) startet nach dieser Zeit erneut. |
-| `Engine:CopyResumeHold` | `3.00:00:00` | Die automatische Garbage Collection eines Repositorys wartet so lange darauf, dass unterbrochene Kopien in das Repository fertig werden. |
+| `Engine:CopyResumeHold` | `3.00:00:00` | Das automatische Aufräumen nicht mehr genutzter Daten eines Repositorys wartet so lange darauf, dass unterbrochene Kopien in das Repository fertig werden. |
 | `Engine:PackLooseMaxDuration` | `04:00:00` | Ein Repository auf Pack-Dateien umstellen: wie lange ein Lauf packt, bevor er den nächsten einreiht. |
-| `Engine:RepackUnusedPercent` | `20` | Die Garbage Collection packt eine Pack-Datei neu, sobald mindestens dieser Anteil ihrer Bytes nicht mehr genutzt wird. |
-| `Engine:RepackMaxBytesPerRun` | `274877906944` (256 GiB) | Die Garbage Collection kopiert je Lauf höchstens so viel aus Pack-Dateien; der Rest wartet auf den nächsten Lauf. |
+| `Engine:RepackUnusedPercent` | `20` | Das Aufräumen packt eine Pack-Datei neu, sobald mindestens dieser Anteil ihrer Bytes nicht mehr genutzt wird. |
+| `Engine:RepackMaxBytesPerRun` | `274877906944` (256 GiB) | Das Aufräumen kopiert je Lauf höchstens so viel aus Pack-Dateien; der Rest wartet auf den nächsten Lauf. |
 
 ## XCP-ng und XenServer {#xcp-ng-and-xenserver}
 

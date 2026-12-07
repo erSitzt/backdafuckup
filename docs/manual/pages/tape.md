@@ -12,8 +12,8 @@ the tape agents.
 - **Restore VM…** restores a VM straight from tape, through a cache on the backup server.
 
 ## Operator
-- **Inventory** reads where every cartridge is. Select a slot to **Load into** a drive, **Unload** or
-  **Export to a mail slot**; **Import** shows when cartridges wait in the mail slots.
+- **Inventory** reads where every cartridge is. Select a cartridge to load it into a drive (**Load into** and the
+  drive's name), **Unload** it or **Export to a mail slot**; **Import** shows when cartridges wait in the mail slots.
 - On **Media**, a cartridge's menu reads its label or marks it free or damaged.
 - **Run now** on **Tape jobs** starts a tape job.
 

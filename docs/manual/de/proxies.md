@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 20
-translated-from: 84773b629fdb
+translated-from: 4788c2ee507a
 ---
 # Backup-Proxys
 
@@ -200,10 +200,14 @@ Proxy legen Sie an, wie in
 
 ## Welchen Proxy ein Job nutzt {#which-proxy-a-job-uses}
 
-Ein Job nutzt einen verbundenen Proxy, dessen VM eingeschaltet ist, einen freien SCSI-Platz hat und alle Datastores der
-VM sieht. Er bevorzugt den Proxy, der das Repository des Jobs hält, dann einen auf dem Host der VM, dann einen in ihrem
-Cluster, dann den mit den wenigsten angehängten Datenträgern. Das Session-Log nennt den Proxy und warum andere nicht
-genutzt wurden.
+Ein vSphere-Job nutzt einen verbundenen Proxy, dessen VM eingeschaltet ist, einen freien SCSI-Platz hat und alle
+Datastores der VM sieht. Er bevorzugt den Proxy, der das Repository des Jobs hält, dann einen auf dem Host der VM, dann
+einen in ihrem Cluster, dann den mit den wenigsten angehängten Datenträgern. Das Session-Log nennt den Proxy und warum
+andere nicht genutzt wurden.
+
+Ein XCP-ng-Job liest nur dann über einen Proxy, wenn sein Repository auf einem liegt: Dieser Proxy liest die Datenträger
+über NBD, wenn er das NBD-Netzwerk des Pools erreicht (siehe [Repositories auf einem Proxy](#repositories-on-a-proxy));
+sonst liest der Server sie.
 
 Um für einen vSphere-Job selbst zu wählen, stellen Sie im Abschnitt **Transport and performance** des Jobs
 **Backup proxies** ein. Ist keiner gewählt (**Automatic**), wählt der Job wie oben; mit einer Liste lesen nur diese

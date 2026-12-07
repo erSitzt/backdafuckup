@@ -2,7 +2,7 @@
 audience: [restore-operator, sql-publisher]
 group: restore
 order: 10
-translated-from: 699fa7460a4b
+translated-from: c0300ad9b5be
 ---
 # Restore
 
@@ -50,7 +50,9 @@ Restore-Point enthält:
 | **application-consistent** | Die Anwendungen im Gast hatten alles auf den Datenträger geschrieben ([anwendungskonsistent](glossary.md#application-consistent)). |
 | **crash-consistent** | Wie nach einem Stromausfall ([absturzkonsistent](glossary.md#crash-consistent)). Orange mit einer Warnung, wenn er anwendungskonsistent sein sollte. |
 | **RAM** | Ein Snapshot mit Arbeitsspeicher: Die VM kann dort weiterlaufen, wo sie war. |
-| **SQL-consistent** | SQL-Server-Datenbanken, alle anwendungskonsistent. Ein Chip SQL mit einer Zahl zählt Datenbanken ohne diese Angabe; ein oranger Chip wie SQL 2/3 consistent bedeutet, dass einige nur absturzkonsistent sind. |
+| **SQL-consistent** | SQL-Server-Datenbanken, jede Benutzerdatenbank anwendungskonsistent. Die Systemdatenbanken (master, model, msdb) zählen nicht. |
+| **SQL 2/3 consistent** | Orange: Von drei Benutzerdatenbanken sind zwei anwendungskonsistent und eine nur absturzkonsistent. Der SQL-Server-Browser des Restore-Points sagt, warum. |
+| **SQL 3** | Drei SQL-Server-Datenbanken, deren Konsistenz nicht erfasst wurde (Restore-Points früherer Versionen), oder nur Systemdatenbanken. |
 | **AD** | Ein Domain Controller: Seine Active-Directory-Datenbank ist im Restore-Point. |
 | **copy** | Eine Kopie, die ein [Copy-Job](copy-jobs.md) gemacht hat. Stellen Sie aus ihr wie aus jedem Restore-Point wieder her. |
 | **on tape** | Eine Kopie liegt auch auf [Tape](tape.md). |

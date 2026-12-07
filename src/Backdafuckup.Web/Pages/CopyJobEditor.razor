@@ -35,7 +35,7 @@ else
                 </MudSelect>
                 <MudSelect T="Guid" @bind-Value="_target" Label="Into repository" Variant="Variant.Outlined"
                            ToStringFunc="@(id => _repositories.FirstOrDefault(r => r.Id == id)?.Name ?? string.Empty)"
-                           HelperText="Another repository than the backup jobs' own, with the same chunk size.">
+                           HelperText="Another repository than the backup jobs' own, with the same block size.">
                     @foreach (var repository in _repositories.Where(r => r.ScaleOutId is null))
                     {
                         <MudSelectItem T="Guid" Value="@repository.Id">@repository.Name@(repository.Kind == "ScaleOut" ? " (scale-out)" : string.Empty)</MudSelectItem>

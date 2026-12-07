@@ -143,10 +143,10 @@ can also be set in the configuration file. On Linux, add a changed directory to 
 | `Engine:SessionHistoryDays` | `180` | Finished sessions older than this are deleted from **History**. |
 | `Engine:CopyMinInterval` | `00:05:00` | A copy job that runs right after its backup jobs starts at most this often, so a burst of runs becomes one copy. |
 | `Engine:CopyCatchUpInterval` | `01:00:00` | A copy job with work left (its target was offline, a copy failed) starts again after this long. |
-| `Engine:CopyResumeHold` | `3.00:00:00` | Automatic garbage collection of a repository waits this long for interrupted copies into it to be finished. |
+| `Engine:CopyResumeHold` | `3.00:00:00` | The automatic cleanup of a repository's unused data waits this long for interrupted copies into it to be finished. |
 | `Engine:PackLooseMaxDuration` | `04:00:00` | Converting a repository to pack files: how long one run packs before it queues the next. |
-| `Engine:RepackUnusedPercent` | `20` | Garbage collection repacks a pack file once at least this share of its bytes is no longer used. |
-| `Engine:RepackMaxBytesPerRun` | `274877906944` (256 GiB) | Garbage collection copies at most this much out of pack files per run; the rest waits for the next run. |
+| `Engine:RepackUnusedPercent` | `20` | The cleanup repacks a pack file once at least this share of its bytes is no longer used. |
+| `Engine:RepackMaxBytesPerRun` | `274877906944` (256 GiB) | The cleanup copies at most this much out of pack files per run; the rest waits for the next run. |
 
 ## XCP-ng and XenServer
 

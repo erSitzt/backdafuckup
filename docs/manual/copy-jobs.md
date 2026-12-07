@@ -29,7 +29,7 @@ a second repository besides the one the backup jobs write to (see [Repositories]
 
 ### The target repository
 
-The target must be another repository than those the backup jobs write to, and it must have the same chunk size: a copy
+The target must be another repository than those the backup jobs write to, and it must have the same block size: a copy
 keeps its chunks. A scale-out repository is fine; choose the scale-out repository, not one of its extents. The copies of a
 VM stay on one extent while it can take them.
 

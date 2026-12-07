@@ -206,7 +206,7 @@ A change of the deployment revision annotation or of a PVC's volume name does no
    - **Back into the PVC**, followed by the PVC's name: the default;
    - **Copy to a network share (SMB)**: as for VMs, see [Files and folders](file-restore.md).
 5. For the PVC, choose **Original location** or **Another folder in the PVC** and its **Folder in the PVC**.
-6. Choose **Replace existing files** or **Keep existing files and restore as `RESTORED-<name>`**.
+6. Choose **Replace existing files** or **Keep existing files and restore as RESTORED-\<name\>**.
 7. Leave **Restore owner and group from the backup** on, or turn it off to give each item the owner and group of the
    folder it goes into.
 8. Select **Restore**. The session log lists every item that could not be written.

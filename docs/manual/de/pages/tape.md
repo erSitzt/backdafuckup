@@ -1,7 +1,7 @@
 ---
 routes: [/infrastructure/tape]
 manual: tape
-translated-from: f39a7344808f
+translated-from: d88f3c3bcea7
 ---
 # Tape
 
@@ -13,8 +13,9 @@ Tape und die Tape-Agenten.
 - **Restore VM…** stellt eine VM direkt vom Tape wieder her, über einen Cache auf dem Backup-Server.
 
 ## Operator {#operator}
-- **Inventory** liest, wo jede Kassette ist. Wählen Sie einen Slot für **Load into** (in ein Laufwerk laden),
-  **Unload** oder **Export to a mail slot**; **Import** erscheint, wenn Kassetten in den Mail-Slots warten.
+- **Inventory** liest, wo jede Kassette ist. Wählen Sie eine Kassette, um sie in ein Laufwerk zu laden (**Load into**
+  und der Name des Laufwerks), sie zu entladen (**Unload**) oder **Export to a mail slot**; **Import** erscheint, wenn
+  Kassetten in den Mail-Slots warten.
 - Auf **Media** liest das Menü einer Kassette ihr Label oder markiert sie als frei oder beschädigt.
 - **Run now** auf **Tape jobs** startet einen Tape-Job.
 

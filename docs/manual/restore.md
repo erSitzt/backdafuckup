@@ -46,7 +46,9 @@ The row of a VM shows its newest restore point and how many it has. The chips te
 | **application-consistent** | The applications in the guest had written everything to disk ([application-consistent](glossary.md#application-consistent)). |
 | **crash-consistent** | Like after a power failure ([crash-consistent](glossary.md#crash-consistent)). Orange with a warning when it was meant to be application-consistent. |
 | **RAM** | A snapshot with memory: the VM can resume where it was. |
-| **SQL-consistent** | SQL Server databases, all application-consistent. A chip SQL with a number counts databases without that information; an orange chip such as SQL 2/3 consistent means some are only crash-consistent. |
+| **SQL-consistent** | SQL Server databases, every user database application-consistent. The system databases (master, model, msdb) do not count. |
+| **SQL 2/3 consistent** | Orange: of three user databases, two are application-consistent and one is only crash-consistent. The restore point's SQL Server browser says why. |
+| **SQL 3** | Three SQL Server databases whose consistency was not recorded (restore points of earlier versions), or only system databases. |
 | **AD** | A domain controller: its Active Directory database is in the restore point. |
 | **copy** | A copy made by a [copy job](copy-jobs.md). Restore from it like from any restore point. |
 | **on tape** | A copy is also on [tape](tape.md). |

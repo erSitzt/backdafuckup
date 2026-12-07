@@ -185,9 +185,13 @@ in [Add a repository on a backup proxy](repositories.md#add-a-repository-on-a-ba
 
 ## Which proxy a job uses
 
-A job uses a connected proxy whose VM is powered on, has a free SCSI place and sees all datastores of the VM. It prefers
-the proxy that holds the job's repository, then one on the VM's host, then one in its cluster, then the one with the
-fewest disks attached. The session log names the proxy and why others were not used.
+A vSphere job uses a connected proxy whose VM is powered on, has a free SCSI place and sees all datastores of the VM. It
+prefers the proxy that holds the job's repository, then one on the VM's host, then one in its cluster, then the one with
+the fewest disks attached. The session log names the proxy and why others were not used.
+
+An XCP-ng job reads through a proxy only when its repository is on one: that proxy reads the disks over NBD if it
+reaches the pool's NBD network (see [Repositories on a proxy](#repositories-on-a-proxy)); otherwise the server reads
+them.
 
 To choose for a vSphere job, set **Backup proxies** in the job's **Transport and performance** section. With none chosen
 (**Automatic**), the job chooses as above; with a list, only those proxies read its disks.

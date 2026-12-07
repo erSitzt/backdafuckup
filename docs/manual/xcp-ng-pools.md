@@ -151,8 +151,8 @@ A disk with `[NOBAK]` in its name is not snapshotted and not backed up. Use it f
 configuration drive. Xen Orchestra uses the same marker.
 
 A restore of the VM creates such a disk again, empty and of the same size: on the storage you choose for it, otherwise
-at its original place, otherwise next to the first restored disk. Leaving disks out of the snapshot needs XCP-ng 8.3. On
-an older pool the snapshot takes the disk as well, but it is not read and its snapshot is deleted.
+at its original place, otherwise next to the first restored disk. A snapshot with memory takes such a disk as well, and
+so does a pool whose XAPI cannot leave disks out of a snapshot: the disk is not read, and its snapshot is deleted.
 
 You can also leave disks out in a job, for one VM, without renaming them: see
 [Settings per VM](backup-jobs.md#settings-per-vm).

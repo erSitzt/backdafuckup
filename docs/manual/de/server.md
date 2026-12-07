@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 80
-translated-from: 0692ade0cfb0
+translated-from: 998c03eec824
 ---
 # Der Backup-Server selbst
 
@@ -212,8 +212,8 @@ backdafuckup.
    und **Guest Agents** ihre Maschinen online zeigen.
 
 Ohne einen Export des Schlüsselbunds geben Sie die gespeicherten Passwörter und Geheimnisse nach dem Umzug neu ein.
-Führen Sie die PostgreSQL-Programme (`pg_dump.exe`, `createdb.exe`, `pg_restore.exe`) aus dem Ordner `bin` Ihrer
-PostgreSQL-Installation aus.
+Unter Windows führen Sie die PostgreSQL-Programme (`pg_dump.exe`, `createdb.exe`, `pg_restore.exe`) aus dem Ordner
+`bin` Ihrer PostgreSQL-Installation aus; unter Linux liegen sie im Pfad, wie in den Schritten oben.
 
 > [!WARNING]
 > Betreiben Sie nie den alten und den neuen Server gleichzeitig. Zwei Server dürfen nicht in dieselben Repositories

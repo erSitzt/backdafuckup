@@ -197,8 +197,9 @@ Move to a machine with the same operating system, and install the same version o
 9. Check that **Backup Infrastructure → Repositories** shows every repository online, and that **Backup Proxies** and
    **Guest Agents** show their machines online.
 
-Without an export of the key ring, enter the stored passwords and secrets again after the move. Run the PostgreSQL programs (`pg_dump.exe`,
-`createdb.exe`, `pg_restore.exe`) from the `bin` folder of your PostgreSQL installation.
+Without an export of the key ring, enter the stored passwords and secrets again after the move. On Windows, run the
+PostgreSQL programs (`pg_dump.exe`, `createdb.exe`, `pg_restore.exe`) from the `bin` folder of your PostgreSQL
+installation; on Linux they are on the path, as in the steps above.
 
 > [!WARNING]
 > Never run the old and the new server at the same time. Two servers must not write into the same repositories.
