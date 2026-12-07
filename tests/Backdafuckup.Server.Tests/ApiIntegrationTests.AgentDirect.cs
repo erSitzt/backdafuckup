@@ -172,6 +172,13 @@ public sealed partial class ApiIntegrationTests
             Assert.Equal(0, agent.ChunksThroughServer);
             var direct = await FilesAsync(repository, job);
             Assert.Equal(big, await FileAsync(repository, job, @"Data/copy of big.bin"));
+
+            // The data path of the volume: from the computer through the data port to the proxy, which stores locally.
+            var (path, _) = await LatestDataPathAsync(client, job);
+            var port = Assert.Single(path.Edges, e => e.Transport == "data port" && e.Bytes > 0);
+            Assert.Equal("folders-repo", path.Nodes.Single(n => n.Id == port.To).Name);
+            Assert.Equal("PC-35", path.Nodes.Single(n => n.Id == port.From).Name);
+            Assert.DoesNotContain(path.Edges, e => e.Transport == "repository lane");
             Assert.Equal(sparse, await FileAsync(repository, job, @"Data/sparse.vhd"));
 
             // An older agent sends the content as pieces, the server cuts it: the same tree, entry for entry.
@@ -183,7 +190,13 @@ public sealed partial class ApiIntegrationTests
             run = await RunComputerJobAsync(client, olderJob);
             Assert.True(run.State == "Succeeded", run.Log);
             Assert.DoesNotContain("Volume C: the agent sends the data directly", run.Log, StringComparison.Ordinal);
+            Assert.Contains("Volume C: the files go to proxy folders-repo through the backup server, not directly: the computer's agent cannot send folder backups", run.Log, StringComparison.Ordinal);
             Assert.Equal(direct, await FilesAsync(olderRepository, olderJob));
+
+            // Its volume comes through the server, which stores it on the proxy over the repository lane.
+            (path, _) = await LatestDataPathAsync(client, olderJob);
+            Assert.Contains(path.Edges, e => e.Transport == "repository lane" && e.Bytes > 0);
+            Assert.DoesNotContain(path.Edges, e => e.Transport == "data port");
 
             // Incremental: one file changes; only its chunk is offered and stored, directly again.
             RandomNumberGenerator.Fill(big.AsSpan(3 << 20, 64));

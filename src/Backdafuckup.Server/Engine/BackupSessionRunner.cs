@@ -1011,6 +1011,7 @@ internal sealed class VmBackupTask(
 
             var previous = await PreviousTreeAsync(tree, baseline, baseReader, cancellationToken).ConfigureAwait(false);
             await using var reader = await backup.OpenFileTreeAsync(tree, previous, cancellationToken).ConfigureAwait(false);
+            BeginTreeFlow(backup, writer, tree, reader);
 
             // A mover that cuts the content itself offers its chunks to the ledger the builder checks the tree against.
             TreeChunkLedger? chunks = null;
@@ -1018,6 +1019,12 @@ internal sealed class VmBackupTask(
             {
                 chunks = new TreeChunkLedger(writer, repository.Info.ChunkSize);
                 chunking.Chunks = chunks;
+            }
+            else if (reader is IChunkingFileTreeReader && writer is IProxyHostedWriter hosted)
+            {
+                // An older computer agent sends the content as pieces: it cannot send them to the proxy (spec 2026-12-03-1937).
+                _log.Info($"Volume {tree.Name}: the files go to {hosted.HostName} through the backup server, not directly: the computer's agent " +
+                          "cannot send folder backups to the proxy directly; update it.");
             }
 
             var builder = new FileTreeBuilder(writer, repository.Info.ChunkSize) { Previous = previous, Chunks = chunks };
@@ -1040,6 +1047,14 @@ internal sealed class VmBackupTask(
             var index = await writer.WriteFileTreeIndexAsync(tree.Key, built.Root, cancellationToken).ConfigureAwait(false);
             Interlocked.Add(ref _storedBytes, built.Stats.NewStoredBytes);
             var stats = built.Stats;
+            lock (_metricsLock)
+            {
+                if (_flows.Remove(tree.Key, out var doneFlow))
+                {
+                    doneFlow.Report(stats.ReadBytes, stats.NewStoredBytes);
+                    doneFlow.End();
+                }
+            }
             var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started);
             UpdateDisk(tree.Key, d => d with
             {
@@ -1176,6 +1191,49 @@ internal sealed class VmBackupTask(
     }
 
     /// <summary>The volume's progress every few seconds while it is read: in the task's metrics, the overall progress and a log line.</summary>
+    /// <summary>
+    /// The data path of a volume read file by file (spec 2026-11-27-1346): its files come here and are stored, or a computer's
+    /// agent sends the chunks straight to the proxy holding the repository (spec 2026-12-03-1937) and only the tree comes here.
+    /// </summary>
+    private void BeginTreeFlow(IVmBackupSession backup, IRepositoryWriter writer, FileTreeSource tree, IFileTreeReader reader)
+    {
+        if (backup is INetworkHostSession { NetworkHost: { } networkHost })
+        {
+            _dataPath.Remember(ComputerMachine, networkHost);
+        }
+
+        var origin = TreeSourceNode();
+        var (repositoryNode, bucketNode) = RepositoryNodes(writer);
+        DataPathRoute ToStore(DataPathRoute route, DataPathNode from, string transport)
+        {
+            route.Data(from, repositoryNode, transport, DataPathMeasure.Stored);
+            return bucketNode is null ? route : route.Data(repositoryNode, bucketNode, "s3", DataPathMeasure.Stored);
+        }
+
+        var hereRoute = ToStore(new DataPathRoute().Data(origin, DataPathNode.Server, reader.TransportName, DataPathMeasure.Read),
+            DataPathNode.Server, HostProxy(writer) is null ? "local" : "repository lane");
+        BeginFlow(tree.Key, hereRoute);
+        if (reader is IDirectSendingSource sending)
+        {
+            sending.DirectChanged = path =>
+            {
+                if (path is null)
+                {
+                    ReplaceFlow(tree.Key, hereRoute);
+                    return;
+                }
+
+                var proxy = DataPathNode.Proxy(path.ProxyId, path.ProxyName, path.Endpoint);
+                ReplaceFlow(tree.Key, ToStore(new DataPathRoute().Data(origin, proxy, "data port", DataPathMeasure.Read), proxy, "local").Metadata(origin).Metadata(proxy));
+            };
+        }
+    }
+
+    /// <summary>Where a volume's files come from: the computer, or the cluster or pool of the job.</summary>
+    private DataPathNode TreeSourceNode() => job.Connection.Kind == HypervisorKind.Computers
+        ? DataPathNode.Source(vm.NativeId, vm.CachedName, "agent", ComputerMachine)
+        : DataPathNode.Source($"{job.ConnectionId:N}", Pool);
+
     private async Task ReportTreeProgressAsync(FileTreeSource tree, FileTreeBuilder builder, string transport, long started, CancellationToken stop)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
@@ -1186,6 +1244,14 @@ internal sealed class VmBackupTask(
                 var processed = builder.ProcessedBytes;
                 var read = builder.Bytes;
                 var seconds = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds;
+                lock (_metricsLock)
+                {
+                    if (_flows.TryGetValue(tree.Key, out var flow))
+                    {
+                        flow.Report(read, builder.StoredBytes);
+                    }
+                }
+
                 UpdateDisk(tree.Key, d => d with
                 {
                     State = "Running",

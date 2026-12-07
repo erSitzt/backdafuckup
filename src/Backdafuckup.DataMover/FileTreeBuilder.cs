@@ -76,6 +76,9 @@ public sealed class FileTreeBuilder(IRepositoryWriter writer, int chunkSize)
 
     public long UnchangedBytes => Interlocked.Read(ref _unchangedBytes);
 
+    /// <summary>Stored bytes of the new chunks so far, here or by the mover (for the data path).</summary>
+    public long StoredBytes => Interlocked.Read(ref _stored) + (Chunks?.StoredBytes ?? 0);
+
     /// <param name="NewBytes">Data of the chunks the repository did not have yet (before compression).</param>
     /// <param name="DedupedBytes">Data of the chunks it had already.</param>
     public sealed record Result(ChunkIndex Root, FileTreeRootMeta RootMeta, FileTreeStats Stats, IReadOnlyList<string> Issues, long NewBytes = 0, long DedupedBytes = 0)
