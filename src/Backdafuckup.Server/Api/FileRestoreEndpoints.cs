@@ -51,6 +51,10 @@ public static class FileRestoreEndpoints
                 return Results.Ok(await mounts.ListAsync(mount, volume, GuestPath.Parse(path), offset ?? 0, limit ?? 500, ct));
             }));
 
+        // The files of a volume backed up file by file whose content differs from the previous restore point.
+        group.MapGet("/mounts/{id:guid}/changes", (Guid id, string volume, int? limit, FileRestoreMounts mounts, HttpContext http, CancellationToken ct) =>
+            Handle(async () => Results.Ok(await mounts.ChangesAsync(mounts.Get(id, User(http)), volume, limit ?? 1000, ct))));
+
         // The SQL Server instances and databases of the opened restore point (from the guest metadata and the backup's registry).
         group.MapGet("/mounts/{id:guid}/sql", (Guid id, FileRestoreMounts mounts, Sql.SqlCatalog catalog, HttpContext http, CancellationToken ct) =>
             Handle(async () =>

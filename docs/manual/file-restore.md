@@ -40,6 +40,23 @@ backup itself, also for restore points taken without the agent.
 - Computers: BitLocker volumes of a physical computer are readable, since the agent backs them up through the
   unlocked volume. A folder backup of a computer shows each backed-up volume as its drive, for example `C:\`.
 
+## Changed files
+
+For a volume read file by file (a computer's folder backup, a Kubernetes volume), **Changed files** lists the files
+whose content differs from the previous restore point of the same job: new, changed and removed ones, with the counts.
+Select a new or changed file to open its folder with the file ticked. A file whose times changed but whose content did
+not is not listed. The list is worked out from the two restore points when you open it; nothing extra is stored.
+
+## Files that belong together
+
+Some files are only complete with others beside them. When you tick one of them, the browser offers to add the others
+from the same folder:
+- a registry hive (`NTUSER.DAT`, `UsrClass.dat`): its `.LOG1` and `.LOG2` files and its transaction files
+  (`{…}.TM.blf`, `….regtrans-ms`);
+- a SQLite database: its `-wal`, `-shm` and `-journal` files.
+
+Restored without them, the file may lack its newest changes. Select **Add them** to tick them too.
+
 ## Download files
 
 1. Tick the files and folders you want.

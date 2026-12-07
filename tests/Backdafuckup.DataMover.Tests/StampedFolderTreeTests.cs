@@ -104,6 +104,37 @@ public sealed class StampedFolderTreeTests : IDisposable
         Assert.Equal(2, fat.Stats.UnchangedFiles);
     }
 
+    [Fact]
+    public async Task The_diff_of_two_trees_lists_exactly_the_files_whose_content_was_added_changed_or_removed()
+    {
+        await using var repository = await LocalDirectoryRepository.CreateAsync(_root, Ct, ChunkSize);
+        _source.Files["a.txt"] = ("a"u8.ToArray(), 801, 0);
+        _source.Files["b.txt"] = ("b"u8.ToArray(), 802, 0);
+        _source.Files["sub\\c.txt"] = ("c"u8.ToArray(), 803, 0);
+        _source.Files["sub\\deep\\d.txt"] = ("d"u8.ToArray(), 804, 0);
+        _source.Files["hive.DAT"] = ("hive"u8.ToArray(), 805, 0);
+        string[] masks = ["*.DAT"];
+        var (first, _) = await BackupAsync(repository, null, masks);
+
+        // a.txt written anew, b.txt gone, sub\e.txt new; the hive is read again with the same content (not a change).
+        _source.Files["a.txt"] = ("A"u8.ToArray(), 801, 1);
+        _source.Files.Remove("b.txt");
+        _source.Files["sub\\e.txt"] = ("e"u8.ToArray(), 806, 0);
+        var (second, built) = await BackupAsync(repository, first, masks);
+        Assert.Equal(1, built.ReadReasons[ServerReason.Always]);
+
+        await using var older = await repository.OpenRestorePointAsync(first.Id, Ct);
+        await using var newer = await repository.OpenRestorePointAsync(second.Id, Ct);
+        var before = await older.ReadFileTreeIndexAsync("C", Ct);
+        var after = await newer.ReadFileTreeIndexAsync("C", Ct);
+        var changes = FileTreeDiff.Compare(
+            ChunkStreamRef.OfIds(before.DiskSize, before.Entries), older.Chunks, ChunkSize, ChunkStreamRef.OfIds(after.DiskSize, after.Entries), newer.Chunks, ChunkSize).ToList();
+
+        Assert.Equal(new[] { ("a.txt", FileTreeChangeKind.Changed), ("b.txt", FileTreeChangeKind.Removed), ("sub/e.txt", FileTreeChangeKind.Added) }, changes.Select(c => (c.Path, c.Kind)));
+        Assert.Empty(FileTreeDiff.Compare(ChunkStreamRef.OfIds(after.DiskSize, after.Entries), newer.Chunks, ChunkSize, ChunkStreamRef.OfIds(after.DiskSize, after.Entries), newer.Chunks, ChunkSize));
+        Assert.Equal(5, FileTreeDiff.Compare(null, older.Chunks, ChunkSize, ChunkStreamRef.OfIds(after.DiskSize, after.Entries), newer.Chunks, ChunkSize).Count(c => c.Kind == FileTreeChangeKind.Added));
+    }
+
     /// <summary>One run: the agent's walk (against the previous restore point's tree, served as BDFUPRV2) into a new restore point.</summary>
     private async Task<((Guid Id, ManifestChangeDetection? Detection) Point, FileTreeBuilder.Result Result)> BackupAsync(
         LocalDirectoryRepository repository, (Guid Id, ManifestChangeDetection? Detection)? before, IEnumerable<string>? alwaysRead = null)

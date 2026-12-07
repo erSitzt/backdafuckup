@@ -81,6 +81,7 @@ public static class EndpointRoles
         ["POST /api/file-restore/mounts"] = Security.Policies.ScopedRestore, // opens a restore point for browsing
         ["DELETE /api/file-restore/mounts/{id:guid}"] = Security.Policies.ScopedRestore,
         ["GET /api/file-restore/mounts/{id:guid}"] = Security.Policies.ScopedRestore,
+        ["GET /api/file-restore/mounts/{id:guid}/changes"] = Security.Policies.ScopedRestore, // names of the files changed since the previous restore point
         ["POST /api/file-restore/mounts/{id:guid}/downloads"] = Security.Policies.ScopedRestore, // zip of files from a restore point
         ["GET /api/file-restore/mounts/{id:guid}/entries"] = Security.Policies.ScopedRestore, // file and folder names of a guest
         ["GET /api/file-restore/mounts/{id:guid}/file"] = Security.Policies.ScopedRestore, // file content from a restore point

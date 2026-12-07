@@ -51,6 +51,29 @@ public sealed record GuestEntryDto(
 
 public sealed record GuestEntryPageDto(string Volume, string Path, int Total, int Offset, IReadOnlyList<GuestEntryDto> Entries);
 
+/// <summary>
+/// The files of a volume backed up file by file whose content differs from the previous restore point of the same job and
+/// object (spec 2026-12-04-1144-folder-change-detection): computed from the two trees, nothing extra is stored.
+/// </summary>
+/// <param name="PreviousRestorePointId">The restore point compared with; null if this is the first (then nothing is listed).</param>
+/// <param name="Truncated">More files differ than are listed; the counts are complete.</param>
+public sealed record FileTreeChangesDto(
+    string Volume,
+    Guid? PreviousRestorePointId,
+    DateTimeOffset? PreviousCreatedUtc,
+    int Added,
+    int Changed,
+    int Removed,
+    bool Truncated,
+    IReadOnlyList<FileTreeChangeDto> Files);
+
+/// <param name="Path">Inside the volume, with "/" as separator and a leading "/".</param>
+/// <param name="Kind">"added", "changed" or "removed".</param>
+/// <param name="Size">The size now (before for a removed file).</param>
+/// <param name="PreviousSize">The size before (null for an added file).</param>
+/// <param name="ModifiedUtc">The last write time now (before for a removed file).</param>
+public sealed record FileTreeChangeDto(string Path, string Kind, long Size, long? PreviousSize, DateTimeOffset? ModifiedUtc);
+
 /// <summary>Files and folders of one folder to download as a ZIP.</summary>
 /// <param name="Paths">Paths inside the volume with "/" as separator; all in the same folder.</param>
 /// <param name="TimeZone">IANA or Windows id of the browser's time zone, for the MS-DOS times in the ZIP.</param>
@@ -134,4 +157,30 @@ public sealed record FileRestoreRequestDto
 
     /// <summary>The file browser the restore was started from; its session log records the restore.</summary>
     public Guid? MountId { get; init; }
+}
+
+/// <summary>
+/// Files that belong with another one when it is restored (spec 2026-12-04-1144-folder-change-detection): a registry hive's
+/// <c>.LOG</c>, <c>.LOG1</c>, <c>.LOG2</c> and transaction files (<c>NTUSER.DAT{…}.TM.blf</c>, <c>…regtrans-ms</c>), and a
+/// SQLite database's <c>-wal</c>, <c>-shm</c> and <c>-journal</c>. Without them the restored file may lack its newest changes.
+/// </summary>
+public static class FileCompanions
+{
+    private static readonly string[] Suffixes = [".LOG", ".LOG1", ".LOG2", "-wal", "-shm", "-journal"];
+
+    /// <summary>The names among <paramref name="siblings"/> (the files of the same folder) that belong with <paramref name="name"/>.</summary>
+    public static IReadOnlyList<string> Of(string name, IEnumerable<string> siblings)
+    {
+        ArgumentNullException.ThrowIfNull(siblings);
+        if (string.IsNullOrEmpty(name))
+        {
+            return [];
+        }
+
+        return [.. siblings.Where(s => s.Length > name.Length && s.StartsWith(name, StringComparison.OrdinalIgnoreCase) && Belongs(s[name.Length..]))];
+    }
+
+    private static bool Belongs(string rest) =>
+        Suffixes.Any(suffix => rest.Equals(suffix, StringComparison.OrdinalIgnoreCase))
+        || (rest.StartsWith('{') && (rest.EndsWith(".TM.blf", StringComparison.OrdinalIgnoreCase) || rest.EndsWith(".regtrans-ms", StringComparison.OrdinalIgnoreCase)));
 }

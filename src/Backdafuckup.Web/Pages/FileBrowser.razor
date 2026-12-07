@@ -89,7 +89,61 @@ else
                         </MudTooltip></RoleGate>
                         <RoleGate Min="@UserRoles.RestoreOperator" On="@ScopeId"><MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@AppIcons.Restore"
                                    Disabled="@(_selected.Count == 0)" OnClick="OpenRestoreAsync">Restore…</MudButton></RoleGate>
+                        @if (IsTreeVolume)
+                        {
+                            <MudTooltip Text="The files whose content differs from the previous restore point of this job">
+                                <MudButton Size="Size.Small" Variant="@(_changesOpen ? Variant.Filled : Variant.Outlined)" StartIcon="@Icons.Material.Filled.Difference"
+                                           OnClick="ToggleChangesAsync">Changed files</MudButton>
+                            </MudTooltip>
+                        }
                     </MudStack>
+                    @if (_changesOpen)
+                    {
+                        <MudPaper Outlined="true" Class="pa-2 mb-2">
+                            @if (_changesLoading || _changes is null)
+                            {
+                                <MudProgressLinear Color="Color.Primary" Indeterminate="true" />
+                                <MudText Typo="Typo.body2">Comparing with the previous restore point…</MudText>
+                            }
+                            else if (_changes.PreviousRestorePointId is null)
+                            {
+                                <MudText Typo="Typo.body2">This is the first restore point of this job for @(_mount?.VmName): there is nothing to compare with.</MudText>
+                            }
+                            else
+                            {
+                                <MudText Typo="Typo.subtitle2">
+                                    Changed since the previous restore point (@_changes.PreviousCreatedUtc?.ToLocalTime().ToString("g")): @_changes.Added.ToString("N0") new,
+                                    @_changes.Changed.ToString("N0") changed, @_changes.Removed.ToString("N0") removed
+                                    @(_changes.Truncated ? $" (the first {_changes.Files.Count:N0} are listed)" : null)
+                                </MudText>
+                                @if (_changes.Files.Count > 0)
+                                {
+                                    <div style="max-height:30vh;overflow:auto">
+                                        <MudSimpleTable Dense="true" Hover="true" Elevation="0">
+                                            <tbody>
+                                                @foreach (var change in _changes.Files)
+                                                {
+                                                    <tr class="@(change.Kind == "removed" ? null : "cursor-pointer")" @onclick="@(() => ShowChangeAsync(change))">
+                                                        <td><MudChip T="string" Size="Size.Small" Color="@ChangeColor(change.Kind)">@change.Kind</MudChip></td>
+                                                        <td class="mono">@change.Path</td>
+                                                        <td style="text-align:right">@Fmt.Bytes(change.Size)</td>
+                                                        <td>@change.ModifiedUtc?.ToLocalTime().ToString("g")</td>
+                                                    </tr>
+                                                }
+                                            </tbody>
+                                        </MudSimpleTable>
+                                    </div>
+                                }
+                            }
+                        </MudPaper>
+                    }
+                    @if (MissingCompanions is { Count: > 0 } companions)
+                    {
+                        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-1">
+                            @CompanionText(companions)
+                            <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" OnClick="@(() => AddCompanions(companions))">Add them</MudButton>
+                        </MudAlert>
+                    }
                     @if (_loading)
                     {
                         <MudProgressLinear Color="Color.Primary" Indeterminate="true" />
@@ -317,6 +371,9 @@ else
     private List<string> _path = [];
     private List<GuestEntryDto> _entries = [];
     private HashSet<GuestEntryDto> _selected = [];
+    private FileTreeChangesDto? _changes;
+    private bool _changesOpen;
+    private bool _changesLoading;
     private int _total;
     private bool _loading;
     private bool _closed;
@@ -417,6 +474,11 @@ else
 
     private async Task NavigateAsync(GuestVolumeDto volume, List<string> path)
     {
+        if (_volume?.Id != volume.Id)
+        {
+            _changesOpen = false;
+        }
+
         _volume = volume;
         _path = path;
         _entries = [];
@@ -743,6 +805,79 @@ else
         $"api/file-restore/mounts/{_mount!.Id}/entries?volume={Uri.EscapeDataString(volumeId)}&path={Uri.EscapeDataString(string.Join('/', path))}&offset={offset}&limit={limit}";
 
     private static string Node(string volumeId, IEnumerable<string> path) => string.Join(Separator, path.Prepend(volumeId));
+
+    /// <summary>A volume backed up file by file (a computer's folder backup, a pod volume): its changes can be listed.</summary>
+    private bool IsTreeVolume => _volume?.FileSystem == "files";
+
+    private async Task ToggleChangesAsync()
+    {
+        _changesOpen = !_changesOpen;
+        if (!_changesOpen || _mount is null || _volume is null || _changes?.Volume == _volume.Id)
+        {
+            return;
+        }
+
+        _changes = null;
+        _changesLoading = true;
+        try
+        {
+            _changes = await Api.GetAsync<FileTreeChangesDto>($"api/file-restore/mounts/{_mount.Id}/changes?volume={Uri.EscapeDataString(_volume.Id)}&limit=1000");
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+            _changesOpen = false;
+        }
+        finally
+        {
+            _changesLoading = false;
+        }
+    }
+
+    /// <summary>Opens the folder of a changed file and selects it.</summary>
+    private async Task ShowChangeAsync(FileTreeChangeDto change)
+    {
+        if (_volume is null || change.Kind == "removed")
+        {
+            return;
+        }
+
+        var parts = change.Path.Split('/', StringSplitOptions.RemoveEmptyEntries).ToList();
+        await NavigateAsync(_volume, parts[..^1]);
+        _changesOpen = true;
+        if (_entries.FirstOrDefault(e => e.Name == parts[^1]) is { } entry)
+        {
+            _selected = [entry];
+        }
+    }
+
+    private static Color ChangeColor(string kind) => kind switch { "added" => Color.Success, "removed" => Color.Error, _ => Color.Info };
+
+    /// <summary>Files of this folder that belong with a selected one (a hive's logs, a database's journal) and are not selected.</summary>
+    private List<GuestEntryDto> MissingCompanions
+    {
+        get
+        {
+            var files = _entries.Where(e => e.Kind == "file").ToList();
+            return [.. _selected.Where(e => e.Kind == "file")
+                .SelectMany(e => FileCompanions.Of(e.Name, files.Select(f => f.Name)))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(n => files.First(f => f.Name == n))
+                .Where(f => !_selected.Contains(f))];
+        }
+    }
+
+    private string CompanionText(List<GuestEntryDto> companions)
+    {
+        var owners = _selected.Where(e => e.Kind == "file" && FileCompanions.Of(e.Name, companions.Select(c => c.Name)).Count > 0).Select(e => e.Name).ToList();
+        var listed = string.Join(", ", companions.Take(4).Select(c => c.Name)) + (companions.Count > 4 ? $" and {companions.Count - 4} more" : string.Empty);
+        return $"{string.Join(", ", owners)} belong{(owners.Count == 1 ? "s" : string.Empty)} with {listed}: restored without them, the newest changes may be missing.";
+    }
+
+    private void AddCompanions(List<GuestEntryDto> companions)
+    {
+        _selected = [.. _selected, .. companions];
+    }
 
     private static (string Volume, List<string> Path) Parse(string node)
     {

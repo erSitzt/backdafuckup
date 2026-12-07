@@ -109,6 +109,77 @@ public sealed class FileRestoreMounts(
         return new GuestEntryPageDto(volume, path.ToString(), entries.Count, offset, [.. entries.Skip(offset).Take(limit).Select(ToDto)]);
     }
 
+    /// <summary>The most files <see cref="ChangesAsync"/> lists.</summary>
+    public const int MaxChanges = 10_000;
+
+    /// <summary>
+    /// The files of a volume backed up file by file whose content differs from the same volume in the previous restore point
+    /// of the same job and object (spec 2026-12-04-1144-folder-change-detection). Both trees are read; folders whose listing
+    /// is the same in both are skipped whole.
+    /// </summary>
+    public async Task<FileTreeChangesDto> ChangesAsync(BrowseMount mount, string volume, int limit, CancellationToken cancellationToken)
+    {
+        limit = Math.Clamp(limit, 1, MaxChanges);
+        var guest = mount.Image.Volumes.FirstOrDefault(v => v.Id == volume) ?? throw new KeyNotFoundException($"The restore point has no volume '{volume}'.");
+        if (guest.FileSystem != FileTreeFileSystem.TypeName)
+        {
+            throw new ArgumentException($"{guest.MountPoint ?? guest.Id} is a disk image volume; changed files are listed for volumes backed up file by file.");
+        }
+
+        RestorePointEntity point;
+        RestorePointEntity? previous;
+        await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
+        {
+            point = await db.RestorePoints.AsNoTracking().FirstOrDefaultAsync(r => r.Id == mount.Point.Id, cancellationToken).ConfigureAwait(false)
+                    ?? throw new KeyNotFoundException("The restore point no longer exists.");
+            previous = await db.RestorePoints.AsNoTracking()
+                .Where(r => r.VmNativeId == point.VmNativeId && r.JobId == point.JobId && r.CopyJobId == point.CopyJobId && r.CreatedUtc < point.CreatedUtc
+                            && r.State == RestorePointState.Available)
+                .OrderByDescending(r => r.CreatedUtc)
+                .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (previous is null)
+        {
+            return new FileTreeChangesDto(volume, null, null, 0, 0, 0, false, []);
+        }
+
+        await using var now = await access.OpenRestorePointAsync(point, cancellationToken).ConfigureAwait(false);
+        await using var before = await access.OpenRestorePointAsync(previous, cancellationToken).ConfigureAwait(false);
+        var key = guest.DiskKey ?? throw new KeyNotFoundException($"The volume '{volume}' has no tree.");
+        var nowRoot = await now.Reader.ReadFileTreeIndexAsync(key, cancellationToken).ConfigureAwait(false);
+        ChunkStreamRef? beforeRef = null;
+        if (before.Reader.Manifest.FileTrees.Any(t => t.Key == key))
+        {
+            var beforeRoot = await before.Reader.ReadFileTreeIndexAsync(key, cancellationToken).ConfigureAwait(false);
+            beforeRef = ChunkStreamRef.OfIds(beforeRoot.DiskSize, beforeRoot.Entries);
+        }
+
+        return await workers.Run(
+            () =>
+            {
+                int added = 0, changed = 0, removed = 0;
+                var files = new List<FileTreeChangeDto>();
+                foreach (var change in FileTreeDiff.Compare(
+                             beforeRef, before.Reader.Chunks, before.Reader.Manifest.Chunking.ChunkSize,
+                             ChunkStreamRef.OfIds(nowRoot.DiskSize, nowRoot.Entries), now.Reader.Chunks, now.Reader.Manifest.Chunking.ChunkSize))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    _ = change.Kind switch { FileTreeChangeKind.Added => added++, FileTreeChangeKind.Changed => changed++, _ => removed++ };
+                    if (files.Count < limit)
+                    {
+                        var entry = (change.After ?? change.Before)!;
+                        files.Add(new FileTreeChangeDto(
+                            "/" + change.Path, change.Kind.ToString().ToLowerInvariant(), entry.Size, change.Before?.Size,
+                            entry.MtimeNs == 0 ? null : DateTimeOffset.UnixEpoch.AddTicks(entry.MtimeNs / 100)));
+                    }
+                }
+
+                return new FileTreeChangesDto(volume, previous.Id, previous.CreatedUtc, added, changed, removed, added + changed + removed > files.Count, files);
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>Streams one file. Reading runs on its own thread; the response is written asynchronously.</summary>
     public async Task StreamFileAsync(BrowseMount mount, string volume, GuestPath path, HttpResponse response, CancellationToken cancellationToken)
     {

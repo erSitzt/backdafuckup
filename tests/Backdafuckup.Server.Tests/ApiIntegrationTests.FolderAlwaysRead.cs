@@ -56,6 +56,32 @@ public sealed partial class ApiIntegrationTests
         Assert.True(log.Contains("Volume C: file(s) read: 2 on the always-read list.", StringComparison.Ordinal), log);
         Assert.True(log.Contains("2 file(s) unchanged since the previous run", StringComparison.Ordinal), log);
 
+        // The changed files of the newest restore point: a.txt written anew, b.txt new; the hive read again unchanged is not listed.
+        agent.Files[@"C:\Users\Alice\Documents\a.txt"] = ("a, longer"u8.ToArray(), Time + 1, Time + 1, 604);
+        agent.Files[@"C:\Users\Alice\Documents\b.txt"] = ("b"u8.ToArray(), Time, Time, 605);
+        (state, log) = await RunAsync();
+        Assert.True(state == "Succeeded", log);
+        var points = (await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!.OrderBy(p => p.CreatedUtc).ToList();
+        var changes = await ChangesAsync(points[^1].Id);
+        Assert.Equal(points[^2].Id, changes.PreviousRestorePointId);
+        Assert.Equal((1, 1, 0, false), (changes.Added, changes.Changed, changes.Removed, changes.Truncated));
+        Assert.Equal(new[] { ("/Users/Alice/Documents/a.txt", "changed"), ("/Users/Alice/Documents/b.txt", "added") }, changes.Files.Select(f => (f.Path, f.Kind)));
+        Assert.Null((await ChangesAsync(points[0].Id)).PreviousRestorePointId);
+
+        async Task<FileTreeChangesDto> ChangesAsync(Guid point)
+        {
+            var mount = await Read<FileMountDto>(client.PostAsJsonAsync("/api/file-restore/mounts", new OpenFileMountRequestDto(point), Ct));
+            try
+            {
+                var c = mount.Volumes.Single(v => v.MountPoint == @"C:\");
+                return await Read<FileTreeChangesDto>(client.GetAsync($"/api/file-restore/mounts/{mount.Id}/changes?volume={Uri.EscapeDataString(c.Id)}", Ct));
+            }
+            finally
+            {
+                (await client.DeleteAsync($"/api/file-restore/mounts/{mount.Id}", Ct)).EnsureSuccessStatusCode();
+            }
+        }
+
         async Task<(string State, string Log)> RunAsync()
         {
             var started = await Read<StartedDto>(client.PostAsJsonAsync($"/api/jobs/{job.Id}/run", new RunJobDto(), Ct));
