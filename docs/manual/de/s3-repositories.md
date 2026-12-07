@@ -45,7 +45,7 @@ dafür.
 
 Dienste ohne Regionen akzeptieren jede Region; behalten Sie `us-east-1`.
 
-## Ein S3-Repository anlegen {#add-an-s3-repository}
+## Ein S3-Repository hinzufügen {#add-an-s3-repository}
 
 1. Öffnen Sie **Backup Infrastructure → Repositories** und wählen Sie **Add repository**.
 2. Wählen Sie **S3-compatible object storage**.

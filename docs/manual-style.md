@@ -143,5 +143,6 @@ until it is.
 | proxy, session, pool, host, datastore, namespace, cluster, tape | unchanged: Proxy, Session, Pool, Host, Datastore, Namespace, Cluster, Tape |
 | deduplication, encryption, throughput | Deduplizierung, Verschlüsselung, Durchsatz |
 | publish (a SQL Server database) | bereitstellen; the glossary entry is "Bereitstellen (Publish)" |
+| add (a repository, proxy, pool, …), create (a job) | hinzufügen, as the console's **Add**; anlegen. The search matches words as written, so one verb per action |
 | manual, page help, tour, glossary | Handbuch, Seitenhilfe, Tour, Glossar |
 | roles: Administrator, Operator, Restore operator, SQL publisher | unchanged, as the console names them |

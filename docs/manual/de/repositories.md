@@ -20,8 +20,8 @@ Dieses Kapitel ist für Administratoren. Sie brauchen:
 
 | Art | Wo die Daten liegen | Mehr dazu |
 |---|---|---|
-| Verzeichnis auf dem Backup-Server | Ein auf dem Backup-Server eingehängtes Volume, zum Beispiel eine iSCSI- oder FC-LUN | [Ein Verzeichnis-Repository anlegen](#add-a-directory-repository) |
-| Verzeichnis auf einem Backup-Proxy | Ein Volume der Maschine des Proxys, zum Beispiel ein Repository-Datenträger | [Ein Repository auf einem Backup-Proxy anlegen](#add-a-repository-on-a-backup-proxy) |
+| Verzeichnis auf dem Backup-Server | Ein auf dem Backup-Server eingehängtes Volume, zum Beispiel eine iSCSI- oder FC-LUN | [Ein Verzeichnis-Repository hinzufügen](#add-a-directory-repository) |
+| Verzeichnis auf einem Backup-Proxy | Ein Volume der Maschine des Proxys, zum Beispiel ein Repository-Datenträger | [Ein Repository auf einem Backup-Proxy hinzufügen](#add-a-repository-on-a-backup-proxy) |
 | S3-Objektspeicher | Ein Ordner eines Buckets, in Ihrem Rechenzentrum oder bei einem Anbieter | [S3-Repositories](s3-repositories.md) |
 | Scale-out | Mehrere Verzeichnisse auf verschiedenen Volumes, als ein Repository genutzt | [Scale-out-Repositories](scale-out.md) |
 
@@ -80,7 +80,7 @@ systemd-Unit erlaubt. Die Unit, die mit backdafuckup kommt, erlaubt `/mnt/backup
 Unter Windows läuft der Dienst als Local System und kann auf jedes lokale Volume schreiben. Geben Sie dem Volume einen
 Laufwerksbuchstaben, der bleibt, zum Beispiel `E:`.
 
-## Ein Verzeichnis-Repository anlegen {#add-a-directory-repository}
+## Ein Verzeichnis-Repository hinzufügen {#add-a-directory-repository}
 
 Sie brauchen die Rolle Administrator.
 
@@ -119,7 +119,7 @@ ignoriert.
 - **Pack file size** ist die Größe der Dateien, in denen die Stücke zusammen gespeichert werden. Weniger, größere
   Dateien lassen sich schneller auf Tape und auf Netzwerkspeicher kopieren.
 
-## Ein Repository auf einem Backup-Proxy anlegen {#add-a-repository-on-a-backup-proxy}
+## Ein Repository auf einem Backup-Proxy hinzufügen {#add-a-repository-on-a-backup-proxy}
 
 Ein Repository kann statt auf dem Backup-Server auf einem Backup-Proxy liegen. Dann hält der Agent des Proxys das
 Repository, und der Server erreicht es über den Proxy. Wenn dieser Proxy die Datenträger einer VM selbst lesen kann,

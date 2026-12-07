@@ -197,6 +197,6 @@ Die Jobs behalten das Scale-out-Repository als Ziel, und die Restore-Points beha
   einer Vorlage, deduplizieren am besten auf einem Extent.
 - Verschiebungen auf einen und von einem Extent auf einem Proxy laufen über den Backup-Server.
 - Nachdem die Datenbank des Backup-Servers verloren ging, fügen Sie das Verzeichnis des ersten Extents wieder als
-  Repository hinzu (siehe [Ein Verzeichnis-Repository anlegen](repositories.md#add-a-directory-repository)). Machen Sie
+  Repository hinzu (siehe [Ein Verzeichnis-Repository hinzufügen](repositories.md#add-a-directory-repository)). Machen Sie
   es mit dem Verzeichnis des zweiten Extents zu einem Scale-out-Repository und fügen Sie dann die anderen Extents hinzu.
   Jedes Verzeichnis wird mit seinen Restore-Points importiert.

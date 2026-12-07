@@ -47,7 +47,7 @@ Ein Windows-Proxy:
   erreicht, zum Beispiel ein Backup-Proxy eines anderen Produkts. Er macht kein HotAdd und schreibt keine
   wiederhergestellten Datenträger.
 
-## Einen Linux-Proxy anlegen {#add-a-linux-proxy}
+## Einen Linux-Proxy hinzufügen {#add-a-linux-proxy}
 
 1. Öffnen Sie **Backup Infrastructure → Backup Proxies** und wählen Sie **Add proxy**.
 2. **Name:** wird in Job-Logs angezeigt, zum Beispiel der Name der Proxy-VM.
@@ -66,7 +66,7 @@ Installations-Token und startet ihn. Der Proxy erscheint innerhalb von Sekunden 
   `sudo bash install-backdafuckup-proxy.sh` ausführen. **Install by hand instead** zeigt die einzelnen Schritte.
 - Wenn Sie den Befehl mit einem neuen Token erneut ausführen, ersetzt er eine Installation.
 
-## Einen Windows-Proxy anlegen {#add-a-windows-proxy}
+## Einen Windows-Proxy hinzufügen {#add-a-windows-proxy}
 
 1. Öffnen Sie **Backup Infrastructure → Backup Proxies** und wählen Sie **Add proxy**.
 2. **Name:** wird in Job-Logs angezeigt.
@@ -147,7 +147,7 @@ weg).
 
 Legen Sie dann ein Repository darauf an: **Backup Infrastructure → Repositories**, **Add repository**, unter **On** den
 Proxy, und wählen Sie den Chip des Datenträgers (siehe
-[Ein Repository auf einem Backup-Proxy anlegen](repositories.md#add-a-repository-on-a-backup-proxy)).
+[Ein Repository auf einem Backup-Proxy hinzufügen](repositories.md#add-a-repository-on-a-backup-proxy)).
 
 Bricht eine Vorbereitung auf halbem Weg ab, ist die LUN nicht mehr leer und wird von da an abgelehnt. Löschen Sie sie
 auf dem Speicher (oder mit `sudo wipefs -a` auf dem Proxy), bevor Sie es erneut versuchen.
@@ -196,7 +196,7 @@ Netzwerk-Ports dafür:
 
 Der Agent des Proxys aktualisiert sich nur, solange keines seiner Repositories in Benutzung ist. Repositories auf einem
 Proxy legen Sie an, wie in
-[Ein Repository auf einem Backup-Proxy anlegen](repositories.md#add-a-repository-on-a-backup-proxy) beschrieben.
+[Ein Repository auf einem Backup-Proxy hinzufügen](repositories.md#add-a-repository-on-a-backup-proxy) beschrieben.
 
 ## Welchen Proxy ein Job nutzt {#which-proxy-a-job-uses}
 

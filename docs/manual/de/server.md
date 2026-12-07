@@ -124,7 +124,7 @@ Nur mit den Repositories:
 
 1. Installieren Sie einen neuen Backup-Server (siehe [Installation](installation.md)).
 2. Fügen Sie jedes Repository unter seinem Pfad oder dem Ordner seines Buckets wieder hinzu (siehe
-   [Ein Verzeichnis-Repository anlegen](repositories.md#add-a-directory-repository) und
+   [Ein Verzeichnis-Repository hinzufügen](repositories.md#add-a-directory-repository) und
    [S3-Repositories](s3-repositories.md)). Seine Restore-Points werden importiert. Ein S3-Repository lässt sich
    hinzufügen, sobald die Lease des verlorenen Servers älter als zehn Minuten ist; vorher haken Sie nach dem Test
    **Take it over from …** an.
