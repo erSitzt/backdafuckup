@@ -91,8 +91,8 @@ The backup server must reach the hosts' addresses on that network on TCP 10809. 
 on the pool's **Networks** tab, the **NBD** column says `tls` for a network with the NBD purpose.
 
 The purpose `insecure_nbd` (NBD without TLS) is meant for isolated test labs only. For such a pool, tick **Allow
-unencrypted NBD (networks with purpose insecure_nbd)** when you add it; **Sources → Inventory** shows the network as
-`insecure`.
+unencrypted NBD on networks with the purpose insecure_nbd** when you add it; **Sources → Inventory** shows the network
+as `insecure`.
 
 ### If NBD connections fail
 

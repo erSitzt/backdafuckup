@@ -63,6 +63,20 @@ public sealed partial class ManualTranslationTests
         Assert.True(behind.Count == 0, string.Join("\n", behind));
     }
 
+    [Fact]
+    public void Every_English_file_has_a_German_translation()
+    {
+        var german = Path.Combine(ManualContentTests.ManualFolder, "de");
+        var missing = Directory.GetFiles(ManualContentTests.ManualFolder, "*.md", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(ManualContentTests.ManualFolder, f).Replace('\\', '/'))
+            .Where(p => !LanguageFolder().IsMatch(p.Split('/')[0]))
+            .Where(p => !File.Exists(Path.Combine(german, p)))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        Assert.True(missing.Count == 0,
+            $"These files of docs/manual have no German translation in docs/manual/de/; every change of the manual is made in both languages (docs/manual-style.md, German): {string.Join(", ", missing)}");
+    }
+
     /// <summary>The state of an English file: the first 12 hex digits of the SHA-256 of its text with LF line ends.</summary>
     public static string StateOf(string text) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text.Replace("\r\n", "\n", StringComparison.Ordinal))))[..12];

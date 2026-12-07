@@ -1,0 +1,204 @@
+---
+audience: [restore-operator]
+group: restore
+order: 60
+translated-from: cbe7394197f7
+---
+# Active Directory
+
+Dieses Kapitel ist für Benutzer mit der Rolle Restore operator, die einzelne Benutzer, Gruppen, Computer, OUs und
+Gruppenrichtlinien aus dem Backup eines Domain Controllers zurückholen, ohne die VM wiederherzustellen. Sie vergleichen
+das Backup mit dem Live-Verzeichnis, sehen, was gelöscht oder geändert wurde, und stellen genau das wieder her.
+
+Sie brauchen:
+- die Rolle Restore operator, global oder auf einer Objektgruppe, die sowohl den gesicherten Domain Controller als auch
+  den laufenden enthält, auf dem Sie das Backup öffnen;
+- einen Restore-Point eines Domain Controllers mit dem Chip **AD** (mit Gastverarbeitung gesichert);
+- einen Domain Controller derselben Domäne mit dem backdafuckup-Agenten, online, mit installierten AD-DS-Tools und mit
+  derselben Windows-Version wie der gesicherte oder einer neueren;
+- einen Domänen-Admin der Domäne (Mitglied von Domain Admins oder Enterprise Admins) als Windows-Zugangsdaten unter
+  **Administration → Credentials**.
+
+## Domain Controller sichern {#back-up-domain-controllers}
+
+Dieser Abschnitt ist für Administratoren, die die Backup-Jobs einrichten.
+
+- Sichern Sie Domain Controller mit Gastverarbeitung und der Methode **VSS for every VM**. Mit der Methode
+  SQL-Server-Snapshot ist das Verzeichnis nur absturzkonsistent, und die Session warnt.
+- Vor jedem Snapshot macht der Agent mit den Windows-eigenen Werkzeugen eine konsistente Kopie des Verzeichnisses, sodass
+  der Restore-Point ein sauberes Verzeichnis enthält und Active Directory das Backup verbucht. Dafür braucht es auf dem
+  Systemvolume freien Platz für eine weitere Kopie der Verzeichnisdatenbank plus 1 GiB; ohne ihn läuft das Backup ohne
+  die Kopie weiter, mit einer Warnung.
+- Ein Domain Controller bekommt ein vollständiges VSS-Backup; alle anderen VMs bekommen Copy-only-Backups.
+- Ein Domain Controller mit SQL-Server-Datenbanken in einem Job mit SQL-Server-Log-Backups bleibt copy-only, mit einer
+  Warnung. Sichern Sie eine solche VM in einem Job ohne Log-Backups.
+
+Der Restore-Point trägt dann den Chip **AD**. Der Filter **Contains → Active Directory** auf
+**Restore → Backups & Restore** findet sie alle.
+
+## Das Verzeichnis eines Backups öffnen {#open-the-directory-of-a-backup}
+
+1. [Suchen Sie den Restore-Point](restore.md#find-a-restore-point) des Domain Controllers und wählen Sie **Restore**.
+2. Wählen Sie **Active Directory objects**. Die Seite **Active Directory Objects** öffnet sich.
+3. Wählen Sie den **Domain controller**, auf dem das Backup geöffnet wird. Die beste Wahl ist der mit der Markierung
+   "the backup is from this DC". Domain Controller, die sich nicht nutzen lassen, sagen, warum.
+4. Wählen Sie das **Windows account of the domain**: einen Domänen-Admin.
+5. Wählen Sie **Open**.
+
+Die Seite zeigt den Fortschritt, während die Verzeichnisdatenbank des Backups auf diesen Domain Controller kopiert und
+dort geöffnet wird. Wenn sie bereit ist, nennt der Kopf der Seite den Domain Controller und zeigt, ob der Papierkorb
+eingeschaltet ist. Die Reiter **Objects** und **Group policies** listen, was im Backup ist.
+
+Was Sie wissen sollten:
+- Die Kopie kommt in einen Ordner auf dem Domain Controller, den nur SYSTEM und Administratoren öffnen können. Sie
+  braucht freien Platz für die Datenbank und ihre Logs plus 10 %, mindestens 1 GiB mehr.
+- Die Kopie wird schreibgeschützt auf vier freien Ports ab 50000 bereitgestellt. Sie antwortet nur Domain Admins und
+  Enterprise Admins. Könnten andere Maschinen den Domain Controller auf 50000–50999 erreichen, sperren Sie diese Ports in
+  seiner Windows-Firewall.
+- Ein Domain Controller mit einer VM-Generation-ID kann das Backup eines Domain Controllers ohne eine solche nicht
+  öffnen. Wählen Sie den Domain Controller, von dem das Backup stammt.
+- Das Verzeichnis bleibt offen, wenn Sie die Seite verlassen. Öffnen Sie die Seite für denselben Restore-Point erneut,
+  geht es dort weiter.
+- Nur wenige Verzeichnisse können gleichzeitig offen sein.
+
+> [!WARNING]
+> Die Kopie enthält jeden Passwort-Hash der Domäne. Schließen Sie sie, wenn Sie fertig sind (siehe
+> [Das Verzeichnis schließen](#close-the-directory)).
+
+## Objekte finden {#find-objects}
+
+Der Reiter **Objects** listet zuerst, was seit dem Backup gelöscht wurde oder verschwunden ist.
+
+1. Geben Sie einen **Name, account or UPN** ein oder lassen Sie das Feld leer.
+2. Wählen Sie die **Kind**: User, Group, Computer, Contact oder OU.
+3. Wählen Sie den **State**: **Deleted or gone since the backup**, **Changed since the backup** oder **All**.
+4. Wählen Sie **Search**.
+
+Die Suche geht das Backup seitenweise durch. **Search further** setzt sie dort fort, wo sie angehalten hat. Wählen Sie
+links im Baum einen Container, um nur diesen Container zu listen; **Whole domain** durchsucht wieder die ganze Domäne.
+
+Jedes Objekt des Backups hat einen Zustand im Live-Verzeichnis:
+
+| Zustand | Bedeutung |
+|---|---|
+| unchanged | Das Live-Objekt ist wie im Backup. |
+| changed | Attribute unterscheiden sich, oder das Objekt wurde verschoben oder umbenannt. |
+| deleted | Das Objekt wurde gelöscht und liegt in Deleted Objects: mit allen Attributen, wenn der Papierkorb eingeschaltet ist, sonst als Tombstone. |
+| recycled | Gelöscht, und die Lebensdauer gelöschter Objekte des Papierkorbs ist abgelaufen. |
+| gone | Ganz aus dem Verzeichnis entfernt, nach Ablauf der Tombstone-Lebensdauer. |
+
+Attribute, die die Domain Controller selbst pflegen (Anmeldungen, Replikationsdaten), zählen nicht als Änderungen.
+Verweise wie `manager` oder `member` werden über das Objekt verglichen, auf das sie zeigen. Ein Verschieben erscheint als
+anderer Container; das Umbenennen einer OU ändert nichts darunter.
+
+## Ein Objekt vergleichen {#compare-an-object}
+
+Wählen Sie ein Objekt in der Liste. Seine Ansicht zeigt jedes Attribut im Backup und live, die Gruppenmitgliedschaften
+im Backup und live und für jedes Attribut, ob ein Restore es schreiben kann, und falls nicht, den Grund.
+**Only differences** blendet die Attribute aus, die gleich sind.
+
+Haken Sie bei einem geänderten Objekt die Attribute an, die zurückgeschrieben werden sollen, und wählen Sie dann
+**Restore…**.
+
+## Objekte wiederherstellen {#restore-objects}
+
+1. Haken Sie die Objekte in der Liste an (oder öffnen Sie eines und haken Sie seine Attribute an).
+2. Wählen Sie **Restore…**.
+3. Wählen Sie die Optionen:
+   - **Re-create objects that are gone**: legt verschwundene Objekte aus dem Backup neu an.
+   - **Add group memberships back**.
+   - **Move moved objects back**: verschiebt ein Objekt an seinen alten Platz zurück und benennt es zurück.
+   - **Container for objects whose container is gone**: leer überspringt solche Objekte.
+   - **New password for accounts without one**: leer lässt wiederhergestellte Konten deaktiviert, und sie müssen das
+     Passwort bei der nächsten Anmeldung ändern. Es wird nie gespeichert.
+4. Lesen Sie die **Preview**. Sie listet jeden Schreibvorgang mit dem Objekt, dem alten und dem neuen Wert; noch wird
+   nichts geschrieben. Wenn Sie eine Option ändern, wählen Sie danach **Update**.
+5. Geben Sie den Namen der Live-Domäne in das Bestätigungsfeld ein.
+6. Wählen Sie **Restore**.
+
+Der Restore läuft als Session der Art AD restore, mit einer Aufgabe pro Objekt und jedem Schreibvorgang in ihrem Log.
+Eine Meldung mit **Show session** bestätigt den Start. Suchen Sie erneut, wenn sie fertig ist, um die neuen Zustände zu
+sehen.
+
+## Was ein Restore tut {#what-a-restore-does}
+
+- Gelöscht, Papierkorb eingeschaltet: Das Objekt kommt mit seiner objectGUID und SID, seinen Attributen, Verweisen und
+  seinem Passwort zurück.
+- Gelöscht ohne Papierkorb oder recycled: Das Objekt kommt mit seiner objectGUID und SID zurück. Die Attribute, die der
+  Tombstone verloren hat, werden aus dem Backup geschrieben, und es wird wieder in seine Gruppen aufgenommen. Ein Konto
+  bekommt das Passwort, das Sie eingegeben haben, und wird wie im Backup aktiviert; ohne Passwort bleibt es deaktiviert.
+- Verschwunden: Mit **Re-create objects that are gone** wird das Objekt mit seinen Attributen und Mitgliedschaften neu
+  angelegt. Es bekommt eine neue objectGUID und SID: Berechtigungen auf anderen Objekten und Verweise aus anderen
+  Domänen folgen nicht. Ein neu angelegter Computer muss der Domäne erneut beitreten. Die Vorschau und das Log sagen das.
+- Geändert: Die gewählten Attribute werden zurückgeschrieben. Ein Verweis auf ein Objekt, das live nicht existiert, wird
+  mit einer Warnung übersprungen.
+- Übergeordnete Objekte werden vor ihren untergeordneten wiederhergestellt, und Verweise können auf Objekte zeigen, die
+  im selben Lauf wiederhergestellt werden.
+
+Ein Restore tut nie Folgendes:
+- ein Live-Objekt löschen;
+- Passwörter oder SID-History aus dem Backup schreiben;
+- Sicherheitsbeschreibungen von Objekten schreiben (außer denen von Gruppenrichtlinien);
+- Verweise mit Binärdaten schreiben;
+- die Konfigurationspartition (Standorte), DNS-Zonen oder andere Domänen der Gesamtstruktur anfassen.
+
+Der Restore schreibt als das Konto, mit dem Sie das Verzeichnis geöffnet haben, sodass die eigenen Berechtigungen und
+die Überwachung der Domäne gelten.
+
+## Gruppenrichtlinien wiederherstellen {#restore-group-policies}
+
+1. Öffnen Sie den Reiter **Group policies**.
+2. Haken Sie die Richtlinien an, die wiederhergestellt werden sollen.
+3. Lassen Sie **Add the links back** eingeschaltet, um die Verknüpfungen, die das Backup an der Domäne und den OUs
+   hatte, dort hinzuzufügen, wo sie fehlen.
+4. Wählen Sie **Restore…**.
+5. Lesen Sie die **Preview**.
+6. Geben Sie den Namen der Live-Domäne in das Bestätigungsfeld ein.
+7. Wählen Sie **Restore**.
+
+Ein Restore holt die Dateien der Richtlinie in SYSVOL und ihren Container im Verzeichnis zurück, mit ihren
+Berechtigungen aus dem Backup. Die aktuellen Dateien werden beiseitegelegt, bis der Restore fertig ist, und kommen
+zurück, wenn er fehlschlägt. Die Version der Richtlinie steigt, sodass die Clients sie erneut anwenden und die
+DFS-Replikation sie repliziert. Eine verschwundene Richtlinie wird mit derselben ID neu angelegt. Verknüpfungen an
+Standorten und WMI-Filter werden nicht wiederhergestellt.
+
+## Das Verzeichnis schließen {#close-the-directory}
+
+Wählen Sie oben auf der Seite **Close**. Die Kopie auf dem Domain Controller wird gelöscht.
+
+Sie wird auch gelöscht:
+- nach 60 Minuten ohne Nutzung (Voreinstellung);
+- wenn der Backup-Server neu startet;
+- wenn der Agent auf dem Domain Controller neu startet.
+
+Die Session der Art AD explore unter **History** protokolliert, wer was geöffnet hat, jedes Objekt, das sich jemand
+angesehen hat, und das Schließen. **Stop** an dieser Session schließt das Verzeichnis ebenfalls. Lässt sich ein Ordner
+nicht löschen, nennt das Log des Agenten seinen Pfad; ein Administrator löscht ihn von Hand.
+
+## Einen ganzen Domain Controller wiederherstellen {#restore-a-whole-domain-controller}
+
+Stellen Sie die VM wie jede andere wieder her ([Eine ganze VM wiederherstellen](restore-vm.md)). Beachten Sie dabei
+diese Punkte:
+
+- Eine neue VM-Generation-ID: Die wiederhergestellte VM bekommt eine neue VM-Generation-ID. Bei ihrem ersten Start
+  stellt Windows Active Directory nicht autoritativ wieder her: Es bekommt eine neue Invocation-ID, verwirft seinen
+  RID-Pool und übernimmt die neueren Änderungen von den anderen Domain Controllern. Seit dem Backup gelöschte Objekte
+  kommen so nicht zurück; stellen Sie sie als Objekte wieder her.
+- Die Session prüft das: Die Restore-Session protokolliert die alte und die neue ID. Fehlt die ID oder ist sie
+  unverändert, warnt sie: Starten Sie die VM ohne Netzwerk und behandeln Sie den Fall von Hand.
+- Eine VM ohne Generation-ID: Eine VM, die aus einer Vorlage ohne eine solche ID angelegt wurde, hat keine, und ihre
+  wiederhergestellten Kopien bekommen auch keine. Jedes Backup eines solchen Domain Controllers endet mit einer Warnung,
+  und der Restore-Assistent warnt. Legen Sie Domain Controller aus einer Vorlage mit VM-Generation-ID an; die
+  Windows-Vorlagen von XCP-ng haben eine. Unter XCP-ng prüft ein Administrator eine VM mit
+  `xe vm-param-get uuid=<vm> param-name=generation_id`.
+- Eine Kopie neben dem Original hat denselben Namen, dieselben Adressen und dasselbe Computerkonto. Verbinden Sie sie
+  nur mit einem isolierten Netzwerk; der Assistent und die Session warnen, wenn sie eingeschaltet wird.
+- Nicht für Domain Controller: schnelles Zurücksetzen unter vSphere und Fortsetzen mit Arbeitsspeicher. Beides ließe
+  den Domain Controller in der Zeit zurückgehen, ohne dass Active Directory es bemerkt.
+
+Was backdafuckup nicht übernimmt:
+- Einen autoritativen Restore, zum Beispiel einer gelöschten OU mit allem darunter auf allen Domain Controllern. Machen
+  Sie ihn mit `ntdsutil` im Directory Services Restore Mode, auf einem Domain Controller, der in ein isoliertes
+  Netzwerk wiederhergestellt wurde.
+- Die Wiederherstellung einer ganzen Gesamtstruktur. Folgen Sie dem Leitfaden Active Directory Forest Recovery von
+  Microsoft.

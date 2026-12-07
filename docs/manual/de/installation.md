@@ -1,0 +1,194 @@
+---
+audience: [administrator]
+group: reference
+order: 20
+translated-from: ab76fc2ef44d
+---
+# Installation
+
+Dieses Kapitel installiert den Backup-Server unter Linux oder Windows und legt den ersten Administrator an. Es richtet
+sich an Administratoren.
+
+Sie brauchen:
+
+- eine Maschine, die die [Voraussetzungen](requirements.md#the-backup-server) erfüllt;
+- PostgreSQL 15 oder neuer, meist auf derselben Maschine;
+- den Quellcode von backdafuckup und das .NET 10 SDK auf der Maschine, auf der Sie den Server bauen. Der Server wird
+  eigenständig (self-contained) gebaut, der Backup-Server selbst braucht also kein .NET.
+
+## Bevor Sie beginnen: die Katalogdatenbank {#before-you-start-the-catalog-database}
+
+Legen Sie einen Datenbankbenutzer und eine Datenbank für den Katalog an. Der Server legt seine Tabellen beim ersten
+Start selbst an.
+
+Unter Linux:
+
+```bash
+sudo -u postgres createuser --pwprompt backdafuckup
+sudo -u postgres createdb --owner backdafuckup backdafuckup
+```
+
+Unter Windows legen Sie dasselbe mit pgAdmin oder `psql` an: eine Login-Rolle `backdafuckup` mit einem Passwort und eine
+Datenbank `backdafuckup`, die ihr gehört.
+
+## Unter Linux installieren {#install-on-linux}
+
+1. Bauen Sie den Server, im Ordner des Quellcodes:
+
+   ```bash
+   dotnet publish src/Backdafuckup.Server -c Release -r linux-x64 --self-contained -o publish/linux
+   ```
+
+2. Legen Sie den Benutzer an, unter dem der Dienst läuft:
+
+   ```bash
+   sudo useradd --system --home /var/lib/backdafuckup backdafuckup
+   ```
+
+3. Kopieren Sie das Programm:
+
+   ```bash
+   sudo mkdir -p /opt/backdafuckup /etc/backdafuckup
+   sudo cp -r publish/linux/* /opt/backdafuckup/
+   ```
+
+4. Kopieren Sie die Beispielkonfiguration:
+
+   ```bash
+   sudo cp deploy/linux/appsettings.example.json /etc/backdafuckup/appsettings.json
+   ```
+
+5. Öffnen Sie `/etc/backdafuckup/appsettings.json` und setzen Sie das Passwort der Datenbank im Connection-String (siehe
+   [Katalogdatenbank](configuration.md#catalog-database)). Die Datei enthält dieses Passwort, lassen Sie sie also nur
+   root und den Dienst lesen:
+
+   ```bash
+   sudo chown root:backdafuckup /etc/backdafuckup/appsettings.json
+   sudo chmod 640 /etc/backdafuckup/appsettings.json
+   ```
+
+6. Kopieren Sie die Service-Unit:
+
+   ```bash
+   sudo cp deploy/linux/backdafuckup.service /etc/systemd/system/
+   ```
+
+7. Öffnen Sie `/etc/systemd/system/backdafuckup.service` und tragen Sie jedes Verzeichnis, das ein Repository aufnehmen
+   wird, in `ReadWritePaths` ein, zum Beispiel `/mnt/backup`. Der Dienst darf nur in seine eigenen Verzeichnisse und in
+   diese schreiben. Schreiben Sie ein `-` vor einen Pfad, den es vielleicht noch nicht gibt (`-/mnt/backup`); ohne es
+   startet systemd den Dienst nicht, solange der Pfad fehlt.
+8. Starten Sie den Dienst:
+
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now backdafuckup
+   ```
+
+9. Lesen Sie das Setup-Token für die [erste Anmeldung](#first-sign-in):
+
+   ```bash
+   sudo journalctl -u backdafuckup | grep "setup token"
+   ```
+
+Wenn der Server eine Host-Firewall hat, erlauben Sie darin TCP 9555. Die anderen Ports, die Sie vielleicht brauchen,
+stehen in [Netzwerk-Ports](requirements.md#network-ports).
+
+Die mitgelieferte Unit lässt den Dienst auch Tape-Laufwerke nutzen (die Gruppe `tape`) und Port 111 für den NFS-Server
+von Instant Recovery binden.
+
+## Unter Windows installieren {#install-on-windows}
+
+1. Bauen Sie den Server, im Ordner des Quellcodes:
+
+   ```powershell
+   dotnet publish src/Backdafuckup.Server -c Release -r win-x64 --self-contained -o publish\win
+   Copy-Item deploy\windows\install-service.ps1 publish\win\
+   ```
+
+2. Wenn Sie ihn auf einer anderen Maschine gebaut haben, kopieren Sie den Ordner `publish\win` auf den Backup-Server.
+3. Legen Sie auf dem Backup-Server die Konfigurationsdatei `%ProgramData%\backdafuckup\appsettings.json` mit der
+   Verbindung zur Katalogdatenbank an (siehe [Katalogdatenbank](configuration.md#catalog-database)):
+
+   ```json
+   {
+     "ConnectionStrings": {
+       "Catalog": "Host=localhost;Database=backdafuckup;Username=backdafuckup;Password=CHANGE-ME"
+     }
+   }
+   ```
+
+4. Starten Sie PowerShell als Administrator und führen Sie das Installationsskript aus dem kopierten Ordner aus:
+
+   ```powershell
+   .\publish\win\install-service.ps1
+   ```
+
+   Das Skript installiert und startet den Dienst und erlaubt seinen Port, 9555, in der Windows-Firewall. Für einen
+   anderen Port (`Server:HttpsPort`) ergänzen Sie `-HttpsPort <port>`; mit `-NoFirewall` lässt es die Firewall, wie sie
+   ist.
+
+5. Lesen Sie das Setup-Token für die [erste Anmeldung](#first-sign-in):
+
+   ```powershell
+   Get-Content "$env:ProgramData\backdafuckup\setup-token"
+   ```
+
+Das Skript kopiert das Programm nach `C:\Program Files\backdafuckup`, legt den Dienst `backdafuckup` an (automatischer
+Start, verzögert; Neustart nach einem Fehler) und startet ihn. Der Ordner `%ProgramData%\backdafuckup` enthält die
+Konfiguration, den Schlüsselbund, der gespeicherte Passwörter schützt, und die Logs: Geben Sie nur Administratoren
+Zugriff darauf.
+
+Für Instant Recovery legt das Skript auch Firewall-Regeln für die Ports des NFS-Servers an, beschränkt auf die Adressen
+der Hosts:
+
+```powershell
+.\publish\win\install-service.ps1 -InstantRecoveryFirewall -NfsClients 192.0.2.11,192.0.2.12
+```
+
+Ohne `-NfsClients` erlauben die Regeln jede Adresse. Der NFS-Server selbst bleibt aus, bis Sie ihn einschalten (siehe
+die [Konfigurationsreferenz](configuration.md#instant-recovery-and-its-nfs-server)).
+
+> [!TIP]
+> Der Quellcode enthält auch ein Skript, das einen Windows-Backup-Server von einer Linux-Maschine aus installiert oder
+> aktualisiert, PostgreSQL inklusive (in `scripts/deploy`, mit eigener README).
+
+## Erste Anmeldung {#first-sign-in}
+
+1. Öffnen Sie `https://<server>:9555` in einem Browser, zum Beispiel `https://backup01.example.com:9555`.
+2. Der Browser warnt vor dem selbstsignierten Zertifikat des Servers. Prüfen Sie, dass Sie den richtigen Server erreicht
+   haben, und akzeptieren Sie es, oder [verwenden Sie Ihr eigenes Zertifikat](#the-servers-certificate).
+3. Die Konsole zeigt **Welcome to backdafuckup**. Geben Sie das **Setup token** ein.
+4. Geben Sie den **Administrator user name** ein; vorgeschlagen ist `admin`.
+5. Geben Sie ein **Password** ein und dasselbe noch einmal unter **Repeat password**.
+6. Wählen Sie **Create administrator**. Sie sind angemeldet.
+
+Das Setup-Token steht im Log des Servers und in der Datei `setup-token` im Datenverzeichnis des Servers
+(`/var/lib/backdafuckup` unter Linux, `%ProgramData%\backdafuckup` unter Windows). Es gilt nur, bis der erste
+Administrator existiert.
+
+## Das Zertifikat des Servers {#the-servers-certificate}
+
+Der Server erstellt ein selbstsigniertes Zertifikat für seinen Hostnamen, seinen vollqualifizierten Namen, `localhost`
+und seine Adressen. Er stellt es kurz vor dem Ablauf und bei einer Änderung des Hostnamens mit demselben Schlüssel neu
+aus. Gast-Agenten, Backup-Proxys und Mover-Pods pinnen diesen Schlüssel und vertrauen dem Server deshalb weiter.
+
+Um stattdessen ein Zertifikat Ihrer eigenen Zertifizierungsstelle zu verwenden, siehe
+[Webserver, Port und Zertifikat](configuration.md#web-server-port-and-certificate).
+
+## Wenn der Server nicht startet {#when-the-server-does-not-start}
+
+Beim Start wartet der Server bis zu 3 Minuten auf die Katalogdatenbank, zum Beispiel während PostgreSQL beim Booten noch
+startet, und protokolliert jeden Versuch mit Host und Port. Ein falsches Passwort oder ein falscher Datenbankname hält
+ihn sofort an. Sehen Sie ins Log:
+
+- Linux: `sudo journalctl -u backdafuckup` oder die Dateien in `/var/log/backdafuckup`.
+- Windows: die Dateien in `%ProgramData%\backdafuckup\logs`.
+
+Weitere Probleme und ihre Lösungen stehen in [Fehlerbehebung](troubleshooting.md#the-server-and-the-console).
+
+## Nächste Schritte {#next-steps}
+
+1. Folgen Sie [Erste Schritte](getting-started.md): ein Repository, eine Quelle, ein Job, ein erster Restore.
+2. Legen Sie Benutzer an oder verbinden Sie Active Directory oder einen Identity Provider:
+   [Benutzer, Rollen und Anmeldung](users-and-roles.md).
+3. Sichern Sie den Schlüsselbund des Servers: [Der Backup-Server selbst](server.md).
