@@ -65,7 +65,14 @@ public sealed record HandleArgs(long Handle);
 
 public sealed record HandleAnswer(long Handle);
 
-public sealed record KeyArgs(long Handle, string Key);
+public sealed record KeyArgs(long Handle, string Key)
+{
+    /// <summary>
+    /// For a read of an index: the caller takes an answer larger than a frame as items (<see cref="RepositoryCaller.CallJoinedAsync"/>).
+    /// Hosts before this ignore it and answer in one frame, which fails for an index above <see cref="RepositoryCaller.WholeData"/>.
+    /// </summary>
+    public bool Pieces { get; init; }
+}
 
 public sealed record BlobArgs(long Handle, string Name, string Format);
 

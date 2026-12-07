@@ -516,14 +516,14 @@ public sealed class RemoteRepository(
 
         public async Task<ChunkIndex> ReadDiskIndexAsync(string diskKey, CancellationToken cancellationToken)
         {
-            using var reply = await caller.CallAsync(RepoOp.ReadDiskIndex, new KeyArgs(handle, diskKey), default, cancellationToken).ConfigureAwait(false);
-            return ChunkIndexFormat.Deserialize(reply.Data.Span);
+            var raw = await caller.CallJoinedAsync(RepoOp.ReadDiskIndex, new KeyArgs(handle, diskKey) { Pieces = true }, cancellationToken).ConfigureAwait(false);
+            return ChunkIndexFormat.Deserialize(raw);
         }
 
         public async Task<ChunkIndex> ReadFileTreeIndexAsync(string key, CancellationToken cancellationToken)
         {
-            using var reply = await caller.CallAsync(RepoOp.ReadFileTreeIndex, new KeyArgs(handle, key), default, cancellationToken).ConfigureAwait(false);
-            return ChunkIndexFormat.Deserialize(reply.Data.Span);
+            var raw = await caller.CallJoinedAsync(RepoOp.ReadFileTreeIndex, new KeyArgs(handle, key) { Pieces = true }, cancellationToken).ConfigureAwait(false);
+            return ChunkIndexFormat.Deserialize(raw);
         }
 
         public async Task<Stream> OpenBlobAsync(ManifestBlob blob, CancellationToken cancellationToken)
@@ -624,13 +624,13 @@ public sealed class RemoteRepository(
 
         public async Task<ManifestIndexRef> WriteDiskIndexAsync(string diskKey, ChunkIndex index, CancellationToken cancellationToken)
         {
-            using var reply = await caller.CallAsync(RepoOp.WriteDiskIndex, new KeyArgs(handle, diskKey), ChunkIndexFormat.Serialize(index), cancellationToken).ConfigureAwait(false);
+            using var reply = await caller.CallWithDataAsync(RepoOp.WriteDiskIndex, new KeyArgs(handle, diskKey), ChunkIndexFormat.Serialize(index), cancellationToken).ConfigureAwait(false);
             return JsonSerializer.Deserialize(reply.Data.Span, CoreJsonContext.Default.ManifestIndexRef) ?? throw new InvalidDataException("No index reference.");
         }
 
         public async Task<ManifestIndexRef> WriteFileTreeIndexAsync(string key, ChunkIndex root, CancellationToken cancellationToken)
         {
-            using var reply = await caller.CallAsync(RepoOp.WriteFileTreeIndex, new KeyArgs(handle, key), ChunkIndexFormat.Serialize(root), cancellationToken).ConfigureAwait(false);
+            using var reply = await caller.CallWithDataAsync(RepoOp.WriteFileTreeIndex, new KeyArgs(handle, key), ChunkIndexFormat.Serialize(root), cancellationToken).ConfigureAwait(false);
             return JsonSerializer.Deserialize(reply.Data.Span, CoreJsonContext.Default.ManifestIndexRef) ?? throw new InvalidDataException("No index reference.");
         }
 
@@ -780,8 +780,8 @@ public sealed class RemoteRepository(
         public async Task<Stream> OpenFileAsync(string key, CancellationToken cancellationToken)
         {
             var file = manifest.Files.FirstOrDefault(f => f.Key == key) ?? throw new KeyNotFoundException($"SQL backup {manifest.SqlBackupId} has no file '{key}'.");
-            using var reply = await caller.CallAsync(RepoOp.SqlReadFile, new KeyArgs(handle, key), default, cancellationToken).ConfigureAwait(false);
-            return new LocalDirectoryRepository.SqlBackupFileStream(repository.Chunks, ChunkIndexFormat.Deserialize(reply.Data.Span), file, manifest.SqlBackupId);
+            var raw = await caller.CallJoinedAsync(RepoOp.SqlReadFile, new KeyArgs(handle, key) { Pieces = true }, cancellationToken).ConfigureAwait(false);
+            return new LocalDirectoryRepository.SqlBackupFileStream(repository.Chunks, ChunkIndexFormat.Deserialize(raw), file, manifest.SqlBackupId);
         }
 
         public async ValueTask DisposeAsync() => await ReleaseAsync(caller, handle).ConfigureAwait(false);

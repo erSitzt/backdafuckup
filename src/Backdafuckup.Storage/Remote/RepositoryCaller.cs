@@ -121,6 +121,12 @@ public sealed class RepositoryCaller : IAsyncDisposable
     /// <summary>Upload piece size.</summary>
     public const int UploadPiece = 4 << 20;
 
+    /// <summary>
+    /// The most data sent in one frame along with a request or a reply (an index); larger data goes in pieces, since a frame
+    /// holds at most <see cref="RepositoryLane.MaxFrame"/> (a 1 TB disk's index is about 32 MB at 1 MiB chunks).
+    /// </summary>
+    public const int WholeData = 16 << 20;
+
     private readonly RepositoryLane[] _lanes;
     private readonly ConcurrentDictionary<long, Pending> _pending = new();
     private readonly CancellationTokenSource _stop = new();
@@ -287,6 +293,65 @@ public sealed class RepositoryCaller : IAsyncDisposable
         {
             System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
             _pending.TryRemove(id, out _);
+        }
+    }
+
+    /// <summary>
+    /// A request with data of any size and one answer: the data in the request when it fits (<see cref="WholeData"/>), as
+    /// every host takes it, else as an upload after it (hosts that know an empty request means an upload).
+    /// </summary>
+    public Task<ReceivedFrame> CallWithDataAsync(RepoOp op, object? args, byte[] data, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        return data.Length <= WholeData
+            ? CallAsync(op, args, data, cancellationToken)
+            : UploadAsync(op, args, new MemoryStream(data, writable: false), cancellationToken);
+    }
+
+    /// <summary>
+    /// A request whose answer may come as items before its reply (a host sends an index larger than <see cref="WholeData"/>
+    /// in pieces): the data of the items and of the reply, joined. A host that answers in one reply gives its data alone.
+    /// </summary>
+    public async Task<byte[]> CallJoinedAsync(RepoOp op, object? args, CancellationToken cancellationToken)
+    {
+        var (id, pending, lane) = Register(null);
+        var done = false;
+        try
+        {
+            await lane.SendAsync(id, FrameKind.Request, (ushort)op, Json(args), default, cancellationToken).ConfigureAwait(false);
+            await lane.SendAsync(id, FrameKind.Credit, (ushort)op, Json(StreamCredit), default, cancellationToken).ConfigureAwait(false);
+            using var joined = new MemoryStream();
+            while (true)
+            {
+                using var frame = await NextAsync(pending.Frames.Reader, cancellationToken).ConfigureAwait(false);
+                if (frame.Kind == FrameKind.Item)
+                {
+                    joined.Write(frame.Data.Span);
+                    await lane.SendAsync(id, FrameKind.Credit, (ushort)op, Json(1), default, cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
+                done = true;
+                Throw(frame, op);
+                joined.Write(frame.Data.Span);
+                return joined.ToArray();
+            }
+        }
+        finally
+        {
+            // Left early (cancelled): the host stops sending and drops what is still on the way.
+            if (!done && Connected)
+            {
+                await CancelAsync(lane, id, op).ConfigureAwait(false);
+            }
+
+            if (_pending.TryRemove(id, out var left))
+            {
+                while (left.Frames.Reader.TryRead(out var frame))
+                {
+                    frame.Dispose();
+                }
+            }
         }
     }
 

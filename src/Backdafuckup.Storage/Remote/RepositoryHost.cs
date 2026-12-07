@@ -1047,7 +1047,7 @@ public sealed class RepositoryHost(
                 {
                     var args = Args<KeyArgs>(request);
                     var index = await Held<IRestorePointReader>(args.Handle).ReadDiskIndexAsync(args.Key, ct).ConfigureAwait(false);
-                    await ReplyAsync(lane, request, null, ChunkIndexFormat.Serialize(index)).ConfigureAwait(false);
+                    await ReplyIndexAsync(lane, request, operation, index, args.Pieces, ct).ConfigureAwait(false);
                     break;
                 }
 
@@ -1055,7 +1055,7 @@ public sealed class RepositoryHost(
                 {
                     var args = Args<KeyArgs>(request);
                     var index = await Held<IRestorePointReader>(args.Handle).ReadFileTreeIndexAsync(args.Key, ct).ConfigureAwait(false);
-                    await ReplyAsync(lane, request, null, ChunkIndexFormat.Serialize(index)).ConfigureAwait(false);
+                    await ReplyIndexAsync(lane, request, operation, index, args.Pieces, ct).ConfigureAwait(false);
                     break;
                 }
 
@@ -1131,7 +1131,7 @@ public sealed class RepositoryHost(
                 {
                     var args = Args<KeyArgs>(request);
                     var (_, index) = await Held<LocalDirectoryRepository.SqlBackupReader>(args.Handle).ReadIndexAsync(args.Key, ct).ConfigureAwait(false);
-                    await ReplyAsync(lane, request, null, ChunkIndexFormat.Serialize(index)).ConfigureAwait(false);
+                    await ReplyIndexAsync(lane, request, operation, index, args.Pieces, ct).ConfigureAwait(false);
                     break;
                 }
 
@@ -1220,7 +1220,7 @@ public sealed class RepositoryHost(
                 case RepoOp.WriteDiskIndex:
                 {
                     var args = Args<KeyArgs>(request);
-                    var index = ChunkIndexFormat.Deserialize(request.Data.Span);
+                    var index = ChunkIndexFormat.Deserialize(await RequestDataAsync(request, operation, ct).ConfigureAwait(false));
                     var written = await Held<IRepositoryWriter>(args.Handle).WriteDiskIndexAsync(args.Key, index, ct).ConfigureAwait(false);
                     await ReplyAsync(lane, request, null, IndexRefJson(written)).ConfigureAwait(false);
                     break;
@@ -1229,7 +1229,7 @@ public sealed class RepositoryHost(
                 case RepoOp.WriteFileTreeIndex:
                 {
                     var args = Args<KeyArgs>(request);
-                    var index = ChunkIndexFormat.Deserialize(request.Data.Span);
+                    var index = ChunkIndexFormat.Deserialize(await RequestDataAsync(request, operation, ct).ConfigureAwait(false));
                     var written = await Held<IRepositoryWriter>(args.Handle).WriteFileTreeIndexAsync(args.Key, index, ct).ConfigureAwait(false);
                     await ReplyAsync(lane, request, null, IndexRefJson(written)).ConfigureAwait(false);
                     break;
@@ -1482,6 +1482,45 @@ public sealed class RepositoryHost(
             }
 
             await ReplyAsync(lane, request, new FileListing([.. files.Select(f => new FileEntry(f.Name, f.Content.Length))]), data).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Answers with an index: in the reply when it fits (<see cref="RepositoryCaller.WholeData"/>) or the caller does not take
+        /// pieces (then a too large one fails as before), else as items of <see cref="RepositoryCaller.UploadPiece"/> bytes
+        /// and an empty reply, which <see cref="RepositoryCaller.CallJoinedAsync"/> joins.
+        /// </summary>
+        private static async Task ReplyIndexAsync(RepositoryLane lane, ReceivedFrame request, Operation operation, ChunkIndex index, bool pieces, CancellationToken cancellationToken)
+        {
+            var raw = ChunkIndexFormat.Serialize(index);
+            if (!pieces || raw.Length <= RepositoryCaller.WholeData)
+            {
+                await ReplyAsync(lane, request, null, raw).ConfigureAwait(false);
+                return;
+            }
+
+            for (var offset = 0; offset < raw.Length; offset += RepositoryCaller.UploadPiece)
+            {
+                await ItemAsync(lane, request, operation, null, raw.AsMemory(offset, Math.Min(RepositoryCaller.UploadPiece, raw.Length - offset)), cancellationToken).ConfigureAwait(false);
+            }
+
+            await ReplyAsync(lane, request, null).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The data of a request: sent with it, or, when the request has none, as an upload after it
+        /// (<see cref="RepositoryCaller.CallWithDataAsync"/>, for data larger than a frame).
+        /// </summary>
+        private static async Task<byte[]> RequestDataAsync(ReceivedFrame request, Operation operation, CancellationToken cancellationToken)
+        {
+            if (!request.Data.IsEmpty)
+            {
+                return request.Data.ToArray();
+            }
+
+            await using var upload = operation.Upload.Reader.AsStream();
+            using var data = new MemoryStream();
+            await upload.CopyToAsync(data, cancellationToken).ConfigureAwait(false);
+            return data.ToArray();
         }
 
         /// <summary>Sends an item once the caller gave a credit for it.</summary>
