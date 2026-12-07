@@ -139,3 +139,14 @@ files offered on restore (A11).
 
 - **Unit and integration tests** as listed per task.
 - **Live:** P1 to P5 pass in folder mode on both machines, and P6 shows the warning. The sequence numbers of the hives in the restore points rise from run to run.
+
+## Status
+
+Done 2026-12-07: P1 stamps `2d37d6d`, P2 always-read list and periodic full read `ba63742`, P3 changed files and
+companions `dd8bbb7`; live checks P15–P22 in `docs/lab-runbook.md`. Deviations from the plan above:
+
+- **Tree stream:** the stamp travels in new records instead of an `M` after a file's start: `G` (a file read, with why
+  and its stamp), `T` (unchanged, with its stamp) and `N` (how the volume's files are compared, with a warning or note).
+- **Full read:** decided from `AllReadUtc` on every tree of the manifest (when the run that took no file over started),
+  with two hours of slack; a tree that has none counts as due.
+- **Log:** without a previous tree the per-reason line is left out; the line before it says why every file is read.
