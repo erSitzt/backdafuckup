@@ -145,6 +145,7 @@ public sealed class RepositoryCaller : IAsyncDisposable
 
         Name = name;
         _lanes = [.. lanes];
+        RepositoryLane.ShareAnnouncements(_lanes);
         _receivers = [.. _lanes.Select(lane => Task.Run(() => ReceiveAsync(lane)))];
     }
 

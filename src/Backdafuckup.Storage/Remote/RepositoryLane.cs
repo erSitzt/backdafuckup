@@ -35,6 +35,19 @@ public enum FrameKind : byte
     UploadEnd = 9,
 }
 
+/// <summary>Byte 11 of a frame's header. Before 2026-12-07 it was always 0 and never read, so older sides ignore it.</summary>
+[Flags]
+public enum FrameFlags : byte
+{
+    None = 0,
+
+    /// <summary>
+    /// The sender takes frames larger than <see cref="RepositoryLane.MaxFrame"/>, up to <see cref="RepositoryLane.MaxLargeFrame"/>:
+    /// a lane sends such a frame only to a side that announced this (an older side would drop the connection).
+    /// </summary>
+    TakesLargeFrames = 1,
+}
+
 /// <summary>A failed operation, as the host reports it: the exception's kind (to throw the same on the caller's side) and message.</summary>
 public sealed record RemoteError(string Type, string Message)
 {
@@ -89,26 +102,71 @@ public sealed class ReceivedFrame : IDisposable
 
 /// <summary>
 /// One WebSocket of a repository connection. A frame is one binary message: a 16-byte header (request id, kind,
-/// operation, length of the JSON part), the JSON part (arguments or answer), then the data part (chunk records, index
-/// files) sent as a second fragment, so it is not copied. Sends are serialized per lane; frames are received into
+/// operation, flags, length of the JSON part), the JSON part (arguments or answer), then the data part (chunk records,
+/// index files) sent as a second fragment, so it is not copied. Sends are serialized per lane; frames are received into
 /// rented buffers.
 /// </summary>
-public sealed class RepositoryLane(WebSocket socket) : IAsyncDisposable
+/// <param name="takesLargeFrames">
+/// Whether this side takes and announces frames above <see cref="MaxFrame"/>; false behaves as a side from before them
+/// (for tests of mixed versions).
+/// </param>
+public sealed class RepositoryLane(WebSocket socket, bool takesLargeFrames = true) : IAsyncDisposable
 {
     public const int HeaderSize = 16;
 
-    /// <summary>The largest frame: a chunk record of the largest chunk size (16 MiB) with room for its header and arguments.</summary>
+    /// <summary>
+    /// The largest frame every side takes: a chunk record of the largest chunk size (16 MiB) with room for its header and
+    /// arguments.
+    /// </summary>
     public const int MaxFrame = 17 << 20;
 
+    /// <summary>
+    /// The largest frame between sides that announced <see cref="FrameFlags.TakesLargeFrames"/>: data that travels whole,
+    /// such as the index files of a restore point (32 bytes per chunk; 17 MiB are passed at about 540 GB of disks with
+    /// 1 MiB chunks).
+    /// </summary>
+    public const int MaxLargeFrame = 1 << 30;
+
     private readonly SemaphoreSlim _send = new(1, 1);
+    private Announcements _peer = new();
 
     public WebSocketState State => socket.State;
 
+    /// <summary>The other side announced that it takes frames above <see cref="MaxFrame"/> (on this lane or another of its connection).</summary>
+    public bool PeerTakesLargeFrames => _peer.TakesLargeFrames;
+
+    /// <summary>
+    /// Lets the lanes of one connection share what the other side announced, so a lane that has received nothing yet
+    /// knows it from another. Call before the lanes are used.
+    /// </summary>
+    public static void ShareAnnouncements(IReadOnlyList<RepositoryLane> lanes)
+    {
+        ArgumentNullException.ThrowIfNull(lanes);
+        if (lanes.Count == 0)
+        {
+            return;
+        }
+
+        var shared = lanes[0]._peer;
+        foreach (var lane in lanes)
+        {
+            shared.TakesLargeFrames |= lane._peer.TakesLargeFrames;
+            lane._peer = shared;
+        }
+    }
+
     public async Task SendAsync(long id, FrameKind kind, ushort op, ReadOnlyMemory<byte> json, ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
     {
-        if (HeaderSize + json.Length + data.Length > MaxFrame)
+        var length = (long)HeaderSize + json.Length + data.Length;
+        if (length > MaxFrame && !(takesLargeFrames && _peer.TakesLargeFrames))
         {
-            throw new InvalidDataException($"A repository frame of {HeaderSize + json.Length + data.Length} bytes exceeds the limit of {MaxFrame}.");
+            throw new InvalidDataException(
+                $"A repository frame of {length} bytes exceeds the limit of {MaxFrame}: the other side has not announced larger frames (an agent from before 2026-12-07 takes none; update it).");
+        }
+
+        if (length > MaxLargeFrame)
+        {
+            throw new InvalidDataException($"A repository frame of {length} bytes exceeds the limit of {MaxLargeFrame}.");
         }
 
         var head = ArrayPool<byte>.Shared.Rent(HeaderSize + json.Length);
@@ -117,7 +175,7 @@ public sealed class RepositoryLane(WebSocket socket) : IAsyncDisposable
             BinaryPrimitives.WriteInt64LittleEndian(head, id);
             head[8] = (byte)kind;
             BinaryPrimitives.WriteUInt16LittleEndian(head.AsSpan(9), op);
-            head[11] = 0;
+            head[11] = (byte)(takesLargeFrames ? FrameFlags.TakesLargeFrames : FrameFlags.None);
             BinaryPrimitives.WriteInt32LittleEndian(head.AsSpan(12), json.Length);
             json.CopyTo(head.AsMemory(HeaderSize));
             await _send.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -146,6 +204,7 @@ public sealed class RepositoryLane(WebSocket socket) : IAsyncDisposable
     /// <summary>The next frame, or null when the other side closed the lane.</summary>
     public async Task<ReceivedFrame?> ReceiveAsync(CancellationToken cancellationToken)
     {
+        var limit = takesLargeFrames ? MaxLargeFrame : MaxFrame;
         var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
         var length = 0;
         try
@@ -154,12 +213,12 @@ public sealed class RepositoryLane(WebSocket socket) : IAsyncDisposable
             {
                 if (length == buffer.Length)
                 {
-                    if (buffer.Length >= MaxFrame)
+                    if (buffer.Length >= limit)
                     {
-                        throw new InvalidDataException($"A repository frame exceeds the limit of {MaxFrame} bytes.");
+                        throw new InvalidDataException($"A repository frame exceeds the limit of {limit} bytes.");
                     }
 
-                    var larger = ArrayPool<byte>.Shared.Rent(Math.Min(MaxFrame, buffer.Length * 2));
+                    var larger = ArrayPool<byte>.Shared.Rent((int)Math.Min(limit, buffer.Length * 2L));
                     buffer.AsSpan(0, length).CopyTo(larger);
                     ArrayPool<byte>.Shared.Return(buffer);
                     buffer = larger;
@@ -182,6 +241,11 @@ public sealed class RepositoryLane(WebSocket socket) : IAsyncDisposable
             if (length < HeaderSize)
             {
                 throw new InvalidDataException($"A repository frame of {length} bytes is shorter than its header.");
+            }
+
+            if (takesLargeFrames && ((FrameFlags)buffer[11] & FrameFlags.TakesLargeFrames) != 0)
+            {
+                _peer.TakesLargeFrames = true;
             }
 
             return new ReceivedFrame(buffer, length);
@@ -210,5 +274,17 @@ public sealed class RepositoryLane(WebSocket socket) : IAsyncDisposable
 
         socket.Dispose();
         _send.Dispose();
+    }
+}
+
+/// <summary>What the other side of a connection announced in its frames' flags.</summary>
+internal sealed class Announcements
+{
+    private volatile bool _takesLargeFrames;
+
+    public bool TakesLargeFrames
+    {
+        get => _takesLargeFrames;
+        set => _takesLargeFrames = value;
     }
 }

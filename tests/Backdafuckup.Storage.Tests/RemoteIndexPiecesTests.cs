@@ -51,7 +51,8 @@ public sealed class RemoteIndexPiecesTests : IAsyncDisposable
     }
 
     /// <summary>The server's connection to a repository on the host, as a proxy serves it.</summary>
-    private async Task<RemoteRepository> RemoteAsync()
+    /// <param name="callerTakesLargeFrames">False: the caller's lanes behave as from before frames above the limit.</param>
+    private async Task<RemoteRepository> RemoteAsync(bool callerTakesLargeFrames = true)
     {
         var host = new List<RepositoryLane>();
         var caller = new List<RepositoryLane>();
@@ -59,7 +60,7 @@ public sealed class RemoteIndexPiecesTests : IAsyncDisposable
         {
             var (a, b) = InMemoryWebSockets.Pair();
             host.Add(new RepositoryLane(a));
-            caller.Add(new RepositoryLane(b));
+            caller.Add(new RepositoryLane(b, callerTakesLargeFrames));
         }
 
         _caller = new RepositoryCaller(caller, "proxy proxy01");
@@ -132,7 +133,8 @@ public sealed class RemoteIndexPiecesTests : IAsyncDisposable
     [Fact]
     public async Task A_caller_that_takes_no_pieces_gets_an_error_for_a_large_index_and_not_a_hang()
     {
-        var repository = await RemoteAsync();
+        // A caller from before the pieces also takes no frames above the limit (RemoteLargeFrameTests).
+        var repository = await RemoteAsync(callerTakesLargeFrames: false);
         var id = Guid.CreateVersion7();
         await using (var writer = await repository.BeginWriteAsync(id, "pc-1", null, Ct))
         {

@@ -260,6 +260,7 @@ public sealed class RepositoryHost(
     public async Task ServeAsync(IReadOnlyList<RepositoryLane> lanes, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(lanes);
+        RepositoryLane.ShareAnnouncements(lanes);
         Interlocked.Increment(ref _sessions);
         try
         {
