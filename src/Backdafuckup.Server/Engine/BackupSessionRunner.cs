@@ -1210,7 +1210,9 @@ internal sealed class VmBackupTask(
             return bucketNode is null ? route : route.Data(repositoryNode, bucketNode, "s3", DataPathMeasure.Stored);
         }
 
-        var hereRoute = ToStore(new DataPathRoute().Data(origin, DataPathNode.Server, reader.TransportName, DataPathMeasure.Read),
+        // The reader's transport name is a phrase for the log ("the agent, from the shadow copy of C:"); the path takes a short one.
+        var transport = job.Connection.Kind == HypervisorKind.Computers ? MachineProtocol.Transport : "file by file";
+        var hereRoute = ToStore(new DataPathRoute().Data(origin, DataPathNode.Server, transport, DataPathMeasure.Read),
             DataPathNode.Server, HostProxy(writer) is null ? "local" : "repository lane");
         BeginFlow(tree.Key, hereRoute);
         if (reader is IDirectSendingSource sending)

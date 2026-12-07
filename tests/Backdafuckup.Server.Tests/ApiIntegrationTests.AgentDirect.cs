@@ -195,6 +195,7 @@ public sealed partial class ApiIntegrationTests
 
             // Its volume comes through the server, which stores it on the proxy over the repository lane.
             (path, _) = await LatestDataPathAsync(client, olderJob);
+            Assert.Contains(path.Edges, e => e.Transport == "agent-vss" && e.Bytes > 0);
             Assert.Contains(path.Edges, e => e.Transport == "repository lane" && e.Bytes > 0);
             Assert.DoesNotContain(path.Edges, e => e.Transport == "data port");
 
