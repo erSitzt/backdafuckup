@@ -155,6 +155,54 @@ public sealed partial class ApiIntegrationTests
     }
 
     [Fact]
+    public async Task A_computer_whose_backup_failed_is_caught_up_only_when_the_job_says_so()
+    {
+        var client = await SignedInClientAsync();
+        var repository = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "Failed catch-up", Path = Path.Combine(_root, "failed-catch-up") }, Ct));
+        var agentHttp = _factory!.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        await using var agent = new FakeComputerAgent(_factory.Services, agentHttp, Path.Combine(_root, "failed-catch-up-agent.log"), "PC-13")
+        {
+            SnapshotFails = "The shadow copy storage of C: is full.",
+        };
+        var disk = new byte[4L << 20];
+        RandomNumberGenerator.Fill(disk.AsSpan(0, 1 << 20));
+        agent.Disks["gpt-6f1d2c3b-0000-4000-8000-000000000013"] = disk;
+        await agent.StartAsync(Ct);
+        var computer = Assert.Single((await client.GetFromJsonAsync<List<ComputerDto>>("/api/computers", Ct))!);
+        var connection = await Read<ComputerConnectionDto>(client.GetAsync("/api/computers/connection", Ct));
+        var at = DateTimeOffset.UtcNow.AddMinutes(-1).ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        var save = new SaveJobDto
+        {
+            Name = "Workstations", ConnectionId = connection.ConnectionId, RepositoryId = repository.Id, Schedule = new ScheduleDto("Daily", at, [], "UTC"),
+            Objects = [new JobObjectDto(computer.NativeId, computer.Name)], RetryCount = 0, Computer = new ComputerBackupSettingsDto(WaitOnlineMinutes: 0),
+        };
+        var job = await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", save, Ct));
+        Assert.False((await client.GetFromJsonAsync<JobDto>($"/api/jobs/{job.Id}", Ct))!.Computer!.CatchUpAfterFailures);
+
+        // On, but its backup fails: by default only a computer that was off is caught up.
+        var started = await Read<StartedDto>(client.PostAsJsonAsync($"/api/jobs/{job.Id}/run", new RunJobDto(), Ct));
+        var run = await WaitForSessionAsync(client, started.SessionId);
+        var log = string.Join("\n", (await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{started.SessionId}/log", Ct))!.Select(l => l.Message));
+        Assert.True(run.Session.State == "Failed", log);
+        Assert.Contains("The shadow copy storage of C: is full.", log, StringComparison.Ordinal);
+        agent.SnapshotFails = null;
+        var scheduler = _factory.Services.GetRequiredService<JobScheduler>();
+        await scheduler.TickAsync(Ct);
+        Assert.Single((await client.GetFromJsonAsync<List<SessionSummaryDto>>($"/api/sessions?jobId={job.Id}", Ct))!);
+
+        // With "also after failures" the next tick catches it up, once.
+        Assert.True((await client.PutAsJsonAsync($"/api/jobs/{job.Id}", save with { Computer = new ComputerBackupSettingsDto(WaitOnlineMinutes: 0, CatchUpAfterFailures: true) }, Ct)).IsSuccessStatusCode);
+        Assert.True((await client.GetFromJsonAsync<JobDto>($"/api/jobs/{job.Id}", Ct))!.Computer!.CatchUpAfterFailures);
+        await scheduler.TickAsync(Ct);
+        var catchUp = (await client.GetFromJsonAsync<List<SessionSummaryDto>>($"/api/sessions?jobId={job.Id}", Ct))!.Single(s => s.Id != started.SessionId);
+        Assert.Equal("Workstations (catch-up of 1 computer)", catchUp.Name);
+        Assert.Equal("Succeeded", (await WaitForSessionAsync(client, catchUp.Id)).Session.State);
+        Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!);
+        await scheduler.TickAsync(Ct);
+        Assert.Equal(2, (await client.GetFromJsonAsync<List<SessionSummaryDto>>($"/api/sessions?jobId={job.Id}", Ct))!.Count);
+    }
+
+    [Fact]
     public async Task A_computer_switched_off_right_before_the_run_ends_with_a_warning_and_is_caught_up_when_it_is_back()
     {
         // Short windows: "online" means a poll within 3 seconds, and the agent has 4 seconds to take a backup.

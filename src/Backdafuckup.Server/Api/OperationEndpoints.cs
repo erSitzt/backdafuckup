@@ -1202,6 +1202,7 @@ public static class OperationEndpoints
             job.Computer.MaxMbps = Math.Clamp(computer.MaxMbps, 0, 100_000);
             job.Computer.WaitOnlineMinutes = Math.Clamp(computer.WaitOnlineMinutes, 0, 720);
             job.Computer.CatchUp = computer.CatchUp;
+            job.Computer.CatchUpAfterFailures = computer.CatchUpAfterFailures;
             var folders = (computer.Folders ?? []).Select(f => f.Trim()).Where(f => f.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             job.Computer.Mode = folders.Count > 0 ? "Folders" : "EntireComputer";
             job.Computer.Folders = folders.Count > 0 ? string.Join('\n', folders) : null;

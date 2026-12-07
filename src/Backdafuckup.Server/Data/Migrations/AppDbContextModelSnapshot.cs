@@ -2488,6 +2488,10 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasColumnType("text")
                         .HasColumnName("object_native_id");
 
+                    b.Property<bool>("Offline")
+                        .HasColumnType("boolean")
+                        .HasColumnName("offline");
+
                     b.Property<double>("Progress")
                         .HasColumnType("double precision")
                         .HasColumnName("progress");
@@ -4171,6 +4175,10 @@ namespace Backdafuckup.Server.Data.Migrations
                             b1.Property<bool>("CatchUp")
                                 .HasColumnType("boolean")
                                 .HasColumnName("computer_catch_up");
+
+                            b1.Property<bool>("CatchUpAfterFailures")
+                                .HasColumnType("boolean")
+                                .HasColumnName("computer_catch_up_after_failures");
 
                             b1.Property<bool>("CopyOnly")
                                 .HasColumnType("boolean")

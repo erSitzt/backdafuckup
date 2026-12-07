@@ -330,6 +330,8 @@ else
                                 <MudSwitch T="bool" @bind-Value="_computerNoUsb" Color="Color.Primary" Label="Leave out USB disks" />
                                 <MudSwitch T="bool" @bind-Value="_computerLowPriority" Color="Color.Primary" Label="Read at background priority, so the user keeps working undisturbed" />
                                 <MudSwitch T="bool" @bind-Value="_computerCatchUp" Color="Color.Primary" Label="Back up a computer that was off as soon as it is online, until the next run" />
+                                <MudSwitch T="bool" @bind-Value="_computerCatchUpFailed" Color="Color.Primary" Disabled="@(!_computerCatchUp)"
+                                           Label="Also catch up a computer whose backup failed (a full disk, a lost connection)" />
                                 <MudNumericField @bind-Value="_computerMaxMbps" Label="Upload limit per computer (Mbit/s)" Min="0" Max="100000" Variant="Variant.Outlined" HelperText="0: no limit." />
                                 <MudNumericField @bind-Value="_computerWaitMinutes" Label="Wait for a computer that is off (minutes)" Min="0" Max="720" Variant="Variant.Outlined"
                                                  HelperText="How long a run waits for a computer to come online." />
@@ -868,6 +870,7 @@ else
     private bool _computerNoUsb = true;
     private bool _computerLowPriority = true;
     private bool _computerCatchUp = true;
+    private bool _computerCatchUpFailed;
     private bool _computerFoldersMode;
     private string? _computerFolders;
     private string? _computerExcludes;
@@ -923,7 +926,7 @@ else
         _computerCopyOnly ? "VSS copy-only" : "VSS full",
         _computerNoUsb ? "without USB disks" : null,
         _computerLowPriority ? "at background priority" : null,
-        _computerCatchUp ? "computers that were off catch up when online" : null,
+        _computerCatchUp ? (_computerCatchUpFailed ? "computers that were off or failed catch up when online" : "computers that were off catch up when online") : null,
         _computerMaxMbps > 0 ? $"at most {_computerMaxMbps} Mbit/s each" : null,
         $"waits {_computerWaitMinutes} min for a computer that is off",
     }.Where(p => p is not null));
@@ -1273,6 +1276,7 @@ else
                 _computerExcludes = computer.ExcludeMasks is { Count: > 0 } masks ? string.Join("\n", masks) : null;
                 _computerAlwaysRead = computer.AlwaysReadMasks is { Count: > 0 } always ? string.Join("\n", always) : null;
                 _computerFullReadDays = computer.FullReadDays;
+                _computerCatchUpFailed = computer.CatchUpAfterFailures;
             }
             _repositoryId = job.RepositoryId;
             _retention = job.RetentionPoints;
@@ -1513,7 +1517,7 @@ else
             Computer = IsComputers
                 ? new ComputerBackupSettingsDto(_computerNoUsb, _computerCopyOnly, _computerLowPriority, _computerMaxMbps, _computerWaitMinutes, _computerCatchUp,
                     _computerFoldersMode ? LinesOf(_computerFolders) : [], _computerFoldersMode ? LinesOf(_computerExcludes) : [],
-                    _computerFoldersMode ? LinesOf(_computerAlwaysRead) : null, _computerFullReadDays)
+                    _computerFoldersMode ? LinesOf(_computerAlwaysRead) : null, _computerFullReadDays, _computerCatchUpFailed)
                 : null,
         };
         try

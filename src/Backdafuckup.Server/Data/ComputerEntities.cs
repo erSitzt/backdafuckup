@@ -80,4 +80,10 @@ public sealed class ComputerBackupSettings
 
     /// <summary>A computer that was off at the scheduled time is backed up when it comes online, until the next scheduled run.</summary>
     public bool CatchUp { get; set; } = true;
+
+    /// <summary>
+    /// The catch-up also backs up a computer whose backup failed for another reason (a full disk, a lost connection), not only
+    /// one that was off; within the same number of tries.
+    /// </summary>
+    public bool CatchUpAfterFailures { get; set; }
 }

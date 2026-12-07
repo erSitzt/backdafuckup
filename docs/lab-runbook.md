@@ -363,6 +363,7 @@ A dedicated test volume on the array, used as an LVM over iSCSI SR in the pool, 
 | P20 | The first run of an agent that stamps, after runs of one that did not. | "the previous run kept no stamps of the files; every file is read once to take them"; the next run compares stamps. |
 | P21 | The computer's image job, then its folder job; compare files in both restore points. | Files that did not change are equal byte for byte; the hives in the folder backup are not older (regf sequence number at least the image's). |
 | P22 | *File-level restore* of the newest folder restore point → *Changed files*. | New, changed and removed files since the previous point with counts; a file read again with the same content is not listed; selecting a file opens its folder with it ticked. |
+| P23 | A scheduled computer job whose run fails on a computer that is on (a folder on a drive it does not have); then the cause removed; then *Also catch up a computer whose backup failed* switched on. | After the failure no catch-up while the switch is off (only computers that were off are caught up); within a scheduler tick after switching it on a session *(catch-up of 1 computer)* backs it up, once. |
 
 ### J. Instant VM recovery (vSphere)
 

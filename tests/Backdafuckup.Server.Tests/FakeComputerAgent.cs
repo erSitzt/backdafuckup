@@ -101,6 +101,9 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
     /// <summary>The loaded registry hives (absolute paths), as the system's hive list names them.</summary>
     public List<string> LoadedHives { get; } = [];
 
+    /// <summary>When set, taking the snapshot fails with this message (a computer that is on but cannot be backed up).</summary>
+    public string? SnapshotFails { get; set; }
+
     /// <summary>Chunk records sent through the server (its chunk uploads), over all runs.</summary>
     public int ChunksThroughServer => Volatile.Read(ref _chunksThroughServer);
 
@@ -269,6 +272,11 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
         {
             agent.LastRequest = request;
             Aborted = false;
+            if (agent.SnapshotFails is { } failure)
+            {
+                throw new InvalidOperationException(failure);
+            }
+
             if (request.Folders.Count > 0)
             {
                 // A folder backup: one tree per drive letter of the folders.

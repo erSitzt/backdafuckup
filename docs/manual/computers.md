@@ -136,10 +136,15 @@ File permissions, attributes and alternate data streams are not kept.
 ### Computers that are off
 
 A run waits a while for a computer that is off (**Wait for a computer that is off (minutes)**); after that, the
-computer's task ends with a warning ("offline"). With **Back up a computer that was off when it is online again (until
-the next run)**, backdafuckup backs it up as soon as its agent is online again, until the next scheduled run, at most the
+computer's task ends with a warning ("offline"). With **Back up a computer that was off as soon as it is online, until
+the next run**, backdafuckup backs it up as soon as its agent is online again, until the next scheduled run, at most the
 job's retries plus one more time. Such a run is a session of its own, started by "Catch-up". A computer switched off
 just before the run counts as off too.
+
+- **Also catch up a computer whose backup failed (a full disk, a lost connection):** the catch-up also backs up a
+  computer whose last try failed for another reason, within the same number of tries. Off by default: the scheduled
+  run already retries a failed computer (**Retries**), and an error that stays, such as a full disk, fails again.
+- A try stopped with **Stop** is not caught up.
 
 ## Consistency
 

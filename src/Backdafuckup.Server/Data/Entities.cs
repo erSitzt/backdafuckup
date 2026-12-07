@@ -1009,6 +1009,9 @@ public sealed class SessionTaskEntity
 
     public string? Error { get; set; }
 
+    /// <summary>The computer was off or went offline: no restore point, left for the catch-up (not a failure).</summary>
+    public bool Offline { get; set; }
+
     /// <summary>Transfer statistics of this object, including per-disk details.</summary>
     public TransferMetricsDto? Metrics { get; set; }
 }

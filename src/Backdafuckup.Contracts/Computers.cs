@@ -34,6 +34,7 @@ public sealed record ComputerConnectionDto(Guid ConnectionId);
 /// <param name="MaxMbps">Upload limit per computer in Mbit/s (0: none).</param>
 /// <param name="WaitOnlineMinutes">How long a run waits for a computer that is off.</param>
 /// <param name="CatchUp">A computer that was off is backed up when it comes online, until the next scheduled run.</param>
+/// <param name="CatchUpAfterFailures">The catch-up also backs up a computer whose backup failed for another reason (a full disk, a lost connection).</param>
 /// <param name="Folders">A folder backup: these folders (absolute, e.g. <c>C:\Users</c>) file by file. Null or empty: the whole computer as disk images.</param>
 /// <param name="ExcludeMasks">Names or paths left out of a folder backup (wildcards * and ?, e.g. <c>*.tmp</c>, <c>AppData\Local\Temp</c>).</param>
 /// <param name="AlwaysReadMasks">
@@ -51,7 +52,8 @@ public sealed record ComputerBackupSettingsDto(
     IReadOnlyList<string>? Folders = null,
     IReadOnlyList<string>? ExcludeMasks = null,
     IReadOnlyList<string>? AlwaysReadMasks = null,
-    int FullReadDays = 7)
+    int FullReadDays = 7,
+    bool CatchUpAfterFailures = false)
 {
     /// <summary>Files that programs keep open and write in place, often without new times: mail stores and databases.</summary>
     public static IReadOnlyList<string> DefaultAlwaysReadMasks { get; } = ["*.ost", "*.pst", "*.sqlite", "*.db"];

@@ -750,7 +750,7 @@ internal sealed class VmBackupTask(
             // Off, not broken: no retry now; the catch-up backs it up once it is online again.
             _log.Warning(ex.Message);
             await RemoveRestorePointAsync(restorePointId, restorePointCreated).ConfigureAwait(false);
-            await FinishTaskAsync(SessionState.Warning, ex.Message, null).ConfigureAwait(false);
+            await FinishTaskAsync(SessionState.Warning, ex.Message, null, offline: true).ConfigureAwait(false);
             return SessionState.Warning;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -1916,12 +1916,13 @@ internal sealed class VmBackupTask(
         await db.RestorePoints.Where(r => r.Id == restorePointId && r.State == RestorePointState.Creating).ExecuteDeleteAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
-    private Task FinishTaskAsync(SessionState state, string? error, Guid? restorePointId) =>
+    private Task FinishTaskAsync(SessionState state, string? error, Guid? restorePointId, bool offline = false) =>
         tracker.UpdateTaskAsync(taskId, t =>
         {
             t.State = state;
             t.EndedUtc = time.GetUtcNow();
             t.Error = error;
+            t.Offline = offline;
             t.RestorePointId = restorePointId;
             t.ReadBytes = Interlocked.Read(ref _readBytes);
             t.TransferredBytes = Interlocked.Read(ref _storedBytes);
