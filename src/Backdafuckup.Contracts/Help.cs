@@ -12,26 +12,30 @@ public static class HelpAudiences
     /// <summary>From the fewest rights to the most; a reader of one also reads the ones before it (Everyone first).</summary>
     public static IReadOnlyList<string> Ascending { get; } = [Everyone, SqlPublisher, RestoreOperator, Operator, Administrator];
 
-    /// <summary>The audience a page help section names in its heading ("Restore operator"), or null.</summary>
-    public static string? FromHeading(string heading) => heading.Trim().ToLowerInvariant() switch
-    {
-        "everyone" => Everyone,
-        "sql publisher" => SqlPublisher,
-        "restore operator" => RestoreOperator,
-        "operator" => Operator,
-        "administrator" => Administrator,
-        _ => null,
-    };
+    /// <summary>
+    /// The audience a page help section is for, by its heading's id: <c>## Restore operator</c> has the id
+    /// <c>restore-operator</c>, and a translation keeps that id (<c>## … {#restore-operator}</c>). Null for any other id.
+    /// </summary>
+    public static string? FromId(string? id) => id is not null && Ascending.Contains(id) ? id : null;
 
-    public static string Display(string audience) => audience switch
+    /// <summary>The audience's name in the manual's <paramref name="language"/> (the roles keep the console's names).</summary>
+    public static string Display(string audience, string? language = null) => (audience, German(language)) switch
     {
-        Everyone => "Everyone",
-        SqlPublisher => "SQL publisher",
-        RestoreOperator => "Restore operator",
-        Operator => "Operator",
-        Administrator => "Administrator",
+        (Everyone, true) => "Alle",
+        (Everyone, false) => "Everyone",
+        (SqlPublisher, _) => "SQL publisher",
+        (RestoreOperator, _) => "Restore operator",
+        (Operator, _) => "Operator",
+        (Administrator, _) => "Administrator",
         _ => audience,
     };
+
+    /// <summary>The caption of a page's tips for <paramref name="audience"/> in the help drawer ("As operator", "Als Operator").</summary>
+    public static string Caption(string audience, string? language = null) => German(language)
+        ? audience == Everyone ? "Für alle" : "Als " + Display(audience, language)
+        : "As " + Display(audience, language).ToLowerInvariant();
+
+    internal static bool German(string? language) => language is not null && language.StartsWith("de", StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>The groups of the manual's table of contents, in their order.</summary>
@@ -46,14 +50,19 @@ public static class HelpGroups
 
     public static IReadOnlyList<string> All { get; } = [Start, BackUp, Restore, SqlPublishing, Administration, Reference];
 
-    public static string Display(string group) => group switch
+    /// <summary>The group's name in the manual's <paramref name="language"/>.</summary>
+    public static string Display(string group, string? language = null) => (group, HelpAudiences.German(language)) switch
     {
-        Start => "Start here",
-        BackUp => "Back up",
-        Restore => "Restore",
-        SqlPublishing => "SQL publishing",
-        Administration => "Administration",
-        Reference => "Installation and reference",
+        (Start, false) => "Start here",
+        (Start, true) => "Erste Schritte",
+        (BackUp, false) => "Back up",
+        (BackUp, true) => "Backup",
+        (Restore, _) => "Restore",
+        (SqlPublishing, false) => "SQL publishing",
+        (SqlPublishing, true) => "SQL-Publishing",
+        (Administration, _) => "Administration",
+        (Reference, false) => "Installation and reference",
+        (Reference, true) => "Installation und Referenz",
         _ => group,
     };
 }
@@ -107,6 +116,14 @@ public sealed record HelpSearchHitDto(string Slug, string ChapterTitle, string? 
 
 /// <summary>Whether the signed-in user has seen (or closed) the guided tour.</summary>
 public sealed record HelpTourStateDto(bool Seen);
+
+/// <summary>The language the signed-in user reads the manual in, and the languages it has.</summary>
+/// <param name="Language">Two letters (<c>en</c>, <c>de</c>); English unless the user chose another.</param>
+/// <param name="Languages">The manual's languages; null when saving.</param>
+public sealed record HelpLanguageDto(string Language, IReadOnlyList<HelpLanguageOptionDto>? Languages = null);
+
+/// <summary>A language of the manual, named in itself (English, Deutsch).</summary>
+public sealed record HelpLanguageOptionDto(string Code, string Name);
 
 /// <summary>The getting-started card on Home: the first steps of a new installation, for administrators.</summary>
 /// <param name="Hidden">An administrator hid the card (it stays hidden for everyone).</param>

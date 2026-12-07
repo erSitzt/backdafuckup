@@ -27,7 +27,7 @@
             }
             @foreach (var group in bundle.Chapters.GroupBy(c => c.Group))
             {
-                <div class="help-toc-group">@HelpGroups.Display(group.Key)</div>
+                <div class="help-toc-group">@HelpGroups.Display(group.Key, Help.Language)</div>
                 @foreach (var chapter in group)
                 {
                     <a href="@HelpState.Address(chapter.Slug)" class="help-toc-link @(IsCurrent(chapter.Slug) ? "current" : null)">@chapter.Title</a>
@@ -71,7 +71,7 @@
                     {
                         @foreach (var audience in chapter.Audience)
                         {
-                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Class="ma-0">@HelpAudiences.Display(audience)</MudChip>
+                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Class="ma-0">@HelpAudiences.Display(audience, Help.Language)</MudChip>
                         }
                     }
                 </TitleContent>

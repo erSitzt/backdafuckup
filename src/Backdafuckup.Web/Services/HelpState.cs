@@ -26,6 +26,7 @@ public sealed class HelpState(ApiClient api, AuthState auth)
 {
     private readonly Dictionary<string, HelpChapterDto> _chapters = new(StringComparer.Ordinal);
     private Task<HelpBundleDto?>? _loading;
+    private HelpLanguageDto? _language;
 
     public event Action? Changed;
 
@@ -47,6 +48,12 @@ public sealed class HelpState(ApiClient api, AuthState auth)
     /// <summary>The search the drawer shows.</summary>
     public string? Query { get; private set; }
 
+    /// <summary>The language the user reads the manual in (their setting under Your Account); English until it is known.</summary>
+    public string Language => _language?.Language ?? "en";
+
+    /// <summary>The manual's languages, each named in itself; empty until the bundle is loaded.</summary>
+    public IReadOnlyList<HelpLanguageOptionDto> Languages => _language?.Languages ?? [];
+
     /// <summary>The bundle, fetched once (again after a failure).</summary>
     public Task<HelpBundleDto?> LoadAsync()
     {
@@ -62,7 +69,20 @@ public sealed class HelpState(ApiClient api, AuthState auth)
     {
         try
         {
-            Bundle = await api.GetAsync<HelpBundleDto>("api/help/bundle");
+            if (_language is null)
+            {
+                try
+                {
+                    _language = await api.GetAsync<HelpLanguageDto>("api/help/language");
+                }
+                catch (ApiException)
+                {
+                    // An older server or no user behind the request: the manual in English.
+                    _language = new HelpLanguageDto("en", []);
+                }
+            }
+
+            Bundle = await api.GetAsync<HelpBundleDto>($"api/help/bundle?lang={Uri.EscapeDataString(Language)}");
             Changed?.Invoke();
             return Bundle;
         }
@@ -71,6 +91,20 @@ public sealed class HelpState(ApiClient api, AuthState auth)
             _loading = null;
             return null;
         }
+    }
+
+    /// <summary>
+    /// Saves the language the user reads the manual in and loads the manual in it; the chapters read so far are fetched
+    /// again. Throws when the server refuses it.
+    /// </summary>
+    public async Task SetLanguageAsync(string language)
+    {
+        _language = await api.PutAsync<HelpLanguageDto>("api/help/language", new HelpLanguageDto(language));
+        Bundle = null;
+        _loading = null;
+        _chapters.Clear();
+        await LoadAsync();
+        Changed?.Invoke();
     }
 
     /// <summary>Opens the drawer at the open page's help; closes it when it shows that already.</summary>
@@ -209,7 +243,8 @@ public sealed class HelpState(ApiClient api, AuthState auth)
         var section = hash < 0 ? null : normalized[(hash + 1)..];
         try
         {
-            var chapter = await api.GetAsync<HelpChapterDto>($"api/help/chapters/{Uri.EscapeDataString(slug)}" + (section is null ? "" : $"?section={Uri.EscapeDataString(section)}"));
+            var chapter = await api.GetAsync<HelpChapterDto>($"api/help/chapters/{Uri.EscapeDataString(slug)}?lang={Uri.EscapeDataString(Language)}"
+                                                             + (section is null ? "" : $"&section={Uri.EscapeDataString(section)}"));
             _chapters[normalized] = chapter;
             return chapter;
         }
@@ -228,7 +263,7 @@ public sealed class HelpState(ApiClient api, AuthState auth)
 
         try
         {
-            return await api.GetAsync<List<HelpSearchHitDto>>($"api/help/search?q={Uri.EscapeDataString(query)}");
+            return await api.GetAsync<List<HelpSearchHitDto>>($"api/help/search?q={Uri.EscapeDataString(query)}&lang={Uri.EscapeDataString(Language)}");
         }
         catch (ApiException)
         {

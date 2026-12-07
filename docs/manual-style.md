@@ -15,7 +15,7 @@ glossary and the tour.
 | `docs/manual/tour.md` | The guided tour: one `## Step` per stop, in order. |
 
 A translation goes into `docs/manual/<language>/` with the same file names (for example `docs/manual/de/backup-jobs.md`);
-what is missing there falls back to English.
+what is missing there falls back to English. See [German](#german) for the rules of the German manual.
 
 ## Front matter and title
 
@@ -91,3 +91,57 @@ What is backed up, where to and when.
   `data-tour` value of the element it points at. The first and the last stop point at nothing and are shown in the
   middle. Its text is plain: no lists, no links. A test checks that every menu entry has a stop, in menu order.
 - **The glossary:** keep the first paragraph of an entry to one or two sentences; it is the tooltip of the term.
+
+## German
+
+The manual is also in German (`docs/manual/de/`). Each user picks the language under **Your Account**; the console
+itself stays English. Every change of an English file is made in its German file in the same commit; a test fails
+until it is.
+
+**Structure.** A German file is the English file translated, nothing added or left out:
+
+- The same front matter, plus `translated-from: <state>`, where the state is the first 12 hex digits of the SHA-256 of
+  the English file (LF line ends). The test `ManualTranslationTests` names the current state when it differs. `tour.md`
+  gets front matter in German only for this key.
+- Every heading of level 2 and below ends with its English id: `## Einen Backup-Job anlegen {#create-a-backup-job}`.
+  The id is what the English heading gets on GitHub (lower case, spaces as hyphens, punctuation dropped). Links, the
+  console's help links, glossary terms, tour stops and page-help audiences use these ids. The `#` title has none.
+- Page help sections keep their audience ids: `## Alle {#everyone}`, `## Operator {#operator}`,
+  `## Administrator {#administrator}`, `## Restore operator {#restore-operator}`, `## SQL publisher {#sql-publisher}`.
+- The same links, in the same order, with the same targets and anchors; the same pictures with German alt text.
+  Links to sites stay as they are.
+- Code, commands, paths, configuration keys, values, file names and alert keywords (`[!NOTE]`, `[!WARNING]`) are not
+  translated. Examples keep their documentation names and addresses.
+
+**Language.**
+
+- Address the reader as "Sie". Steps in the imperative with "Sie": "Wählen Sie **New job**."
+- Console labels, menu paths and buttons stay English, in bold, exactly as the console shows them:
+  **Backup Infrastructure → Repositories**, **Add repository**. The sentence around them is German.
+- IT German, as administrators speak: the established English terms where they are common, German where it is natural.
+  Use the table below; one term per thing throughout.
+- Short sentences, as in English. No vendor names, as in English.
+
+| English | German |
+|---|---|
+| backup (noun), back up | Backup (das), sichern |
+| backup job, copy job, tape job | Backup-Job, Copy-Job, Tape-Job |
+| restore (noun), restore (verb) | Restore (der), wiederherstellen |
+| restore point | Restore-Point (Plural Restore-Points) |
+| file-level restore | Datei-Restore |
+| instant recovery | Instant Recovery |
+| repository, scale-out repository, extent | Repository (das; Plural Repositories), Scale-out-Repository, Extent |
+| snapshot, shadow copy | Snapshot, Schattenkopie |
+| chain, full, incremental, active full | Kette, Vollbackup, inkrementell, Active Full |
+| retention | Aufbewahrung |
+| change tracking (CBT) | Änderungsverfolgung (CBT) |
+| application-consistent, crash-consistent | anwendungskonsistent, absturzkonsistent |
+| guest agent, guest processing | Gast-Agent, Gastverarbeitung |
+| credentials, key ring | Zugangsdaten, Schlüsselbund |
+| object group | Objektgruppe |
+| schedule, catch-up | Zeitplan, Nachholsicherung |
+| proxy, session, pool, host, datastore, namespace, cluster, tape | unchanged: Proxy, Session, Pool, Host, Datastore, Namespace, Cluster, Tape |
+| deduplication, encryption, throughput | Deduplizierung, Verschlüsselung, Durchsatz |
+| publish (a SQL Server database) | bereitstellen; the glossary entry is "Bereitstellen (Publish)" |
+| manual, page help, tour, glossary | Handbuch, Seitenhilfe, Tour, Glossar |
+| roles: Administrator, Operator, Restore operator, SQL publisher | unchanged, as the console names them |

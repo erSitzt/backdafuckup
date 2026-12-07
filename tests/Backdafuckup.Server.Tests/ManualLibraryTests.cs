@@ -156,4 +156,43 @@ public sealed class ManualLibraryTests
         Assert.Equal("Backup jobs", library.For("fr").Chapter("backup-jobs")!.Title);
         Assert.Equal("en", library.For("fr").Language);
     }
+
+    [Fact]
+    public void A_translated_heading_keeps_the_English_id_it_names_and_shows_only_its_text()
+    {
+        var files = new Dictionary<string, string>(Files)
+        {
+            ["de/backup-jobs.md"] = "---\naudience: [administrator, operator]\ngroup: back-up\norder: 20\ntranslated-from: 0123456789ab\n---\n# Backup-Jobs\n\n"
+                                    + "## Einen Backup-Job anlegen {#create-a-backup-job}\n\nSchritte.\n\n### Zeitplan {#schedule}\n\nTäglich.\n\n"
+                                    + "## Einen Job sofort starten {#run-a-job-now}\n\nSiehe [oben](#create-a-backup-job) und `{#kein-id}` im Text.\n\n## Backups & Restore {#backups--restore}\n\nMehr.\n",
+            ["de/glossary.md"] = "---\naudience: [everyone]\ngroup: reference\n---\n# Glossar\n\n## Änderungsverfolgung (CBT) {#cbt}\n\nDer Hypervisor merkt sich, was sich geändert hat.\n\n## NBD {#nbd}\n\nNetwork Block Device.\n",
+            ["de/pages/jobs.md"] = "---\nroutes: [/jobs]\nmanual: backup-jobs#run-a-job-now\n---\n# Backup Jobs\n\nWas gesichert wird.\n\n## Alle {#everyone}\n- **Last result** ansehen.\n\n## Operator {#operator}\n- Der Play-Knopf startet einen Job.\n",
+            ["de/tour.md"] = "---\ntranslated-from: 0123456789ab\n---\n# Tour\n\n## Willkommen {#welcome}\n\nDas ist die Konsole.\n\n## Backup-Jobs {#backup-jobs}\n\nWas gesichert wird.\n",
+        };
+        var manual = new ManualLibrary(files).For("de");
+        Assert.Empty(manual.Problems);
+        var jobs = manual.Chapters.Single(c => c.Slug == "backup-jobs");
+        Assert.Equal([("create-a-backup-job", "Einen Backup-Job anlegen"), ("schedule", "Zeitplan"), ("run-a-job-now", "Einen Job sofort starten"), ("backups--restore", "Backups & Restore")],
+            jobs.Headings.Select(h => (h.Id, h.Text)));
+        Assert.True(manual.Resolves("backup-jobs", "run-a-job-now"));
+        Assert.Contains("Schritte.", manual.Chapter("backup-jobs", "create-a-backup-job")!.Html, StringComparison.Ordinal);
+        Assert.Contains("<code>{#kein-id}</code>", manual.Chapter("backup-jobs")!.Html, StringComparison.Ordinal);
+        Assert.DoesNotContain("{#", string.Join("", jobs.Headings.Select(h => h.Text)), StringComparison.Ordinal);
+        Assert.Equal([("cbt", "Änderungsverfolgung (CBT)"), ("nbd", "NBD")], manual.Glossary.Select(t => (t.Id, t.Term)));
+        Assert.Equal([("welcome", "Willkommen"), ("backup-jobs", "Backup-Jobs")], manual.Tour.Select(t => (t.Id, t.Title)));
+        var page = Assert.Single(manual.Pages);
+        Assert.Equal([HelpAudiences.Everyone, HelpAudiences.Operator], page.Tips.Select(t => t.Audience));
+        Assert.Contains(manual.Search("Zeitplan"), h => h.Slug == "backup-jobs" && h.Anchor == "schedule" && h.Title == "Zeitplan");
+    }
+
+    [Fact]
+    public void Groups_and_audiences_are_named_in_the_manual_s_language()
+    {
+        Assert.Equal(("Start here", "Erste Schritte"), (HelpGroups.Display(HelpGroups.Start), HelpGroups.Display(HelpGroups.Start, "de")));
+        Assert.Equal("Installation und Referenz", HelpGroups.Display(HelpGroups.Reference, "de-DE"));
+        Assert.Equal(("As restore operator", "Als Restore operator"), (HelpAudiences.Caption(HelpAudiences.RestoreOperator), HelpAudiences.Caption(HelpAudiences.RestoreOperator, "de")));
+        Assert.Equal(("As everyone", "Für alle"), (HelpAudiences.Caption(HelpAudiences.Everyone, "en"), HelpAudiences.Caption(HelpAudiences.Everyone, "de")));
+        Assert.Equal([new HelpLanguageOptionDto("en", "English"), new HelpLanguageOptionDto("de", "Deutsch")],
+            new ManualLibrary(new Dictionary<string, string>(Files) { ["de/index.md"] = Files["index.md"] }).LanguageOptions);
+    }
 }

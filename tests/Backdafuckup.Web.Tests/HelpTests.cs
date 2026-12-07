@@ -39,8 +39,8 @@ public sealed class HelpTests : BunitContext
         Services.AddMudServices();
         Services.AddSingleton(new ApiClient(new HttpClient(_api) { BaseAddress = new Uri("https://localhost/") }));
         Services.AddScoped<HelpState>();
-        _api.Answers["api/help/bundle"] = Bundle;
-        _api.Answers["api/help/chapters/backup-jobs?section=run-a-job-now"] = new HelpChapterDto("backup-jobs", "Backup jobs", [HelpAudiences.Operator], HelpGroups.BackUp,
+        _api.Answers["api/help/bundle?lang=en"] = Bundle;
+        _api.Answers["api/help/chapters/backup-jobs?lang=en&section=run-a-job-now"] = new HelpChapterDto("backup-jobs", "Backup jobs", [HelpAudiences.Operator], HelpGroups.BackUp,
             "<h2 id=\"run-a-job-now\">Run a job now</h2><p>The play button.</p>", [new("run-a-job-now", "Run a job now", 2)], "run-a-job-now");
     }
 
@@ -83,6 +83,37 @@ public sealed class HelpTests : BunitContext
         Assert.Equal(audiences.Contains(HelpAudiences.Operator), cut.Markup.Contains("The play button runs a job.", StringComparison.Ordinal));
         Assert.Equal(audiences.Contains(HelpAudiences.Administrator), cut.Markup.Contains("New job", StringComparison.Ordinal));
         Assert.Equal(audiences.Contains(HelpAudiences.Operator), cut.Markup.Contains("As operator", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_manual_language_is_chosen_under_Your_Account_and_the_help_follows_it()
+    {
+        TestAuth.SignedIn(Services, UserRoles.Operator);
+        HelpLanguageOptionDto[] languages = [new("en", "English"), new("de", "Deutsch")];
+        _api.Answers["api/help/language"] = new HelpLanguageDto("en", languages);
+        _api.Answers["PUT api/help/language"] = new HelpLanguageDto("de", languages);
+        var german = new HelpPageTopicDto("jobs", "Backup Jobs", ["/jobs"], "<p>Was gesichert wird.</p>",
+            [new(HelpAudiences.Everyone, ["Siehe <strong>Last result</strong>."]), new(HelpAudiences.Operator, ["Der Play-Knopf startet einen Job."])], "backup-jobs#run-a-job-now");
+        _api.Answers["api/help/bundle?lang=de"] = Bundle with { Language = "de", Pages = [german, EditorTopic] };
+        Render<MudPopoverProvider>();
+        var account = Render<Backdafuckup.Web.Pages.Account>();
+        account.WaitForAssertion(() => Assert.Contains("Manual language", account.Markup, StringComparison.Ordinal));
+        var select = account.FindComponent<MudSelect<string>>();
+        Assert.Contains("English", account.Markup, StringComparison.Ordinal);
+
+        await account.InvokeAsync(() => select.Instance.ValueChanged.InvokeAsync("de"));
+        account.WaitForAssertion(() => Assert.Contains("api/help/bundle?lang=de", _api.Requests.Select(r => r[(r.IndexOf(' ') + 1)..])));
+        Assert.Contains("PUT api/help/language", _api.Requests);
+        var help = Services.GetRequiredService<HelpState>();
+        Assert.Equal("de", help.Language);
+
+        // The drawer shows the German page help with German captions.
+        Services.GetRequiredService<NavigationManager>().NavigateTo("/jobs");
+        help.ShowPage();
+        var drawer = Render<HelpDrawer>();
+        drawer.WaitForAssertion(() => Assert.Contains("Was gesichert wird.", drawer.Markup, StringComparison.Ordinal));
+        Assert.Contains("Als Operator", drawer.Markup, StringComparison.Ordinal);
+        Assert.DoesNotContain("As operator", drawer.Markup, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -190,12 +221,21 @@ public sealed class HelpTests : BunitContext
 
     private sealed class FakeApi : HttpMessageHandler
     {
+        /// <summary>Answers by path, or by "METHOD path" for a method of its own.</summary>
         public Dictionary<string, object> Answers { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>The requests in order, as "METHOD path".</summary>
+        public List<string> Requests { get; } = [];
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = Uri.UnescapeDataString(request.RequestUri!.PathAndQuery.TrimStart('/'));
-            return Task.FromResult(Answers.TryGetValue(path, out var answer)
+            lock (Requests)
+            {
+                Requests.Add($"{request.Method} {path}");
+            }
+
+            return Task.FromResult(Answers.TryGetValue($"{request.Method} {path}", out var answer) || Answers.TryGetValue(path, out answer)
                 ? new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(answer, answer.GetType()) }
                 : new HttpResponseMessage(HttpStatusCode.NotFound));
         }

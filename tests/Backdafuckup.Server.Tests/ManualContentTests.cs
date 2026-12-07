@@ -13,7 +13,13 @@ namespace Backdafuckup.Server.Tests;
 /// </summary>
 public sealed partial class ManualContentTests
 {
-    private static readonly ManualContent Manual = ManualLibrary.FromAssembly().For(null);
+    private static readonly ManualLibrary Library = ManualLibrary.FromAssembly();
+
+    private static readonly ManualContent Manual = Library.For(null);
+
+    /// <summary>The manual in every language it has (English first); the checks of links, terms and tour stops run on each.</summary>
+    internal static IEnumerable<ManualContent> EveryLanguage() =>
+        Library.Languages.OrderBy(l => l == ManualLibrary.DefaultLanguage ? 0 : 1).Select(l => Library.For(l));
 
     /// <summary>Public sites the manual may name; everything else that looks like a host name must be a documentation name.</summary>
     private static readonly string[] PublicSites = ["github.com", "microsoft.com", "microsoftonline.com", "amazonaws.com", "kubernetes.io", "xcp-ng.org", "docker.io", "docker.com", "coreos.com", "prometheus.io", "velero.io", "asp.net", "vsphere.local"];
@@ -25,9 +31,12 @@ public sealed partial class ManualContentTests
         var embedded = typeof(ManualLibrary).Assembly.GetManifestResourceNames()
             .Count(n => n.StartsWith(ManualLibrary.ResourcePrefix, StringComparison.Ordinal) && n.EndsWith(".md", StringComparison.Ordinal));
         Assert.Equal(onDisk, embedded);
-        Assert.Empty(Manual.Problems);
-        Assert.NotEmpty(Manual.Chapters);
-        Assert.NotEmpty(Manual.Glossary);
+        foreach (var manual in EveryLanguage())
+        {
+            Assert.True(manual.Problems.Count == 0, $"The manual in '{manual.Language}':\n{string.Join("\n", manual.Problems)}");
+            Assert.NotEmpty(manual.Chapters);
+            Assert.NotEmpty(manual.Glossary);
+        }
     }
 
     [Fact]
@@ -63,15 +72,18 @@ public sealed partial class ManualContentTests
         foreach (var file in Directory.GetFiles(web, "*.razor", SearchOption.AllDirectories).Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)))
         {
             var text = File.ReadAllText(file);
-            foreach (Match link in ManualLinkPattern().Matches(text))
+            foreach (var manual in EveryLanguage())
             {
-                var (slug, anchor) = ManualContent.SplitTarget(link.Groups[1].Value);
-                Assert.True(Manual.Resolves(slug, anchor), $"{Path.GetFileName(file)}: a link into the manual (ManualLink, Hint or EmptyState) to '{link.Groups[1].Value}', which the manual does not have.");
-            }
+                foreach (Match link in ManualLinkPattern().Matches(text))
+                {
+                    var (slug, anchor) = ManualContent.SplitTarget(link.Groups[1].Value);
+                    Assert.True(manual.Resolves(slug, anchor), $"{Path.GetFileName(file)}: a link into the manual (ManualLink, Hint or EmptyState) to '{link.Groups[1].Value}', which the manual in '{manual.Language}' does not have.");
+                }
 
-            foreach (Match term in TermPattern().Matches(text))
-            {
-                Assert.True(Manual.Glossary.Any(t => t.Id == term.Groups[1].Value), $"{Path.GetFileName(file)}: Term '{term.Groups[1].Value}' is no glossary entry.");
+                foreach (Match term in TermPattern().Matches(text))
+                {
+                    Assert.True(manual.Glossary.Any(t => t.Id == term.Groups[1].Value), $"{Path.GetFileName(file)}: Term '{term.Groups[1].Value}' is no glossary entry of the manual in '{manual.Language}'.");
+                }
             }
         }
     }
@@ -79,11 +91,14 @@ public sealed partial class ManualContentTests
     [Fact]
     public void Every_getting_started_step_links_to_a_manual_section()
     {
-        Assert.All(GettingStarted.Steps, s =>
+        foreach (var manual in EveryLanguage())
         {
-            var (slug, anchor) = ManualContent.SplitTarget(s.Manual);
-            Assert.True(Manual.Resolves(slug, anchor), $"getting-started step {s.Id} links to '{s.Manual}', which the manual does not have.");
-        });
+            Assert.All(GettingStarted.Steps, s =>
+            {
+                var (slug, anchor) = ManualContent.SplitTarget(s.Manual);
+                Assert.True(manual.Resolves(slug, anchor), $"getting-started step {s.Id} links to '{s.Manual}', which the manual in '{manual.Language}' does not have.");
+            });
+        }
     }
 
     [Fact]
@@ -101,15 +116,18 @@ public sealed partial class ManualContentTests
             Assert.True(link.Value.Contains("data-tour=", StringComparison.Ordinal), $"The menu entry {link.Value} has no data-tour.");
         }
 
-        var stops = Manual.Tour.Select(s => s.Id).ToList();
-        Assert.True(stops.Count >= 3, "The tour needs a first and a last stop and stops between them.");
         var targets = DataTourPattern().Matches(layout + menu).Select(m => m.Groups[1].Value).Distinct().ToList();
-        Assert.All(targets, t => Assert.True(stops.Contains(t), $"data-tour=\"{t}\" has no stop in docs/manual/tour.md."));
-        Assert.All(stops.Skip(1).SkipLast(1), s => Assert.True(targets.Contains(s), $"The tour stop '{s}' has no element with data-tour=\"{s}\"."));
-
-        // The full menu's stops come in the tour in the order of the menu.
         var inMenu = DataTourPattern().Matches(full).Select(m => m.Groups[1].Value).Distinct().ToList();
-        Assert.Equal(inMenu, stops.Where(inMenu.Contains).ToList());
+        foreach (var manual in EveryLanguage())
+        {
+            var stops = manual.Tour.Select(s => s.Id).ToList();
+            Assert.True(stops.Count >= 3, "The tour needs a first and a last stop and stops between them.");
+            Assert.All(targets, t => Assert.True(stops.Contains(t), $"data-tour=\"{t}\" has no stop in the tour of the manual in '{manual.Language}'."));
+            Assert.All(stops.Skip(1).SkipLast(1), s => Assert.True(targets.Contains(s), $"The tour stop '{s}' ({manual.Language}) has no element with data-tour=\"{s}\"."));
+
+            // The full menu's stops come in the tour in the order of the menu.
+            Assert.Equal(inMenu, stops.Where(inMenu.Contains).ToList());
+        }
     }
 
     [Fact]

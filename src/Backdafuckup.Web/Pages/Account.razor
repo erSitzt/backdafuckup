@@ -2,6 +2,7 @@
 @inject ApiClient Api
 @inject AuthState Auth
 @inject ISnackbar Snackbar
+@inject HelpState Help
 
 <PageTitle>Your Account – backdafuckup</PageTitle>
 <PageHeader Title="Your Account"Description="@($"Signed in as {Auth.User?.UserName} with the role {UserRoles.Display(Auth.Role)}.")" />
@@ -16,11 +17,47 @@
     <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrEmpty(_current) || string.IsNullOrEmpty(_new) || _new != _repeat)" OnClick="ChangeAsync">Change password</MudButton>
 </MudPaper>
 
+@if (Help.Languages.Count > 1)
+{
+    <MudPaper Class="pa-4 mt-4" Elevation="1" Style="max-width:520px">
+        <MudText Typo="Typo.h6" Class="mb-2">Manual language</MudText>
+        <MudSelect T="string" Value="@Help.Language" ValueChanged="LanguageAsync" Label="Manual and page help in" Variant="Variant.Outlined" Disabled="_switching"
+                   ToStringFunc="@(code => Help.Languages.FirstOrDefault(l => l.Code == code)?.Name ?? code)" Class="mb-3" data-testid="manual-language">
+            @foreach (var language in Help.Languages)
+            {
+                <MudSelectItem Value="@language.Code">@language.Name</MudSelectItem>
+            }
+        </MudSelect>
+        <Hint Manual="users-and-roles#choose-the-manuals-language">Applies on every device you sign in on. The console itself stays in English.</Hint>
+    </MudPaper>
+}
+
 @code {
     private string? _current;
     private string? _new;
     private string? _repeat;
     private bool _busy;
+    private bool _switching;
+
+    protected override async Task OnInitializedAsync() => await Help.LoadAsync();
+
+    private async Task LanguageAsync(string language)
+    {
+        _switching = true;
+        try
+        {
+            await Help.SetLanguageAsync(language);
+            Snackbar.Add($"The manual is now in {Help.Languages.FirstOrDefault(l => l.Code == Help.Language)?.Name ?? Help.Language}.", Severity.Success);
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _switching = false;
+        }
+    }
 
     private async Task ChangeAsync()
     {

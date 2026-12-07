@@ -127,6 +127,15 @@ The audit log records it. The name of an Active Directory or identity provider u
 Your other sign-ins end; this one goes on. Users of Active Directory or an identity provider change their password
 there.
 
+### Choose the manual's language
+
+The manual, the help of each page and the guided tour are also in German. The console itself stays in English.
+
+1. Select your name in the top bar. The page **Your Account** opens.
+2. Under **Manual language**, choose **Deutsch** or **English**.
+
+The help switches at once. The choice is stored with your user, so it applies on every device you sign in on.
+
 ## Object groups
 
 An object group is a set of VMs, computers and SQL Server instances. A role on a group holds on these objects only. For

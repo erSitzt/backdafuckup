@@ -41,7 +41,7 @@
                     {
                         @if (tips.Audience != HelpAudiences.Everyone)
                         {
-                            <div class="help-audience">As @HelpAudiences.Display(tips.Audience).ToLowerInvariant()</div>
+                            <div class="help-audience">@HelpAudiences.Caption(tips.Audience, Help.Language)</div>
                         }
                         <ul class="manual help-tips">
                             @foreach (var tip in tips.Html)

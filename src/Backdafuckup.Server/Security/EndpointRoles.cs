@@ -97,6 +97,8 @@ public static class EndpointRoles
         ["GET /api/help/search"] = Security.Policies.SignedIn,
         ["GET /api/help/tour"] = Security.Policies.SignedIn, // the caller's own tour flag
         ["PUT /api/help/tour"] = Security.Policies.SignedIn, // the caller's own tour flag
+        ["GET /api/help/language"] = Security.Policies.SignedIn, // the caller's own manual language
+        ["PUT /api/help/language"] = Security.Policies.SignedIn, // the caller's own manual language
         // home
         ["GET /api/home"] = Security.Policies.ReadOnly, // the home screen's cards (every VM and job; roles on groups only get their own pages)
         ["DELETE /api/home/layout"] = Security.Policies.SignedIn, // the caller's own home screen

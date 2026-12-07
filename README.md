@@ -136,6 +136,7 @@ The log prints the setup token for the first administrator. Lab tests against a 
 ## Documentation
 
 - **User manual:** `docs/manual/`, also in the console under **Help**. How it is written: `docs/manual-style.md`.
+  The German version is in `docs/manual/de/`; each user picks the language under **Your Account**.
 - **Developer reference:** how it works inside, in `docs/internals.md`.
 - **Product:** mission, roadmap, tech stack and integration policy in `agent-os/product/`.
 - **Specs:** `agent-os/specs/`.

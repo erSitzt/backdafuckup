@@ -64,6 +64,22 @@ public sealed partial class ApiIntegrationTests
         Assert.False((await Read<HelpTourStateDto>(reader.GetAsync("/api/help/tour", Ct))).Seen);
         await Ok(admin.PutAsJsonAsync("/api/help/tour", new HelpTourStateDto(false), Ct));
         Assert.False((await Read<HelpTourStateDto>(admin.GetAsync("/api/help/tour", Ct))).Seen);
+
+        // The manual's language: English by default, German for this user only (on every device), an unknown one refused.
+        var language = await Read<HelpLanguageDto>(admin.GetAsync("/api/help/language", Ct));
+        Assert.Equal("en", language.Language);
+        Assert.Equal([new HelpLanguageOptionDto("en", "English"), new HelpLanguageOptionDto("de", "Deutsch")], language.Languages);
+        Assert.Equal("de", (await Read<HelpLanguageDto>(admin.PutAsJsonAsync("/api/help/language", new HelpLanguageDto("de"), Ct))).Language);
+        Assert.Equal("de", (await Read<HelpLanguageDto>(admin.GetAsync("/api/help/language", Ct))).Language);
+        Assert.Equal("en", (await Read<HelpLanguageDto>(reader.GetAsync("/api/help/language", Ct))).Language);
+        var refused = await admin.PutAsJsonAsync("/api/help/language", new HelpLanguageDto("fr"), Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Contains("no language 'fr'", await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal("de", (await Read<HelpBundleDto>(admin.GetAsync("/api/help/bundle?lang=de", Ct))).Language);
+        Assert.Equal("en", (await Read<HelpBundleDto>(admin.GetAsync("/api/help/bundle", Ct))).Language);
+        Assert.Equal("en", (await Read<HelpLanguageDto>(admin.PutAsJsonAsync("/api/help/language", new HelpLanguageDto("en"), Ct))).Language);
+        Assert.Equal("en", (await Read<HelpLanguageDto>(admin.GetAsync("/api/help/language", Ct))).Language);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/help/language", Ct)).StatusCode);
     }
 
     [Fact]

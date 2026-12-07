@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 using Backdafuckup.Contracts;
 using Markdig;
 using Markdig.Extensions.AutoIdentifiers;
@@ -95,6 +96,18 @@ public sealed class ManualLibrary
     /// <summary>The languages the manual has (English always).</summary>
     public IReadOnlyList<string> Languages => [.. _languages.Keys.Order(StringComparer.Ordinal)];
 
+    /// <summary>The manual's languages, each named in itself, English first.</summary>
+    public IReadOnlyList<HelpLanguageOptionDto> LanguageOptions =>
+        [.. Languages.OrderBy(l => l == DefaultLanguage ? 0 : 1).ThenBy(l => l, StringComparer.Ordinal).Select(l => new HelpLanguageOptionDto(l, NativeName(l)))];
+
+    /// <summary>A language's name in itself; the code for one without a name here.</summary>
+    public static string NativeName(string language) => language switch
+    {
+        "en" => "English",
+        "de" => "Deutsch",
+        _ => language,
+    };
+
     /// <summary>The manual in <paramref name="language"/> (two letters, or a culture such as de-DE), English where a file is not translated.</summary>
     public ManualContent For(string? language)
     {
@@ -145,7 +158,7 @@ public sealed class ManualLibrary
 }
 
 /// <summary>The manual in one language, parsed and rendered once.</summary>
-public sealed class ManualContent
+public sealed partial class ManualContent
 {
     public const string IndexSlug = "index";
     public const string GlossarySlug = "glossary";
@@ -183,6 +196,7 @@ public sealed class ManualContent
 
             var (front, body) = FrontMatter.Split(text);
             var doc = Markdown.Parse(body, Pipeline);
+            ExplicitIds(doc);
             Rewrite(doc, path);
             var title = TakeTitle(doc);
             if (path.StartsWith(PagesFolder, StringComparison.OrdinalIgnoreCase))
@@ -378,9 +392,9 @@ public sealed class ManualContent
         var tips = new List<HelpTipsDto>();
         foreach (var section in Sections(doc, 2))
         {
-            if (HelpAudiences.FromHeading(section.Title) is not { } audience)
+            if (HelpAudiences.FromId(section.Id) is not { } audience)
             {
-                _problems.Add($"{path}: section '{section.Title}' is not an audience (Everyone, SQL publisher, Restore operator, Operator, Administrator).");
+                _problems.Add($"{path}: section '{section.Title}' is not an audience (Everyone, SQL publisher, Restore operator, Operator, Administrator); its id is '{section.Id}', and a translation keeps the English one with {{#id}}.");
                 continue;
             }
 
@@ -547,6 +561,37 @@ public sealed class ManualContent
 
         return string.Join('/', parts);
     }
+
+    /// <summary>
+    /// A heading that ends with <c>{#id}</c> gets that id instead of the one made from its text, and the mark is taken out
+    /// of its text. Translations keep the English ids this way, so links, glossary terms and tour stops still find them.
+    /// Only an id is taken (no other attributes, unlike Markdig's generic attributes).
+    /// </summary>
+    private static void ExplicitIds(MarkdownDocument doc)
+    {
+        foreach (var heading in doc.Descendants<HeadingBlock>())
+        {
+            if (heading.Inline?.LastChild is not LiteralInline literal || ExplicitId().Match(literal.Content.ToString()) is not { Success: true } mark)
+            {
+                continue;
+            }
+
+            var text = literal.Content.ToString()[..mark.Index];
+            if (text.Length == 0)
+            {
+                literal.Remove();
+            }
+            else
+            {
+                literal.Content = new Markdig.Helpers.StringSlice(text);
+            }
+
+            heading.GetAttributes().Id = mark.Groups[1].Value;
+        }
+    }
+
+    [GeneratedRegex(@"\s*\{#([a-z0-9_][a-z0-9_-]*)\}\s*$")]
+    private static partial Regex ExplicitId();
 
     /// <summary>The first level-1 heading's text; it is taken out of the document (the console shows the title itself).</summary>
     private static string? TakeTitle(MarkdownDocument doc)
