@@ -219,6 +219,18 @@ runbook section U. Found and fixed on the way:
 The workflow installs Inno Setup 6.7.4 from the publisher's GitHub release, checked by hash, instead of Chocolatey
 (which may install a newer major version).
 
+Dry runs on GitHub, 2026-12-08, with the signing secrets set (the certificate in `installer/signing`):
+- run 1: the proxy-to-proxy integration test failed on the fast runner: an edge's active time was rounded to a tenth of
+  a second and showed 0 for a 24 ms read; now milliseconds (`3165c13`);
+- run 2: tests green; the agent's signing step mounted the relative output folder, which docker took for a volume
+  name; the folder is now absolute (`de7e3a2`), and a dry run may leave the tests out;
+- run 3: green, every program, the agent, the VSS DLL, tape-recover and the setup signed with a timestamp;
+  `SHA256SUMS.txt` matches. On a plain Windows Server 2025 in a network without HTTPS inspection (runbook U9) the setup
+  downloaded PostgreSQL, but initdb ended with 0xC0000135: the EDB binaries need the Visual C++ runtime, which the lab
+  SQL server had from SQL Server; the setup now carries Microsoft's installer for it and runs it only then (`9263f4a`);
+- run 4: green; its setup installed the runtime, PostgreSQL and the server in 58 s; first sign-in; the update check
+  reached GitHub (no release yet).
+
 ### Task 5: The first release
 
 Ask the user, then tag `v0.3.0` on main and push the tag. Check the release page, the checksums, and the update check of
