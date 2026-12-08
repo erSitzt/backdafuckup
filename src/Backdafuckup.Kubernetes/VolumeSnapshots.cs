@@ -432,8 +432,8 @@ internal sealed class VolumeSnapshotFlow(IKubernetes client, string cluster, IOp
     }
 
     internal static string Bytes(long bytes) => bytes >= 1L << 30
-        ? string.Create(CultureInfo.InvariantCulture, $"{bytes / (double)(1L << 30):0.0} GiB")
-        : string.Create(CultureInfo.InvariantCulture, $"{bytes / (double)(1L << 20):0.0} MiB");
+        ? string.Create(CultureInfo.CurrentCulture, $"{bytes / (double)(1L << 30):0.0} GiB")
+        : string.Create(CultureInfo.CurrentCulture, $"{bytes / (double)(1L << 20):0.0} MiB");
 
     private static string Source(string ns, string claim) => JsonSerializer.Serialize(new { source = $"{ns}/{claim}" });
 

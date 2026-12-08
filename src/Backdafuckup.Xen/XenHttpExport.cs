@@ -252,6 +252,6 @@ internal static class XenFormat
             unit++;
         }
 
-        return unit == 0 ? $"{bytes} B" : $"{value.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)} {units[unit]}";
+        return unit == 0 ? $"{bytes} B" : $"{value.ToString("0.0", System.Globalization.CultureInfo.CurrentCulture)} {units[unit]}";
     }
 }

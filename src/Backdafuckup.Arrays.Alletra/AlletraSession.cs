@@ -191,7 +191,7 @@ internal sealed class AlletraSession(AlletraClient client, ArrayConnectionSettin
                 ?? throw new AlletraException($"Array {client.Endpoint}: snapshot {name} of {source.Name} was created, but the array does not show it.");
             var snapshot = new ArraySnapshot(volume.Uid, volume.Id, volume.Name, volume.Wwn, source.Uid, source.Id, source.Name, DateTimeOffset.UtcNow.AddSeconds(expiry));
             await ledger.UpdateAsync(artifact, ArtifactState.Active, volume.Uid, cancellationToken).ConfigureAwait(false);
-            log.Info($"Array snapshot {name} of {source.Name} on {Info.Name} ({client.Endpoint}) in {watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s " +
+            log.Info($"Array snapshot {name} of {source.Name} on {Info.Name} ({client.Endpoint}) in {watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.CurrentCulture)} s " +
                      $"({(request.ReadOnly ? "read-only" : "read-write")}, expires {snapshot.ExpiresUtc:yyyy-MM-dd HH:mm} UTC unless extended).");
             snapshots.Add(snapshot);
         }

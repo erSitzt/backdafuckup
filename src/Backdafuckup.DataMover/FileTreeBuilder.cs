@@ -284,7 +284,7 @@ public sealed class FileTreeBuilder(IRepositoryWriter writer, int chunkSize)
             : $"{StallTimeout.TotalSeconds.ToString("0", CultureInfo.InvariantCulture)} second(s)";
         return new TimeoutException(
             $"The mover has sent nothing new for {minutes}: it is at {at}, after {LastHeartbeat?.Entries ?? Files:N0} entries and " +
-            $"{(Bytes / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture)} MB read. A hung NFS server, or a file whose read does not return?");
+            $"{(Bytes / 1048576.0).ToString("0.0", CultureInfo.CurrentCulture)} MB read. A hung NFS server, or a file whose read does not return?");
     }
 
     /// <summary>A file the mover found unchanged: its content comes from the previous tree, where it must be as the mover says.</summary>

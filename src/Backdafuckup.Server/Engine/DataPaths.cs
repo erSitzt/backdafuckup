@@ -584,12 +584,12 @@ public sealed class DataPathRecorder
             {
                 // A link that runs near its speed limits the session, whatever the stages measure.
                 bottleneck = links.Id;
-                reason = $"{Name(nodes, links.From)} → {Name(nodes, links.To)}, link {links.LinkUse!.Value.ToString("P0", CultureInfo.InvariantCulture)} used";
+                reason = $"{Name(nodes, links.From)} → {Name(nodes, links.To)}, link {links.LinkUse!.Value.ToString("P0", CultureInfo.CurrentCulture)} used";
             }
             else if (candidates.FirstOrDefault() is { Id: not null } top && top.Busy >= BottleneckThreshold)
             {
                 bottleneck = top.Id;
-                reason = $"{top.Label}, {top.Busy.ToString("P0", CultureInfo.InvariantCulture)} busy";
+                reason = $"{top.Label}, {top.Busy.ToString("P0", CultureInfo.CurrentCulture)} busy";
             }
         }
 

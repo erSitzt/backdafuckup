@@ -1,4 +1,6 @@
+using System.Globalization;
 using Backdafuckup.Contracts;
+using Backdafuckup.Server.Engine;
 
 namespace Backdafuckup.Server.Tests;
 
@@ -49,5 +51,26 @@ public sealed class TransferMetricsTests
         Assert.Equal(0.8, combined.SourceLoad, 3);
         Assert.Equal(0.2, combined.TargetLoad, 3);
         Assert.Equal("Source", combined.Bottleneck);
+    }
+
+    [Fact]
+    public void Sizes_rates_and_ratios_in_texts_follow_the_server_culture()
+    {
+        var culture = CultureInfo.CurrentCulture;
+        try
+        {
+            // 1,038,526,054 bytes are 990.4 MiB: a German server writes a decimal comma, as {count:N0} already groups with dots.
+            CultureInfo.CurrentCulture = new CultureInfo("de-DE");
+            Assert.Equal("990,4 MB", VmBackupTask.Format(1038526054));
+            Assert.Equal("990,4 MB/s", MetricsText.Rate(1038526054));
+            Assert.Equal("2,5x", MetricsText.Ratio(2.5));
+
+            CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+            Assert.Equal("990.4 MB", VmBackupTask.Format(1038526054));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
     }
 }

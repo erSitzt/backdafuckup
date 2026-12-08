@@ -60,10 +60,10 @@ public static class MetricsText
     {
         null => "–",
         double.PositiveInfinity => "∞ (all data already stored)",
-        { } r => r.ToString("0.0", CultureInfo.InvariantCulture) + "x",
+        { } r => r.ToString("0.0", CultureInfo.CurrentCulture) + "x",
     };
 
-    public static string Percent(double load) => (load * 100).ToString("0", CultureInfo.InvariantCulture) + "%";
+    public static string Percent(double load) => (load * 100).ToString("0", CultureInfo.CurrentCulture) + "%";
 
     public static string Duration(double seconds)
     {

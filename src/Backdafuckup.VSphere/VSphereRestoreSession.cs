@@ -702,8 +702,8 @@ internal sealed partial class VSphereRestoreSession : IVmRestoreSession
     }
 
     private static string Bytes(long bytes) => bytes >= 1L << 30
-        ? (bytes / (double)(1L << 30)).ToString("0.#", CultureInfo.InvariantCulture) + " GiB"
-        : (bytes / (double)(1L << 20)).ToString("0.#", CultureInfo.InvariantCulture) + " MiB";
+        ? (bytes / (double)(1L << 30)).ToString("0.#", CultureInfo.CurrentCulture) + " GiB"
+        : (bytes / (double)(1L << 20)).ToString("0.#", CultureInfo.CurrentCulture) + " MiB";
 
     /// <summary>
     /// Writes a restored disk through the proxy: only the image's data regions, in pieces of up to 1 MiB, several at once;

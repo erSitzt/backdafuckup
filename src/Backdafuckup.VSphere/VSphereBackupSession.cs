@@ -192,7 +192,7 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
         _released = true;
         _finished = true;
         ReleaseDuration = watch.Elapsed;
-        log.Info($"Snapshot of {VmInfo.Name} removed before its disks are read ({watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s); " +
+        log.Info($"Snapshot of {VmInfo.Name} removed before its disks are read ({watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.CurrentCulture)} s); " +
                  "changed block tracking keeps its change ids for the next backup.");
     }
 
@@ -279,7 +279,7 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
                 toolsResult = windows
                     ? new GuestFreezeResult(true, "quiesced by VMware Tools (VSS in the guest)", TimeSpan.Zero, watch.Elapsed, [])
                     : new GuestFreezeResult(false, "VMware Tools froze the file systems (fsfreeze): file-system-consistent, but applications were not asked to flush their data.", TimeSpan.Zero, watch.Elapsed, []);
-                var seconds = watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture);
+                var seconds = watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.CurrentCulture);
                 if (windows)
                 {
                     log.Info($"{vm.Name}: snapshot quiesced by VMware Tools (VSS in the guest) in {seconds} s.");
@@ -314,7 +314,7 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
         {
             var snapshotDevices = (await vim.RetrievePropertiesAsync([snapshot], ["config.hardware.device"], cancellationToken).ConfigureAwait(false)).FirstOrDefault()?["config.hardware.device"];
             var disks = SnapshotDisks(snapshotDevices, devices).Where(d => usable.Any(u => u.DeviceKey == d.DeviceKey)).ToList();
-            log.Info($"Snapshot {VSphereInventory.SnapshotName} of {vm.Name} created in {watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s: " +
+            log.Info($"Snapshot {VSphereInventory.SnapshotName} of {vm.Name} created in {watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.CurrentCulture)} s: " +
                 $"{disks.Count} disk(s) on {string.Join(", ", datastores.Select(d => d.Name).Distinct(StringComparer.Ordinal))}.");
             var metadata = new VmMetadataBlob(VSphereArtifactKinds.MetadataFormat, JsonSerializer.SerializeToUtf8Bytes(new VSphereConfig(
                 vm.Name, vm.InstanceUuid, vm.BiosUuid, row.Str("config.guestId"), vm.GuestName, row.Str("config.version"), row.Str("config.firmware"), vm.VCpus,
@@ -409,7 +409,7 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
             Func<CancellationToken, Task<IDiskReader>>? tunnel = deferred ? ct => proxyDisk.OpenReaderAsync(connections, inFlight, ct) : null;
             _telemetry?.HotAdd(_datastores.FirstOrDefault(d => d.Id == info.DatastoreId).Name ?? info.DatastoreId ?? string.Empty, proxy.Proxy.Name, watch.Elapsed);
             _log.Info($"{disk.Name} of {VmInfo.Name}: hot-added to proxy {proxy.Proxy.Name} (VM {proxy.VmName} on {proxy.HostName}, SCSI {slot.Bus}:{slot.Unit}) in " +
-                $"{watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s; {(direct ? $"{proxyDisk.Description} is backed up there, into the repository it holds" : $"reading {proxyDisk.Description}")}.");
+                $"{watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.CurrentCulture)} s; {(direct ? $"{proxyDisk.Description} is backed up there, into the repository it holds" : $"reading {proxyDisk.Description}")}.");
             var opened = new HotAddReader(this, reader, tunnel, proxyDisk, proxy, slot, deviceKey.Value, info, artifact.Value);
             lock (_readers)
             {
@@ -455,7 +455,7 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
         await RemoveSnapshotAsync(Vim, _snapshot, VmInfo.Name, log, cancellationToken).ConfigureAwait(false);
         await _ledger.UpdateAsync(_snapshotArtifact, ArtifactState.Done, null, CancellationToken.None).ConfigureAwait(false);
         _finished = true;
-        log.Info($"Snapshot of {VmInfo.Name} removed in {watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s.");
+        log.Info($"Snapshot of {VmInfo.Name} removed in {watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.CurrentCulture)} s.");
     }
 
     public async ValueTask DisposeAsync()

@@ -996,8 +996,8 @@ public sealed class InstantRecoverySessionRunner(
     }
 
     private static string Bytes(long bytes) => bytes >= 1L << 30
-        ? (bytes / (double)(1L << 30)).ToString("0.#", CultureInfo.InvariantCulture) + " GiB"
-        : (bytes / (double)(1L << 20)).ToString("0.#", CultureInfo.InvariantCulture) + " MiB";
+        ? (bytes / (double)(1L << 30)).ToString("0.#", CultureInfo.CurrentCulture) + " GiB"
+        : (bytes / (double)(1L << 20)).ToString("0.#", CultureInfo.CurrentCulture) + " MiB";
 
     /// <summary>The VMs wait on their datastore until the NFS server listens again; until then the reason is logged, and tried again.</summary>
     private async Task WaitForNfsAsync(InstantRecoveryEntity recovery, IOperationLog log, CancellationToken cancellationToken)

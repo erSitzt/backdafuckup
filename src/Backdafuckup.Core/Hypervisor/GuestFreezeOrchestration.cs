@@ -85,5 +85,5 @@ public static class GuestFreezeOrchestration
         }
     }
 
-    private static string Seconds(TimeSpan time) => time.TotalSeconds.ToString("0.0 s", CultureInfo.InvariantCulture);
+    private static string Seconds(TimeSpan time) => time.TotalSeconds.ToString("0.0 s", CultureInfo.CurrentCulture);
 }

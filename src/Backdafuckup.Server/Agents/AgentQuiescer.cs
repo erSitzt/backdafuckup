@@ -273,7 +273,7 @@ public sealed class AgentQuiescer(
         .SelectMany(i => (i.Error is null ? [] : new[] { $"{i.Name}: {i.Error}" })
             .Concat(i.Databases.Where(d => d.State is SqlSnapshotStates.Failed or SqlSnapshotStates.Skipped).Select(d => $"{i.Name}\\{d.Name}: {d.Reason ?? d.State}"))));
 
-    private static string Seconds1(TimeSpan time) => time.TotalSeconds.ToString("0.0 s", CultureInfo.InvariantCulture);
+    private static string Seconds1(TimeSpan time) => time.TotalSeconds.ToString("0.0 s", CultureInfo.CurrentCulture);
 
     /// <summary>
     /// Warnings about the transaction logs of databases in FULL or BULK_LOGGED recovery, where only log backups free the

@@ -97,8 +97,8 @@ public sealed record VmDiskSelection(bool SystemDiskOnly, IReadOnlyList<VmDiskRe
 
     private static string Size(long bytes) =>
         bytes >= 1L << 30
-            ? (bytes / (double)(1L << 30)).ToString("0.#", CultureInfo.InvariantCulture) + " GiB"
-            : (bytes / (double)(1L << 20)).ToString("0.#", CultureInfo.InvariantCulture) + " MiB";
+            ? (bytes / (double)(1L << 30)).ToString("0.#", CultureInfo.CurrentCulture) + " GiB"
+            : (bytes / (double)(1L << 20)).ToString("0.#", CultureInfo.CurrentCulture) + " MiB";
 }
 
 /// <summary>Why a disk is not in a restore point (<see cref="SnapshotDisk.Exclusion"/>, the manifest's reason).</summary>

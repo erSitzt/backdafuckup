@@ -595,8 +595,8 @@ internal sealed class XenBackupSession : IVmBackupSession, Backdafuckup.Core.Arr
             if (minPercent > 0 && percent < minPercent)
             {
                 throw new XenStorageSpaceException(
-                    $"Storage '{storage.Str("name_label")}' ({storage.Str("uuid")}) has only {percent.ToString("0.0", CultureInfo.InvariantCulture)} % free " +
-                    $"({XenFormat.Bytes(free)} of {XenFormat.Bytes(size)}); a snapshot needs at least {minPercent.ToString("0.#", CultureInfo.InvariantCulture)} % free there. " +
+                    $"Storage '{storage.Str("name_label")}' ({storage.Str("uuid")}) has only {percent.ToString("0.0", CultureInfo.CurrentCulture)} % free " +
+                    $"({XenFormat.Bytes(free)} of {XenFormat.Bytes(size)}); a snapshot needs at least {minPercent.ToString("0.#", CultureInfo.CurrentCulture)} % free there. " +
                     $"{vmName} was not snapshotted, so the running VMs keep that space. Free up space on the storage, or change Xen:MinStorageFreePercent.");
             }
 
@@ -605,16 +605,16 @@ internal sealed class XenBackupSession : IVmBackupSession, Backdafuckup.Core.Arr
             {
                 throw new XenStorageSpaceException(
                     $"Storage '{storage.Str("name_label")}' ({storage.Str("uuid")}) has {XenFormat.Bytes(free)} free; the snapshot with memory of {vmName} writes " +
-                    $"{XenFormat.Bytes(need)} RAM there and must leave {minPercent.ToString("0.#", CultureInfo.InvariantCulture)} % free. Free up space, give the VM another suspend storage, or back it up without memory.");
+                    $"{XenFormat.Bytes(need)} RAM there and must leave {minPercent.ToString("0.#", CultureInfo.CurrentCulture)} % free. Free up space, give the VM another suspend storage, or back it up without memory.");
             }
 
-            parts.Add($"'{storage.Str("name_label")}' ({percent.ToString("0.0", CultureInfo.InvariantCulture)} % free)");
+            parts.Add($"'{storage.Str("name_label")}' ({percent.ToString("0.0", CultureInfo.CurrentCulture)} % free)");
         }
 
         return parts.Count == 0 ? "no storage" : string.Join(", ", parts);
     }
 
-    private static string Seconds(TimeSpan time) => time.TotalSeconds.ToString("0.0 s", CultureInfo.InvariantCulture);
+    private static string Seconds(TimeSpan time) => time.TotalSeconds.ToString("0.0 s", CultureInfo.CurrentCulture);
 
     public async Task<ChangedExtents> GetChangedExtentsAsync(SnapshotDisk disk, ChangeToken? since, IOperationLog log, CancellationToken cancellationToken)
     {
@@ -1011,7 +1011,7 @@ internal sealed class XenBackupSession : IVmBackupSession, Backdafuckup.Core.Arr
         }
 
         ReleaseDuration = watch.Elapsed;
-        log.Info($"Snapshot of {Vm.Name} released before its disks are read (reduced to change tracking data in {watch.Elapsed.TotalSeconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)} s).");
+        log.Info($"Snapshot of {Vm.Name} released before its disks are read (reduced to change tracking data in {watch.Elapsed.TotalSeconds.ToString("0.0", System.Globalization.CultureInfo.CurrentCulture)} s).");
     }
 
     /// <summary>
@@ -1299,9 +1299,9 @@ internal sealed class XenBackupSession : IVmBackupSession, Backdafuckup.Core.Arr
     }
 
     private static string FormatBytes(long bytes) =>
-        bytes >= 1L << 30 ? (bytes / (double)(1L << 30)).ToString("0.0 GiB", CultureInfo.InvariantCulture)
-        : bytes >= 1L << 20 ? (bytes / (double)(1L << 20)).ToString("0.0 MiB", CultureInfo.InvariantCulture)
-        : (bytes / 1024).ToString("0 KiB", CultureInfo.InvariantCulture);
+        bytes >= 1L << 30 ? (bytes / (double)(1L << 30)).ToString("0.0 GiB", CultureInfo.CurrentCulture)
+        : bytes >= 1L << 20 ? (bytes / (double)(1L << 20)).ToString("0.0 MiB", CultureInfo.CurrentCulture)
+        : (bytes / 1024).ToString("0 KiB", CultureInfo.CurrentCulture);
 
     private sealed record DiskState(SnapshotDisk Disk, string SnapshotVdiRef, string SourceVdiRef, Guid Artifact, bool CbtJustEnabled)
     {

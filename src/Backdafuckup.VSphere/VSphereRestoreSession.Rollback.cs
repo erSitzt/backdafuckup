@@ -304,7 +304,7 @@ internal sealed partial class VSphereRestoreSession
             {
                 var watch = Stopwatch.StartNew();
                 await VSphereBackupSession.RemoveSnapshotAsync(Vim, snapshot, state.Name, _log, cancellationToken).ConfigureAwait(false);
-                _log.Info($"Safety snapshot of {state.Name} removed (the rollback consolidated into the disks) in {watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s.");
+                _log.Info($"Safety snapshot of {state.Name} removed (the rollback consolidated into the disks) in {watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.CurrentCulture)} s.");
             }
 
             await _ledger.UpdateAsync(state.SnapshotArtifact!.Value, ArtifactState.Done, null, cancellationToken).ConfigureAwait(false);

@@ -290,7 +290,7 @@ public sealed class ArraySnapshotService(
         var lifetime = (backup.Snapshot?.Duration ?? TimeSpan.Zero) + Stopwatch.GetElapsedTime(started);
         metrics.RecordVmSnapshotLifetime(plan.System.Name, "array", lifetime);
         log.Info($"Disks of {backup.Vm.Name} are read from array snapshot {state.Names} on {plan.System.Name} through proxy {state.Proxy.Name}; " +
-                 $"the VM snapshot existed {lifetime.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s.");
+                 $"the VM snapshot existed {lifetime.TotalSeconds.ToString("0.0", CultureInfo.CurrentCulture)} s.");
         return new Lease(this, batch, state, plan, changes, readers, verifications, backup, lifetime);
     }
 
@@ -737,7 +737,7 @@ public sealed class ArraySnapshotService(
         metrics.RecordArraySnapshot(system.Name, watch.Elapsed, members.Count);
         var oldest = time.GetUtcNow() - members.Min(m => m.SnapshotAt);
         log.Info($"Array snapshot {state.Names} of {string.Join(", ", volumes.Select(v => v.Name))} on {system.Name} taken in " +
-                 $"{watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s for {members.Count} VM(s)" +
+                 $"{watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.CurrentCulture)} s for {members.Count} VM(s)" +
                  (members.Count > 1 ? $" ({string.Join(", ", members.Select(m => m.Context.Session.Vm.Name).Order(StringComparer.OrdinalIgnoreCase))}; the oldest VM snapshot had waited {oldest.TotalSeconds.ToString("0", CultureInfo.InvariantCulture)} s)" : string.Empty) +
                  (batch.Withdrawn > 0 ? $"; {batch.Withdrawn} VM(s) of the group dropped out before" : string.Empty) + ".");
         state.StartExtending(time, TimeSpan.FromHours(Math.Max(1, system.Options.ExpiryHours)), logger);

@@ -198,7 +198,7 @@ internal static class KubernetesHooks
             var text = $"{(hook.Phase == Pre ? "Pre" : "Post")}-hook in {ns}/{hook.Pod} ({hook.Container}): {hook.CommandText}";
             if (error is null)
             {
-                log.Info($"{text} – done in {seconds.ToString("0.0", CultureInfo.InvariantCulture)} s.");
+                log.Info($"{text} – done in {seconds.ToString("0.0", CultureInfo.CurrentCulture)} s.");
             }
             else
             {

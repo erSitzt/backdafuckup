@@ -588,7 +588,7 @@ internal sealed class VmBackupTask(
                 if (directory is { IfmPath: not null, IfmError: null })
                 {
                     _log.Info($"Active Directory: a consistent copy of the database ({VmBackupTask.Format(directory.IfmBytes ?? 0)}) was made with ntdsutil IFM " +
-                        $"in {(directory.IfmSeconds ?? 0).ToString("0.0 s", CultureInfo.InvariantCulture)} before the snapshot; AD records it as a backup.");
+                        $"in {(directory.IfmSeconds ?? 0).ToString("0.0 s", CultureInfo.CurrentCulture)} before the snapshot; AD records it as a backup.");
                 }
                 else if (directory?.IfmError is { } ifmError)
                 {
@@ -2108,10 +2108,10 @@ internal sealed class VmBackupTask(
 
     internal static string Format(long bytes) => bytes switch
     {
-        >= 1L << 40 => (bytes / (double)(1L << 40)).ToString("0.0 TB", CultureInfo.InvariantCulture),
-        >= 1L << 30 => (bytes / (double)(1L << 30)).ToString("0.0 GB", CultureInfo.InvariantCulture),
-        >= 1L << 20 => (bytes / (double)(1L << 20)).ToString("0.0 MB", CultureInfo.InvariantCulture),
-        _ => (bytes / 1024.0).ToString("0.0 KB", CultureInfo.InvariantCulture),
+        >= 1L << 40 => (bytes / (double)(1L << 40)).ToString("0.0 TB", CultureInfo.CurrentCulture),
+        >= 1L << 30 => (bytes / (double)(1L << 30)).ToString("0.0 GB", CultureInfo.CurrentCulture),
+        >= 1L << 20 => (bytes / (double)(1L << 20)).ToString("0.0 MB", CultureInfo.CurrentCulture),
+        _ => (bytes / 1024.0).ToString("0.0 KB", CultureInfo.CurrentCulture),
     };
 
     private sealed class Progress(VmBackupTask owner, SnapshotDisk disk, string key) : IProgress<DiskBackupProgress>
