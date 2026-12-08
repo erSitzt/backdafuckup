@@ -4,8 +4,9 @@
 # Output (outside the repository, default ~/.backdafuckup-signing):
 #   signing.pfx.b64   Base64 of the PFX file   -> environment variable / CI secret SIGNING_CERT_PFX
 #   signing.password  password of the PFX file -> SIGNING_CERT_PASSWORD
-# The public certificate goes to deploy/signing/<thumbprint>.cer and is committed, so administrators can distribute it
-# (Trusted Publishers) and Defender indicators can refer to it.
+# The public certificate goes to installer/signing/<thumbprint>.cer and is committed (the release workflow signs only
+# with a certificate found there), so administrators can distribute it (Trusted Publishers) and Defender indicators can
+# refer to it.
 #
 # Usage: scripts/new-signing-cert.sh        then: SIGNING_CERT_PFX=$(cat ~/.backdafuckup-signing/signing.pfx.b64) \
 #                                                 SIGNING_CERT_PASSWORD=$(cat ~/.backdafuckup-signing/signing.password) scripts/build-agent.sh
@@ -14,7 +15,7 @@ set -euo pipefail
 subject="${SIGNING_SUBJECT:-/CN=backdafuckup Release Signing}"
 years="${SIGNING_YEARS:-5}"
 out="${SIGNING_OUT:-$HOME/.backdafuckup-signing}"
-public="${SIGNING_PUBLIC:-$(cd "$(dirname "$0")/.." && pwd)/deploy/signing}"
+public="${SIGNING_PUBLIC:-$(cd "$(dirname "$0")/.." && pwd)/installer/signing}"
 
 umask 077
 mkdir -p "$out" "$public"

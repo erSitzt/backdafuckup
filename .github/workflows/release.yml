@@ -12,6 +12,10 @@ on:
         description: 'Version of the dry run (empty: <VersionPrefix>-dryrun.<run number>)'
         required: false
         default: ''
+      tests:
+        description: 'Run the tests (off: a quicker dry run of the packages, the signing and the setup). A tag always runs them.'
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -68,8 +72,10 @@ jobs:
       # Exit code 8 is "zero tests ran" (projects with only integration or lab tests). Integration tests run
       # PostgreSQL and SQL Server in Docker through Testcontainers.
       - name: Unit tests
+        if: github.event_name == 'push' || inputs.tests
         run: dotnet test --solution backdafuckup.slnx -c Release --no-build --filter-not-trait "Category=Integration" --filter-not-trait "Category=Lab" --ignore-exit-code 8
       - name: Integration tests
+        if: github.event_name == 'push' || inputs.tests
         run: dotnet test --solution backdafuckup.slnx -c Release --no-build --filter-trait "Category=Integration" --ignore-exit-code 8
 
       # The guest agent (with the native VSS DLL, signed with osslsigncode when the secrets exist), the proxy agent and the

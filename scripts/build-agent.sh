@@ -8,7 +8,8 @@
 # Usage: scripts/build-agent.sh [output directory]   (default: artifacts/agent)
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-out="${1:-$root/artifacts/agent}"
+# Absolute: the signing step mounts it into a container, and docker takes a relative path for a volume name.
+out="$(realpath -m "${1:-$root/artifacts/agent}")"
 # The product version (Directory.Build.props); AGENT_VERSION overrides it.
 version="${AGENT_VERSION:-$(sed -n 's:.*<VersionPrefix>\(.*\)</VersionPrefix>.*:\1:p' "$root/Directory.Build.props")}"
 dotnet="${DOTNET:-$(command -v dotnet || echo "$HOME/.dotnet/dotnet")}"

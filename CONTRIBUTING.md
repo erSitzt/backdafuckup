@@ -28,7 +28,8 @@ A release is a tag `vX.Y.Z` on `main`; `.github/workflows/release.yml` builds an
 1. Make sure `VersionPrefix` in `Directory.Build.props` is the version to release. The workflow refuses a tag that
    differs from it or that is not on `main`.
 2. Optionally, run the workflow by hand first (**Actions → release → Run workflow**): a dry run builds everything and
-   keeps the files as workflow artifacts, without a release.
+   keeps the files as workflow artifacts, without a release. Unticking **Run the tests** checks only the packages, the
+   signing and the setup, in minutes instead of most of an hour; a tag always runs the tests.
 3. Tag and push: `git tag v0.3.0 && git push origin v0.3.0`. A tag with a suffix (`v0.4.0-rc1`) becomes a prerelease,
    which the servers' update check leaves out.
 4. After the release, move `VersionPrefix` to the next version.
