@@ -10,7 +10,8 @@
                      (it does not answer, or its version has no /health/busy).
     -Step Stop       Stops the service and waits for its process to end (60 s, then the process is ended).
     -Step Save       Copies the program folder to "<folder>.previous", to go back to after a failed update.
-    -Step Configure  Fresh install: the catalog database (installs PostgreSQL 17 or uses the PostgreSQL on this server),
+    -Step Configure  Fresh install: the catalog database (installs PostgreSQL 17, with the Visual C++ runtime it needs when
+                     the server lacks it, or uses the PostgreSQL on this server),
                      appsettings.json, the rights on %ProgramData%\backdafuckup, the service and the firewall rules.
                      An existing appsettings.json is kept, and with it the catalog it names.
     -Step Start      Starts the service and waits up to 3 minutes for https://localhost:<port>/health. Exit 6 if it
@@ -26,6 +27,8 @@ param(
     [string]$Postgres = 'install',
     # Configure: the EDB ZIP downloaded beforehand, for a server without internet access.
     [string]$PostgresZip = '',
+    # Configure: Microsoft's installer of the Visual C++ 2015-2022 runtime (x64), run when PostgreSQL does not start.
+    [string]$VcRedist = '',
     # Configure with 'existing': a file with the password of the superuser postgres (read once, not kept).
     [string]$PostgresPasswordFile = '',
     [switch]$Firewall,
@@ -107,10 +110,20 @@ function New-Password {
     return -join ($bytes | ForEach-Object { $alphabet[$_ % $alphabet.Length] })
 }
 
+# A Windows status (0xC0000135: a DLL not found) reads better in hex than as a negative number.
+function Format-ExitCode([int]$Code) {
+    if ($Code -lt 0) { return '0x{0:X8}' -f $Code }
+    return "$Code"
+}
+
 function Invoke-Native([string]$File, [string[]]$Arguments, [string]$What) {
-    $output = & $File @Arguments 2>&1 | Out-String
-    if ($output.Trim()) { Write-Log $output.Trim() }
-    if ($LASTEXITCODE -ne 0) { throw "$What failed (exit code $LASTEXITCODE): $($output.Trim())" }
+    $output = (& $File @Arguments 2>&1 | Out-String).Trim()
+    if ($output) { Write-Log $output }
+    if ($LASTEXITCODE -ne 0) {
+        $message = "$What failed (exit code $(Format-ExitCode $LASTEXITCODE))"
+        if ($output) { $message += ": $output" }
+        throw $message
+    }
 }
 
 function Step-Busy {
@@ -217,6 +230,32 @@ function Reset-PostgresProgramRights {
     Invoke-Native 'icacls.exe' @($PgHome, '/reset', '/T', '/Q') 'Resetting the rights on the PostgreSQL program folder'
 }
 
+# The EDB binaries need the Visual C++ 2015-2022 runtime (x64), which a plain Windows Server lacks: there, every
+# PostgreSQL program ends at once with 0xC0000135 (a DLL not found). The setup carries Microsoft's installer for it and
+# runs it only then.
+function Confirm-PostgresRuns {
+    $postgres = Join-Path $PgHome 'bin\postgres.exe'
+    & $postgres --version 2>&1 | Out-Null
+    if ($LASTEXITCODE -eq 0) { return }
+    $code = Format-ExitCode $LASTEXITCODE
+    $download = 'https://aka.ms/vs/17/release/vc_redist.x64.exe'
+    if (-not $VcRedist -or -not (Test-Path $VcRedist)) {
+        throw "PostgreSQL does not start on this server (exit code $code): it needs the Microsoft Visual C++ 2015-2022 runtime (x64). Install it from $download and run the setup again."
+    }
+    Write-Log "PostgreSQL does not start (exit code $code): installing the Microsoft Visual C++ 2015-2022 runtime (x64) it needs."
+    $redistLog = Join-Path $env:TEMP 'backdafuckup-vc-redist.log'
+    $process = Start-Process -FilePath $VcRedist -ArgumentList '/install', '/quiet', '/norestart', '/log', "`"$redistLog`"" -Wait -PassThru
+    # 1638: the same or a newer version is installed already; 3010: installed, a restart completes it.
+    if ($process.ExitCode -notin 0, 1638, 3010) {
+        throw "Installing the Microsoft Visual C++ runtime failed (exit code $($process.ExitCode)); its log is $redistLog."
+    }
+    Write-Log "Visual C++ runtime installed (exit code $($process.ExitCode))."
+    & $postgres --version 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "PostgreSQL does not start on this server even with the Visual C++ runtime installed (exit code $(Format-ExitCode $LASTEXITCODE)). Restart the server and run the setup again; the log of the runtime's installation is $redistLog."
+    }
+}
+
 function Install-Postgres([string]$SuperuserFile) {
     if (Get-Service -Name $PgService -ErrorAction SilentlyContinue) {
         # A setup that stopped half way installed it already.
@@ -239,6 +278,7 @@ function Install-Postgres([string]$SuperuserFile) {
         Remove-Item -Recurse -Force $extract
     }
     Reset-PostgresProgramRights
+    Confirm-PostgresRuns
 
     if (Test-Path (Join-Path $PgData 'PG_VERSION')) { throw "$PgData holds a database cluster already, but no service $PgService runs it." }
     New-Item -ItemType Directory -Force -Path $PgData | Out-Null

@@ -157,6 +157,32 @@ jobs:
           $files += Get-ChildItem publish -Filter 'Backdafuckup.*.dll' | ForEach-Object FullName
           ./installer/sign.ps1 -Files $files
 
+      # PostgreSQL's binaries need the Visual C++ 2015-2022 runtime (x64), which a plain Windows Server lacks. The setup
+      # carries Microsoft's installer for it (redistributable), from the runner's Visual Studio or else from Microsoft,
+      # accepted only with a valid Microsoft signature.
+      - name: Visual C++ runtime for the setup
+        shell: pwsh
+        run: |
+          $redist = $null
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (Test-Path $vswhere) {
+            $vs = & $vswhere -latest -products * -property installationPath
+            if ($vs) {
+              $redist = Get-ChildItem "$vs\VC\Redist\MSVC\*\vc_redist.x64.exe" -ErrorAction SilentlyContinue |
+                Sort-Object { [version]$_.VersionInfo.FileVersion } -Descending | Select-Object -First 1 | ForEach-Object FullName
+            }
+          }
+          if (-not $redist) {
+            $redist = Join-Path $env:RUNNER_TEMP 'vc_redist.x64.exe'
+            Invoke-WebRequest -Uri 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile $redist
+          }
+          $signature = Get-AuthenticodeSignature $redist
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            throw "$redist is not signed by Microsoft ($($signature.Status), $($signature.SignerCertificate.Subject))."
+          }
+          Copy-Item $redist installer\vc_redist.x64.exe
+          Write-Host "Visual C++ runtime $((Get-Item $redist).VersionInfo.ProductVersion) from $redist"
+
       - name: Build the setup
         shell: pwsh
         run: |

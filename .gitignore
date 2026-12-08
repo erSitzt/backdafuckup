@@ -500,3 +500,5 @@ deploy/vtl/.terraform/
 deploy/vtl/*.tfstate
 deploy/vtl/*.tfstate.*
 deploy/vtl/*.tfvars
+# Microsoft's installer of the Visual C++ runtime, put there by the release workflow for the setup.
+installer/vc_redist.x64.exe

@@ -2,7 +2,7 @@
 audience: [administrator]
 group: reference
 order: 20
-translated-from: a105f10595a8
+translated-from: cc6ec8d88b4f
 ---
 # Installation
 
@@ -44,7 +44,9 @@ und, wenn die Maschine kein PostgreSQL hat, PostgreSQL 17 für den Katalog.
 6. Die Seite vor **Installieren** zeigt den Port, die Katalogdatenbank und die Firewall-Regeln. Wählen Sie
    **Installieren**. Ohne PostgreSQL lädt das Setup PostgreSQL 17 herunter (etwa 330 MB) und installiert es als Dienst
    `postgresql-17`, nur von dieser Maschine aus erreichbar. Das Passwort seines Superusers `postgres` steht in
-   `%ProgramData%\backdafuckup\postgres-superuser.txt`.
+   `%ProgramData%\backdafuckup\postgres-superuser.txt`. Fehlt der Maschine die Microsoft-Visual-C++-Laufzeit, die
+   PostgreSQL braucht, wie einem frischen Windows Server, installiert das Setup auch sie; es bringt Microsofts Installer
+   mit.
 7. Die letzte Seite zeigt die Adresse der Konsole und wo das Setup-Token liegt. Weiter geht es mit der
    [ersten Anmeldung](#first-sign-in).
 

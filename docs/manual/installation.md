@@ -40,7 +40,8 @@ when the machine has no PostgreSQL, PostgreSQL 17 for the catalog.
 6. The page before **Install** lists the port, the catalog database and the firewall rules. Select **Install**. Without
    a PostgreSQL, the setup downloads PostgreSQL 17 (about 330 MB) and installs it as the service `postgresql-17`,
    reachable from this machine only. The password of its superuser `postgres` is in
-   `%ProgramData%\backdafuckup\postgres-superuser.txt`.
+   `%ProgramData%\backdafuckup\postgres-superuser.txt`. If the machine lacks the Microsoft Visual C++ runtime that
+   PostgreSQL needs, which a plain Windows Server does, the setup installs that too; it carries Microsoft's installer.
 7. The last page shows the address of the console and where the setup token is. Continue with
    [First sign-in](#first-sign-in).
 

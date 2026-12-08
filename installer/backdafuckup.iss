@@ -8,6 +8,9 @@
 ;   /PGPASSWORDFILE  a file with the password of the superuser postgres, when this server has a PostgreSQL already
 ;   /NFSCLIENTS      firewall rules for instant recovery's NFS server, from these addresses (comma-separated) or any (*)
 ;   /FORCE           update even while sessions run (they are interrupted)
+; PostgreSQL's binaries need the Visual C++ 2015-2022 runtime (x64). When vc_redist.x64.exe (Microsoft's installer of
+; it) lies next to this file, the setup carries it and runs it if PostgreSQL does not start; the release workflow puts it
+; there. Without it, a server that lacks the runtime gets a message that names it.
 ; Exit codes beyond Inno Setup's own: 8 = the update did not start, the previous version runs again (or could not be
 ; put back: see the log); 9 = a fresh install did not answer after its start.
 
@@ -19,6 +22,9 @@
 #endif
 
 #define ServiceName "backdafuckup"
+#if FileExists(AddBackslash(SourcePath) + "vc_redist.x64.exe")
+  #define VcRedist
+#endif
 
 [Setup]
 ; The AppId stays the same in every version: by it the setup finds an installation to update.
@@ -69,7 +75,7 @@ english.PortInvalid=The HTTPS port must be a number from 1 to 65535.
 english.PasswordMissing=Enter the password of PostgreSQL's superuser postgres.
 english.FirewallTask=Open the HTTPS port in Windows Firewall
 english.Configuring=Setting up the catalog database and the service
-english.ConfiguringDetail=The setup downloads PostgreSQL 17 (about 330 MB) and installs it. This takes a few minutes.
+english.ConfiguringDetail=The setup downloads PostgreSQL 17 (about 330 MB) and installs it, with the Visual C++ runtime it needs if this server lacks it. This takes a few minutes.
 english.ConfiguringDetailExisting=The setup creates the catalog database, writes the configuration and sets up the service.
 english.ReadyServer=Server:
 english.ReadyPort=HTTPS port %1
@@ -119,7 +125,7 @@ german.PortInvalid=Der HTTPS-Port muss eine Zahl von 1 bis 65535 sein.
 german.PasswordMissing=Geben Sie das Passwort des PostgreSQL-Superusers postgres ein.
 german.FirewallTask=Den HTTPS-Port in der Windows-Firewall freigeben
 german.Configuring=Katalogdatenbank und Dienst werden eingerichtet
-german.ConfiguringDetail=Das Setup lädt PostgreSQL 17 herunter (etwa 330 MB) und installiert es. Das dauert einige Minuten.
+german.ConfiguringDetail=Das Setup lädt PostgreSQL 17 herunter (etwa 330 MB) und installiert es, dazu die Visual-C++-Laufzeit, falls sie auf diesem Server fehlt. Das dauert einige Minuten.
 german.ConfiguringDetailExisting=Das Setup legt die Katalogdatenbank an, schreibt die Konfiguration und richtet den Dienst ein.
 german.ReadyServer=Server:
 german.ReadyPort=HTTPS-Port %1
@@ -174,6 +180,9 @@ Type: dirifempty; Name: "{app}"
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "setup.ps1"; DestDir: "{app}"; Flags: ignoreversion
+#ifdef VcRedist
+Source: "vc_redist.x64.exe"; Flags: dontcopy
+#endif
 
 [Run]
 Filename: "{code:ConsoleUrl}"; Description: "{cm:OpenConsole}"; Flags: postinstall shellexec skipifsilent nowait
@@ -451,7 +460,13 @@ begin
     Params := Params + ' -PostgresPasswordFile "' + PasswordFile + '"';
   end
   else
+  begin
     Params := Params + ' -Postgres install';
+#ifdef VcRedist
+    ExtractTemporaryFile('vc_redist.x64.exe');
+    Params := Params + ' -VcRedist "' + ExpandConstant('{tmp}\vc_redist.x64.exe') + '"';
+#endif
+  end;
   if ExpandConstant('{param:PGZIP|}') <> '' then
     Params := Params + ' -PostgresZip "' + ExpandConstant('{param:PGZIP|}') + '"';
   if (WizardSilent() and not SilentParam('NOFIREWALL')) or ((not WizardSilent()) and WizardIsTaskSelected('firewall')) then
