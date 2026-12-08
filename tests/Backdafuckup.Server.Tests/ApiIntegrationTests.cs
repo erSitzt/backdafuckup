@@ -42,6 +42,7 @@ public sealed partial class ApiIntegrationTests : IAsyncLifetime
 
     /// <summary>Free space and reachability of directories, as scale-out placement sees them (tests set them per path).</summary>
     private readonly FakeVolumeSpace _volumes = new();
+    private readonly FakeReleaseSource _releases = new();
 
     /// <summary>The Prometheus every cluster's usage source reaches.</summary>
     private readonly Backdafuckup.Testing.Kubernetes.FakePrometheus _prometheus = new();
@@ -111,6 +112,9 @@ public sealed partial class ApiIntegrationTests : IAsyncLifetime
             {
                 services.RemoveAll<Backdafuckup.Server.Security.IDirectoryClient>();
                 services.AddSingleton<Backdafuckup.Server.Security.IDirectoryClient>(_directory);
+                // The update check never asks GitHub in a test.
+                services.RemoveAll<Backdafuckup.Server.Hosting.IReleaseSource>();
+                services.AddSingleton<Backdafuckup.Server.Hosting.IReleaseSource>(_releases);
                 services.RemoveAll<Backdafuckup.Server.ScaleOut.IVolumeSpace>();
                 services.AddSingleton<Backdafuckup.Server.ScaleOut.IVolumeSpace>(_volumes);
                 services.RemoveAll<Backdafuckup.Tape.Devices.ITapeHost>();

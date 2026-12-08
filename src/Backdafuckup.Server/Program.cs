@@ -74,6 +74,13 @@ try
     authentication.AddOpenIdConnect(OidcSignIn.Scheme, _ => { });
     builder.Services.AddSingleton<OidcSettingsStore>();
     builder.Services.AddHttpClient("oidc-test");
+
+    // The update check (spec 2026-12-08-1342): shows a newer release, installs nothing.
+    builder.Services.AddSingleton(ProductInfo.Current);
+    builder.Services.AddHttpClient(GitHubReleaseSource.ClientName, client => client.Timeout = TimeSpan.FromSeconds(20));
+    builder.Services.AddSingleton<IReleaseSource, GitHubReleaseSource>();
+    builder.Services.AddSingleton<ReleaseCheck>();
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<ReleaseCheck>());
     builder.Services.AddSingleton<Microsoft.Extensions.Options.IConfigureOptions<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>, ConfigureOidcOptions>();
     builder.Services.ConfigureApplicationCookie(options =>
     {

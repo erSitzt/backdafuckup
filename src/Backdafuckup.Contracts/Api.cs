@@ -39,7 +39,36 @@ public sealed record CreateApiTokenDto(string Name, int? ExpiresInDays, string? 
 public sealed record CreatedApiTokenDto(ApiTokenDto Info, string Token);
 
 /// <summary>The running server: product version (e.g. 0.3.0), the Git commit it was built from, and when.</summary>
-public sealed record AboutDto(string Version, string? Commit, DateTimeOffset? BuildUtc);
+/// <param name="Release">Built by the release workflow; a development build does not look for new versions.</param>
+public sealed record AboutDto(string Version, string? Commit, DateTimeOffset? BuildUtc, bool Release = false);
+
+/// <summary>
+/// The update check (spec 2026-12-08-1342): the newest published release and whether it is newer than the running
+/// server. The server only shows it; installing stays a step of its own.
+/// </summary>
+/// <param name="DevelopmentBuild">Not built by the release workflow: it does not look on its own.</param>
+/// <param name="Enabled">The server looks every 6 hours (setting <see cref="UpdateSettingsDto.Check"/>).</param>
+/// <param name="LatestNotesHtml">The release's notes as HTML (from Markdown, raw HTML left out).</param>
+/// <param name="CheckedUtc">The last check that got an answer.</param>
+/// <param name="Error">Why the last check failed; the newest release found before stays.</param>
+public sealed record UpdateStatusDto(
+    string RunningVersion,
+    bool DevelopmentBuild,
+    bool Enabled,
+    string Repository,
+    string? LatestVersion,
+    string? LatestName,
+    DateTimeOffset? LatestPublishedUtc,
+    string? LatestUrl,
+    string? LatestNotesHtml,
+    bool UpdateAvailable,
+    DateTimeOffset? CheckedUtc,
+    string? Error);
+
+/// <summary>Settings of the update check.</summary>
+/// <param name="Check">Look for new versions on GitHub every 6 hours.</param>
+/// <param name="Repository">The GitHub repository as owner/name.</param>
+public sealed record UpdateSettingsDto(bool Check, string Repository);
 
 // ---- Connections (pools) ----
 public sealed record CertificateDto(

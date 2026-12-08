@@ -2,13 +2,13 @@
 audience: [administrator]
 group: administration
 order: 50
-translated-from: f1df10fa3a2d
+translated-from: 10f381ad3f61
 ---
 # Einstellungen
 
 **Administration → Settings** enthält Einstellungen des ganzen Servers, die Sie in der Konsole ändern: die Anmeldung
-über Active Directory, die Anmeldung über einen Identity Provider, die Datenpfad-Zahlen von Sessions und den Export des
-Schlüsselbunds des Servers. Sie brauchen die Rolle Administrator.
+über Active Directory, die Anmeldung über einen Identity Provider, die Datenpfad-Zahlen von Sessions, den Export des
+Schlüsselbunds des Servers und die Suche nach neuen Versionen. Sie brauchen die Rolle Administrator.
 
 Die Benutzer selbst, ihre Rollen und die Objektgruppen stehen unter **Users & Roles** (siehe
 [Benutzer, Rollen und Anmeldung](users-and-roles.md)). Einstellungen, die der Server beim Start liest, etwa Ports,
@@ -62,6 +62,26 @@ Die Kosten der Updates sind eine eigene Metrik (siehe [Monitoring mit Prometheus
 Der Reiter **Key ring** exportiert den Schlüsselbund des Servers in eine mit einer Passphrase verschlüsselte Datei und
 zeigt, ob der letzte Export noch jeden Schlüssel enthält. Siehe
 [Den Schlüsselbund exportieren](server.md#export-the-key-ring).
+
+## Updates {#updates}
+
+Ein Release-Build des Servers sucht nach neuen Versionen: Zwei Minuten nach seinem Start und dann alle 6 Stunden fragt
+er GitHub nach dem neuesten Release des Repositorys `erSitzt/backdafuckup`. Die Anfrage enthält nur den Namen des
+Programms und geht über die Proxy-Einstellungen des Servers. Vorabversionen (Prereleases) bleiben außen vor.
+
+Ist eine neuere Version veröffentlicht, sehen Administratoren in der oberen Leiste **Version … available**, und
+**About** zeigt sie allen Benutzern, mit ihren Release Notes und einem Link zum Download. Der Server installiert nie
+selbst etwas: Ein Neustart unterbricht laufende Sessions, darum aktualisieren Sie, wenn es Ihnen passt (siehe
+[Den Server aktualisieren](server.md#update-the-server)).
+
+Der Reiter **Updates** enthält die Einstellungen:
+- **Look for new versions on GitHub** schaltet die Suche ein oder aus. Der Reiter zeigt **(off)**, solange sie aus ist.
+- **Repository (owner/name)** ist das GitHub-Repository, das gefragt wird, zum Beispiel ein eigener Fork. **Save**
+  speichert es.
+
+**Check now** auf **About** fragt sofort, auch wenn die Suche aus ist. Ein Server, der aus dem Quellcode gebaut wurde,
+ist ein Entwicklungs-Build: Er sucht nicht von selbst und bietet kein Update an. Ist GitHub nicht erreichbar, nennt
+**About** den Grund und behält das zuvor gefundene Release.
 
 ## Weitere Einstellungen {#other-settings}
 

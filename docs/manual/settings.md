@@ -6,8 +6,8 @@ order: 50
 # Settings
 
 **Administration → Settings** holds settings of the whole server that you change in the console: sign-in through Active
-Directory, sign-in through an identity provider, the data path numbers of sessions, and the export of the server's key
-ring. You need the Administrator role.
+Directory, sign-in through an identity provider, the data path numbers of sessions, the export of the server's key
+ring, and the check for new versions. You need the Administrator role.
 
 The users themselves, their roles and the object groups are on **Users & Roles** (see
 [Users, roles and sign-in](users-and-roles.md)). Settings that the server reads when it starts, such as ports, limits
@@ -59,6 +59,24 @@ The cost of the updates is a metric of its own (see [Monitoring with Prometheus]
 
 The tab **Key ring** exports the server's key ring into a file encrypted with a passphrase, and shows whether the last
 export still holds every key. See [Export the key ring](server.md#export-the-key-ring).
+
+## Updates
+
+A release build of the server looks for new versions: two minutes after its start and then every 6 hours, it asks
+GitHub for the newest release of the repository `erSitzt/backdafuckup`. The request carries nothing but the program's
+name and goes through the server's proxy settings. Prereleases are left out.
+
+When a newer version is published, administrators see **Version … available** in the top bar, and **About** shows it to
+every user, with its release notes and a link to download it. The server never installs anything itself: a restart
+interrupts running sessions, so you update when it suits you (see [Update the server](server.md#update-the-server)).
+
+The tab **Updates** holds the settings:
+- **Look for new versions on GitHub** switches the check on or off. The tab says **(off)** while it is off.
+- **Repository (owner/name)** is the GitHub repository to ask, for example a fork of your own. **Save** stores it.
+
+**Check now** on **About** asks at once, also when the check is off. A server built from the source code is a
+development build: it does not look on its own, and it offers no update. When GitHub cannot be reached, **About** says
+why and keeps the release it found before.
 
 ## Other settings
 

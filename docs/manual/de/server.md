@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 80
-translated-from: 998c03eec824
+translated-from: 23594173a2b4
 ---
 # Der Backup-Server selbst
 
@@ -138,6 +138,10 @@ Repository
 die seitdem entstandenen Restore-Points hinzuzufügen.
 
 ## Den Server aktualisieren {#update-the-server}
+
+Der Server meldet, wenn eine neue Version veröffentlicht ist: **Version … available** in der oberen Leiste für
+Administratoren und **New versions** auf **About** mit den Release Notes (siehe [Updates](settings.md#updates)). Er
+installiert nie selbst etwas.
 
 Vor dem Update:
 - Stellen Sie sicher, dass keine Session läuft: Sehen Sie unter **Home** auf **Running now** oder unter **History**

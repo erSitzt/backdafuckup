@@ -1,12 +1,12 @@
 ---
 routes: [/administration/settings]
 manual: settings#active-directory-sign-in
-translated-from: 1c60a9e626f0
+translated-from: f86a76e07bad
 ---
 # Settings
 
 Einstellungen des ganzen Servers: Anmeldung über Active Directory oder einen Identity Provider, die Datenpfad-Zahlen von
-Sessions und der Export des Schlüsselbunds.
+Sessions, der Export des Schlüsselbunds und die Suche nach neuen Versionen.
 
 ## Administrator {#administrator}
 - **Active Directory sign-in**: die Domäne, ihre Domain Controller und eine Gruppe je Rolle. Testen Sie es mit **Test**,
@@ -18,3 +18,5 @@ Sessions und der Export des Schlüsselbunds.
 - Auf **Sessions** schaltet **Recorded** die Datenpfad-Zahlen neuer Sessions ein oder aus.
 - Auf **Key ring** speichert **Export** den Schlüsselbund als Datei, verschlüsselt mit Ihrer Passphrase. Exportieren
   Sie erneut, wenn der Reiter sagt, dass dem letzten Export ein Schlüssel fehlt.
+- Auf **Updates** schaltet **Look for new versions on GitHub** die Suche nach neuen Versionen ein oder aus;
+  **Repository** nennt das GitHub-Repository, das gefragt wird.

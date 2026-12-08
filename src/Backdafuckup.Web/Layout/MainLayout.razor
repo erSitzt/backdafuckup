@@ -46,6 +46,12 @@ else
                     <MudLink Href="/about" Typo="Typo.caption" Color="Color.Inherit" Class="mr-4" Style="opacity:0.75">v@(about.Version)</MudLink>
                 </MudTooltip>
             }
+            @if (_update is { UpdateAvailable: true } update)
+            {
+                <MudTooltip Text="@($"A newer version is published on GitHub; this server runs {update.RunningVersion}. The server does not update itself.")">
+                    <MudLink Href="/about#updates" Typo="Typo.caption" Color="Color.Inherit" Class="mr-4 update-available" data-testid="update-available">Version @update.LatestVersion available</MudLink>
+                </MudTooltip>
+            }
             <MudLink Href="/account" Typo="Typo.body2" Color="Color.Inherit" Class="mr-2" title="Your account and password">@Auth.User.UserName <span style="color: var(--mud-palette-text-secondary)">· @Auth.RoleText</span></MudLink>
             <MudTooltip Text="Sign out">
                 <MudIconButton Icon="@Icons.Material.Filled.Logout" Color="Color.Inherit" OnClick="LogoutAsync" />
@@ -76,6 +82,9 @@ else
 @code {
     private bool _drawerOpen = true;
     private AboutDto? _about;
+
+    /// <summary>The update check, for administrators (they are the ones who install).</summary>
+    private UpdateStatusDto? _update;
 
     private readonly MudTheme _theme = new()
     {
@@ -212,6 +221,10 @@ else
         try
         {
             _about = await Api.GetAsync<AboutDto>("api/about");
+            if (Auth.Can(UserRoles.Administrator))
+            {
+                _update = await Api.GetAsync<UpdateStatusDto>("api/about/update");
+            }
         }
         catch (ApiException)
         {

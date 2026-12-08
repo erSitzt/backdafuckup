@@ -28,6 +28,23 @@ public static class OperationEndpoints
         MapSessions(app.MapGroup("/api/sessions"));
         MapRestorePoints(app.MapGroup("/api/restore-points"));
 
+        app.MapGet("/api/settings/updates", (Hosting.ReleaseCheck check, CancellationToken ct) => check.SettingsAsync(ct))
+            .WithDescription("The update check's settings: whether the server looks for new versions on GitHub, and the repository.");
+        app.MapPut("/api/settings/updates", async (UpdateSettingsDto request, Hosting.ReleaseCheck check, CancellationToken ct) =>
+        {
+            try
+            {
+                return Results.Ok(await check.SetSettingsAsync(request, ct));
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["repository"] = [ex.Message.Split(" (Parameter", 2)[0]] });
+            }
+        }).WithDescription("Stores the update check's settings.");
+        app.MapGet("/api/about/update", (Hosting.ReleaseCheck check, CancellationToken ct) => check.StatusAsync(ct))
+            .WithDescription("The newest published release and whether it is newer than this server; the server only shows it.");
+        app.MapPost("/api/about/update/check", (Hosting.ReleaseCheck check, CancellationToken ct) => check.CheckAsync(force: true, ct))
+            .WithDescription("Looks for the newest release now.");
         app.MapGet("/api/settings/data-path", async (DataPathSettings settings, CancellationToken ct) => Results.Ok(new DataPathSettingsDto(await settings.RecordingAsync(ct))))
             .WithSummary("Whether sessions record the numbers of their data path");
         app.MapPut("/api/settings/data-path", async (DataPathSettingsDto request, DataPathSettings settings, CancellationToken ct) =>

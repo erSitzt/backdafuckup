@@ -53,7 +53,7 @@ public sealed class SettingsPageTests : BunitContext
         Render<MudPopoverProvider>();
         var cut = Render<Settings>();
         cut.WaitForAssertion(() => Assert.Contains("Sign-in through Active Directory", cut.Markup, StringComparison.Ordinal));
-        Assert.Equal(["Active Directory sign-in (on)", "Identity provider sign-in", "Sessions", "Key ring (not exported)"], cut.FindAll(".mud-tab").Select(t => t.TextContent.Trim()));
+        Assert.Equal(["Active Directory sign-in (on)", "Identity provider sign-in", "Sessions", "Key ring (not exported)", "Updates"], cut.FindAll(".mud-tab").Select(t => t.TextContent.Trim()));
         Assert.Equal("corp.example", cut.Find("input[placeholder='corp.example']").GetAttribute("value"));
 
         cut.FindAll("button").Single(b => b.TextContent.Trim() == "Save").Click();
@@ -65,6 +65,28 @@ public sealed class SettingsPageTests : BunitContext
         cut.FindAll(".mud-tab").Single(t => t.TextContent.Contains("Identity provider", StringComparison.Ordinal)).Click();
         cut.WaitForAssertion(() => Assert.Contains("Sign-in through an identity provider", cut.Markup, StringComparison.Ordinal));
         Assert.Contains("https://backup.test/signin-oidc", cut.Markup, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_updates_tab_switches_the_check_off_and_saves_another_repository()
+    {
+        Render<MudPopoverProvider>();
+        Render<MudSnackbarProvider>();
+        var cut = Render<Settings>();
+        cut.WaitForAssertion(() => Assert.Contains(cut.FindAll(".mud-tab"), t => t.TextContent.Trim() == "Updates"));
+        cut.FindAll(".mud-tab").Single(t => t.TextContent.Trim() == "Updates").Click();
+        cut.WaitForAssertion(() => Assert.Contains("asks GitHub for the newest release", cut.Find("[data-testid='updates-tab']").TextContent, StringComparison.Ordinal));
+        IElement Save() => cut.Find("[data-testid='updates-tab']").QuerySelectorAll("button").Single(b => b.TextContent.Trim() == "Save");
+        Assert.True(Save().HasAttribute("disabled"));
+
+        cut.Find("[data-testid='updates-tab'] input[type=checkbox]").Change(false);
+        cut.WaitForAssertion(() => Assert.Equal(new UpdateSettingsDto(false, "erSitzt/backdafuckup"), _api.SavedUpdates));
+        cut.WaitForAssertion(() => Assert.Contains(cut.FindAll(".mud-tab"), t => t.TextContent.Trim() == "Updates (off)"));
+
+        cut.Find("[data-testid='updates-tab'] input:not([type=checkbox])").Change("example/fork");
+        Assert.False(Save().HasAttribute("disabled"));
+        Save().Click();
+        cut.WaitForAssertion(() => Assert.Equal(new UpdateSettingsDto(false, "example/fork"), _api.SavedUpdates));
     }
 
     [Fact]
@@ -81,6 +103,8 @@ public sealed class SettingsPageTests : BunitContext
         public bool Refuse { get; set; }
 
         public JsonDocument? SavedAd { get; private set; }
+
+        public UpdateSettingsDto? SavedUpdates { get; private set; }
 
 
         public KeyRingStatusDto KeyRing { get; set; } = new(2, DateTimeOffset.Parse("2026-11-02T08:00:00Z"), false, DateTimeOffset.Parse("2026-10-01T08:00:00Z"), "admin", 1, false, 12);
@@ -105,12 +129,19 @@ public sealed class SettingsPageTests : BunitContext
                 ("GET", "api/credentials") => new List<WindowsCredentialDto>(),
                 ("GET", "api/settings/data-path") => new DataPathSettingsDto(true),
                 ("GET", "api/settings/key-ring") => KeyRing,
+                ("GET", "api/settings/updates") => SavedUpdates ?? new UpdateSettingsDto(true, "erSitzt/backdafuckup"),
                 ("GET", "api/sign-in-sources/ad") => ad,
                 ("GET", "api/sign-in-sources/oidc") => new OidcSettingsDto(false, "Entra ID", string.Empty, string.Empty, null, false, "roles",
                     new Dictionary<string, string>(), null, "https://backup.test/signin-oidc"),
                 ("PUT", "api/sign-in-sources/ad") => ad,
                 _ => null,
             };
+            if (request.Method == HttpMethod.Put && path == "api/settings/updates")
+            {
+                SavedUpdates = await request.Content!.ReadFromJsonAsync<UpdateSettingsDto>(cancellationToken);
+                answer = SavedUpdates;
+            }
+
             if (request.Method == HttpMethod.Put && path == "api/sign-in-sources/ad")
             {
                 SavedAd = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));

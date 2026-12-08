@@ -17,6 +17,8 @@ public static class EndpointRoles
         // about
         ["GET /api/about"] = Security.Policies.SignedIn,
         ["GET /api/about/third-party"] = Security.Policies.SignedIn,
+        ["GET /api/about/update"] = Security.Policies.SignedIn,
+        ["POST /api/about/update/check"] = Security.Policies.Administer,
         // ad
         ["GET /api/ad/explores"] = Security.Policies.ScopedRestore,
         ["POST /api/ad/explores"] = Security.Policies.ScopedRestore, // opens a directory backup
@@ -186,6 +188,8 @@ public static class EndpointRoles
         // settings
         ["GET /api/settings/data-path"] = Security.Policies.ReadOnly,
         ["PUT /api/settings/data-path"] = Security.Policies.Administer,
+        ["GET /api/settings/updates"] = Security.Policies.ReadOnly,
+        ["PUT /api/settings/updates"] = Security.Policies.Administer,
         ["GET /api/settings/key-ring"] = Security.Policies.Administer,
         ["POST /api/settings/key-ring/export"] = Security.Policies.Administer, // the key ring, encrypted with the caller's passphrase
         // setup

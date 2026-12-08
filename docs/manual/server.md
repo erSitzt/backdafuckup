@@ -130,6 +130,10 @@ repository to add the restore points made since.
 
 ## Update the server
 
+The server tells you when a new version is published: **Version … available** in the top bar for administrators, and
+**New versions** on **About** with the release notes (see [Updates](settings.md#updates)). It never installs anything
+itself.
+
 Before you update:
 - Make sure no session runs: look at **Running now** on **Home**, or at **History**. A restart interrupts running
   backups and restores.

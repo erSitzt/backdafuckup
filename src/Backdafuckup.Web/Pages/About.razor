@@ -1,5 +1,7 @@
 @page "/about"
 @inject ApiClient Api
+@inject AuthState Auth
+@inject ISnackbar Snackbar
 
 <PageTitle>About – backdafuckup</PageTitle>
 <PageHeader Title="About" />
@@ -12,9 +14,56 @@
             <tbody>
                 <tr><td>Version</td><td><b>@about.Version</b></td></tr>
                 <tr><td>Commit</td><td class="mono">@(about.Commit ?? "unknown")</td></tr>
-                <tr><td>Built</td><td>@(about.BuildUtc is { } built ? built.ToLocalTime().ToString("g") : "unknown")</td></tr>
+                <tr><td>Built</td><td>@(about.BuildUtc is { } built ? built.ToLocalTime().ToString("g") : "unknown")@(about.Release ? string.Empty : " · development build")</td></tr>
             </tbody>
         </MudSimpleTable>
+    }
+    @if (_update is { } update)
+    {
+        <div id="updates" class="mb-4" data-testid="updates">
+            <MudText Typo="Typo.subtitle1">New versions</MudText>
+            @if (update.UpdateAvailable)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="my-2">
+                    <b>backdafuckup @update.LatestVersion</b> is published@(update.LatestPublishedUtc is { } published ? $" ({published.ToLocalTime():d})" : string.Empty);
+                    this server runs @update.RunningVersion. <MudLink Href="@update.LatestUrl" Target="_blank">Changes and download</MudLink>
+                </MudAlert>
+                @if (update.LatestNotesHtml is { } notes)
+                {
+                    <div class="manual about-notices mb-2">@((MarkupString)notes)</div>
+                }
+                <MudText Typo="Typo.body2" Class="mb-2">The server does not update itself: install the setup when no session runs (see <ManualLink To="server#update-the-server">Update the server</ManualLink>).</MudText>
+            }
+            else if (update.LatestVersion is { } latest)
+            {
+                <MudText Typo="Typo.body2" Class="my-2">
+                    @(update.DevelopmentBuild ? $"The newest release is {latest}; this is a development build." : $"Up to date: {latest} is the newest release.")
+                    <MudLink Href="@update.LatestUrl" Target="_blank">Releases</MudLink>
+                </MudText>
+            }
+            else if (update.CheckedUtc is not null)
+            {
+                <MudText Typo="Typo.body2" Class="my-2">github.com/@update.Repository has no release yet.</MudText>
+            }
+            else
+            {
+                <MudText Typo="Typo.body2" Class="my-2">
+                    @(update.DevelopmentBuild ? "A development build does not look for new versions on its own."
+                        : update.Enabled ? "Not checked yet: the server looks two minutes after its start and then every 6 hours."
+                        : "Looking for new versions is off (Settings → Updates).")
+                </MudText>
+            }
+            @if (update.Error is { } error)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2">The last check failed: @error</MudAlert>
+            }
+            <MudText Typo="Typo.caption" Class="d-block mb-2" Style="color: var(--mud-palette-text-secondary)">
+                Source: github.com/@update.Repository@(update.CheckedUtc is { } checkedAt ? $", checked {checkedAt.ToLocalTime():g}" : string.Empty).
+            </MudText>
+            <RoleGate Min="@UserRoles.Administrator">
+                <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="_checking" StartIcon="@Icons.Material.Filled.Refresh" OnClick="CheckAsync">Check now</MudButton>
+            </RoleGate>
+        </div>
     }
     <MudText Typo="Typo.subtitle1">Third-party components</MudText>
     @if (_notices is not null)
@@ -28,15 +77,40 @@
     private AboutDto? _about;
     private string? _notices;
 
+    private UpdateStatusDto? _update;
+    private bool _checking;
+
     protected override async Task OnInitializedAsync()
     {
         try
         {
             _about = await Api.GetAsync<AboutDto>("api/about");
+            _update = await Api.GetAsync<UpdateStatusDto>("api/about/update");
             _notices = await Api.GetStringAsync("api/about/third-party");
         }
         catch (ApiException)
         {
+        }
+    }
+
+    private async Task CheckAsync()
+    {
+        _checking = true;
+        try
+        {
+            _update = await Api.PostAsync<UpdateStatusDto>("api/about/update/check");
+            if (_update.Error is null)
+            {
+                Snackbar.Add(_update.UpdateAvailable ? $"backdafuckup {_update.LatestVersion} is published." : "Checked: no newer version.", Severity.Success);
+            }
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Warning);
+        }
+        finally
+        {
+            _checking = false;
         }
     }
 }

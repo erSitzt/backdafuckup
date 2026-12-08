@@ -7,6 +7,8 @@
   <ItemGroup>
     <!-- Shown under About; the version itself comes from Directory.Build.props. -->
     <AssemblyMetadata Include="BuildTimestamp" Value="$([System.DateTime]::UtcNow.ToString('o'))" />
+    <!-- Set by the release workflow (-p:ReleaseBuild=true): only a release build compares itself with published releases. -->
+    <AssemblyMetadata Include="ReleaseBuild" Value="true" Condition="'$(ReleaseBuild)' == 'true'" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Backdafuckup.Core\Backdafuckup.Core.csproj" />

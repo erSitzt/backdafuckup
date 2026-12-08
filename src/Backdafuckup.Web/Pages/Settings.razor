@@ -272,6 +272,26 @@ else
                 }
             </MudPaper>
         </MudTabPanel>
+        <MudTabPanel Text="@($"Updates{(_updates is { Check: false } ? " (off)" : string.Empty)}")" Icon="@Icons.Material.Filled.SystemUpdateAlt">
+            <MudPaper Class="pa-4" Elevation="1" data-testid="updates-tab">
+                <div class="d-flex align-center mb-2" style="gap:12px">
+                    <MudText Typo="Typo.h6">New versions</MudText>
+                    <MudSpacer />
+                    <MudSwitch T="bool" Value="@(_updates?.Check ?? true)" ValueChanged="SetUpdateCheckAsync" Disabled="@(_busy || _updates is null)" Color="Color.Primary" Label="Look for new versions on GitHub" />
+                </div>
+                <Hint Manual="settings#updates">
+                    Every 6 hours the server asks GitHub for the newest release of the repository below and shows it to administrators in the app bar and under
+                    <b>About</b>. The request carries nothing but the program's name; it goes through the server's proxy settings. The server never installs anything
+                    itself: an update waits for running sessions, so you install it when it suits you.
+                </Hint>
+                <div class="d-flex align-center mt-3" style="gap:12px; max-width:640px">
+                    <MudTextField T="string" @bind-Value="_updateRepository" Label="Repository (owner/name)" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_busy" />
+                    <RoleGate Min="@UserRoles.Administrator">
+                        <MudButton Variant="Variant.Outlined" Disabled="@(_busy || _updates is null || _updateRepository == _updates.Repository)" OnClick="SaveUpdateRepositoryAsync">Save</MudButton>
+                    </RoleGate>
+                </div>
+            </MudPaper>
+        </MudTabPanel>
     </MudTabs>
 }
 
@@ -285,6 +305,8 @@ else
     /// <summary>?tab=key-ring opens the key ring's tab (from Home and the getting-started card).</summary>
     [SupplyParameterFromQuery(Name = "tab")] public string? TabParameter { get; set; }
     private bool _dataPath = true;
+    private UpdateSettingsDto? _updates;
+    private string? _updateRepository;
     private string? _error;
     private List<ObjectGroupDto> _groups = [];
 
@@ -355,6 +377,8 @@ else
         try
         {
             _dataPath = (await Api.GetAsync<DataPathSettingsDto>("api/settings/data-path")).Recording;
+            _updates = await Api.GetAsync<UpdateSettingsDto>("api/settings/updates");
+            _updateRepository = _updates.Repository;
         }
         catch (ApiException)
         {
@@ -379,6 +403,30 @@ else
             _keyPassphrase = _keyPassphrase2 = string.Empty;
             _keyRing = await Api.GetAsync<KeyRingStatusDto>("api/settings/key-ring");
             Snackbar.Add($"Key ring saved as {name}. Keep the file and its passphrase apart from the server.", Severity.Success);
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Warning);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private Task SetUpdateCheckAsync(bool check) => SaveUpdatesAsync(new UpdateSettingsDto(check, _updates?.Repository ?? string.Empty),
+        check ? "The server looks for new versions every 6 hours." : "The server no longer looks for new versions.");
+
+    private Task SaveUpdateRepositoryAsync() => SaveUpdatesAsync(new UpdateSettingsDto(_updates?.Check ?? true, _updateRepository ?? string.Empty), "Repository saved.");
+
+    private async Task SaveUpdatesAsync(UpdateSettingsDto settings, string done)
+    {
+        _busy = true;
+        try
+        {
+            _updates = await Api.PutAsync<UpdateSettingsDto>("api/settings/updates", settings);
+            _updateRepository = _updates.Repository;
+            Snackbar.Add(done, Severity.Success);
         }
         catch (ApiException ex)
         {

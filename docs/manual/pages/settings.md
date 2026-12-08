@@ -5,7 +5,7 @@ manual: settings#active-directory-sign-in
 # Settings
 
 Settings of the whole server: sign-in through Active Directory or an identity provider, the data path numbers of
-sessions, and the export of the key ring.
+sessions, the export of the key ring, and the check for new versions.
 
 ## Administrator
 - **Active Directory sign-in**: the domain, its domain controllers and one group per role. **Test** it before you turn
@@ -17,3 +17,5 @@ sessions, and the export of the key ring.
 - On **Sessions**, **Recorded** switches the data path numbers of new sessions on or off.
 - On **Key ring**, **Export** saves the key ring as a file encrypted with your passphrase. Export again when the tab
   says the last export lacks a key.
+- On **Updates**, **Look for new versions on GitHub** switches the check for new versions on or off; **Repository**
+  names the GitHub repository it asks.
