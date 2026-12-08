@@ -95,6 +95,15 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
     /// <summary>The volumes' identity for the stamps (another one makes the next run read every file once).</summary>
     public string StampIdentity { get; set; } = "0123456789ABCDEF/00000000000000AA";
 
+    /// <summary>The agent finds the known folders of the user profiles (an older agent cannot).</summary>
+    public bool FindsKnownFolders { get; init; } = true;
+
+    /// <summary>The user profiles with all their known folders, as the agent finds them on the computer.</summary>
+    public List<MachineProfileFolders> Profiles { get; } = [];
+
+    /// <summary>Files whose content is only online (cloud placeholders), by absolute path: the agent never reads them.</summary>
+    public HashSet<string> OnlineOnly { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>The addresses the agent reports for the computer.</summary>
     public IReadOnlyList<string> Addresses { get; init; } = ["10.0.0.77"];
 
@@ -155,7 +164,8 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
         _services.GetRequiredService<AgentRegistry>().SetCapabilities(AgentId, [
             MachineProtocol.Capability, .. SendsDirectly ? [MachineProtocol.DirectCapability] : Array.Empty<string>(),
             .. CutsTreeChunks ? [MachineProtocol.TreeChunksCapability] : Array.Empty<string>(),
-            .. StampsFiles ? [MachineProtocol.TreeStampsCapability] : Array.Empty<string>()]);
+            .. StampsFiles ? [MachineProtocol.TreeStampsCapability] : Array.Empty<string>(),
+            .. FindsKnownFolders ? [MachineProtocol.KnownFoldersCapability] : Array.Empty<string>()]);
 
     /// <summary>The computer is switched off right after it reported: it stays "online" for the online window, but takes no command.</summary>
     public async Task StopPollingAsync()
@@ -277,12 +287,23 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
                 throw new InvalidOperationException(failure);
             }
 
-            if (request.Folders.Count > 0)
+            if (request.Folders.Count > 0 || request.KnownFolders.Count > 0)
             {
-                // A folder backup: one tree per drive letter of the folders.
+                // A folder backup: the known folders of every profile where they are found, then one tree per drive letter.
+                List<MachineProfileFolders> known = [.. agent.Profiles.Select(p => new MachineProfileFolders
+                {
+                    User = p.User, Profile = p.Profile, Note = p.Note,
+                    Folders = [.. p.Folders.Where(f => request.KnownFolders.Contains(f.Name, StringComparer.OrdinalIgnoreCase))],
+                })];
+                List<string> folders = [.. request.Folders, .. known.SelectMany(p => p.Folders).Where(f => f.Place is KnownFolderPlaces.Local or KnownFolderPlaces.OneDrive).Select(f => f.Path)];
+                if (folders.Count == 0)
+                {
+                    throw new InvalidOperationException("no profile has any of the known folders " + string.Join(", ", request.KnownFolders));
+                }
+
                 var treesReport = new List<MachineTree>();
                 var treePlans = new Dictionary<string, TreePlan>(StringComparer.Ordinal);
-                foreach (var drive in request.Folders.GroupBy(f => char.ToUpperInvariant(f[0]).ToString()))
+                foreach (var drive in folders.GroupBy(f => char.ToUpperInvariant(f[0]).ToString()))
                 {
                     treesReport.Add(new MachineTree { Key = drive.Key, Name = drive.Key + ":", Folders = [.. drive], UsedBytes = agent.Files.Where(f => f.Key.StartsWith(drive.Key, StringComparison.OrdinalIgnoreCase)).Sum(f => (long)f.Value.Content.Length) });
                     treePlans[drive.Key] = new TreePlan(drive.Key, [.. drive.Select(f => f.Length > 3 ? f[3..].TrimEnd('\\') : string.Empty)]);
@@ -303,6 +324,7 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
                             MemoryBytes = agent.MemoryBytes,
                         },
                         Trees = treesReport,
+                        KnownFolders = request.KnownFolders.Count > 0 ? known : [],
                     },
                     new Dictionary<string, DiskPlan>(StringComparer.Ordinal),
                     treePlans);
@@ -410,7 +432,7 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
                     }
                     else
                     {
-                        entries[rest] = new FolderEntry { Name = rest, Kind = FolderEntryKind.File, Size = file.Content.Length, MtimeNs = file.MtimeNs, CtimeNs = file.CtimeNs, FileId = file.FileId };
+                        entries[rest] = new FolderEntry { Name = rest, Kind = FolderEntryKind.File, Size = file.Content.Length, MtimeNs = file.MtimeNs, CtimeNs = file.CtimeNs, FileId = file.FileId, OnlineOnly = agent.OnlineOnly.Contains(full) };
                     }
                 }
 

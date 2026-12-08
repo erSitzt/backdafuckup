@@ -59,6 +59,23 @@ public sealed class StampedFolderTreeTests : IDisposable
     }
 
     [Fact]
+    public void A_file_only_online_is_neither_opened_nor_in_the_tree_but_counted_with_an_example()
+    {
+        _source.Files["Docs\\offer.docx"] = ("offer"u8.ToArray(), 701, 0);
+        _source.Files["Docs\\film.mp4"] = (new byte[5000], 702, 0);
+        _source.Files["Docs\\Old\\scan.pdf"] = (new byte[700], 703, 0);
+        _source.OnlineOnly.Add("Docs\\film.mp4");
+        _source.OnlineOnly.Add("Docs\\Old\\scan.pdf");
+
+        using var stream = new MemoryStream();
+        var counts = new FolderTreeWalker(_source, [string.Empty], [], null, new TreeStreamWriter(stream), null, _source, null).Walk(Ct);
+        Assert.Equal(1, counts.Files);
+        Assert.Equal(2, counts.OnlineOnlyFiles);
+        Assert.Equal(5700, counts.OnlineOnlyBytes);
+        Assert.Equal(["Docs\\film.mp4", "Docs\\Old\\scan.pdf"], counts.OnlineOnlyExamples.Order());
+    }
+
+    [Fact]
     public async Task Stamps_of_another_volume_or_none_make_the_walk_read_every_file_once_and_FAT_compares_times_with_a_warning()
     {
         await using var repository = await LocalDirectoryRepository.CreateAsync(_root, Ct, ChunkSize);
@@ -189,6 +206,9 @@ public sealed class StampedFolderTreeTests : IDisposable
     {
         public HashSet<string> Hives { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+        /// <summary>Files whose content is only online: opening one fails the test, as it would download it.</summary>
+        public HashSet<string> OnlineOnly { get; } = new(StringComparer.OrdinalIgnoreCase);
+
         public FolderAlwaysRead AlwaysRead => new() { Hives = Hives };
 
         public Dictionary<string, (byte[] Content, ulong Id, long Usn)> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -215,13 +235,15 @@ public sealed class StampedFolderTreeTests : IDisposable
                 var slash = rest.IndexOf('\\', StringComparison.Ordinal);
                 entries[slash >= 0 ? rest[..slash] : rest] = slash >= 0
                     ? new FolderEntry { Name = rest[..slash], Kind = FolderEntryKind.Directory, MtimeNs = Time }
-                    : new FolderEntry { Name = rest, Kind = FolderEntryKind.File, Size = file.Content.Length, MtimeNs = Time, CtimeNs = Time, FileId = file.Id };
+                    : new FolderEntry { Name = rest, Kind = FolderEntryKind.File, Size = file.Content.Length, MtimeNs = Time, CtimeNs = Time, FileId = file.Id, OnlineOnly = OnlineOnly.Contains(full) };
             }
 
             return [.. entries.Values];
         }
 
-        public Stream OpenRead(string path) => new MemoryStream(Files[path].Content, writable: false);
+        public Stream OpenRead(string path) => OnlineOnly.Contains(path)
+            ? throw new InvalidOperationException($"{path} is only online; opening it would download it.")
+            : new MemoryStream(Files[path].Content, writable: false);
 
         public void Dispose()
         {

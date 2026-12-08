@@ -106,6 +106,52 @@ public sealed class JobEditorPageTests : BunitContext
     }
 
     [Fact]
+    public void A_folder_job_offers_the_known_folders_of_every_profile_and_needs_one_folder_at_least()
+    {
+        _api.Answers["api/computers"] = new List<ComputerDto>();
+        Job(ComputersId, new JobObjectDto("computer-1", "PC-01"));
+        var job = (JobDto)_api.Answers[$"api/jobs/{JobId}"];
+        _api.Answers[$"api/jobs/{JobId}"] = job with { Computer = new ComputerBackupSettingsDto(Folders: [@"D:\Data"], KnownFolders: ["Documents", "Desktop"]) };
+        Render<MudPopoverProvider>();
+        var cut = Render<JobEditor>(p => p.Add(e => e.Id, JobId));
+        cut.WaitForAssertion(() => Assert.Contains("Nightly", cut.Markup, StringComparison.Ordinal));
+        Button(cut, "Next").Click();
+        Button(cut, "Next").Click();
+
+        // Desktop and Documents are on; Downloads goes on, Desktop off.
+        var known = cut.Find("[data-testid='known-folders']");
+        Assert.Contains("also when moved to OneDrive", known.TextContent, StringComparison.Ordinal);
+        Assert.Equal(["Desktop", "Documents"], Checked(cut));
+        Box(cut, "Desktop").Change(false);
+        Box(cut, "Downloads").Change(true);
+        Assert.Equal(["Documents", "Downloads"], Checked(cut));
+
+        // Without any folder the step does not go on.
+        Box(cut, "Documents").Change(false);
+        Box(cut, "Downloads").Change(false);
+        cut.FindAll("textarea").First(t => t.TextContent.Contains("Data", StringComparison.Ordinal) || t.GetAttribute("value")?.Contains("Data", StringComparison.Ordinal) == true).Change(string.Empty);
+        Button(cut, "Next").Click();
+        Assert.Contains("Choose a known folder or enter a folder.", cut.Markup, StringComparison.Ordinal);
+
+        Box(cut, "Documents").Change(true);
+        Box(cut, "Downloads").Change(true);
+        Button(cut, "Next").Click();
+        Button(cut, "Next").Click();
+        Assert.Contains("folders, file by file: Documents, Downloads of every profile", cut.Markup, StringComparison.Ordinal);
+        Button(cut, "Save job").Click();
+        cut.WaitForAssertion(() => Assert.Contains(_api.Changes, c => c.StartsWith($"PUT api/jobs/{JobId} ", StringComparison.Ordinal)));
+        var computer = JsonNode.Parse(_api.Changes.Single(c => c.StartsWith("PUT", StringComparison.Ordinal)).Split(' ', 3)[2])!["computer"]!;
+        Assert.Equal(["Documents", "Downloads"], computer["knownFolders"]!.AsArray().Select(n => n!.GetValue<string>()));
+        Assert.Empty(computer["folders"]!.AsArray());
+    }
+
+    private static List<string> Checked(IRenderedComponent<JobEditor> cut) =>
+        [.. cut.Find("[data-testid='known-folders']").QuerySelectorAll("label").Where(l => l.QuerySelector("input")?.HasAttribute("checked") == true).Select(l => l.TextContent.Trim())];
+
+    private static AngleSharp.Dom.IElement Box(IRenderedComponent<JobEditor> cut, string name) =>
+        cut.Find("[data-testid='known-folders']").QuerySelectorAll("label").Single(l => l.TextContent.Trim() == name).QuerySelector("input")!;
+
+    [Fact]
     public void The_settings_dialog_starts_from_the_job_resets_to_it_and_refuses_sql_server_backups_without_an_account()
     {
         var job = new JobVmDefaults(true, GuestFailurePolicies.CrashConsistentWithWarning, GuestProcessingModes.Vss, null, null, false, false, 60, []);

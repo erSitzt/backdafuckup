@@ -135,6 +135,9 @@ public sealed class MachineOperation : IDisposable
     /// <summary>How the agent sends a disk's chunks, as it reported it (<see cref="MachineDirectReport"/>), with the proxy it was granted.</summary>
     public Action<string, MachineDirectReport, MachineDirectGrant>? DirectReported { get; set; }
 
+    /// <summary>Files of a volume the agent left out because their content is only online (spec 2026-12-08-1222), by tree key.</summary>
+    public Action<string, MachineTreeLeftOut>? TreeLeftOut { get; set; }
+
     /// <summary>
     /// Hands the disk to the agent and feeds what it sends into <paramref name="sink"/>; returns the agent's counts when the
     /// disk is read.

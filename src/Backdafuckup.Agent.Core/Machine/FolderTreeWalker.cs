@@ -39,6 +39,9 @@ public sealed class FolderEntry
     public long Links { get; set; } = 1;
 
     public string? LinkTarget { get; set; }
+
+    /// <summary>A file whose content is only online (a OneDrive placeholder): never opened, so nothing is downloaded.</summary>
+    public bool OnlineOnly { get; set; }
 }
 
 /// <summary>A volume's shadow copy, read file by file. Paths are relative to the volume's root, with "\" between names ("" is the root).</summary>
@@ -72,6 +75,14 @@ public sealed class FolderTreeCounts
 
     /// <summary>Loaded registry hives on the volume (read on every run with their files).</summary>
     public int Hives { get; set; }
+
+    /// <summary>Files left out because their content is only online (<see cref="FolderEntry.OnlineOnly"/>), and their size.</summary>
+    public long OnlineOnlyFiles { get; set; }
+
+    public long OnlineOnlyBytes { get; set; }
+
+    /// <summary>Up to three of them, relative to the volume's root.</summary>
+    public List<string> OnlineOnlyExamples { get; } = new List<string>();
 }
 
 /// <summary>
@@ -238,6 +249,19 @@ public sealed class FolderTreeWalker
 
             if (Excluded(childPath))
             {
+                continue;
+            }
+
+            if (entry.Kind == FolderEntryKind.File && entry.OnlineOnly)
+            {
+                // Its content is in the cloud: reading it could download it, so it is left out and counted.
+                _counts.OnlineOnlyFiles++;
+                _counts.OnlineOnlyBytes += entry.Size;
+                if (_counts.OnlineOnlyExamples.Count < 3)
+                {
+                    _counts.OnlineOnlyExamples.Add(childPath);
+                }
+
                 continue;
             }
 

@@ -58,6 +58,12 @@ public sealed class ComputerBackupSettings
     /// <summary>Names or paths left out of a folder backup (wildcards), one per line.</summary>
     public string? ExcludeMasks { get; set; }
 
+    /// <summary>
+    /// A folder backup's known folders of every user profile (Desktop, Documents, …), one per line; the agent finds them
+    /// wherever each profile keeps them (spec 2026-12-08-1222).
+    /// </summary>
+    public string? KnownFolders { get; set; }
+
     /// <summary>Names or paths a folder backup reads on every run (wildcards), one per line; null: none.</summary>
     public string? AlwaysReadMasks { get; set; } = string.Join('\n', Contracts.ComputerBackupSettingsDto.DefaultAlwaysReadMasks);
 

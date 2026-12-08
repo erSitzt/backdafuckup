@@ -51,6 +51,15 @@ public static class MachineProtocol
     /// </summary>
     public const string TreeStampsCapability = "machine-tree-stamps-v1";
 
+    /// <summary>
+    /// The agent finds the known folders of every user profile wherever they are redirected (<see cref="MachineBackupRequest.KnownFolders"/>,
+    /// spec 2026-12-08-1222), leaves out files that are only online (OneDrive) and reports them (<c>trees/{key}/left-out</c>).
+    /// </summary>
+    public const string KnownFoldersCapability = "machine-known-folders-v1";
+
+    /// <summary>The known folders a folder backup can name, in the console's order.</summary>
+    public static readonly IReadOnlyList<string> KnownFolderNames = new[] { "Desktop", "Documents", "Pictures", "Downloads", "Music", "Videos", "Favorites" };
+
     /// <summary>Format of the <see cref="MachineDescriptor"/> blob in a restore point.</summary>
     public const string DescriptorFormat = "machine-v1";
 
@@ -122,6 +131,12 @@ public sealed class MachineBackupRequest
     /// </summary>
     public List<string> AlwaysReadMasks { get; set; } = new List<string>();
 
+    /// <summary>
+    /// A folder backup: these known folders (<see cref="MachineProtocol.KnownFolderNames"/>) of every user profile, wherever
+    /// each profile keeps them (OneDrive included); they join <see cref="Folders"/>.
+    /// </summary>
+    public List<string> KnownFolders { get; set; } = new List<string>();
+
     /// <summary>Chunks per offer batch.</summary>
     public int OfferBatch { get; set; } = 64;
 
@@ -149,6 +164,69 @@ public sealed class MachineSnapshotReport
 
     /// <summary>A folder backup: the volumes whose folders are read file by file (no disks then).</summary>
     public List<MachineTree> Trees { get; set; } = new List<MachineTree>();
+
+    /// <summary>A folder backup with known folders: where each profile keeps them.</summary>
+    public List<MachineProfileFolders> KnownFolders { get; set; } = new List<MachineProfileFolders>();
+}
+
+/// <summary>The known folders of one user profile.</summary>
+public sealed class MachineProfileFolders
+{
+    /// <summary>The profile's name: its folder's (<c>alice</c>).</summary>
+    public string User { get; set; } = string.Empty;
+
+    /// <summary>The profile folder (<c>C:\Users\alice</c>).</summary>
+    public string Profile { get; set; } = string.Empty;
+
+    /// <summary>Why the default folders are taken: its settings could not be read.</summary>
+    public string? Note { get; set; }
+
+    public List<MachineKnownFolder> Folders { get; set; } = new List<MachineKnownFolder>();
+}
+
+/// <summary>Where a profile keeps a known folder (<see cref="KnownFolderPlaces"/>).</summary>
+public sealed class MachineKnownFolder
+{
+    /// <summary>One of <see cref="MachineProtocol.KnownFolderNames"/>.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The folder as found (expanded); empty when it cannot be resolved.</summary>
+    public string Path { get; set; } = string.Empty;
+
+    public string Place { get; set; } = KnownFolderPlaces.Local;
+
+    /// <summary>Why it is left out, for <see cref="KnownFolderPlaces.Share"/> and <see cref="KnownFolderPlaces.Unresolved"/>.</summary>
+    public string? Note { get; set; }
+}
+
+/// <summary>Where a known folder is.</summary>
+public static class KnownFolderPlaces
+{
+    /// <summary>On this computer; backed up.</summary>
+    public const string Local = "local";
+
+    /// <summary>In one of the profile's OneDrive folders on this computer; backed up (files only online are left out).</summary>
+    public const string OneDrive = "onedrive";
+
+    /// <summary>Redirected to a share: not on this computer, left out.</summary>
+    public const string Share = "share";
+
+    /// <summary>The profile does not have it.</summary>
+    public const string Missing = "missing";
+
+    /// <summary>Its location could not be read or expanded; left out.</summary>
+    public const string Unresolved = "unresolved";
+}
+
+/// <summary>Files of a tree left out because their content is only online (OneDrive Files On-Demand): never downloaded.</summary>
+public sealed class MachineTreeLeftOut
+{
+    public long OnlineOnlyFiles { get; set; }
+
+    public long OnlineOnlyBytes { get; set; }
+
+    /// <summary>Up to three of them, absolute (<c>C:\Users\alice\OneDrive - Contoso\Documents\big.pptx</c>).</summary>
+    public List<string> Examples { get; set; } = new List<string>();
 }
 
 /// <summary>The folders of one volume in a folder backup.</summary>

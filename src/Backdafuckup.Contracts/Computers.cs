@@ -42,6 +42,10 @@ public sealed record ComputerConnectionDto(Guid ConnectionId);
 /// null when saving: <see cref="DefaultAlwaysReadMasks"/>, empty: none. The loaded registry hives are read so anyway.
 /// </param>
 /// <param name="FullReadDays">A folder backup reads every file once in so many days (0: never), to find what the comparison cannot.</param>
+/// <param name="KnownFolders">
+/// A folder backup: these known folders (<see cref="KnownFolderNames"/>) of every user profile, wherever each profile keeps
+/// them (OneDrive included), besides <paramref name="Folders"/>.
+/// </param>
 public sealed record ComputerBackupSettingsDto(
     bool ExcludeUsbDisks = true,
     bool CopyOnly = true,
@@ -53,8 +57,12 @@ public sealed record ComputerBackupSettingsDto(
     IReadOnlyList<string>? ExcludeMasks = null,
     IReadOnlyList<string>? AlwaysReadMasks = null,
     int FullReadDays = 7,
-    bool CatchUpAfterFailures = false)
+    bool CatchUpAfterFailures = false,
+    IReadOnlyList<string>? KnownFolders = null)
 {
+    /// <summary>The known folders a folder backup can name (<see cref="KnownFolders"/>), in the console's order.</summary>
+    public static IReadOnlyList<string> KnownFolderNames { get; } = ["Desktop", "Documents", "Pictures", "Downloads", "Music", "Videos", "Favorites"];
+
     /// <summary>Files that programs keep open and write in place, often without new times: mail stores and databases.</summary>
     public static IReadOnlyList<string> DefaultAlwaysReadMasks { get; } = ["*.ost", "*.pst", "*.sqlite", "*.db"];
 

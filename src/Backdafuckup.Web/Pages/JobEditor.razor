@@ -309,8 +309,17 @@ else
                             </MudRadioGroup>
                             @if (_computerFoldersMode)
                             {
+                                <div class="mt-2" data-testid="known-folders">
+                                    <MudText Typo="Typo.body2">Known folders of every user profile, wherever it keeps them (also when moved to OneDrive)</MudText>
+                                    <div class="d-flex flex-wrap gap-2">
+                                        @foreach (var known in ComputerBackupSettingsDto.KnownFolderNames)
+                                        {
+                                            <MudCheckBox T="bool" Value="@_computerKnown.Contains(known)" ValueChanged="@(on => ToggleKnown(known, on))" Label="@known" Dense="true" Color="Color.Primary" />
+                                        }
+                                    </div>
+                                </div>
                                 <div class="field-grid cols-2 mt-2">
-                                    <MudTextField T="string" @bind-Value="_computerFolders" Label="Folders, one per line" Lines="4" Variant="Variant.Outlined" Placeholder="@("C:\\Users\nD:\\Data")"
+                                    <MudTextField T="string" @bind-Value="_computerFolders" Label="Further folders, one per line" Lines="4" Variant="Variant.Outlined" Placeholder="@("D:\\Data")"
                                                   HelperText="Absolute paths on each computer; a folder a computer does not have is left out with a warning." />
                                     <MudTextField T="string" @bind-Value="_computerExcludes" Label="Leave out, one per line" Lines="4" Variant="Variant.Outlined" Placeholder="@("*.tmp\nAppData\\Local\\Temp")"
                                                   HelperText="Names or path ends, with the wildcards * and ?. A path end such as AppData\Local\Temp counts in every profile." />
@@ -321,7 +330,8 @@ else
                                 </div>
                                 <Hint Class="mt-2 mb-4" Manual="computers#how-changes-are-found">
                                     The folders are read from a shadow copy of their volumes. A file whose size, times and file record are unchanged since the last run is not
-                                    read again; a changed one is read whole. The loaded registry hives and the files to always read are read on every run.
+                                    read again; a changed one is read whole. The loaded registry hives and the files to always read are read on every run. Files that are only
+                                    online, in OneDrive, are left out and counted in the log; nothing is downloaded.
                                 </Hint>
                             }
                             <div class="form-subhead">On the computers</div>
@@ -725,7 +735,7 @@ else
                                 }
                                 else if (IsComputers)
                                 {
-                                    <dt>What</dt><dd>@(_computerFoldersMode ? "folders, file by file" : "the whole computer: every fixed disk as an image")</dd>
+                                    <dt>What</dt><dd>@(_computerFoldersMode ? FoldersSummary() : "the whole computer: every fixed disk as an image")</dd>
                                     <dt>On the computers</dt><dd>@ComputerSummary()</dd>
                                     <dt>In parallel</dt><dd>@_parallelVms computer(s)</dd>
                                 }
@@ -876,6 +886,35 @@ else
     private string? _computerExcludes;
     private string? _computerAlwaysRead = string.Join("\n", ComputerBackupSettingsDto.DefaultAlwaysReadMasks);
     private int _computerFullReadDays = 7;
+
+    /// <summary>The known folders chosen; a new job starts with the ones that hold most users' own files.</summary>
+    private HashSet<string> _computerKnown = new(["Desktop", "Documents", "Pictures"], StringComparer.OrdinalIgnoreCase);
+
+    private void ToggleKnown(string name, bool on)
+    {
+        if (on)
+        {
+            _computerKnown.Add(name);
+        }
+        else
+        {
+            _computerKnown.Remove(name);
+        }
+    }
+
+    private List<string> KnownChosen() => [.. ComputerBackupSettingsDto.KnownFolderNames.Where(_computerKnown.Contains)];
+
+    private string FoldersSummary()
+    {
+        var parts = new List<string>();
+        if (KnownChosen() is { Count: > 0 } known)
+        {
+            parts.Add($"{string.Join(", ", known)} of every profile");
+        }
+
+        parts.AddRange(LinesOf(_computerFolders));
+        return "folders, file by file: " + string.Join("; ", parts);
+    }
 
     private static List<string> LinesOf(string? text) =>
         [.. (text ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
@@ -1271,7 +1310,8 @@ else
             {
                 (_computerCopyOnly, _computerNoUsb, _computerLowPriority, _computerCatchUp, _computerMaxMbps, _computerWaitMinutes) =
                     (computer.CopyOnly, computer.ExcludeUsbDisks, computer.LowPriority, computer.CatchUp, computer.MaxMbps, computer.WaitOnlineMinutes);
-                _computerFoldersMode = computer.Folders is { Count: > 0 };
+                _computerFoldersMode = computer.Folders is { Count: > 0 } || computer.KnownFolders is { Count: > 0 };
+                _computerKnown = new HashSet<string>(computer.KnownFolders ?? [], StringComparer.OrdinalIgnoreCase);
                 _computerFolders = computer.Folders is { Count: > 0 } folders ? string.Join("\n", folders) : null;
                 _computerExcludes = computer.ExcludeMasks is { Count: > 0 } masks ? string.Join("\n", masks) : null;
                 _computerAlwaysRead = computer.AlwaysReadMasks is { Count: > 0 } always ? string.Join("\n", always) : null;
@@ -1455,6 +1495,7 @@ else
         1 when IsCluster && SelectorError is { } selectorError => selectorError,
         1 when _selected.Count == 0 && !(IsCluster && !string.IsNullOrWhiteSpace(_labelSelector)) => IsCluster ? "Select at least one namespace, or give labels." : "Select at least one VM.",
         2 when _repositoryId == Guid.Empty => "Select a repository.",
+        2 when IsComputers && _computerFoldersMode && KnownChosen().Count == 0 && LinesOf(_computerFolders).Count == 0 => "Choose a known folder or enter a folder.",
         3 when _scheduleKind == "Weekly" && _days.Count == 0 => "Select at least one weekday.",
         3 when _scheduleKind != "None" && !TimeOnly.TryParse(_time, out _) => "Enter the time as HH:mm.",
         _ => null,
@@ -1517,7 +1558,8 @@ else
             Computer = IsComputers
                 ? new ComputerBackupSettingsDto(_computerNoUsb, _computerCopyOnly, _computerLowPriority, _computerMaxMbps, _computerWaitMinutes, _computerCatchUp,
                     _computerFoldersMode ? LinesOf(_computerFolders) : [], _computerFoldersMode ? LinesOf(_computerExcludes) : [],
-                    _computerFoldersMode ? LinesOf(_computerAlwaysRead) : null, _computerFullReadDays, _computerCatchUpFailed)
+                    _computerFoldersMode ? LinesOf(_computerAlwaysRead) : null, _computerFullReadDays, _computerCatchUpFailed,
+                    _computerFoldersMode ? KnownChosen() : [])
                 : null,
         };
         try

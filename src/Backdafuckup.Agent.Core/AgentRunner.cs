@@ -737,6 +737,11 @@ public sealed class AgentRunner
                 _hostInfo.Capabilities.Add(MachineProtocol.TreeStampsCapability);
             }
 
+            if (_machine is not null && !_hostInfo.Capabilities.Contains(MachineProtocol.KnownFoldersCapability))
+            {
+                _hostInfo.Capabilities.Add(MachineProtocol.KnownFoldersCapability);
+            }
+
             if (_ad is not null && !_hostInfo.Capabilities.Contains(AgentProtocol.CapabilityAdExplore))
             {
                 _hostInfo.Capabilities.Add(AgentProtocol.CapabilityAdExplore);

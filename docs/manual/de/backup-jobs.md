@@ -2,7 +2,7 @@
 audience: [administrator, operator]
 group: back-up
 order: 20
-translated-from: 76e5d9bc2fc7
+translated-from: 3e2b2cee31c6
 ---
 # Backup-Jobs
 
@@ -269,9 +269,14 @@ Einstellungen.
 **Was gesichert wird:**
 - **The whole computer: every fixed disk as an image**, die Voreinstellung. Ein Restore-Point enthält jeden festen
   Datenträger; Sie stellen ihn als Dateien oder als VM wieder her.
-- **Folders, file by file, restored as files**. Dann tragen Sie ein:
-  - **Folders, one per line:** absolute Pfade auf jedem Computer, zum Beispiel `C:\Users` und `D:\Data`. Ein Ordner,
-    den ein Computer nicht hat, wird mit einer Warnung ausgelassen.
+- **Folders, file by file, restored as files**. Dann wählen und tragen Sie ein:
+  - **Known folders of every user profile, wherever it keeps them (also when moved to OneDrive):** Desktop, Documents,
+    Pictures, Downloads, Music, Videos und Favorites. Neue Jobs beginnen mit Desktop, Documents und Pictures. Der Agent
+    findet jeden davon in jedem Profil auf dem Computer, auch dort, wohin OneDrive oder eine Richtlinie ihn verschoben
+    hat (siehe [Bekannte Ordner und OneDrive](computers.md#known-folders-and-onedrive)).
+  - **Further folders, one per line:** absolute Pfade auf jedem Computer, zum Beispiel `D:\Data`. Ein Ordner, den ein
+    Computer nicht hat, wird mit einer Warnung ausgelassen. Ein Ordner-Job braucht einen bekannten Ordner oder einen
+    Ordner.
   - **Leave out, one per line:** Namen oder Pfadenden, mit den Platzhaltern `*` und `?`, zum Beispiel `*.tmp`, oder
     `AppData\Local\Temp` für diesen Ordner in jedem Profil.
   - **Always read, one per line:** Dateien, die bei jedem Lauf gelesen werden, auch wenn sie unverändert aussehen;

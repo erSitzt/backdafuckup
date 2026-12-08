@@ -890,6 +890,13 @@ public static class OperationEndpoints
         {
             errors["computer.folders"] = [$"{string.Join(", ", badFolders)}: give folders as absolute paths on the computer, e.g. C:\\Users or D:\\Data."];
         }
+
+        var unknownFolders = (request.Computer?.KnownFolders ?? []).Select(f => f.Trim()).Where(f => f.Length > 0 && !ComputerBackupSettingsDto.KnownFolderNames.Contains(f, StringComparer.OrdinalIgnoreCase)).ToList();
+        if (unknownFolders.Count > 0)
+        {
+            errors["computer.knownFolders"] = [$"{string.Join(", ", unknownFolders)}: no known folder; choose from {string.Join(", ", ComputerBackupSettingsDto.KnownFolderNames)}."];
+        }
+
         if (request.Objects.Count == 0)
         {
             errors["objects"] = [cluster ? "Select at least one namespace." : "Select at least one VM."];
@@ -1204,8 +1211,11 @@ public static class OperationEndpoints
             job.Computer.CatchUp = computer.CatchUp;
             job.Computer.CatchUpAfterFailures = computer.CatchUpAfterFailures;
             var folders = (computer.Folders ?? []).Select(f => f.Trim()).Where(f => f.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            job.Computer.Mode = folders.Count > 0 ? "Folders" : "EntireComputer";
+            var asked = (computer.KnownFolders ?? []).Select(f => f.Trim()).ToList();
+            var known = ComputerBackupSettingsDto.KnownFolderNames.Where(n => asked.Contains(n, StringComparer.OrdinalIgnoreCase)).ToList();
+            job.Computer.Mode = folders.Count > 0 || known.Count > 0 ? "Folders" : "EntireComputer";
             job.Computer.Folders = folders.Count > 0 ? string.Join('\n', folders) : null;
+            job.Computer.KnownFolders = known.Count > 0 ? string.Join('\n', known) : null;
             var masks = (computer.ExcludeMasks ?? []).Select(m => m.Trim()).Where(m => m.Length > 0).ToList();
             job.Computer.ExcludeMasks = masks.Count > 0 ? string.Join('\n', masks) : null;
             var always = (computer.AlwaysReadMasks ?? ComputerBackupSettingsDto.DefaultAlwaysReadMasks).Select(m => m.Trim()).Where(m => m.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();

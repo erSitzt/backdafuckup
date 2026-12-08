@@ -4200,6 +4200,10 @@ namespace Backdafuckup.Server.Data.Migrations
                                 .HasColumnType("integer")
                                 .HasColumnName("computer_full_read_days");
 
+                            b1.Property<string>("KnownFolders")
+                                .HasColumnType("text")
+                                .HasColumnName("computer_known_folders");
+
                             b1.Property<bool>("LowPriority")
                                 .HasColumnType("boolean")
                                 .HasColumnName("computer_low_priority");

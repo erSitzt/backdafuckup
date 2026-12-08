@@ -241,6 +241,17 @@ public static class MachineBackupEndpoints
             return Results.NoContent();
         });
 
+        group.MapPost("/{op:guid}/trees/{key}/left-out", async (Guid op, string key, MachineTreeLeftOut report, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
+        {
+            if (await OperationAsync(op, http, agents, backups, ct) is not { } operation)
+            {
+                return Gone();
+            }
+
+            operation.TreeLeftOut?.Invoke(key, report);
+            return Results.NoContent();
+        });
+
         group.MapPost("/{op:guid}/trees/{key}/error", async (Guid op, string key, MachineError error, HttpContext http, AgentService agents, MachineBackups backups, CancellationToken ct) =>
         {
             if (await OperationAsync(op, http, agents, backups, ct) is not { } operation)

@@ -542,7 +542,43 @@ public sealed partial class MachineBackupRunner
             _log.Write($"Computer backup {_operation}: volume {tree.Key}: {done.Files} file(s), {done.UnchangedFiles} unchanged, {done.ReadBytes} bytes read, {done.Issues} issue(s)" +
                        (stamps ? $"; compared by {done.Comparison}" + (reasons.Length > 0 ? $"; read: {reasons}" : string.Empty) : string.Empty) +
                        $"; {done.Hives} loaded registry hive(s) on the always-read list" +
+                       (done.OnlineOnlyFiles > 0 ? $"; {done.OnlineOnlyFiles} file(s) only online left out ({done.OnlineOnlyBytes} bytes)" : string.Empty) +
                        (uploader is null ? "." : $"; {uploader.Summary}."));
+            if (done.OnlineOnlyFiles > 0)
+            {
+                await ReportLeftOutAsync(tree.Key, done, stop).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Tells the server which files of a volume were left out because their content is only online (spec 2026-12-08-1222), for
+    /// its log. Best effort: a server from before answers 404, which must not end the backup as a vanished operation would.
+    /// </summary>
+    private async Task ReportLeftOutAsync(string treeKey, FolderTreeCounts done, CancellationToken stop)
+    {
+        var root = treeKey.Length == 1 ? treeKey + ":\\" : string.Empty;
+        var report = new MachineTreeLeftOut
+        {
+            OnlineOnlyFiles = done.OnlineOnlyFiles,
+            OnlineOnlyBytes = done.OnlineOnlyBytes,
+            Examples = done.OnlineOnlyExamples.Select(e => root + e).ToList(),
+        };
+        try
+        {
+            using var message = new HttpRequestMessage(HttpMethod.Post, $"{_path}/trees/{treeKey}/left-out")
+            {
+                Content = new StringContent(JsonSerializer.Serialize(report, AgentJson.Options), Encoding.UTF8, "application/json"),
+            };
+            using var response = await _http.SendAsync(message, stop).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                _log.Write($"Computer backup {_operation}: volume {treeKey}: the server took no report of the files only online ({(int)response.StatusCode}).");
+            }
+        }
+        catch (HttpRequestException ex)
+        {
+            _log.Write($"Computer backup {_operation}: volume {treeKey}: the report of the files only online did not reach the server: {ex.Message}");
         }
     }
 

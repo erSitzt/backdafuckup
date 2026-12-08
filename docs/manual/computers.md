@@ -105,6 +105,26 @@ A folder backup takes shadow copies of only the folders' volumes and reads the f
 since the last run is not read again. Junctions and symbolic links are recorded with their target, not followed.
 File permissions, attributes and alternate data streams are not kept.
 
+### Known folders and OneDrive
+
+A folder backup can name the known folders of every user profile: Desktop, Documents, Pictures, Downloads, Music,
+Videos and Favorites. The agent looks up where each profile keeps them, as Windows does. A folder that OneDrive or a
+policy moved is found in its new place, for example `C:\Users\alice\OneDrive - Contoso\Documents`.
+
+- Every profile on the computer counts, also those of users who are not signed in. The agent reads their settings from
+  a copy of their registry file, so a sign-in at that moment is not disturbed.
+- The session log has one line per profile: where each folder is, "(OneDrive)" for one inside the profile's OneDrive
+  folder, and the folders the profile does not have.
+- A folder on a share (`\\server\…`) is not on the computer: the log warns and leaves it out. Back up the share on its
+  file server instead. The same goes for a folder whose path names a variable the computer does not have.
+- A profile whose settings cannot be read gets its default folders, with a warning.
+- An older agent backs up only the job's further folders, and a job with known folders only fails until the agent is
+  updated. The log says so; update it under **Guest Agents**.
+
+Files that are only online, in OneDrive or other cloud storage ("Files On-Demand"), are left out: reading one would
+download it to the computer. The session log counts them per volume, with their size and a few examples. Their content
+is in the cloud already. Files kept on the computer ("Always keep on this device") are backed up as usual.
+
 ### How changes are found
 
 - **Whole computer:** every run reads all data in use and compares it chunk by chunk with the previous restore point.

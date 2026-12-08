@@ -250,9 +250,13 @@ For a job that backs up computers, the step **Storage and processing** has these
 **What is backed up:**
 - **The whole computer: every fixed disk as an image**, the default. A restore point holds every fixed disk; you restore
   it as files or as a VM.
-- **Folders, file by file, restored as files**. Then enter:
-  - **Folders, one per line:** absolute paths on each computer, for example `C:\Users` and `D:\Data`. A folder that a
-    computer does not have is left out with a warning.
+- **Folders, file by file, restored as files**. Then choose and enter:
+  - **Known folders of every user profile, wherever it keeps them (also when moved to OneDrive):** Desktop, Documents,
+    Pictures, Downloads, Music, Videos and Favorites. New jobs start with Desktop, Documents and Pictures. The agent
+    finds each one in every profile on the computer, also where OneDrive or a policy moved it (see
+    [Known folders and OneDrive](computers.md#known-folders-and-onedrive)).
+  - **Further folders, one per line:** absolute paths on each computer, for example `D:\Data`. A folder that a
+    computer does not have is left out with a warning. A folder job needs a known folder or a folder.
   - **Leave out, one per line:** names or path ends, with the wildcards `*` and `?`, for example `*.tmp`, or
     `AppData\Local\Temp` for that folder in every profile.
   - **Always read, one per line:** files read on every run, even when they look unchanged; masks as under **Leave

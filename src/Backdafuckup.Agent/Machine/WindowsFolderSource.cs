@@ -357,6 +357,9 @@ internal sealed class WindowsFolderSource : IFolderSource, IFolderStamps, IFolde
             Size = Marshal.ReadInt64(info, 40),
             FileId = (ulong)Marshal.ReadInt64(info, 96),
             Kind = (attributes & FileAttributeDirectory) != 0 ? FolderEntryKind.Directory : FolderEntryKind.File,
+
+            // A cloud placeholder (OneDrive Files On-Demand) or a file moved to remote storage: its content is not here.
+            OnlineOnly = (attributes & FileAttributeDirectory) == 0 && (attributes & (FileAttributeOffline | FileAttributeRecallOnOpen | FileAttributeRecallOnDataAccess)) != 0,
         };
         if ((attributes & FileAttributeReparsePoint) != 0)
         {
@@ -457,6 +460,9 @@ internal sealed class WindowsFolderSource : IFolderSource, IFolderStamps, IFolde
     private const uint FileFlagOpenReparsePoint = 0x00200000;
     private const uint FileAttributeDirectory = 0x10;
     private const uint FileAttributeReparsePoint = 0x400;
+    private const uint FileAttributeOffline = 0x1000;
+    private const uint FileAttributeRecallOnOpen = 0x40000;
+    private const uint FileAttributeRecallOnDataAccess = 0x400000;
     private const uint IoReparseTagMountPoint = 0xA0000003;
     private const uint IoReparseTagSymlink = 0xA000000C;
     private const uint IoReparseTagAppExecLink = 0x8000001B;

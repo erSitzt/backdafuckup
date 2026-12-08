@@ -70,6 +70,21 @@ public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFacto
         }
 
         var agent = await WaitOnlineAsync(computer, settings, log, cancellationToken).ConfigureAwait(false);
+        var folders = settings.Mode == "Folders" ? Api.ApiMapping.Lines(settings.Folders).ToList() : [];
+        var known = settings.Mode == "Folders" ? Api.ApiMapping.Lines(settings.KnownFolders).ToList() : [];
+        if (known.Count > 0 && !agents.HasCapability(agent.Id, MachineProtocol.KnownFoldersCapability))
+        {
+            // An agent from before would read an empty folder list as "the whole computer": never send it known folders alone.
+            var version = agent.AgentVersion is { Length: > 0 } v ? v : "an older version";
+            if (folders.Count == 0)
+            {
+                throw new InvalidOperationException($"{computer.Name}: its agent ({version}) cannot find the known folders ({string.Join(", ", known)}); update it.");
+            }
+
+            log.Warning($"Its agent ({version}) cannot find the known folders ({string.Join(", ", known)}); only the job's other folders are backed up. Update it.");
+            known = [];
+        }
+
         MachineOperation operation;
         try
         {
@@ -84,7 +99,8 @@ public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFacto
                     ExcludeUsbDisks = settings.ExcludeUsbDisks,
                     LowPriority = settings.LowPriority,
                     MaxBytesPerSecond = settings.MaxMbps * 125_000L,
-                    Folders = settings.Mode == "Folders" ? [.. Api.ApiMapping.Lines(settings.Folders)] : [],
+                    Folders = folders,
+                    KnownFolders = known,
                     ExcludeMasks = [.. Api.ApiMapping.Lines(settings.ExcludeMasks)],
                     AlwaysReadMasks = [.. Api.ApiMapping.Lines(settings.AlwaysReadMasks)],
                 },
@@ -106,8 +122,9 @@ public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFacto
         }
         try
         {
+            var chosen = string.Join(", ", folders) + (known.Count == 0 ? string.Empty : $"{(folders.Count > 0 ? " and " : string.Empty)}the known folders {string.Join(", ", known)} of every profile");
             log.Info(settings.Mode == "Folders"
-                ? $"The agent takes the shadow copies of the volumes of {string.Join(", ", Api.ApiMapping.Lines(settings.Folders))} (VSS, {(settings.CopyOnly ? "copy-only" : "full")}) and reads the folders file by file."
+                ? $"The agent takes the shadow copies of the volumes of {chosen} (VSS, {(settings.CopyOnly ? "copy-only" : "full")}) and reads the folders file by file."
                 : $"The agent takes the shadow copies of the computer's volumes (VSS, {(settings.CopyOnly ? "copy-only" : "full")}).");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(SnapshotTimeout);
@@ -121,6 +138,13 @@ public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFacto
             {
                 log.Warning(char.ToUpperInvariant(warning[0]) + warning[1..]);
             }
+
+            if (known.Count > 0)
+            {
+                LogKnownFolders(report.KnownFolders, log);
+            }
+
+            operation.TreeLeftOut = (key, leftOut) => log.Info(LeftOutLine(key, leftOut));
 
             await using (var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false))
             {
@@ -189,6 +213,45 @@ public sealed class ComputerHypervisorSession(Guid connectionId, IDbContextFacto
                 log.Warning($"The agent could not reach proxy {grant.Direct.ProxyName} directly ({report.Failure ?? "no reason given"}); the data of {Disk(key)} goes through the backup server.");
             }
         };
+    }
+
+    /// <summary>Where each profile keeps its known folders: one line per profile, a warning for those left out (spec 2026-12-08-1222).</summary>
+    private static void LogKnownFolders(IReadOnlyList<MachineProfileFolders> profiles, IOperationLog log)
+    {
+        if (profiles.Count == 0)
+        {
+            log.Warning("The computer has no user profile: no known folders are backed up.");
+            return;
+        }
+
+        foreach (var profile in profiles)
+        {
+            if (profile.Note is { Length: > 0 } note)
+            {
+                log.Warning($"Profile {profile.User} ({profile.Profile}): {note}.");
+            }
+
+            var found = profile.Folders.Where(f => f.Place is KnownFolderPlaces.Local or KnownFolderPlaces.OneDrive)
+                .Select(f => $"{f.Name} {f.Path}{(f.Place == KnownFolderPlaces.OneDrive ? " (OneDrive)" : string.Empty)}").ToList();
+            var none = profile.Folders.Where(f => f.Place == KnownFolderPlaces.Missing).Select(f => f.Name).ToList();
+            log.Info($"Known folders of {profile.User}: " +
+                     (found.Count > 0 ? string.Join("; ", found) : "none here") +
+                     (none.Count > 0 ? $"; {string.Join(", ", none)}: none" : string.Empty) + ".");
+            foreach (var away in profile.Folders.Where(f => f.Place is KnownFolderPlaces.Share or KnownFolderPlaces.Unresolved))
+            {
+                log.Warning(away.Place == KnownFolderPlaces.Share
+                    ? $"{away.Name} of {profile.User} is on a share ({away.Path}), not on this computer; it is left out."
+                    : $"{away.Name} of {profile.User} cannot be found ({away.Note ?? "no reason given"}); it is left out.");
+            }
+        }
+    }
+
+    /// <summary>The log line for files a volume left out because their content is only online.</summary>
+    internal static string LeftOutLine(string key, MachineTreeLeftOut leftOut)
+    {
+        var examples = leftOut.Examples.Count > 0 ? $" (for example {string.Join(", ", leftOut.Examples)})" : string.Empty;
+        return $"Volume {key}: {leftOut.OnlineOnlyFiles:N0} file(s) ({Engine.VmBackupTask.Format(leftOut.OnlineOnlyBytes)}) only online in OneDrive or other cloud storage " +
+               $"are left out{examples}; nothing is downloaded.";
     }
 
     private static string Capital(string what) => what.Length > 0 ? char.ToUpperInvariant(what[0]) + what[1..] : what;

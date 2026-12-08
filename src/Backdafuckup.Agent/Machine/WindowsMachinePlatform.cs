@@ -48,7 +48,7 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
 
     public MachineSnapshot TakeSnapshot(MachineBackupRequest request)
     {
-        if (request.Folders.Count > 0)
+        if (request.Folders.Count > 0 || request.KnownFolders.Count > 0)
         {
             return TakeFolderSnapshot(request);
         }
@@ -369,15 +369,25 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
 
     /// <summary>
     /// A folder backup: shadow copies of only the volumes that hold the chosen folders; per volume a tree of its folders,
-    /// read later in the shadow copy. A folder that does not exist is left out with a warning.
+    /// read later in the shadow copy. A folder that does not exist is left out with a warning. The known folders of every
+    /// profile join the job's folders where each profile keeps them (spec 2026-12-08-1222).
     /// </summary>
     private MachineSnapshot TakeFolderSnapshot(MachineBackupRequest request)
     {
         var volumes = WindowsDisks.Volumes();
         var warnings = new List<string>();
         var descriptor = Describe();
+        var folders = request.Folders.Where(f => !string.IsNullOrWhiteSpace(f)).ToList();
+        var known = new List<MachineProfileFolders>();
+        if (request.KnownFolders.Count > 0)
+        {
+            var found = KnownFolders.Resolve(new WindowsKnownFolderRegistry(), request.KnownFolders, Environment.ExpandEnvironmentVariables, Directory.Exists);
+            known = found.Profiles;
+            folders = KnownFolders.Outermost(folders.Select(f => f.Trim()).Concat(found.Folders));
+        }
+
         var trees = new Dictionary<string, (WindowsDisks.Volume Volume, string Mount, List<string> Absolute, List<string> Relative)>(StringComparer.Ordinal);
-        foreach (var asked in request.Folders)
+        foreach (var asked in folders)
         {
             var folder = asked.Trim().TrimEnd('\\');
             if (folder.Length == 2 && folder[1] == ':')
@@ -414,7 +424,8 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
 
         if (trees.Count == 0)
         {
-            throw new InvalidOperationException($"None of the job's folders is on this computer: {string.Join(", ", warnings)}");
+            throw new InvalidOperationException(
+                $"None of the job's folders is on this computer: {(warnings.Count > 0 ? string.Join(", ", warnings) : "no profile has any of the known folders")}");
         }
 
         string json;
@@ -445,6 +456,7 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
                 SnapshotSetId = created.SetId,
                 Writers = created.Writers.Select(w => new MachineVssWriter { Name = w.Name, WriterId = w.WriterId, State = w.State ?? "Stable" }).ToList(),
                 Warnings = warnings,
+                KnownFolders = known,
             };
             var plans = new Dictionary<string, TreePlan>(StringComparer.Ordinal);
             lock (_lock)

@@ -2,7 +2,7 @@
 audience: [administrator, operator]
 group: back-up
 order: 16
-translated-from: a7facffc2435
+translated-from: 445a282a7dcb
 ---
 # Physische Computer
 
@@ -111,6 +111,29 @@ Dateien über den Backup-Server, auch wenn er Datenträger direkt sendet.
 Ein Ordner-Backup macht Schattenkopien nur der Volumes der Ordner und liest die Ordner Datei für Datei. Eine seit dem
 letzten Lauf unveränderte Datei wird nicht noch einmal gelesen. Junctions und symbolische Links werden mit ihrem Ziel
 festgehalten, nicht verfolgt. Dateiberechtigungen, Attribute und alternative Datenströme werden nicht behalten.
+
+### Bekannte Ordner und OneDrive {#known-folders-and-onedrive}
+
+Ein Ordner-Backup kann die bekannten Ordner jedes Benutzerprofils nennen: Desktop, Documents, Pictures, Downloads,
+Music, Videos und Favorites. Der Agent schlägt nach, wo jedes Profil sie aufbewahrt, so wie Windows es tut. Ein Ordner,
+den OneDrive oder eine Richtlinie verschoben hat, wird an seinem neuen Ort gefunden, zum Beispiel
+`C:\Users\alice\OneDrive - Contoso\Documents`.
+
+- Jedes Profil auf dem Computer zählt, auch das von Benutzern, die nicht angemeldet sind. Der Agent liest ihre
+  Einstellungen aus einer Kopie ihrer Registry-Datei, eine Anmeldung in diesem Moment wird also nicht gestört.
+- Das Session-Log hat eine Zeile pro Profil: wo jeder Ordner liegt, "(OneDrive)" für einen Ordner im OneDrive-Ordner des
+  Profils, und welche Ordner das Profil nicht hat.
+- Ein Ordner auf einer Freigabe (`\\server\…`) liegt nicht auf dem Computer: Das Log warnt und lässt ihn aus. Sichern
+  Sie die Freigabe stattdessen auf ihrem Fileserver. Ebenso geht es einem Ordner, dessen Pfad eine Variable nennt, die
+  der Computer nicht hat.
+- Ein Profil, dessen Einstellungen sich nicht lesen lassen, bekommt seine Standardordner, mit einer Warnung.
+- Ein älterer Agent sichert nur die weiteren Ordner des Jobs, und ein Job nur mit bekannten Ordnern schlägt fehl, bis der
+  Agent aktualisiert ist. Das Log sagt es; aktualisieren Sie ihn unter **Guest Agents**.
+
+Dateien, die nur online liegen, in OneDrive oder einem anderen Cloud-Speicher ("Dateien bei Bedarf"), werden
+ausgelassen: Sie zu lesen, würde sie auf den Computer herunterladen. Das Session-Log zählt sie pro Volume, mit ihrer
+Größe und einigen Beispielen. Ihr Inhalt liegt bereits in der Cloud. Dateien, die auf dem Computer gehalten werden
+("Immer auf diesem Gerät beibehalten"), werden wie gewohnt gesichert.
 
 ### Wie Änderungen gefunden werden {#how-changes-are-found}
 
