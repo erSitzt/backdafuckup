@@ -144,7 +144,7 @@ public sealed class DataPathCardTests : BunitContext
     [Fact]
     public void A_subnet_inside_a_wider_one_of_the_path_is_one_network_and_a_computer_sits_in_its_own()
     {
-        // The server's card says 10.0.0.0/15, the proxy's 10.0.1.0/24 inside it: one LAN. The computer sends to the proxy's card in its own subnet.
+        // The server's card says 198.18.0.0/15, the proxy's 198.18.1.0/24 inside it: one LAN. The computer sends to the proxy's card in its own subnet.
         var path = new DataPathDto
         {
             Recording = true,
@@ -153,7 +153,7 @@ public sealed class DataPathCardTests : BunitContext
             Nodes =
             [
                 new("source:pc", DataPathNodeKinds.Source, "PC-07", "agent") { Roles = ["source"] },
-                new("proxy:p", DataPathNodeKinds.Proxy, "proxy01", "10.26.14.125:9556") { Roles = ["store"] },
+                new("proxy:p", DataPathNodeKinds.Proxy, "proxy01", "192.0.2.125:9556") { Roles = ["store"] },
                 new("repository:r", DataPathNodeKinds.Repository, "nas1", "on proxy01") { Roles = ["store"] },
                 new("lun:p/disk1", DataPathNodeKinds.Lun, "nas-1", "iSCSI LUN of repository disk disk1") { Roles = ["write"] },
                 new("server", DataPathNodeKinds.Server, "Backup server") { Roles = ["metadata"] },
@@ -163,17 +163,17 @@ public sealed class DataPathCardTests : BunitContext
                 new("e1", "source:pc", "proxy:p", DataPathEdgeKinds.Data, "data port")
                 {
                     Bytes = 9_700_000_000, ActiveSeconds = 17, AverageBytesPerSecond = 579_000_000,
-                    FromInterface = new("Ethernet", "10.26.14.194", "10.26.14.0/24", 1_000_000_000), ToInterface = new("ens256", "10.26.14.125", "10.26.14.0/24", 10_000_000_000),
+                    FromInterface = new("Ethernet", "192.0.2.194", "192.0.2.0/24", 1_000_000_000), ToInterface = new("ens256", "192.0.2.125", "192.0.2.0/24", 10_000_000_000),
                 },
                 new("e2", "proxy:p", "repository:r", DataPathEdgeKinds.Data, "local") { Bytes = 7_000_000, ActiveSeconds = 17, AverageBytesPerSecond = 400_000 },
                 new("e3", "repository:r", "lun:p/disk1", DataPathEdgeKinds.Data, "iscsi")
                 {
                     Bytes = 7_000_000, ActiveSeconds = 17, AverageBytesPerSecond = 400_000,
-                    FromInterface = new("ens161", "10.0.1.204", "10.0.1.0/24", 10_000_000_000), ToInterface = new(string.Empty, "10.0.1.8", "10.0.1.0/24", null),
+                    FromInterface = new("ens161", "198.18.1.204", "198.18.1.0/24", 10_000_000_000), ToInterface = new(string.Empty, "198.18.1.8", "198.18.1.0/24", null),
                 },
                 new("m1", "proxy:p", "server", DataPathEdgeKinds.Metadata, "metadata")
                 {
-                    FromInterface = new("ens161", "10.0.1.204", "10.0.1.0/24", 10_000_000_000), ToInterface = new("Ethernet0", "10.0.1.201", "10.0.0.0/15", 10_000_000_000),
+                    FromInterface = new("ens161", "198.18.1.204", "198.18.1.0/24", 10_000_000_000), ToInterface = new("Ethernet0", "198.18.1.201", "198.18.0.0/15", 10_000_000_000),
                 },
             ],
         };
@@ -182,9 +182,9 @@ public sealed class DataPathCardTests : BunitContext
         cut.FindAll("button").Single(b => b.TextContent.Trim() == "Networks").Click();
         cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".dp-band-label")));
         Assert.Equal(
-            ["10.26.14.0/24 · Ethernet, ens256 · 10 GbE", "10.0.0.0/15 · ens161, Ethernet0 · 10 GbE"],
+            ["192.0.2.0/24 · Ethernet, ens256 · 10 GbE", "198.18.0.0/15 · ens161, Ethernet0 · 10 GbE"],
             cut.FindAll(".dp-band-label").Select(e => e.TextContent).ToList());
-        Assert.Contains("Ethernet (10.26.14.194) → ens256 (10.26.14.125)", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("Ethernet (192.0.2.194) → ens256 (192.0.2.125)", cut.Markup, StringComparison.Ordinal);
     }
 
     [Fact]
