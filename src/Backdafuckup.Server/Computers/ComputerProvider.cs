@@ -292,7 +292,7 @@ public sealed class ComputerBackupSession : IVmBackupSession, Engine.INetworkHos
             new Dictionary<string, string>()))];
         foreach (var skipped in report.Trees.Count > 0 ? [] : descriptor.Disks.Where(d => d.Skipped is not null))
         {
-            log.Info($"Disk #{skipped.Number} ({skipped.Model}) is not backed up: {skipped.Skipped}.");
+            log.Info($"Disk #{skipped.Number}{(skipped.Model is { Length: > 0 } model ? $" ({model})" : string.Empty)} is not backed up: {skipped.Skipped}.");
         }
 
         // Its cards for the data path: those with addresses; a card with a gateway carries the default route.

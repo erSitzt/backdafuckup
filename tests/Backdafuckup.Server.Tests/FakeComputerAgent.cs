@@ -356,7 +356,8 @@ internal sealed class FakeComputerAgent : IAsyncDisposable
                         IsBoot = i == 0,
                         IsSystem = i == 0,
                         Partitions = agent.Partitions.GetValueOrDefault(d.Key) ?? [],
-                    }), new MachineDisk { Key = "serial-usb", Number = 9, Model = "USB stick", BusType = "USB", SizeBytes = 1L << 30, Skipped = "a USB disk" }],
+                    }), new MachineDisk { Key = "serial-usb", Number = 9, Model = "USB stick", BusType = "USB", SizeBytes = 1L << 30, Skipped = "a USB disk" },
+                    new MachineDisk { Key = "disk-10", Number = 10, BusType = "unknown", SizeBytes = 0, Skipped = "it has no medium (a size of 0, for example an empty card reader slot)" }],
                 },
             };
             return new MachineSnapshot(report, plans);

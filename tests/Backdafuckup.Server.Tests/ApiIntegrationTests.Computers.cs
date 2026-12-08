@@ -51,6 +51,7 @@ public sealed partial class ApiIntegrationTests
         Assert.True(first.Session.Session.State == "Succeeded", first.Log);
         Assert.Contains("PC-07: The agent takes the shadow copies of the computer's volumes (VSS, copy-only).", first.Log, StringComparison.Ordinal);
         Assert.Contains("PC-07: Disk #9 (USB stick) is not backed up: a USB disk.", first.Log, StringComparison.Ordinal);
+        Assert.Contains("PC-07: Disk #10 is not backed up: it has no medium (a size of 0, for example an empty card reader slot).", first.Log, StringComparison.Ordinal);
         Assert.True(agent.LastRequest!.CopyOnly);
         Assert.Equal((Chunks(agent.Expected(SystemDisk)) + Chunks(data), 0), agent.Requests[0]);
 

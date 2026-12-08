@@ -62,7 +62,9 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
         var included = new List<WindowsDisks.Disk>();
         foreach (var disk in disks)
         {
-            var skip = disk.BusType == 7 && request.ExcludeUsbDisks ? "a USB disk (the job leaves USB disks out)"
+            // A drive without a medium (an empty card reader slot) opens with a size of 0 and answers no storage query.
+            var skip = disk.Size <= 0 ? "it has no medium (a size of 0, for example an empty card reader slot)"
+                : disk.BusType == 7 && request.ExcludeUsbDisks ? "a USB disk (the job leaves USB disks out)"
                 : disk.Removable ? "removable media"
                 : disk.BusType == 16 ? "a Storage Spaces disk (not supported yet)"
                 : disk.BusType is 14 or 15 ? "a mounted virtual disk"
