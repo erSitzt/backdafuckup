@@ -77,7 +77,8 @@ The tab **Updates** holds the settings:
 
 **Check now**, here or on **About**, asks at once, also when the check is off. A server built from the source code is a
 development build: it does not look on its own, and it offers no update. When GitHub cannot be reached, **About** says
-why and keeps the release it found before.
+why and keeps the release it found before. If a proxy inspects HTTPS in your network, the server's computer needs that
+proxy's root certificate among its trusted root certificates; otherwise the check reports an untrusted certificate.
 
 ## Other settings
 

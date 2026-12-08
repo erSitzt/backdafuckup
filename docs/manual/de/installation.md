@@ -2,7 +2,7 @@
 audience: [administrator]
 group: reference
 order: 20
-translated-from: da1853030fb9
+translated-from: a105f10595a8
 ---
 # Installation
 
@@ -41,9 +41,10 @@ und, wenn die Maschine kein PostgreSQL hat, PostgreSQL 17 für den Katalog.
    und behält das Passwort des Superusers nicht.
 5. Lassen Sie **Den HTTPS-Port in der Windows-Firewall freigeben** ausgewählt, sofern Sie die Firewall nicht auf
    anderem Weg verwalten.
-6. Wählen Sie **Installieren**. Ohne PostgreSQL lädt das Setup PostgreSQL 17 herunter (etwa 330 MB) und installiert es
-   als Dienst `postgresql-17`, nur von dieser Maschine aus erreichbar. Das Passwort seines Superusers `postgres` steht
-   in `%ProgramData%\backdafuckup\postgres-superuser.txt`.
+6. Die Seite vor **Installieren** zeigt den Port, die Katalogdatenbank und die Firewall-Regeln. Wählen Sie
+   **Installieren**. Ohne PostgreSQL lädt das Setup PostgreSQL 17 herunter (etwa 330 MB) und installiert es als Dienst
+   `postgresql-17`, nur von dieser Maschine aus erreichbar. Das Passwort seines Superusers `postgres` steht in
+   `%ProgramData%\backdafuckup\postgres-superuser.txt`.
 7. Die letzte Seite zeigt die Adresse der Konsole und wo das Setup-Token liegt. Weiter geht es mit der
    [ersten Anmeldung](#first-sign-in).
 
@@ -74,8 +75,11 @@ genau diese Datei an, erkannt an ihrer Prüfsumme.
 
 **Um den Server zu entfernen**, deinstallieren Sie **backdafuckup** in den Windows-Einstellungen (**Apps**). Das stoppt
 und löscht den Dienst und seine Firewall-Regeln und fragt, ob auch `%ProgramData%\backdafuckup` gelöscht werden soll:
-die Konfiguration, der Schlüsselbund, das Zertifikat und die Protokolle. PostgreSQL mit dem Katalog und die
-Repositories bleiben erhalten. Zum Aktualisieren siehe [Den Server aktualisieren](server.md#update-the-server).
+die Konfiguration, der Schlüsselbund, das Zertifikat und die Protokolle sowie das Superuser-Passwort eines PostgreSQL,
+das das Setup installiert hat. PostgreSQL mit dem Katalog und die Repositories bleiben erhalten. Behalten Sie den
+Ordner, wenn Sie den Server vielleicht wieder installieren: Mit dem Schlüsselbund bleiben die gespeicherten Passwörter
+lesbar, und das Setup braucht das Superuser-Passwort für das verbliebene PostgreSQL. Zum Aktualisieren siehe [Den Server
+aktualisieren](server.md#update-the-server).
 
 ## Bevor Sie beginnen: die Katalogdatenbank {#before-you-start-the-catalog-database}
 

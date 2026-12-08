@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Authentication;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Backdafuckup.Contracts;
@@ -202,7 +203,7 @@ public sealed partial class ReleaseCheck(
             }
             catch (Exception ex) when (ex is HttpRequestException or InvalidDataException or JsonException)
             {
-                error = ex is HttpRequestException { StatusCode: null } ? $"api.github.com cannot be reached: {ex.Message}" : ex.Message;
+                error = ex is HttpRequestException { StatusCode: null } http ? $"api.github.com cannot be reached: {Unreachable(http)}" : ex.Message;
             }
 
             lock (_lock)
@@ -236,6 +237,11 @@ public sealed partial class ReleaseCheck(
     /// mailto (a "javascript:" link would run in the console); pictures become links, so the console loads nothing from
     /// elsewhere. An administrator can point the check at any repository, so its notes are not trusted.
     /// </summary>
+    // "The SSL connection could not be established, see inner exception." says nothing; the inner exception says why.
+    internal static string Unreachable(HttpRequestException ex) => ex.InnerException is AuthenticationException tls
+        ? $"{tls.Message} If a proxy inspects HTTPS here, this server needs its root certificate among the trusted root certificates of the computer."
+        : ex.Message;
+
     internal static string NotesHtml(string markdown)
     {
         var document = Markdown.Parse(markdown, Notes);

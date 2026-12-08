@@ -199,6 +199,26 @@ On a new lab Windows VM:
 
 Runbook rows (new section), roadmap, memory.
 
+Done 2026-12-08 on the lab SQL server (Windows Server 2025, no new VM: creating one needs the user's pool token),
+runbook section U. Found and fixed on the way:
+- a `[Code]` line starting with `[` ended the section in the compiler;
+- PostgreSQL unpacked in the temp folder kept its rights after the move: the service account could not start
+  `pg_ctl.exe` ("access denied"); the program folder now gets the rights of Program Files;
+- `icacls /inheritance:r … /T` on the data folder left files there without any entry; now the folder's rights, and the
+  files inherit them;
+- the update's clean-up deletes the uninstall log, so a later uninstall left the empty program folder; `dirifempty`;
+- after a failed update and the restore, the app list showed the failed version; exit codes 8 (update did not start)
+  and 9 (fresh install did not answer) for software distribution;
+- the wizard: clear texts for a wrong port and an empty password, a status text that fits an existing PostgreSQL, a
+  summary before **Install**, the finished page (the token only while no user exists; the check box below the text), a
+  status text while the server starts, and the uninstall question names the superuser's password;
+- PostgreSQL's tools answered in German, garbled by the console code page: `LC_MESSAGES=C`;
+- the update check said "see inner exception" for an untrusted certificate (a proxy that inspects HTTPS): now the
+  reason;
+- a server that `install-service.ps1` put in another folder is updated there (`DefaultDirName` from the service).
+The workflow installs Inno Setup 6.7.4 from the publisher's GitHub release, checked by hash, instead of Chocolatey
+(which may install a newer major version).
+
 ### Task 5: The first release
 
 Ask the user, then tag `v0.3.0` on main and push the tag. Check the release page, the checksums, and the update check of

@@ -36,6 +36,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# PostgreSQL's tools answer in English, like this script: their messages end up in the setup's error texts, and a
+# translated message would come through the console's code page garbled.
+$env:LC_MESSAGES = 'C'
 $ProgressPreference = 'SilentlyContinue'
 
 $ServiceName = 'backdafuckup'
@@ -181,7 +184,12 @@ function Step-Save {
 function Set-DataFolderRights {
     New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
     # The folder holds the catalog's password, the key ring and the server's certificate: SYSTEM and administrators only.
-    Invoke-Native 'icacls.exe' @($DataDir, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '/T', '/Q') 'Setting the rights on the data folder'
+    # The rights are set on the folder, and what is in it inherits them: "/inheritance:r /grant:r ...(OI)(CI)... /T"
+    # would leave files that exist already without any entry (the folder flags do not apply to files).
+    Invoke-Native 'icacls.exe' @($DataDir, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '/Q') 'Setting the rights on the data folder'
+    if (Get-ChildItem $DataDir -Force | Select-Object -First 1) {
+        Invoke-Native 'icacls.exe' @("$DataDir\*", '/reset', '/T', '/Q') 'Letting the data folder''s content inherit its rights'
+    }
 }
 
 function Get-PostgresZip {
@@ -195,7 +203,7 @@ function Get-PostgresZip {
             Write-Log "Downloading $PgUrl."
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
             try { Invoke-WebRequest -Uri $PgUrl -OutFile $zip -UseBasicParsing }
-            catch { throw "Downloading $PgUrl failed: $($_.Exception.Message). Download it on another machine and run the setup with /PGZIP=<file>." }
+            catch { throw "Downloading $PgUrl failed: $($_.Exception.Message.TrimEnd('.')). Download it on another machine and run the setup with /PGZIP=<file>." }
         }
     }
     $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
@@ -203,11 +211,18 @@ function Get-PostgresZip {
     return $zip
 }
 
+# The program folder gets the rights of Program Files (users may read and run). Unpacked in the administrator's temp
+# folder and moved, it would keep that folder's rights, and the service account could not start pg_ctl.exe.
+function Reset-PostgresProgramRights {
+    Invoke-Native 'icacls.exe' @($PgHome, '/reset', '/T', '/Q') 'Resetting the rights on the PostgreSQL program folder'
+}
+
 function Install-Postgres([string]$SuperuserFile) {
     if (Get-Service -Name $PgService -ErrorAction SilentlyContinue) {
         # A setup that stopped half way installed it already.
         if (-not (Test-Path $SuperuserFile)) { throw "The service $PgService exists, but $SuperuserFile does not. Run the setup again and choose the PostgreSQL on this server." }
         Write-Log "$PgService exists already; using it."
+        Reset-PostgresProgramRights
         Start-Service -Name $PgService
         return (Get-Content $SuperuserFile -Raw).Trim()
     }
@@ -223,6 +238,7 @@ function Install-Postgres([string]$SuperuserFile) {
         Move-Item (Join-Path $extract 'pgsql') $PgHome
         Remove-Item -Recurse -Force $extract
     }
+    Reset-PostgresProgramRights
 
     if (Test-Path (Join-Path $PgData 'PG_VERSION')) { throw "$PgData holds a database cluster already, but no service $PgService runs it." }
     New-Item -ItemType Directory -Force -Path $PgData | Out-Null
@@ -386,6 +402,12 @@ function Step-Restore {
     Step-Stop | Out-Null
     Write-Log "Putting $AppDir.previous back."
     Invoke-Robocopy "$AppDir.previous" $AppDir
+    # Windows' list of apps shows the version that runs again, not the one that failed.
+    $version = ((Get-Item $Exe).VersionInfo.ProductVersion -split '\+')[0]
+    Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -eq 'backdafuckup' } | ForEach-Object {
+        Set-ItemProperty -Path $_.PSPath -Name DisplayVersion -Value $version
+    }
+    Write-Log "Version $version is back."
     return (Step-Start)
 }
 

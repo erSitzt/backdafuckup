@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 50
-translated-from: 9ca4ca10e669
+translated-from: fa2ff53ea344
 ---
 # Einstellungen
 
@@ -82,7 +82,9 @@ Der Reiter **Updates** enthält die Einstellungen:
 
 **Check now**, hier oder auf **About**, fragt sofort, auch wenn die Suche aus ist. Ein Server, der aus dem Quellcode gebaut wurde,
 ist ein Entwicklungs-Build: Er sucht nicht von selbst und bietet kein Update an. Ist GitHub nicht erreichbar, nennt
-**About** den Grund und behält das zuvor gefundene Release.
+**About** den Grund und behält das zuvor gefundene Release. Prüft ein Proxy in Ihrem Netz HTTPS, braucht der Computer
+des Servers das Stammzertifikat dieses Proxys unter seinen vertrauenswürdigen Stammzertifikaten; sonst meldet die Suche
+ein nicht vertrauenswürdiges Zertifikat.
 
 ## Weitere Einstellungen {#other-settings}
 

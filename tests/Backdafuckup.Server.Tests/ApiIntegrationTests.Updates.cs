@@ -83,6 +83,13 @@ public sealed partial class ApiIntegrationTests
         Assert.Equal(("0.4.0", true), (status.LatestVersion, status.UpdateAvailable));
         Assert.Equal("api.github.com cannot be reached: No such host is known. (api.github.com:443)", status.Error);
 
+        // A certificate this server does not trust (a proxy that inspects HTTPS): the reason, not "see inner exception".
+        source.Fails = new HttpRequestException("The SSL connection could not be established, see inner exception.",
+            new System.Security.Authentication.AuthenticationException("The remote certificate is invalid because of errors in the certificate chain: UntrustedRoot"));
+        status = await check.CheckAsync(force: true, Ct);
+        Assert.Equal("api.github.com cannot be reached: The remote certificate is invalid because of errors in the certificate chain: UntrustedRoot " +
+                     "If a proxy inspects HTTPS here, this server needs its root certificate among the trusted root certificates of the computer.", status.Error);
+
         // Switched off: no check of its own; "Check now" still asks.
         source.Fails = null;
         await check.SetSettingsAsync(new UpdateSettingsDto(false, ReleaseCheck.DefaultRepository), Ct);

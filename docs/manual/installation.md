@@ -37,8 +37,9 @@ when the machine has no PostgreSQL, PostgreSQL 17 for the catalog.
    `postgres`. The setup creates the role and the database `backdafuckup` with a password of their own, and does not
    keep the superuser's password.
 5. Keep **Open the HTTPS port in Windows Firewall** selected, unless you manage the firewall in another way.
-6. Select **Install**. Without a PostgreSQL, the setup downloads PostgreSQL 17 (about 330 MB) and installs it as the
-   service `postgresql-17`, reachable from this machine only. The password of its superuser `postgres` is in
+6. The page before **Install** lists the port, the catalog database and the firewall rules. Select **Install**. Without
+   a PostgreSQL, the setup downloads PostgreSQL 17 (about 330 MB) and installs it as the service `postgresql-17`,
+   reachable from this machine only. The password of its superuser `postgres` is in
    `%ProgramData%\backdafuckup\postgres-superuser.txt`.
 7. The last page shows the address of the console and where the setup token is. Continue with
    [First sign-in](#first-sign-in).
@@ -69,9 +70,11 @@ that file, by its checksum.
 | `/LOG=<file>` | The setup's log in this file instead of `%TEMP%\Setup Log <date>.txt`. |
 
 **To remove the server**, uninstall **backdafuckup** in the Windows settings (**Apps**). That stops and deletes the
-service and its firewall rules, and asks whether to delete `%ProgramData%\backdafuckup` too: the configuration, the
-key ring, the certificate and the logs. PostgreSQL with the catalog and the repositories stay. To update, see
-[Update the server](server.md#update-the-server).
+service and its firewall rules, and asks whether to delete `%ProgramData%\backdafuckup` too: the configuration, the key
+ring, the certificate and the logs, and the superuser's password of a PostgreSQL that the setup installed. PostgreSQL
+with the catalog and the repositories stay. Keep the folder if you may install the server again: with the key ring, the
+stored passwords stay readable, and the setup needs the superuser's password for the PostgreSQL that stayed. To update,
+see [Update the server](server.md#update-the-server).
 
 ## Before you start: the catalog database
 
