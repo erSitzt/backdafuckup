@@ -67,6 +67,22 @@ public sealed class DataPathRecorderTests
     }
 
     [Fact]
+    public void An_edge_that_carried_data_for_less_than_a_tenth_of_a_second_reports_that_time_not_zero()
+    {
+        // A small disk on a fast machine: 4 MB in 24 ms. Bytes / ActiveSeconds must stay the average the edge shows.
+        var recorder = new DataPathRecorder(Guid.NewGuid(), recording: true, _clock);
+        var flow = recorder.Begin(Route());
+        _clock.Advance(TimeSpan.FromMilliseconds(24));
+        flow.Report(4_194_304, 3_407_975);
+        flow.End();
+        var (path, _) = recorder.Tick(_clock.GetUtcNow());
+
+        var read = path.Edges.Single(e => e.Transport == "hotadd");
+        Assert.Equal(0.024, read.ActiveSeconds, 3);
+        Assert.Equal(read.Bytes / read.ActiveSeconds, read.AverageBytesPerSecond, 0);
+    }
+
+    [Fact]
     public void A_repository_on_a_lun_gets_the_hop_to_it_for_what_is_stored_and_from_it_for_what_is_read()
     {
         var lun = new DataPathNode("lun:b/disk1", DataPathNodeKinds.Lun, "nas-1", "iSCSI LUN of repository disk disk1", "10.0.1.8");

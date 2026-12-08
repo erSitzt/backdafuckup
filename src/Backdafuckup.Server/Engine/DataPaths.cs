@@ -714,7 +714,8 @@ public sealed class DataPathRecorder
             return new DataPathEdgeDto(Leg.Id, Leg.From.Id, Leg.To.Id, Leg.Kind, Leg.Transport)
             {
                 Bytes = recording ? Bytes : 0,
-                ActiveSeconds = recording ? Math.Round(ActiveSeconds, 1) : 0,
+                // Milliseconds: a small disk on a fast machine is done in a few of them, and Bytes / ActiveSeconds is the Ø.
+                ActiveSeconds = recording ? Math.Round(ActiveSeconds, 3) : 0,
                 AverageBytesPerSecond = average,
                 RecentBytesPerSecond = recording && Recent is { } r ? Math.Round(r) : null,
                 Buckets = recording ? [.. Buckets] : [],
