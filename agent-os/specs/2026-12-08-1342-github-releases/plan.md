@@ -236,6 +236,10 @@ Dry runs on GitHub, 2026-12-08, with the signing secrets set (the certificate in
 Ask the user, then tag `v0.3.0` on main and push the tag. Check the release page, the checksums, and the update check of
 the server on the reference installation (it should say "up to date").
 
+Done 2026-12-08: `v0.3.0` on `df0281c`, released at 22:01 UTC after the full test run. Six files, checksums match,
+signed. The setup test VM (dry run 4) offered 0.3.0, took the update in 32 s and then said up to date (runbook U10).
+The generated release notes list only the five pull requests; most work went to main directly.
+
 ## Verification
 
 - **Tests:** unit and integration tests, and the full suite through `scripts/test.sh`.
