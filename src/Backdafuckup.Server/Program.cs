@@ -216,6 +216,8 @@ try
     // dotnet.js) map to the fingerprinted files, with compression and caching. Needed before the login.
     app.MapStaticAssets().AllowAnonymous();
     app.MapHealthChecks("/health").AllowAnonymous();
+    // For the setup before an update: what a restart would interrupt (this machine only).
+    ServerBusy.Map(app);
     if (metricsEnabled)
     {
         app.MapPrometheusScrapingEndpoint(MetricsEndpoint.Path).RequireAuthorization(MetricsEndpoint.Policy);

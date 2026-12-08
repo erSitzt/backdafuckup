@@ -78,6 +78,9 @@ public sealed class SettingsPageTests : BunitContext
         cut.WaitForAssertion(() => Assert.Contains("asks GitHub for the newest release", cut.Find("[data-testid='updates-tab']").TextContent, StringComparison.Ordinal));
         IElement Save() => cut.Find("[data-testid='updates-tab']").QuerySelectorAll("button").Single(b => b.TextContent.Trim() == "Save");
         Assert.True(Save().HasAttribute("disabled"));
+        Assert.Equal("Not checked yet.", cut.Find("[data-testid='updates-last-check']").TextContent.Replace("Check now", string.Empty).Trim());
+        cut.Find("[data-testid='updates-last-check'] button").Click();
+        cut.WaitForAssertion(() => Assert.Contains("newest release 0.4.0, newer than this server", cut.Find("[data-testid='updates-last-check']").TextContent, StringComparison.Ordinal));
 
         cut.Find("[data-testid='updates-tab'] input[type=checkbox]").Change(false);
         cut.WaitForAssertion(() => Assert.Equal(new UpdateSettingsDto(false, "erSitzt/backdafuckup"), _api.SavedUpdates));
@@ -106,6 +109,10 @@ public sealed class SettingsPageTests : BunitContext
 
         public UpdateSettingsDto? SavedUpdates { get; private set; }
 
+        private static UpdateStatusDto Status(bool checkedNow) =>
+            new("0.3.0", false, true, "erSitzt/backdafuckup", checkedNow ? "0.4.0" : null, null, null, null, null, checkedNow,
+                checkedNow ? new DateTimeOffset(2026, 12, 21, 8, 0, 0, TimeSpan.Zero) : null, null);
+
 
         public KeyRingStatusDto KeyRing { get; set; } = new(2, DateTimeOffset.Parse("2026-11-02T08:00:00Z"), false, DateTimeOffset.Parse("2026-10-01T08:00:00Z"), "admin", 1, false, 12);
 
@@ -130,6 +137,8 @@ public sealed class SettingsPageTests : BunitContext
                 ("GET", "api/settings/data-path") => new DataPathSettingsDto(true),
                 ("GET", "api/settings/key-ring") => KeyRing,
                 ("GET", "api/settings/updates") => SavedUpdates ?? new UpdateSettingsDto(true, "erSitzt/backdafuckup"),
+                ("GET", "api/about/update") => Status(checkedNow: false),
+                ("POST", "api/about/update/check") => Status(checkedNow: true),
                 ("GET", "api/sign-in-sources/ad") => ad,
                 ("GET", "api/sign-in-sources/oidc") => new OidcSettingsDto(false, "Entra ID", string.Empty, string.Empty, null, false, "roles",
                     new Dictionary<string, string>(), null, "https://backup.test/signin-oidc"),

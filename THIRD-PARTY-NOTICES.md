@@ -32,8 +32,13 @@ backdafuckup uses the following third-party components. Keep this list in sync w
 | OpenVmfs (.NET binding and its native library `openvmfs_c`; the native library links only the Rust standard library, the Windows build also the mingw-w64 runtime and libgcc, see the package's `THIRD-PARTY-NOTICES.txt`) | Apache-2.0; Rust standard library MIT OR Apache-2.0; mingw-w64 ZPL / public domain, libgcc GPL-3.0 with GCC Runtime Library Exception | Vmfs (reading VMFS6 datastores from array snapshot LUNs) |
 | Mover image base `mcr.microsoft.com/dotnet/runtime-deps:10.0-noble-chiseled` (Ubuntu 24.04, chiseled): glibc 2.39 (`libc6`), GCC 14 runtime libraries (`libgcc-s1`, `libstdc++6`), OpenSSL 3.0 (`libssl3t64`, `openssl` configuration), `ca-certificates`, `base-files` | glibc: LGPL-2.1-or-later; libgcc, libstdc++: GPL-3.0 with GCC Runtime Library Exception; OpenSSL: Apache-2.0; ca-certificates: MPL-2.0 (certificate data), GPL-2.0-or-later (scripts); base-files: GPL-2.0-or-later. Their copyright files are in the image under `/usr/share/doc`; sources from Ubuntu (Launchpad) | Mover (the container image the server pushes to the user's registry, unmodified base layers) |
 | mingw-w64 runtime (headers, libraries) and GCC runtime libraries | mingw-w64: ZPL / public domain; libgcc, libstdc++: GPL-3.0 with GCC Runtime Library Exception | bdfu-vss.dll (statically linked runtime) |
+| Inno Setup (the setup program that the compiler puts around the files) | Inno Setup License (permissive; its copyright notices stay in place) | The Windows setup of a release (`installer/backdafuckup.iss`) |
 
-Build tools (not shipped): mingw-w64 GCC (GPL-3.0) and osslsigncode (GPL-3.0) in the Docker image of `native/bdfu-vss`.
+The Windows setup downloads PostgreSQL 17 (PostgreSQL License) from EnterpriseDB's download server when the server has no
+PostgreSQL yet; PostgreSQL is not part of a release.
+
+Build tools (not shipped): mingw-w64 GCC (GPL-3.0) and osslsigncode (GPL-3.0) in the Docker image of `native/bdfu-vss`; the
+Inno Setup compiler and the Windows SDK's signtool in the release workflow.
 
 Test-only dependencies (not shipped): xUnit (Apache-2.0), Testcontainers and Testcontainers.MsSql (MIT), the SQL Server container image (Developer edition, development and test use only), bUnit (MIT), BenchmarkDotNet (MIT), coverlet (MIT). Container images built only for interoperability tests, from Debian packages: nbdkit (BSD-3-Clause), the libnfs utilities (LGPL-2.1-or-later), rpcbind (BSD-3-Clause), nfs-common (the Linux NFS client utilities, GPL-2.0-or-later) and fio (GPL-2.0-only), the last two in a privileged container that mounts the instant recovery NFS server with the kernel's client. None of them is shipped or linked. The VMFS6 images in `tests/fixtures/vmfs6` come from the OpenVmfs repository (Apache-2.0); they are test data only.
 

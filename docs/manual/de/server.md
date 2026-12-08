@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 80
-translated-from: 23594173a2b4
+translated-from: 3e5f976da0d1
 ---
 # Der Backup-Server selbst
 
@@ -164,13 +164,27 @@ Die Konfiguration in `/etc/backdafuckup` und die Daten in `/var/lib/backdafuckup
 Versionshinweise eine geänderte systemd-Unit nennen, installieren Sie sie, behalten Sie Ihre `ReadWritePaths` und
 führen Sie `sudo systemctl daemon-reload` aus.
 
-Unter Windows, in einer als Administrator gestarteten PowerShell:
+Unter Windows starten Sie das Setup des neuen Releases als Administrator (siehe
+[Unter Windows mit dem Setup installieren](installation.md#install-on-windows-with-the-setup)); es aktualisiert auch
+einen Server, der mit `install-service.ps1` installiert wurde. Bevor es den Dienst stoppt, fragt es den laufenden
+Server, was ein Neustart unterbrechen würde:
+- Laufende, wartende oder stoppende Sessions listet es auf; wählen Sie **Erneut prüfen**, sobald sie beendet sind,
+  oder **Abbrechen**.
+- Instant Recoveries pausieren nur: Das Setup listet ihre VMs auf und lässt Sie **Trotzdem aktualisieren**.
+
+Das Setup behält die installierte Version in `%ProgramFiles%\backdafuckup.previous`, ersetzt den Programmordner und
+wartet bis zu 3 Minuten, bis die neue Version antwortet. Tut sie das nicht, bietet das Setup an, die vorherige Version
+zurückzuholen. Die Konfiguration und die Daten in `%ProgramData%\backdafuckup` bleiben unverändert.
+
+Unbeaufsichtigt (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`) aktualisiert das Setup nur, wenn nichts läuft, oder mit
+`/FORCE` trotzdem, und holt die vorherige Version selbst zurück, wenn die neue nicht antwortet.
+
+Ohne das Setup, in einer als Administrator gestarteten PowerShell:
 
 1. Stoppen Sie den Dienst: `Stop-Service backdafuckup`.
-2. Führen Sie im Ordner mit dem neuen Release `.\install-service.ps1` aus.
+2. Führen Sie im Ordner mit dem neuen Build `.\install-service.ps1` aus.
 
-Das Skript kopiert das Programm nach `%ProgramFiles%\backdafuckup`, registriert den Dienst neu und startet ihn. Die
-Konfiguration und die Daten in `%ProgramData%\backdafuckup` bleiben unverändert.
+Das Skript kopiert das Programm nach `%ProgramFiles%\backdafuckup`, registriert den Dienst neu und startet ihn.
 
 Nach dem Update:
 - Beim Start aktualisiert der Server die Katalogdatenbank. Er wartet bis zu drei Minuten darauf, dass die Datenbank

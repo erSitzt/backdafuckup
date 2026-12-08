@@ -290,6 +290,22 @@ else
                         <MudButton Variant="Variant.Outlined" Disabled="@(_busy || _updates is null || _updateRepository == _updates.Repository)" OnClick="SaveUpdateRepositoryAsync">Save</MudButton>
                     </RoleGate>
                 </div>
+                <div class="d-flex align-center mt-3" style="gap:12px" data-testid="updates-last-check">
+                    <MudText Typo="Typo.body2">
+                        @if (_updateStatus is { CheckedUtc: { } checkedAt } status)
+                        {
+                            @($"Last check {checkedAt.ToLocalTime():g}: ")
+                            @(status.Error is { } error ? $"failed ({error})" : status.LatestVersion is { } latest ? $"newest release {latest}{(status.UpdateAvailable ? ", newer than this server" : string.Empty)}" : "no release yet")
+                        }
+                        else
+                        {
+                            @(_updateStatus is { DevelopmentBuild: true } ? "Not checked yet. This is a development build: it does not look on its own." : "Not checked yet.")
+                        }
+                    </MudText>
+                    <RoleGate Min="@UserRoles.Administrator">
+                        <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="_busy" StartIcon="@Icons.Material.Filled.Refresh" OnClick="CheckUpdatesAsync">Check now</MudButton>
+                    </RoleGate>
+                </div>
             </MudPaper>
         </MudTabPanel>
     </MudTabs>
@@ -306,6 +322,7 @@ else
     [SupplyParameterFromQuery(Name = "tab")] public string? TabParameter { get; set; }
     private bool _dataPath = true;
     private UpdateSettingsDto? _updates;
+    private UpdateStatusDto? _updateStatus;
     private string? _updateRepository;
     private string? _error;
     private List<ObjectGroupDto> _groups = [];
@@ -379,6 +396,7 @@ else
             _dataPath = (await Api.GetAsync<DataPathSettingsDto>("api/settings/data-path")).Recording;
             _updates = await Api.GetAsync<UpdateSettingsDto>("api/settings/updates");
             _updateRepository = _updates.Repository;
+            _updateStatus = await Api.GetOrNullAsync<UpdateStatusDto>("api/about/update");
         }
         catch (ApiException)
         {
@@ -417,6 +435,23 @@ else
     private Task SetUpdateCheckAsync(bool check) => SaveUpdatesAsync(new UpdateSettingsDto(check, _updates?.Repository ?? string.Empty),
         check ? "The server looks for new versions every 6 hours." : "The server no longer looks for new versions.");
 
+    private async Task CheckUpdatesAsync()
+    {
+        _busy = true;
+        try
+        {
+            _updateStatus = await Api.PostAsync<UpdateStatusDto>("api/about/update/check");
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Warning);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
     private Task SaveUpdateRepositoryAsync() => SaveUpdatesAsync(new UpdateSettingsDto(_updates?.Check ?? true, _updateRepository ?? string.Empty), "Repository saved.");
 
     private async Task SaveUpdatesAsync(UpdateSettingsDto settings, string done)
@@ -426,6 +461,8 @@ else
         {
             _updates = await Api.PutAsync<UpdateSettingsDto>("api/settings/updates", settings);
             _updateRepository = _updates.Repository;
+            // Another repository: what was found for the old one no longer counts.
+            _updateStatus = await Api.GetOrNullAsync<UpdateStatusDto>("api/about/update");
             Snackbar.Add(done, Severity.Success);
         }
         catch (ApiException ex)

@@ -1,0 +1,193 @@
+name: release
+
+# A tag vX.Y.Z on main builds the setup, the server ZIP, the tape agent, tape-recover and checksums, and publishes them
+# as a GitHub release. A tag with a suffix (v0.4.0-rc1) becomes a prerelease; the servers' update check leaves it out.
+# Run by hand (workflow_dispatch), it builds the same as a dry run and keeps the files as workflow artifacts only.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version of the dry run (empty: <VersionPrefix>-dryrun.<run number>)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  packages:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      SIGNING_CERT_PFX: ${{ secrets.SIGNING_CERT_PFX }}
+      SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      # The tag is the version of everything in the release, and it must be what Directory.Build.props says, on main:
+      # then the repository always tells what was released.
+      - name: Version
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          prefix="$(sed -n 's:.*<VersionPrefix>\(.*\)</VersionPrefix>.*:\1:p' Directory.Build.props)"
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            git fetch --quiet origin main
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "::error::The tag $GITHUB_REF_NAME is not on main."; exit 1
+            fi
+          else
+            version="${INPUT_VERSION:-$prefix-dryrun.$GITHUB_RUN_NUMBER}"
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::$version is no version (X.Y.Z or X.Y.Z-suffix)."; exit 1
+          fi
+          if [[ "${version%%-*}" != "$prefix" ]]; then
+            echo "::error::Version $version does not match VersionPrefix $prefix in Directory.Build.props."; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version $version"
+
+      - name: Build
+        run: dotnet build backdafuckup.slnx -c Release
+      # Exit code 8 is "zero tests ran" (projects with only integration or lab tests). Integration tests run
+      # PostgreSQL and SQL Server in Docker through Testcontainers.
+      - name: Unit tests
+        run: dotnet test --solution backdafuckup.slnx -c Release --no-build --filter-not-trait "Category=Integration" --filter-not-trait "Category=Lab" --ignore-exit-code 8
+      - name: Integration tests
+        run: dotnet test --solution backdafuckup.slnx -c Release --no-build --filter-trait "Category=Integration" --ignore-exit-code 8
+
+      # The guest agent (with the native VSS DLL, signed with osslsigncode when the secrets exist), the proxy agent and the
+      # mover image are served by the server; the tape agent and tape-recover are files of the release.
+      - name: Packages
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          export AGENT_VERSION="$VERSION" PROXY_VERSION="$VERSION" MOVER_VERSION="$VERSION" TAPE_AGENT_VERSION="$VERSION" TAPE_RECOVER_VERSION="$VERSION"
+          scripts/build-agent.sh artifacts/agent
+          scripts/build-proxy.sh artifacts/proxy
+          scripts/build-mover.sh artifacts/mover
+          scripts/build-tape-agent.sh artifacts/tape-agent
+          scripts/build-tape-recover.sh artifacts/tape-recover
+          mkdir -p dist
+          tar -czf "dist/backdafuckup-tape-agent-$VERSION-linux-x64.tar.gz" -C artifacts/tape-agent .
+          install -m 755 artifacts/tape-recover/linux-x64/bdfu-tape-recover "dist/bdfu-tape-recover-$VERSION-linux-x64"
+          cp artifacts/tape-recover/win-x64/bdfu-tape-recover.exe "dist/bdfu-tape-recover-$VERSION-win-x64.exe"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: server-packages
+          path: |
+            artifacts/agent
+            artifacts/proxy
+            artifacts/mover
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-files
+          path: dist
+          retention-days: 7
+
+  windows:
+    needs: packages
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.packages.outputs.version }}
+      SIGNING_CERT_PFX: ${{ secrets.SIGNING_CERT_PFX }}
+      SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: actions/download-artifact@v8
+        with:
+          name: server-packages
+          path: artifacts
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-files
+          path: dist
+
+      # ReleaseBuild: only a release build looks for newer releases on its own.
+      - name: Publish the server
+        shell: pwsh
+        run: |
+          dotnet publish src/Backdafuckup.Server -c Release -r win-x64 --self-contained -p:Version=$env:VERSION -p:ReleaseBuild=true -o publish
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)" }
+          foreach ($package in 'agent', 'proxy', 'mover') { Copy-Item -Recurse "artifacts/$package" "publish/$package" }
+
+      # Only the certificate in installer/signing may sign a release; without the secrets, the release is unsigned.
+      - name: Check the signing certificate
+        shell: pwsh
+        run: |
+          if (-not $env:SIGNING_CERT_PFX) { Write-Host 'No SIGNING_CERT_PFX secret: this build is not signed.'; exit 0 }
+          $expected = @(Get-ChildItem installer/signing -Filter *.cer | ForEach-Object { [Security.Cryptography.X509Certificates.X509Certificate2]::new($_.FullName).Thumbprint })
+          $signer = [Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String($env:SIGNING_CERT_PFX), $env:SIGNING_CERT_PASSWORD)
+          if ($expected -notcontains $signer.Thumbprint) { throw "The certificate in SIGNING_CERT_PFX ($($signer.Thumbprint)) is not in installer/signing." }
+          Write-Host "Signing with $($signer.Subject) ($($signer.Thumbprint))."
+
+      - name: Sign the programs
+        if: env.SIGNING_CERT_PFX != ''
+        shell: pwsh
+        run: |
+          $files = @('publish/backdafuckup.exe', 'publish/proxy/backdafuckup-proxy.exe', "dist/bdfu-tape-recover-$env:VERSION-win-x64.exe")
+          $files += Get-ChildItem publish -Filter 'Backdafuckup.*.dll' | ForEach-Object FullName
+          ./installer/sign.ps1 -Files $files
+
+      - name: Build the setup
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y; if ($LASTEXITCODE -ne 0) { throw "Installing Inno Setup failed ($LASTEXITCODE)" } }
+          & $iscc "/DAppVersion=$env:VERSION" "/DSourceDir=..\publish" installer\backdafuckup.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed ($LASTEXITCODE)" }
+
+      - name: Sign the setup
+        if: env.SIGNING_CERT_PFX != ''
+        shell: pwsh
+        run: ./installer/sign.ps1 -Files "dist/backdafuckup-Setup-$env:VERSION.exe"
+
+      - name: ZIP and checksums
+        shell: pwsh
+        run: |
+          Compress-Archive -Path publish\* -DestinationPath "dist\backdafuckup-$env:VERSION-win-x64.zip"
+          # As sha256sum writes them: the hash, two spaces, the file name.
+          Get-ChildItem dist -File | Where-Object Name -ne 'SHA256SUMS.txt' | Sort-Object Name | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content -Path dist\SHA256SUMS.txt -Encoding ascii
+          Get-Content dist\SHA256SUMS.txt
+
+      - name: Keep the dry run's files
+        if: github.event_name != 'push'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ env.VERSION }}
+          path: dist
+          retention-days: 14
+
+      - name: Create the release
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=""
+          if [[ "$VERSION" == *-* ]]; then prerelease="--prerelease"; fi
+          gh release create "$GITHUB_REF_NAME" dist/* --title "backdafuckup $VERSION" --generate-notes $prerelease

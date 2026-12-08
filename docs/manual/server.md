@@ -154,13 +154,26 @@ sudo systemctl start backdafuckup
 The configuration in `/etc/backdafuckup` and the data in `/var/lib/backdafuckup` stay as they are. If the release notes
 name a changed systemd unit, install it, keep your `ReadWritePaths`, and run `sudo systemctl daemon-reload`.
 
-On Windows, in a PowerShell started as administrator:
+On Windows, run the setup of the new release as administrator (see
+[Install on Windows with the setup](installation.md#install-on-windows-with-the-setup)); it also updates a server
+installed with `install-service.ps1`. Before it stops the service, it asks the running server what a restart would
+interrupt:
+- With running, queued or stopping sessions, it lists them; select **Check again** once they ended, or **Cancel**.
+- Instant recoveries only pause: the setup lists their VMs and lets you **Update anyway**.
+
+The setup keeps the installed version in `%ProgramFiles%\backdafuckup.previous`, replaces the program folder and waits up
+to 3 minutes for the new version to answer. If it does not, the setup offers to put the previous version back. The
+configuration and the data in `%ProgramData%\backdafuckup` stay as they are.
+
+Unattended (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`), the setup updates only when nothing runs, or with `/FORCE`
+anyway, and puts the previous version back by itself when the new one does not answer.
+
+Without the setup, in a PowerShell started as administrator:
 
 1. Stop the service: `Stop-Service backdafuckup`.
-2. In the folder with the new release, run `.\install-service.ps1`.
+2. In the folder with the new build, run `.\install-service.ps1`.
 
-The script copies the program into `%ProgramFiles%\backdafuckup`, registers the service again and starts it. The
-configuration and the data in `%ProgramData%\backdafuckup` stay as they are.
+The script copies the program into `%ProgramFiles%\backdafuckup`, registers the service again and starts it.
 
 After the update:
 - At its start the server updates the catalog database. It waits up to three minutes for the database to answer.

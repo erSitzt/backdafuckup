@@ -22,7 +22,7 @@ public sealed partial class ManualContentTests
         Library.Languages.OrderBy(l => l == ManualLibrary.DefaultLanguage ? 0 : 1).Select(l => Library.For(l));
 
     /// <summary>Public sites the manual may name; everything else that looks like a host name must be a documentation name.</summary>
-    private static readonly string[] PublicSites = ["github.com", "microsoft.com", "microsoftonline.com", "amazonaws.com", "kubernetes.io", "xcp-ng.org", "docker.io", "docker.com", "coreos.com", "prometheus.io", "velero.io", "asp.net", "vsphere.local"];
+    private static readonly string[] PublicSites = ["github.com", "enterprisedb.com", "microsoft.com", "microsoftonline.com", "amazonaws.com", "kubernetes.io", "xcp-ng.org", "docker.io", "docker.com", "coreos.com", "prometheus.io", "velero.io", "asp.net", "vsphere.local"];
 
     [Fact]
     public void Every_file_of_docs_manual_is_embedded_and_the_manual_has_no_problems()

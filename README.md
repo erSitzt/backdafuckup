@@ -97,6 +97,11 @@ Planned: Hyper-V, Linux computers, mail and webhook notifications, and encryptio
 
 The details are in [Requirements](docs/manual/requirements.md) and [Installation](docs/manual/installation.md).
 
+**Download:** every [release](https://github.com/erSitzt/backdafuckup/releases) has a signed setup for Windows (it
+installs PostgreSQL 17 when the server has none), the server as a ZIP, the tape agent, the tape recovery tool and
+`SHA256SUMS.txt`. On Linux, build the server from source as the installation chapter describes. The console shows
+administrators when a newer release is out; it never updates itself.
+
 ## Development
 
 Requires the .NET 10 SDK. The integration tests and the demo instance need Docker.

@@ -73,8 +73,9 @@ interrupts running sessions, so you update when it suits you (see [Update the se
 The tab **Updates** holds the settings:
 - **Look for new versions on GitHub** switches the check on or off. The tab says **(off)** while it is off.
 - **Repository (owner/name)** is the GitHub repository to ask, for example a fork of your own. **Save** stores it.
+- Below them: the last check and what it found, and **Check now**.
 
-**Check now** on **About** asks at once, also when the check is off. A server built from the source code is a
+**Check now**, here or on **About**, asks at once, also when the check is off. A server built from the source code is a
 development build: it does not look on its own, and it offers no update. When GitHub cannot be reached, **About** says
 why and keeps the release it found before.
 

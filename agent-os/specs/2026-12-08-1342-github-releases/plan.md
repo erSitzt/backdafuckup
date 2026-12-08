@@ -103,9 +103,11 @@ release; its server shows when a newer release exists. The user asked for the sa
   - **Last page:** where the setup token for the first sign-in is, and a link to open the console (skipped in silent
     mode).
 - **Update** (service exists):
-  - **Busy check:** before anything stops, `backdafuckup.exe --busy` reads the catalog through the installed
-    configuration. It lists sessions that are running, queued or stopping, and exits with 3 when there are any. Running
-    instant recoveries are listed apart: a restart only pauses their disk I/O.
+  - **Busy check:** before anything stops, the setup asks the running service on `https://localhost:<port>/health/busy`
+    (loopback only, plain text). It lists sessions that are running, queued or stopping; running instant recoveries are
+    listed apart, as a restart only pauses their disk I/O. A stopped service interrupts nothing.
+    (Built 2026-12-08 instead of `backdafuckup.exe --busy`: the installed version has to answer, and a version without
+    that argument would start a second server instead.)
   - **Wizard:** a page shows the list with Retry and Cancel; for instant recoveries alone, "Continue anyway". Silent:
     the setup fails with the list in its log, unless `/FORCE`.
   - **Stop:** `sc stop`, then a wait for the process to exit (60 s, then `taskkill`).
@@ -119,8 +121,11 @@ release; its server shows when a newer release exists. The user asked for the sa
   - stops and deletes the service and the firewall rules;
   - asks whether to delete `C:\ProgramData\backdafuckup` (default No; never in silent mode);
   - never touches PostgreSQL or repositories.
-- **Silent:** `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART [/PORT=] [/PGINSTALL=yes|no] [/PGZIP=] [/PGPASSWORDFILE=]
-  [/NOFIREWALL] [/NFSCLIENTS=] [/FORCE]`.
+- **Silent:** `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART [/PORT=] [/PGZIP=] [/PGPASSWORDFILE=] [/NOFIREWALL]
+  [/NFSCLIENTS=] [/FORCE]`. (No `/PGINSTALL`: the setup installs PostgreSQL exactly when the machine has none and no
+  `appsettings.json` names a catalog.)
+- **Firewall rule name** (as built): `backdafuckup HTTPS (TCP <port>)`, as `install-service.ps1` names it;
+  `bdfu_deploy.py` accepts it next to its older `backdafuckup 9555`.
 
 ### Update check (server, show only)
 

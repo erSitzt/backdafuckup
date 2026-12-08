@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 50
-translated-from: 10f381ad3f61
+translated-from: 9ca4ca10e669
 ---
 # Einstellungen
 
@@ -78,8 +78,9 @@ Der Reiter **Updates** enthält die Einstellungen:
 - **Look for new versions on GitHub** schaltet die Suche ein oder aus. Der Reiter zeigt **(off)**, solange sie aus ist.
 - **Repository (owner/name)** ist das GitHub-Repository, das gefragt wird, zum Beispiel ein eigener Fork. **Save**
   speichert es.
+- Darunter: die letzte Prüfung und ihr Ergebnis, und **Check now**.
 
-**Check now** auf **About** fragt sofort, auch wenn die Suche aus ist. Ein Server, der aus dem Quellcode gebaut wurde,
+**Check now**, hier oder auf **About**, fragt sofort, auch wenn die Suche aus ist. Ein Server, der aus dem Quellcode gebaut wurde,
 ist ein Entwicklungs-Build: Er sucht nicht von selbst und bietet kein Update an. Ist GitHub nicht erreichbar, nennt
 **About** den Grund und behält das zuvor gefundene Release.
 

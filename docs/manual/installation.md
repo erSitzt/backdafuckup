@@ -8,12 +8,70 @@ order: 20
 This chapter installs the backup server on Linux or Windows and creates the first administrator. It is for
 administrators.
 
-You need:
+On Windows, the setup of a release installs the server and, when the machine has none, PostgreSQL for its catalog:
+see [Install on Windows with the setup](#install-on-windows-with-the-setup). On Linux, and on Windows without the
+setup, you build the server from its source code. For that you need:
 
 - a machine that meets the [requirements](requirements.md#the-backup-server);
 - PostgreSQL 15 or later, usually on the same machine;
 - the source code of backdafuckup and the .NET 10 SDK on the machine where you build the server. The server is built
   self-contained, so the backup server itself needs no .NET.
+
+## Install on Windows with the setup
+
+Every release on [GitHub](https://github.com/erSitzt/backdafuckup/releases) has a setup for Windows Server 2019 or
+later and Windows 10 1809 or later, x64: `backdafuckup-Setup-<version>.exe`. It installs the server as a service and,
+when the machine has no PostgreSQL, PostgreSQL 17 for the catalog.
+
+1. Download the setup and compare its checksum with the line in `SHA256SUMS.txt` of the same release:
+
+   ```powershell
+   (Get-FileHash .\backdafuckup-Setup-0.3.0.exe -Algorithm SHA256).Hash
+   ```
+
+2. Run it as administrator.
+3. On **Server**, enter the HTTPS port of the console and the API (9555). For instant recovery, enter the addresses of
+   the hosts that mount the server's NFS datastore, separated by commas, or `*` for any address; the setup adds firewall
+   rules for the NFS server's ports. Leave the field empty if you do not use instant recovery.
+4. **Catalog database** appears only when the machine has a PostgreSQL already. Enter the password of its superuser
+   `postgres`. The setup creates the role and the database `backdafuckup` with a password of their own, and does not
+   keep the superuser's password.
+5. Keep **Open the HTTPS port in Windows Firewall** selected, unless you manage the firewall in another way.
+6. Select **Install**. Without a PostgreSQL, the setup downloads PostgreSQL 17 (about 330 MB) and installs it as the
+   service `postgresql-17`, reachable from this machine only. The password of its superuser `postgres` is in
+   `%ProgramData%\backdafuckup\postgres-superuser.txt`.
+7. The last page shows the address of the console and where the setup token is. Continue with
+   [First sign-in](#first-sign-in).
+
+The setup writes `%ProgramData%\backdafuckup\appsettings.json` with the connection to the catalog and the port. If that
+file exists already, the setup keeps it and installs no PostgreSQL: for a catalog on another server, write the file
+before you run the setup (see [Catalog database](configuration.md#catalog-database)).
+
+**Without internet access**, download `postgresql-17.11-1-windows-x64-binaries.zip` from
+`https://get.enterprisedb.com/postgresql/` on another machine and give it to the setup:
+`backdafuckup-Setup-<version>.exe /PGZIP=C:\temp\postgresql-17.11-1-windows-x64-binaries.zip`. The setup accepts only
+that file, by its checksum.
+
+**Unattended**, for example from a software distribution:
+
+```powershell
+.\backdafuckup-Setup-0.3.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NFSCLIENTS=192.0.2.11,192.0.2.12
+```
+
+| Parameter | Meaning |
+|---|---|
+| `/PORT=<port>` | The HTTPS port instead of 9555. |
+| `/PGZIP=<file>` | The PostgreSQL ZIP downloaded beforehand. |
+| `/PGPASSWORDFILE=<file>` | A file with the password of the superuser `postgres`, when the machine has a PostgreSQL already. |
+| `/NOFIREWALL` | No firewall rule for the HTTPS port. |
+| `/NFSCLIENTS=<addresses>` | Firewall rules for the NFS server of instant recovery, from these addresses (`*`: any). |
+| `/FORCE` | Update even while sessions run; they are interrupted. |
+| `/LOG=<file>` | The setup's log in this file instead of `%TEMP%\Setup Log <date>.txt`. |
+
+**To remove the server**, uninstall **backdafuckup** in the Windows settings (**Apps**). That stops and deletes the
+service and its firewall rules, and asks whether to delete `%ProgramData%\backdafuckup` too: the configuration, the
+key ring, the certificate and the logs. PostgreSQL with the catalog and the repositories stay. To update, see
+[Update the server](server.md#update-the-server).
 
 ## Before you start: the catalog database
 
@@ -95,6 +153,8 @@ The supplied unit also lets the service use tape drives (the group `tape`) and b
 instant recovery.
 
 ## Install on Windows
+
+Without the setup, from the source code:
 
 1. Build the server, in the folder of the source code:
 

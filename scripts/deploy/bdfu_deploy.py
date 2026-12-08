@@ -427,7 +427,8 @@ if (-not $service) {{
     sc.exe config {SERVICE} depend= {PG_SERVICE} | Out-Null
     "service created"
 }}
-if (-not (Get-NetFirewallRule -DisplayName 'backdafuckup 9555' -ErrorAction SilentlyContinue)) {{
+# The setup and install-service.ps1 name their rule "backdafuckup HTTPS (TCP <port>)".
+if (-not (Get-NetFirewallRule -DisplayName 'backdafuckup 9555', 'backdafuckup HTTPS*' -ErrorAction SilentlyContinue)) {{
     New-NetFirewallRule -DisplayName 'backdafuckup 9555' -Direction Inbound -Protocol TCP -LocalPort 9555 -Action Allow | Out-Null
     "firewall rule added"
 }}

@@ -96,6 +96,48 @@ public sealed partial class ApiIntegrationTests
     }
 
     [Fact]
+    public async Task The_setup_learns_on_this_machine_which_sessions_and_instant_recoveries_a_restart_would_interrupt()
+    {
+        _ = await SignedInClientAsync();
+        using var anonymous = _factory!.CreateClient();
+        var idle = await anonymous.GetAsync(ServerBusy.Path, Ct);
+        // The test server's requests come from no address (TestServer), which is not this machine: refused.
+        Assert.Equal(HttpStatusCode.Forbidden, idle.StatusCode);
+
+        var db = _factory.Services.GetRequiredService<IDbContextFactory<AppDbContext>>();
+        Assert.Equal("sessions: 0\ninstant-recoveries: 0\n", await Describe());
+        await using (var context = await db.CreateDbContextAsync(Ct))
+        {
+            var now = DateTimeOffset.UtcNow;
+            SessionEntity Session(SessionKind kind, string name, SessionState state, int minutes) =>
+                new() { Kind = kind, Name = name, TriggeredBy = "test", State = state, CreatedUtc = now.AddMinutes(minutes) };
+            var instant = Session(SessionKind.InstantRecovery, "Instant recovery app01", SessionState.Running, 0);
+            context.Sessions.AddRange(
+                Session(SessionKind.Backup, "nightly\nsecond line", SessionState.Running, 1),
+                Session(SessionKind.Backup, "weekly", SessionState.Queued, 2),
+                Session(SessionKind.Backup, "done", SessionState.Succeeded, 3),
+                instant);
+            context.InstantRecoveries.Add(new InstantRecoveryEntity
+            {
+                SessionId = instant.Id, HostId = "host-1", HostName = "esx1", DatastoreName = "bdfu-ir", ExportPath = "/ir/1", OverlayDirectory = "/tmp/ir",
+                State = InstantRecoveryState.Running, ExportId = 4711,
+                Vms = [new InstantRecoveryVmEntity { SessionId = instant.Id, RestorePointId = Guid.NewGuid(), Name = "app01", Directory = "app01" }],
+            });
+            await context.SaveChangesAsync(Ct);
+        }
+
+        Assert.Equal(
+            "sessions: 2\ninstant-recoveries: 1\nsession: Backup \"nightly second line\" (Running)\nsession: Backup \"weekly\" (Queued)\ninstant-recovery: app01 on esx1 (Running)\n",
+            await Describe());
+
+        async Task<string> Describe()
+        {
+            await using var context = await db.CreateDbContextAsync(Ct);
+            return await ServerBusy.DescribeAsync(context, Ct);
+        }
+    }
+
+    [Fact]
     public void Release_notes_keep_web_links_and_lose_raw_html_script_links_and_pictures()
     {
         var html = ReleaseCheck.NotesHtml("""

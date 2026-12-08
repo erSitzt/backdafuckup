@@ -2,19 +2,80 @@
 audience: [administrator]
 group: reference
 order: 20
-translated-from: ab76fc2ef44d
+translated-from: da1853030fb9
 ---
 # Installation
 
 Dieses Kapitel installiert den Backup-Server unter Linux oder Windows und legt den ersten Administrator an. Es richtet
 sich an Administratoren.
 
-Sie brauchen:
+Unter Windows installiert das Setup eines Releases den Server und, wenn die Maschine keines hat, PostgreSQL für seinen
+Katalog: siehe [Unter Windows mit dem Setup installieren](#install-on-windows-with-the-setup). Unter Linux, und unter
+Windows ohne das Setup, bauen Sie den Server aus seinem Quellcode. Dafür brauchen Sie:
 
 - eine Maschine, die die [Voraussetzungen](requirements.md#the-backup-server) erfüllt;
 - PostgreSQL 15 oder neuer, meist auf derselben Maschine;
 - den Quellcode von backdafuckup und das .NET 10 SDK auf der Maschine, auf der Sie den Server bauen. Der Server wird
   eigenständig (self-contained) gebaut, der Backup-Server selbst braucht also kein .NET.
+
+## Unter Windows mit dem Setup installieren {#install-on-windows-with-the-setup}
+
+Jedes Release auf [GitHub](https://github.com/erSitzt/backdafuckup/releases) hat ein Setup für Windows Server 2019 oder
+neuer und Windows 10 1809 oder neuer, x64: `backdafuckup-Setup-<version>.exe`. Es installiert den Server als Dienst
+und, wenn die Maschine kein PostgreSQL hat, PostgreSQL 17 für den Katalog.
+
+1. Laden Sie das Setup herunter und vergleichen Sie seine Prüfsumme mit der Zeile in `SHA256SUMS.txt` desselben
+   Releases:
+
+   ```powershell
+   (Get-FileHash .\backdafuckup-Setup-0.3.0.exe -Algorithm SHA256).Hash
+   ```
+
+2. Starten Sie es als Administrator.
+3. Geben Sie unter **Server** den HTTPS-Port der Konsole und der API ein (9555). Für Instant Recovery geben Sie die
+   Adressen der Hosts ein, die den NFS-Datastore des Servers einbinden, durch Kommas getrennt, oder `*` für jede
+   Adresse; das Setup legt Firewall-Regeln für die Ports des NFS-Servers an. Lassen Sie das Feld leer, wenn Sie Instant
+   Recovery nicht verwenden.
+4. **Katalogdatenbank** erscheint nur, wenn die Maschine bereits ein PostgreSQL hat. Geben Sie das Passwort seines
+   Superusers `postgres` ein. Das Setup legt die Rolle und die Datenbank `backdafuckup` mit einem eigenen Passwort an
+   und behält das Passwort des Superusers nicht.
+5. Lassen Sie **Den HTTPS-Port in der Windows-Firewall freigeben** ausgewählt, sofern Sie die Firewall nicht auf
+   anderem Weg verwalten.
+6. Wählen Sie **Installieren**. Ohne PostgreSQL lädt das Setup PostgreSQL 17 herunter (etwa 330 MB) und installiert es
+   als Dienst `postgresql-17`, nur von dieser Maschine aus erreichbar. Das Passwort seines Superusers `postgres` steht
+   in `%ProgramData%\backdafuckup\postgres-superuser.txt`.
+7. Die letzte Seite zeigt die Adresse der Konsole und wo das Setup-Token liegt. Weiter geht es mit der
+   [ersten Anmeldung](#first-sign-in).
+
+Das Setup schreibt `%ProgramData%\backdafuckup\appsettings.json` mit der Verbindung zum Katalog und dem Port. Gibt es
+diese Datei schon, behält das Setup sie und installiert kein PostgreSQL: Für einen Katalog auf einem anderen Server
+schreiben Sie die Datei, bevor Sie das Setup starten (siehe [Katalogdatenbank](configuration.md#catalog-database)).
+
+**Ohne Internetzugang** laden Sie `postgresql-17.11-1-windows-x64-binaries.zip` auf einer anderen Maschine von
+`https://get.enterprisedb.com/postgresql/` herunter und geben die Datei dem Setup mit:
+`backdafuckup-Setup-<version>.exe /PGZIP=C:\temp\postgresql-17.11-1-windows-x64-binaries.zip`. Das Setup nimmt nur
+genau diese Datei an, erkannt an ihrer Prüfsumme.
+
+**Unbeaufsichtigt**, zum Beispiel aus einer Softwareverteilung:
+
+```powershell
+.\backdafuckup-Setup-0.3.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NFSCLIENTS=192.0.2.11,192.0.2.12
+```
+
+| Parameter | Bedeutung |
+|---|---|
+| `/PORT=<port>` | Der HTTPS-Port statt 9555. |
+| `/PGZIP=<datei>` | Die vorher heruntergeladene PostgreSQL-ZIP-Datei. |
+| `/PGPASSWORDFILE=<datei>` | Eine Datei mit dem Passwort des Superusers `postgres`, wenn die Maschine bereits ein PostgreSQL hat. |
+| `/NOFIREWALL` | Keine Firewall-Regel für den HTTPS-Port. |
+| `/NFSCLIENTS=<adressen>` | Firewall-Regeln für den NFS-Server von Instant Recovery, von diesen Adressen (`*`: jede). |
+| `/FORCE` | Auch aktualisieren, während Sessions laufen; sie werden unterbrochen. |
+| `/LOG=<datei>` | Das Protokoll des Setups in dieser Datei statt in `%TEMP%\Setup Log <datum>.txt`. |
+
+**Um den Server zu entfernen**, deinstallieren Sie **backdafuckup** in den Windows-Einstellungen (**Apps**). Das stoppt
+und löscht den Dienst und seine Firewall-Regeln und fragt, ob auch `%ProgramData%\backdafuckup` gelöscht werden soll:
+die Konfiguration, der Schlüsselbund, das Zertifikat und die Protokolle. PostgreSQL mit dem Katalog und die
+Repositories bleiben erhalten. Zum Aktualisieren siehe [Den Server aktualisieren](server.md#update-the-server).
 
 ## Bevor Sie beginnen: die Katalogdatenbank {#before-you-start-the-catalog-database}
 
@@ -97,6 +158,8 @@ Die mitgelieferte Unit lässt den Dienst auch Tape-Laufwerke nutzen (die Gruppe 
 von Instant Recovery binden.
 
 ## Unter Windows installieren {#install-on-windows}
+
+Ohne das Setup, aus dem Quellcode:
 
 1. Bauen Sie den Server, im Ordner des Quellcodes:
 
