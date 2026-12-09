@@ -4,10 +4,12 @@ using Backdafuckup.Testing.ObjectStores;
 
 namespace Backdafuckup.Storage.Tests;
 
-/// <summary>An S3-compatible service in a container for the tests of one class, with the bucket "bdfu-tests".</summary>
+/// <summary>An S3-compatible service in a container for the tests of one class, with the buckets "bdfu-tests" and "bdfu-lock" (Object Lock).</summary>
 public abstract class S3ServerFixture : IAsyncLifetime
 {
     public const string Bucket = "bdfu-tests";
+
+    public const string LockBucket = "bdfu-lock";
 
     public S3TestServer Server { get; private set; } = null!;
 
@@ -15,6 +17,7 @@ public abstract class S3ServerFixture : IAsyncLifetime
     {
         Server = await StartAsync(TestContext.Current.CancellationToken);
         await Server.CreateBucketAsync(Bucket, TestContext.Current.CancellationToken);
+        await Server.CreateBucketAsync(LockBucket, TestContext.Current.CancellationToken, objectLock: true);
     }
 
     public async ValueTask DisposeAsync()

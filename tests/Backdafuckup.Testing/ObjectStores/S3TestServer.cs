@@ -74,10 +74,11 @@ public sealed class S3TestServer : IAsyncDisposable
     };
 
     /// <summary>
-    /// Creates a bucket (only tests do; the product never creates or deletes one). A service that is still starting
-    /// ("Server not initialized yet", 503) is asked again for up to a minute.
+    /// Creates a bucket (only tests do; the product never creates or deletes one), with <paramref name="objectLock"/>
+    /// one with Object Lock and versioning. A service that is still starting ("Server not initialized yet", 503) is asked
+    /// again for up to a minute.
     /// </summary>
-    public async Task CreateBucketAsync(string bucket, CancellationToken cancellationToken)
+    public async Task CreateBucketAsync(string bucket, CancellationToken cancellationToken, bool objectLock = false)
     {
         using var client = new AmazonS3Client(new BasicAWSCredentials(AccessKey, SecretKey), new AmazonS3Config
         {
@@ -91,7 +92,7 @@ public sealed class S3TestServer : IAsyncDisposable
         {
             try
             {
-                await client.PutBucketAsync(new PutBucketRequest { BucketName = bucket }, cancellationToken);
+                await client.PutBucketAsync(new PutBucketRequest { BucketName = bucket, ObjectLockEnabledForBucket = objectLock }, cancellationToken);
                 return;
             }
             catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.Conflict)

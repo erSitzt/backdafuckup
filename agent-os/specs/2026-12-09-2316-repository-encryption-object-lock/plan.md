@@ -331,3 +331,12 @@ Where the code differs from the design above, and why.
   - **Scale-out:** the scale-out repository takes the key of the repository it was made from; every new extent is
     created with that key (a master key per extent), on the server or on a proxy. A directory holding a repository
     without encryption or with another key is refused (409), as is an agent without `repository-encryption-v1`.
+- **P5 (2026-12-10):**
+  - **A second interface:** `IVersionedObjectStore : IObjectStore` holds the version and lock operations, so a store
+    without versions stays as it was. Versions are named by id everywhere; a bucket without versioning answers "null".
+  - **Lock refusals differ by service:** AWS answers 403 AccessDenied, services of the S3 API family 400 InvalidRequest
+    "Object is WORM protected"; both become `ObjectLockedException`.
+  - **The service's clock** comes from the Date header of a HEAD on the endpoint.
+  - Tested on the fake store (with a fake clock), RustFS and SILO: lock PUT, delete marker, refused delete by id,
+    retention only grows, Governance without the bypass permission, expiry, If-None-Match on a versioned bucket, a
+    multipart upload locked, a bucket without Object Lock.
