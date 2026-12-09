@@ -40,8 +40,10 @@ the server. The agent connects out to the server on TCP 9555, so no port has to 
 3. Enter the **Name of a new agent**, for example its host name, and select **Add tape agent**.
 4. The console shows the agent's settings file `agent.env` with its connect token. Select **Copy**. This is the only time
    it is shown.
-5. Build the agent from the backdafuckup source with `scripts/build-tape-agent.sh`. It makes one self-contained file and
-   its systemd unit.
+5. Get the agent: download `backdafuckup-tape-agent-<version>-linux-x64.tar.gz` of the server's version from
+   [GitHub](https://github.com/erSitzt/backdafuckup/releases) and unpack it into an empty folder
+   (`tar -xzf backdafuckup-tape-agent-<version>-linux-x64.tar.gz`). Or build it from the backdafuckup source with
+   `scripts/build-tape-agent.sh`. Either way you get one self-contained file and its systemd unit.
 6. Install it on the host:
 
    ```sh
@@ -179,6 +181,8 @@ How a pool uses its tapes:
 - A tape with other data (not backdafuckup's, or another pool's set that is still kept) is never written to.
 - A closed set expires when its days are over. Its tapes are labeled again when the pool needs tapes. WORM tapes are
   never reused.
+- When a tape of an expired set is labeled again or marked free, the copies that needed it leave the catalog and the
+  tab **On tape**.
 - A file is started only where it fits before the end of the tape. A copy that reaches the end goes on on the next tape.
 
 **Start a new set with the next run** in the pool's menu (Operator role) closes the open set now. The closed set is kept
@@ -300,11 +304,17 @@ A set whose last tape is not in the library comes back as far as the tapes there
 again. A set encrypted with a key this server does not have is named in the log with the key's fingerprint. For a
 standalone drive, read the tapes with `bdfu-tape-recover`.
 
+The rebuild reads only tapes the catalog does not know. A tape it has as blank, free or of a set it knows, but that was
+written since (by another server, or after the state the database came back from), is not read again: select
+**Read its label** in that cartridge's menu first, then rebuild.
+
 ## Read tapes without the server: bdfu-tape-recover
 
 `bdfu-tape-recover` reads backdafuckup tapes with nothing but a drive, and a changer if there is one. Use it when the
-backup server is gone, or for a standalone drive. Build it from the backdafuckup source with
-`scripts/build-tape-recover.sh`; it makes one file for Linux and one for Windows.
+backup server is gone, or for a standalone drive. Every release has it as one file for Linux
+(`bdfu-tape-recover-<version>-linux-x64`, made executable with `chmod +x`) and one for Windows
+(`bdfu-tape-recover-<version>-win-x64.exe`); the examples call it `bdfu-tape-recover`. You can also build both from the
+backdafuckup source with `scripts/build-tape-recover.sh`.
 
 ```sh
 bdfu-tape-recover devices

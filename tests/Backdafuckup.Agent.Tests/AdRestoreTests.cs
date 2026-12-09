@@ -118,6 +118,18 @@ public sealed class AdRestoreTests
         Assert.Contains("with all its attributes and links (Recycle Bin)", item.Steps[0].Text, StringComparison.Ordinal);
         Assert.Equal("To be deleted", _live.Find(_ids["lab-user03"])!.Text("description"));
         Assert.Null(_live.Find(_ids["lab-user03"])!.Bytes("unicodePwd"));
+        Assert.Equal(_ids["lab-user01"], AdText.ParseExtendedDn(_live.Find(_ids["lab-user03"])!.Text("manager")!).Guid);
+    }
+
+    [Fact]
+    public void With_the_recycle_bin_the_preview_does_not_add_back_the_links_the_reanimation_brings_back()
+    {
+        Seed(recycleBin: true);
+
+        var planned = Item(Restorer(true).Run(Request(false, Choice("lab-user03")), write: false, _log.Add), "lab-user03");
+
+        Assert.Equal(["reanimate"], planned.Steps.Select(s => s.Operation));
+        Assert.Empty(_live.Writes);
     }
 
     [Fact]
@@ -253,6 +265,8 @@ public sealed class AdRestoreTests
         if (recycleBin)
         {
             Person(_live, deleted, "lab-user03", "To be deleted", ("isDeleted", ["TRUE"]));
+            user03.Attributes["manager"] = [InMemoryDirectory.Link(user01)];
+            _live.DeactivatedLinks[_ids["lab-user03"]] = new() { ["manager"] = [InMemoryDirectory.Link(liveUser01)] };
             _live.Add($"CN=lab-user04\\0ADEL:{_ids["lab-user04"]:D},CN=Deleted Objects,{Domain}", _ids["lab-user04"], ("objectClass", user), ("isDeleted", ["TRUE"]), ("isRecycled", ["TRUE"]));
         }
         else
@@ -261,7 +275,5 @@ public sealed class AdRestoreTests
             _live.Add(deleted, _ids["lab-user03"], ("objectClass", user), ("isDeleted", ["TRUE"]), ("sAMAccountName", ["lab-user03"]),
                 ("objectSid", [new byte[] { 1, 1, 0, 0, 0, 0, 0, 5, 7, 0, 0, 0 }]), ("userAccountControl", ["512"]));
         }
-
-        _ = liveUser01;
     }
 }

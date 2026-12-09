@@ -47,8 +47,15 @@ public sealed partial class ApiIntegrationTests
         Assert.True(third.State == "Succeeded", third.Summary);
         Assert.Contains("BDF000L9", third.Summary, StringComparison.Ordinal);
         var sets = (await client.GetFromJsonAsync<List<MediaSetDto>>($"/api/tape/sets?pool={pool.Id}", Ct))!;
-        Assert.Equal(["Closed", "Expired", "Open"], sets.Select(s => s.State).Order().ToArray());
+        // Its only tape is labelled again, so nothing of the first set is left: overwritten, its copy gone from the catalog.
+        Assert.Equal(["Closed", "Open", "Overwritten"], sets.Select(s => s.State).Order().ToArray());
         Assert.Equal(("Appendable", 1), ((await MediumAsync("BDF000L9")).State, (await MediumAsync("BDF000L9")).Sequence!.Value));
+        var overwritten = sets.Single(s => s.State == "Overwritten");
+        var copies = (await client.GetFromJsonAsync<List<TapeCopyDto>>("/api/tape/copies", Ct))!;
+        Assert.Equal(2, copies.Count);
+        Assert.DoesNotContain(copies, c => c.SetId == overwritten.Id);
+        Assert.Contains((await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{third.Id}/log", Ct))!,
+            l => l.Message == $"BDF000L9 was tape #1 of expired set {overwritten.Id}: 1 copy(ies) that needed it are gone from the catalog; nothing of that set is left (overwritten).");
 
         // Marks: the barcode typed; a tape of a kept set is not freed; damaged ones are never written to.
         var kept = await MediumAsync("BDF001L9");
@@ -74,6 +81,14 @@ public sealed partial class ApiIntegrationTests
         Assert.Equal("Expired", (await MediumAsync("BDF001L9")).State);
         Assert.Equal("Unknown", (await MediumAsync("BDF003L9")).State);
         Assert.Equal("Damaged", (await MediumAsync("BDF002L9")).State);
+
+        // Marking a tape of an expired set free gives up what is on it: its copy leaves the catalog, the set is overwritten.
+        var expired = await MediumAsync("BDF001L9");
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync($"/api/tape/media/{expired.Id}/state", new TapeMediumStateDto("Free", "BDF001L9"), Ct)).StatusCode);
+        Assert.Equal("Free", (await MediumAsync("BDF001L9")).State);
+        Assert.Equal(["Open", "Overwritten", "Overwritten", "Overwritten"],
+            (await client.GetFromJsonAsync<List<MediaSetDto>>($"/api/tape/sets?pool={pool.Id}", Ct))!.Select(s => s.State).Order().ToArray());
+        Assert.Single((await client.GetFromJsonAsync<List<TapeCopyDto>>("/api/tape/copies", Ct))!);
     }
 
     [Fact]

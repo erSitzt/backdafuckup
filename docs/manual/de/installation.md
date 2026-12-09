@@ -2,7 +2,7 @@
 audience: [administrator]
 group: reference
 order: 20
-translated-from: cc6ec8d88b4f
+translated-from: 17c4062b4dca
 ---
 # Installation
 
@@ -10,13 +10,13 @@ Dieses Kapitel installiert den Backup-Server unter Linux oder Windows und legt d
 sich an Administratoren.
 
 Unter Windows installiert das Setup eines Releases den Server und, wenn die Maschine keines hat, PostgreSQL für seinen
-Katalog: siehe [Unter Windows mit dem Setup installieren](#install-on-windows-with-the-setup). Unter Linux, und unter
-Windows ohne das Setup, bauen Sie den Server aus seinem Quellcode. Dafür brauchen Sie:
+Katalog: siehe [Unter Windows mit dem Setup installieren](#install-on-windows-with-the-setup). Ohne das Setup hat jedes
+Release den Server für Windows auch als ZIP. Unter Linux bauen Sie den Server aus seinem Quellcode. Sie brauchen:
 
 - eine Maschine, die die [Voraussetzungen](requirements.md#the-backup-server) erfüllt;
 - PostgreSQL 15 oder neuer, meist auf derselben Maschine;
-- den Quellcode von backdafuckup und das .NET 10 SDK auf der Maschine, auf der Sie den Server bauen. Der Server wird
-  eigenständig (self-contained) gebaut, der Backup-Server selbst braucht also kein .NET.
+- zum Bauen: den Quellcode von backdafuckup und das .NET 10 SDK auf der Maschine, auf der Sie den Server bauen. Der
+  Server wird eigenständig (self-contained) gebaut, der Backup-Server selbst braucht also kein .NET.
 
 ## Unter Windows mit dem Setup installieren {#install-on-windows-with-the-setup}
 
@@ -165,16 +165,30 @@ von Instant Recovery binden.
 
 ## Unter Windows installieren {#install-on-windows}
 
-Ohne das Setup, aus dem Quellcode:
+Ohne das Setup, aus dem ZIP eines Releases oder aus dem Quellcode:
 
-1. Bauen Sie den Server, im Ordner des Quellcodes:
+1. Holen Sie den Server auf einem von zwei Wegen:
+   - **Aus einem Release:** Laden Sie `backdafuckup-<version>-win-x64.zip` aus dem Release auf
+     [GitHub](https://github.com/erSitzt/backdafuckup/releases) herunter und vergleichen Sie seine Prüfsumme mit der
+     Zeile in `SHA256SUMS.txt`. Geben Sie das ZIP vor dem Entpacken frei; sonst blockiert Windows das
+     Installationsskript darin, weil es aus dem Internet kommt:
 
-   ```powershell
-   dotnet publish src/Backdafuckup.Server -c Release -r win-x64 --self-contained -o publish\win
-   Copy-Item deploy\windows\install-service.ps1 publish\win\
-   ```
+     ```powershell
+     (Get-FileHash .\backdafuckup-0.4.0-win-x64.zip -Algorithm SHA256).Hash
+     Unblock-File .\backdafuckup-0.4.0-win-x64.zip
+     Expand-Archive .\backdafuckup-0.4.0-win-x64.zip publish\win
+     ```
 
-2. Wenn Sie ihn auf einer anderen Maschine gebaut haben, kopieren Sie den Ordner `publish\win` auf den Backup-Server.
+     Dem ZIP von 0.3.0 fehlt das Installationsskript: Nehmen Sie `deploy\windows\install-service.ps1` aus dem Quellcode
+     dieses Releases und kopieren Sie es nach `publish\win`.
+   - **Aus dem Quellcode:** Bauen Sie den Server im Ordner des Quellcodes:
+
+     ```powershell
+     dotnet publish src/Backdafuckup.Server -c Release -r win-x64 --self-contained -o publish\win
+     Copy-Item deploy\windows\install-service.ps1 publish\win\
+     ```
+
+2. Wenn Sie ihn auf einer anderen Maschine geholt haben, kopieren Sie den Ordner `publish\win` auf den Backup-Server.
 3. Legen Sie auf dem Backup-Server die Konfigurationsdatei `%ProgramData%\backdafuckup\appsettings.json` mit der
    Verbindung zur Katalogdatenbank an (siehe [Katalogdatenbank](configuration.md#catalog-database)):
 

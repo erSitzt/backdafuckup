@@ -178,7 +178,7 @@ Type: filesandordirs; Name: "{app}\*"; Check: IsUpdate
 Type: dirifempty; Name: "{app}"
 
 [Files]
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "install-service.ps1"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "setup.ps1"; DestDir: "{app}"; Flags: ignoreversion
 #ifdef VcRedist
 Source: "vc_redist.x64.exe"; Flags: dontcopy

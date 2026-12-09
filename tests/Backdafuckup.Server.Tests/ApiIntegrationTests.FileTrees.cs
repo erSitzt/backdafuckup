@@ -145,6 +145,10 @@ public sealed partial class ApiIntegrationTests
         Assert.Equal(["ReadWriteOnce"], localClaim["spec"]!["accessModes"]!.AsArray().Select(m => (string?)m));
         var localFolder = (string)nfs.Find("persistentvolumes", null, (string)localClaim["spec"]!["volumeName"]!)!["spec"]!["nfs"]!["path"]!;
         Assert.Equal(page, await File.ReadAllBytesAsync(Path.Combine(localFolder, "site", "index.bin"), Ct));
+        // The data path counts the files read from the repository, not the size of the volume.
+        var localPath = (await client.GetFromJsonAsync<DataPathDto>($"/api/sessions/{local.SessionId}/data-path", Ct))!;
+        var fromRepository = Assert.Single(localPath.Edges, e => e.To == "server" && e.Kind == DataPathEdgeKinds.Data);
+        Assert.InRange(fromRepository.Bytes, page.Length, 4L * page.Length);
         Assert.Empty(nfs.All("pods"));
         Assert.DoesNotContain(nfs.All("persistentvolumeclaims"), c => (string?)c["metadata"]!["namespace"] == KubernetesSetup.WorkNamespace);
 

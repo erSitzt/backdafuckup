@@ -12,7 +12,7 @@
       The product version of server, console and agent. The SDK adds the Git commit to the informational version
       ("0.3.0+<commit>"), which the console shows under About.
     -->
-    <VersionPrefix>0.3.0</VersionPrefix>
+    <VersionPrefix>0.4.0</VersionPrefix>
     <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>
     <Copyright>Copyright (c) backdafuckup contributors</Copyright>
   </PropertyGroup>

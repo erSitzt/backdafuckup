@@ -336,6 +336,7 @@ internal sealed class TapeReaderSession(
                 var name = medium.LabelName ?? medium.Barcode;
                 var message = $"Insert tape {name} (#{sequence} of the set) into {drive.Name} of {library.Name}.";
                 log.Info($"Waiting for the operator: {message}");
+                string? refused = null;
                 await requests.WaitAsync(sessionId, library.Id, drive.Id, message, async (say, token) =>
                 {
                     if (await _drive.Drive.TestReadyAsync(token).ConfigureAwait(false) != DriveReadiness.Ready)
@@ -355,7 +356,15 @@ internal sealed class TapeReaderSession(
                         return true;
                     }
 
-                    say($"The cartridge inserted is {label.Label?.Name ?? (label.Blank ? "blank" : "not a backdafuckup tape")}, not tape {name}; it was ejected.");
+                    var refusal = $"The cartridge inserted is {label.Label?.Name ?? (label.Blank ? "blank" : "not a backdafuckup tape")}, not tape {name}; it was ejected.";
+                    if (refusal != refused)
+                    {
+                        // Logged once, as the tape job does: a virtual drive presents an ejected cartridge again at once.
+                        log.Info(refusal);
+                        refused = refusal;
+                    }
+
+                    say(refusal);
                     await _drive.Drive.UnloadAsync(token).ConfigureAwait(false);
                     return false;
                 }, cancellationToken).ConfigureAwait(false);

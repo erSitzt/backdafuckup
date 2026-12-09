@@ -84,7 +84,7 @@ public sealed partial class ApiIntegrationTests
         Assert.Equal("BDF000L9", Assert.Single(after.Tapes).Barcode);
 
         // Nothing left to read; and the copy comes back from the drive-encrypted tape.
-        Assert.Equal("Every tape in Lab is known: nothing to rebuild. Tapes put in since the last inventory are found by an inventory first.", (await RebuildAsync()).Session.Summary);
+        Assert.Equal("Every tape in Lab is known: nothing to rebuild. Tapes put in since the last inventory are found by an inventory first; a tape written since by another server, or since the state the database came back from, by Read its label.", (await RebuildAsync()).Session.Summary);
         var target = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "After the loss", Path = Path.Combine(_root, "after-loss") }, Ct));
         var back = await WaitForSessionAsync(client, (await Read<StartedDto>(client.PostAsJsonAsync($"/api/tape/copies/{after.Id}/restore", new TapeRestoreRequestDto(target.Id), Ct))).SessionId);
         Assert.True(back.Session.State == "Succeeded", back.Session.Summary);

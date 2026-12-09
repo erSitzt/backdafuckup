@@ -51,7 +51,7 @@ public sealed class TapeCatalogRebuild(
         media = media.Where(m => m.State == TapeMediumState.Unknown || (m.SetId is { } set && !known.Contains(set))).ToList();
         if (media.Count == 0)
         {
-            var nothing = $"Every tape in {library.Name} is known: nothing to rebuild. Tapes put in since the last inventory are found by an inventory first.";
+            var nothing = $"Every tape in {library.Name} is known: nothing to rebuild. Tapes put in since the last inventory are found by an inventory first; a tape written since by another server, or since the state the database came back from, by Read its label.";
             log.Info(nothing);
             return (SessionState.Succeeded, nothing);
         }

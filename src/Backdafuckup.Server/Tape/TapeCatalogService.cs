@@ -360,11 +360,21 @@ public sealed class TapeCatalogService(IDbContextFactory<AppDbContext> dbFactory
                         StatusCodes.Status409Conflict);
                 }
 
+                var (oldSet, oldSequence) = (medium.SetId, medium.Sequence);
                 medium.State = TapeMediumState.Free;
                 medium.SetId = null;
                 medium.PoolId = null;
                 medium.Sequence = null;
                 medium.FileCount = 0;
+                await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+                // What is on it is given up: the copies of its (expired) set that needed it leave the catalog now, since
+                // the tape no longer says which set it belonged to when it is labelled again.
+                if (oldSet is { } expired && oldSequence is { } sequence)
+                {
+                    await ForgetTapeAsync(db, expired, sequence, cancellationToken).ConfigureAwait(false);
+                }
+
                 break;
             case "Damaged":
                 medium.State = TapeMediumState.Damaged;
@@ -374,6 +384,25 @@ public sealed class TapeCatalogService(IDbContextFactory<AppDbContext> dbFactory
         }
 
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// A tape of an expired set is written over (labelled again, or marked free): the copies that needed it, and its files,
+    /// leave the catalog (and the restore points' "on tape"). With its last tape gone, the set is overwritten.
+    /// </summary>
+    /// <returns>The copies removed and the set's tapes left.</returns>
+    internal static async Task<(int Gone, int Left)> ForgetTapeAsync(AppDbContext db, Guid setId, int sequence, CancellationToken cancellationToken)
+    {
+        var gone = await db.TapeCopies.Where(c => c.SetId == setId && (c.Sequence == sequence || c.NeededSequences.Contains(sequence)))
+            .ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        await db.TapeFiles.Where(f => f.SetId == setId && f.Sequence == sequence).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        var left = await db.TapeMedia.CountAsync(m => m.SetId == setId, cancellationToken).ConfigureAwait(false);
+        if (left == 0)
+        {
+            await db.MediaSets.Where(s => s.Id == setId).ExecuteUpdateAsync(s => s.SetProperty(x => x.State, MediaSetState.Overwritten), cancellationToken).ConfigureAwait(false);
+        }
+
+        return (gone, left);
     }
 
     public async Task<IReadOnlyList<TapeCopyDto>> CopiesAsync(string? vmId, Guid? originalId, CancellationToken cancellationToken)

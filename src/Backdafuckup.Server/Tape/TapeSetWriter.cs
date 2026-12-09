@@ -753,6 +753,7 @@ internal sealed class TapeSetWriter(
             candidate.Barcode = name;
         }
 
+        var (previousSet, previousSequence) = (tracked.SetId, tracked.Sequence);
         tracked.State = TapeMediumState.Appendable;
         tracked.SetId = Set.Id;
         tracked.PoolId = context.Pool.Id;
@@ -766,6 +767,10 @@ internal sealed class TapeSetWriter(
         set.Media = sequence;
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         Set.Media = sequence;
+        if (previousSet is { } old && old != Set.Id && previousSequence is { } oldSequence)
+        {
+            await ForgetOverwrittenAsync(db, old, oldSequence, name, cancellationToken).ConfigureAwait(false);
+        }
 
         candidate.State = TapeMediumState.Appendable;
         candidate.SetId = Set.Id;
@@ -779,6 +784,14 @@ internal sealed class TapeSetWriter(
         Log.Info($"{name} labelled as tape #{sequence} of set {Set.Id} (pool {context.Pool.Name}{(medium.Worm ? ", WORM" : string.Empty)})." +
             (standalone ? $" Write \"{name}\" on the cartridge." : string.Empty));
         return name;
+    }
+
+    /// <summary>A tape of an expired set was labelled for this one: what needed it leaves the catalog.</summary>
+    private async Task ForgetOverwrittenAsync(AppDbContext db, Guid oldSetId, int oldSequence, string name, CancellationToken cancellationToken)
+    {
+        var (gone, left) = await TapeCatalogService.ForgetTapeAsync(db, oldSetId, oldSequence, cancellationToken).ConfigureAwait(false);
+        Log.Info($"{name} was tape #{oldSequence} of expired set {oldSetId}: {gone} copy(ies) that needed it are gone from the catalog" +
+            (left == 0 ? "; nothing of that set is left (overwritten)." : $"; {left} of its tape(s) are left."));
     }
 
     private async Task ChangeTapeAsync(string reason, CancellationToken cancellationToken)

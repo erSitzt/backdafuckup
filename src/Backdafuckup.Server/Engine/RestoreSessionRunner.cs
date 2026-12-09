@@ -252,10 +252,12 @@ public sealed partial class RestoreSessionRunner(
                         _ = PushProgressAsync(task.Id, session.Id, Math.Round((start + bytes) * 100.0 / total, 1), start + bytes, metrics);
                     }
                 });
+                var read = target.CapacityBytes;
                 if (writer is IFileLevelDiskWriter files)
                 {
-                    // A volume into a StorageClass without snapshots: its files, read from the image's file system.
-                    await FileRestore.VolumeFileSender.SendAsync(reader, cache, target.DiskKey, files, log, progress, cancellationToken).ConfigureAwait(false);
+                    // A volume into a StorageClass without snapshots: its files, read from the image's file system. The data
+                    // path counts the bytes of the files, not the size of the volume.
+                    read = (await FileRestore.VolumeFileSender.SendAsync(reader, cache, target.DiskKey, files, log, progress, cancellationToken).ConfigureAwait(false)).Bytes;
                 }
                 else if (manifest.FileTrees.Any(t => t.Key == target.DiskKey))
                 {
@@ -274,7 +276,7 @@ public sealed partial class RestoreSessionRunner(
 
                 done += target.CapacityBytes;
                 transferred += writer.TransferredBytes;
-                flow.Report(target.CapacityBytes, writer.TransferredBytes);
+                flow.Report(read, writer.TransferredBytes);
                 log.Info($"{label}: restored ({BackupFormat(target.CapacityBytes)}, {BackupFormat(writer.TransferredBytes)} transferred).", $"disk-{target.DiskKey}");
                 return writer.DiskId;
             }

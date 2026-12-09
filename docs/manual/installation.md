@@ -9,13 +9,13 @@ This chapter installs the backup server on Linux or Windows and creates the firs
 administrators.
 
 On Windows, the setup of a release installs the server and, when the machine has none, PostgreSQL for its catalog:
-see [Install on Windows with the setup](#install-on-windows-with-the-setup). On Linux, and on Windows without the
-setup, you build the server from its source code. For that you need:
+see [Install on Windows with the setup](#install-on-windows-with-the-setup). Without the setup, every release also has
+the server for Windows as a ZIP. On Linux, you build the server from its source code. You need:
 
 - a machine that meets the [requirements](requirements.md#the-backup-server);
 - PostgreSQL 15 or later, usually on the same machine;
-- the source code of backdafuckup and the .NET 10 SDK on the machine where you build the server. The server is built
-  self-contained, so the backup server itself needs no .NET.
+- for a build: the source code of backdafuckup and the .NET 10 SDK on the machine where you build the server. The
+  server is built self-contained, so the backup server itself needs no .NET.
 
 ## Install on Windows with the setup
 
@@ -158,16 +158,30 @@ instant recovery.
 
 ## Install on Windows
 
-Without the setup, from the source code:
+Without the setup, from the ZIP of a release or from the source code:
 
-1. Build the server, in the folder of the source code:
+1. Get the server in one of two ways:
+   - **From a release:** download `backdafuckup-<version>-win-x64.zip` from the release on
+     [GitHub](https://github.com/erSitzt/backdafuckup/releases) and compare its checksum with the line in
+     `SHA256SUMS.txt`. Unblock the ZIP before you unpack it; otherwise Windows blocks the installation script in it,
+     because it came from the internet:
 
-   ```powershell
-   dotnet publish src/Backdafuckup.Server -c Release -r win-x64 --self-contained -o publish\win
-   Copy-Item deploy\windows\install-service.ps1 publish\win\
-   ```
+     ```powershell
+     (Get-FileHash .\backdafuckup-0.4.0-win-x64.zip -Algorithm SHA256).Hash
+     Unblock-File .\backdafuckup-0.4.0-win-x64.zip
+     Expand-Archive .\backdafuckup-0.4.0-win-x64.zip publish\win
+     ```
 
-2. If you built it on another machine, copy the folder `publish\win` to the backup server.
+     The ZIP of 0.3.0 lacks the installation script: take `deploy\windows\install-service.ps1` from the source code of
+     that release and copy it into `publish\win`.
+   - **From the source code:** build the server in the folder of the source code:
+
+     ```powershell
+     dotnet publish src/Backdafuckup.Server -c Release -r win-x64 --self-contained -o publish\win
+     Copy-Item deploy\windows\install-service.ps1 publish\win\
+     ```
+
+2. If you got it on another machine, copy the folder `publish\win` to the backup server.
 3. On the backup server, create the configuration file `%ProgramData%\backdafuckup\appsettings.json` with the connection
    to the catalog database (see [Catalog database](configuration.md#catalog-database)):
 

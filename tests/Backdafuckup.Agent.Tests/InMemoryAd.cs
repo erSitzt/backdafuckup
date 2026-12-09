@@ -97,6 +97,12 @@ internal sealed class InMemoryDirectory(string endpoint, string domainDn) : IAdD
     /// <summary>The DC refuses to reanimate recycled objects (unwillingToPerform), as with the Recycle Bin.</summary>
     public bool RefuseRecycledReanimation { get; set; }
 
+    /// <summary>
+    /// The links of a deleted object with the Recycle Bin on: AD deactivates them, so a search does not return them, and
+    /// they come back with the reanimation.
+    /// </summary>
+    public Dictionary<Guid, Dictionary<string, List<object>>> DeactivatedLinks { get; } = [];
+
     /// <summary>Writes to these DNs fail with insufficientAccessRights (50).</summary>
     public Func<string, bool>? FailWrite { get; set; }
 
@@ -153,6 +159,14 @@ internal sealed class InMemoryDirectory(string endpoint, string domainDn) : IAdD
             record.Attributes.Remove("isDeleted");
             record.Attributes.Remove("isRecycled");
             record.Attributes.Remove("lastKnownParent");
+            if (record.Guid is { } reanimated && DeactivatedLinks.Remove(reanimated, out var links))
+            {
+                foreach (var (name, values) in links)
+                {
+                    record.Attributes[name] = values;
+                }
+            }
+
             rest = [.. changes.Where(c => c != target && c.Name != "isDeleted")];
         }
 

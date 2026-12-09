@@ -138,6 +138,8 @@ jobs:
           dotnet publish src/Backdafuckup.Server -c Release -r win-x64 --self-contained -p:Version=$env:VERSION -p:ReleaseBuild=true -o publish
           if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)" }
           foreach ($package in 'agent', 'proxy', 'mover') { Copy-Item -Recurse "artifacts/$package" "publish/$package" }
+          # For an installation from the ZIP without the setup (manual, "Install on Windows"); the setup leaves it out.
+          Copy-Item deploy/windows/install-service.ps1 publish/
 
       # Only the certificate in installer/signing may sign a release; without the secrets, the release is unsigned.
       - name: Check the signing certificate

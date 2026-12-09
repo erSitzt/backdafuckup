@@ -2,7 +2,7 @@
 audience: [administrator, operator, restore-operator]
 group: back-up
 order: 40
-translated-from: f0fd164bcb47
+translated-from: 3831d7954913
 ---
 # Tape
 
@@ -44,8 +44,10 @@ auf seinem Host kein Port offen sein muss.
 3. Geben Sie den **Name of a new agent** ein, zum Beispiel seinen Hostnamen, und wählen Sie **Add tape agent**.
 4. Die Konsole zeigt die Einstellungsdatei `agent.env` des Agenten mit seinem Verbindungstoken. Wählen Sie **Copy**. Sie
    wird nur dieses eine Mal gezeigt.
-5. Bauen Sie den Agenten aus dem Quellcode von backdafuckup mit `scripts/build-tape-agent.sh`. Das erzeugt eine
-   eigenständige Datei und ihre systemd-Unit.
+5. Holen Sie den Agenten: Laden Sie `backdafuckup-tape-agent-<version>-linux-x64.tar.gz` in der Version des Servers
+   von [GitHub](https://github.com/erSitzt/backdafuckup/releases) herunter und entpacken Sie es in einen leeren Ordner
+   (`tar -xzf backdafuckup-tape-agent-<version>-linux-x64.tar.gz`). Oder bauen Sie ihn aus dem Quellcode von
+   backdafuckup mit `scripts/build-tape-agent.sh`. Beide Wege ergeben eine eigenständige Datei und ihre systemd-Unit.
 6. Installieren Sie ihn auf dem Host:
 
    ```sh
@@ -194,6 +196,8 @@ Wie ein Pool seine Tapes verwendet:
   nie geschrieben.
 - Ein abgeschlossenes Set läuft ab, wenn seine Tage vorbei sind. Seine Tapes bekommen ein neues Label, wenn der Pool
   Tapes braucht. WORM-Tapes werden nie wiederverwendet.
+- Bekommt ein Tape eines abgelaufenen Sets ein neues Label oder wird es als frei markiert, verlassen die Kopien, die es
+  brauchten, den Katalog und den Reiter **On tape**.
 - Eine Datei wird nur dort begonnen, wo sie vor das Ende des Tapes passt. Eine Kopie, die das Ende erreicht, geht auf
   dem nächsten Tape weiter.
 
@@ -332,11 +336,18 @@ Sie die anderen und bauen Sie erneut auf. Ein Set, das mit einem Schlüssel vers
 hat, nennt das Log mit dem Fingerabdruck des Schlüssels. Lesen Sie bei einem einzelnen Laufwerk die Tapes mit
 `bdfu-tape-recover`.
 
+Der Neuaufbau liest nur Tapes, die der Katalog nicht kennt. Ein Tape, das er als leer, frei oder zu einem bekannten Set
+gehörig führt, das aber seitdem beschrieben wurde (von einem anderen Server, oder nach dem Stand, aus dem die Datenbank
+zurückkam), liest er nicht erneut: Wählen Sie zuerst im Menü dieser Kassette **Read its label** und bauen Sie dann
+erneut auf.
+
 ## Tapes ohne den Server lesen: bdfu-tape-recover {#read-tapes-without-the-server-bdfu-tape-recover}
 
 `bdfu-tape-recover` liest backdafuckup-Tapes mit nichts als einem Laufwerk und, falls vorhanden, einem Wechsler.
-Verwenden Sie es, wenn der Backup-Server weg ist, oder für ein einzelnes Laufwerk. Bauen Sie es aus dem Quellcode von
-backdafuckup mit `scripts/build-tape-recover.sh`; das erzeugt eine Datei für Linux und eine für Windows.
+Verwenden Sie es, wenn der Backup-Server weg ist, oder für ein einzelnes Laufwerk. Jedes Release hat es als eine Datei
+für Linux (`bdfu-tape-recover-<version>-linux-x64`, mit `chmod +x` ausführbar gemacht) und eine für Windows
+(`bdfu-tape-recover-<version>-win-x64.exe`); die Beispiele nennen es `bdfu-tape-recover`. Sie können beide auch aus dem
+Quellcode von backdafuckup mit `scripts/build-tape-recover.sh` bauen.
 
 ```sh
 bdfu-tape-recover devices

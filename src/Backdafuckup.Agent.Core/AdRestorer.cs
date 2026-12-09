@@ -240,8 +240,10 @@ public sealed class AdRestorer
                         () => _live.Modify(item.LiveDn!, links.Select(l => new AdModification(AdModificationKind.Replace, l.Name, l.Values.ToArray())).ToList()));
                 }
             }
-            else
+            else if (!(item.Action == AdRestoreActions.Reanimate && _recycleBin && item.State == AdObjectStates.Deleted && !write))
             {
+                // A deleted object's links are hidden until it is reanimated (the Recycle Bin only deactivates them), so a
+                // preview cannot compare them; the run compares after the reanimation, with the links back.
                 WriteAttributes(w, linked: true, write, log);
             }
 

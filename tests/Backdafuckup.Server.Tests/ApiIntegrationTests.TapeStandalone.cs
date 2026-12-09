@@ -78,5 +78,8 @@ public sealed partial class ApiIntegrationTests
         var back = await WaitForSessionAsync(client, restore);
         Assert.True(back.Session.State == "Succeeded", back.Session.Summary);
         Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>("/api/restore-points", Ct))!, r => r.RepositoryId == target.Id);
+        // The wrong cartridge is in the session's log too, once.
+        Assert.Single((await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{restore}/log", Ct))!,
+            l => l.Message == $"The cartridge inserted is blank, not tape {tape.Barcode}; it was ejected.");
     }
 }
