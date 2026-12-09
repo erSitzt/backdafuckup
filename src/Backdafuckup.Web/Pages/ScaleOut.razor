@@ -29,6 +29,12 @@
             A directory on another volume, of this server or of a backup proxy. New chains go to the extent with the most room; existing chains stay where
             they are until they are moved.
         </Hint>
+        @if (_scaleOut?.EncryptionFingerprint is { } extentKey)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3" data-testid="extent-encryption">
+                The new extent is encrypted with key @extentKey, like @_scaleOut.Name; a directory that holds a repository with another key, or without encryption, is refused.
+            </MudAlert>
+        }
         <MudGrid>
             <MudItem xs="12" md="4"><MudTextField @bind-Value="_extentName" Label="Name" Variant="Variant.Outlined" /></MudItem>
             <MudItem xs="12" md="4"><RepositoryHostSelect @bind-Value="_extentHost" Hosts="_hosts" /></MudItem>

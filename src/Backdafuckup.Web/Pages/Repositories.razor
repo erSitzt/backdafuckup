@@ -121,6 +121,12 @@
                 of one VM) lives on one extent; new chains go where there is most room.
             </Hint>
         }
+        @if (owner.EncryptionFingerprint is { } extentKey)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3" data-testid="extent-encryption">
+                The new extent is encrypted with key @extentKey, like @owner.Name; a directory that holds a repository with another key, or without encryption, is refused.
+            </MudAlert>
+        }
         <MudGrid>
             @if (owner.Kind != "ScaleOut")
             {

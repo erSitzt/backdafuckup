@@ -1,4 +1,5 @@
 using Backdafuckup.Contracts;
+using Backdafuckup.Core.Repository;
 using Backdafuckup.Server.Data;
 using Backdafuckup.Server.Engine;
 using Backdafuckup.Storage;
@@ -33,7 +34,8 @@ public sealed class ScaleOutAdmin(
     ExtentSpace volumes,
     TimeProvider time,
     IOptions<ScaleOutOptions> options,
-    Proxies.ProxyAgents? proxies = null)
+    Proxies.ProxyAgents? proxies = null,
+    RepositoryKeys? keys = null)
 {
     /// <summary>
     /// Adds a directory as an extent of the scale-out repository <paramref name="repositoryId"/>, or converts the
@@ -130,9 +132,24 @@ public sealed class ScaleOutAdmin(
 
         var chunkSize = target.ChunkSize;
         var compression = target.CompressionLevel;
+
+        // Encrypted (spec 2026-12-09-2316): every extent with the scale-out repository's key, each with a master key of its own.
+        ExtentKey? key = null;
+        if (target.EncryptionKeyId is { } keyId)
+        {
+            var fingerprint = await db.TapeKeys.Where(k => k.Id == keyId).Select(k => k.Fingerprint).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+            if (fingerprint is null || keys is null)
+            {
+                throw new ScaleOutRequestException($"The key of {target.Name} is not in the key list; add it under Settings → Keys first.", StatusCodes.Status409Conflict);
+            }
+
+            key = new ExtentKey(keyId, fingerprint, keys);
+        }
+
+        var what = converting ? target.Name : $"scale-out repository {target.Name}";
         var directory = proxyId is { } holder
-            ? await OnProxyAsync(holder, path, chunkSize, compression, request.PackSizeMiB, cancellationToken).ConfigureAwait(false)
-            : await OnServerAsync(path, chunkSize, compression, request.PackSizeMiB, cancellationToken).ConfigureAwait(false);
+            ? await OnProxyAsync(holder, path, chunkSize, compression, request.PackSizeMiB, key, what, cancellationToken).ConfigureAwait(false)
+            : await OnServerAsync(path, chunkSize, compression, request.PackSizeMiB, key, what, cancellationToken).ConfigureAwait(false);
         var existing = directory.Existing;
         BackupRepositoryEntity extent;
         BackupRepositoryEntity scaleOut;
@@ -162,6 +179,8 @@ public sealed class ScaleOutAdmin(
                     CompressionLevel = compression,
                     MaxConcurrentTasks = target.MaxConcurrentTasks,
                     ScaleOutSettings = new ScaleOutSettings(),
+                    EncryptionKeyId = target.EncryptionKeyId,
+                    EncryptionFingerprint = target.EncryptionFingerprint,
                 };
                 scaleOut.RepositoryUuid = scaleOut.Id;
                 db.Repositories.Add(scaleOut);
@@ -207,6 +226,8 @@ public sealed class ScaleOutAdmin(
                 FreeBytes = directory.FreeBytes,
                 ScaleOutId = scaleOut.Id,
                 ExtentState = ExtentState.Active,
+                EncryptionKeyId = key?.Id,
+                EncryptionFingerprint = key?.Fingerprint,
             };
             db.Repositories.Add(extent);
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
@@ -228,17 +249,59 @@ public sealed class ScaleOutAdmin(
     private sealed record ExtentDirectory(
         Guid Id, Guid RepositoryUuid, string Location, int ChunkSize, int CompressionLevel, long TotalBytes, long FreeBytes, bool Existing, Func<bool, ValueTask> Release);
 
-    private async Task<ExtentDirectory> OnServerAsync(string path, int chunkSize, int compression, int packSizeMiB, CancellationToken cancellationToken)
+    /// <summary>The key of an encrypted scale-out repository, from which each extent derives its own.</summary>
+    private sealed record ExtentKey(Guid Id, string Fingerprint, RepositoryKeys Keys);
+
+    /// <summary>Why an extent's encryption does not fit the scale-out repository's (null: it fits).</summary>
+    private static string? Misfit(string where, string? found, ExtentKey? key, string what) => (found, key) switch
+    {
+        (null, null) => null,
+        ({ } fingerprint, null) => $"{where} holds a repository encrypted with key {fingerprint}; the extents of {what} are not encrypted, and extents do not mix.",
+        (null, { } wanted) => $"{where} holds a repository without encryption; the extents of {what} are encrypted with key {wanted.Fingerprint}, and extents do not mix.",
+        ({ } fingerprint, { } wanted) when !string.Equals(fingerprint, wanted.Fingerprint, StringComparison.Ordinal) =>
+            $"{where} holds a repository encrypted with key {fingerprint}; the extents of {what} use key {wanted.Fingerprint}.",
+        _ => null,
+    };
+
+    private async Task<ExtentDirectory> OnServerAsync(
+        string path, int chunkSize, int compression, int packSizeMiB, ExtentKey? key, string what, CancellationToken cancellationToken)
     {
         var existing = File.Exists(Path.Combine(path, LocalDirectoryRepository.DescriptorFileName));
         LocalDirectoryRepository directory;
         try
         {
-            directory = existing
-                ? await LocalDirectoryRepository.OpenAsync(path, cancellationToken, time).ConfigureAwait(false)
-                : await LocalDirectoryRepository.CreateAsync(path, cancellationToken, chunkSize, compression, time, packSizeMiB * 1024L * 1024).ConfigureAwait(false);
+            if (existing)
+            {
+                var descriptor = await LocalDirectoryRepository.ReadDescriptorAsync(path, cancellationToken).ConfigureAwait(false);
+                if (Misfit(path, descriptor.Encryption?.Fingerprint, key, what) is { } misfit)
+                {
+                    throw new ScaleOutRequestException(misfit, StatusCodes.Status409Conflict);
+                }
+
+                var found = key is null ? default : await key.Keys.SetupAsync(key.Id, descriptor.RepositoryId, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    directory = await LocalDirectoryRepository.OpenAsync(path, cancellationToken, time, found.Setup?.Key).ConfigureAwait(false);
+                }
+                finally
+                {
+                    found.Setup?.Key.Dispose();
+                }
+            }
+            else
+            {
+                var setup = key is null ? null : (await key.Keys.SetupAsync(key.Id, Guid.CreateVersion7(), cancellationToken).ConfigureAwait(false)).Setup;
+                try
+                {
+                    directory = await LocalDirectoryRepository.CreateAsync(path, cancellationToken, chunkSize, compression, time, packSizeMiB * 1024L * 1024, setup).ConfigureAwait(false);
+                }
+                finally
+                {
+                    setup?.Key.Dispose();
+                }
+            }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException or KeyNotFoundException)
         {
             throw new ScaleOutRequestException($"The directory {path} cannot be used: {ex.Message}");
         }
@@ -249,7 +312,8 @@ public sealed class ScaleOutAdmin(
             _ => directory.DisposeAsync());
     }
 
-    private async Task<ExtentDirectory> OnProxyAsync(Guid proxyId, string path, int chunkSize, int compression, int packSizeMiB, CancellationToken cancellationToken)
+    private async Task<ExtentDirectory> OnProxyAsync(
+        Guid proxyId, string path, int chunkSize, int compression, int packSizeMiB, ExtentKey? key, string what, CancellationToken cancellationToken)
     {
         var agents = proxies ?? throw new ScaleOutRequestException("This server has no backup proxies.");
         Storage.Remote.RepositoryCaller caller;
@@ -262,16 +326,45 @@ public sealed class ScaleOutAdmin(
             throw new ScaleOutRequestException(ex.Message, ex.StatusCode);
         }
 
+        if (key is not null && agents.Connected().FirstOrDefault(p => p.Id == proxyId) is { } connected
+            && !connected.Capabilities.Contains(Core.Proxies.ProxyCapabilities.RepositoryEncryption, StringComparer.Ordinal))
+        {
+            throw new ScaleOutRequestException($"The agent of proxy {connected.Name} cannot hold encrypted repositories yet; it can after its next update.");
+        }
+
         var id = Guid.CreateVersion7();
+        var args = new Storage.Remote.CreateArgs(id, path, chunkSize, compression, packSizeMiB * 1024L * 1024);
         Storage.Remote.OpenedRepository opened;
         try
         {
-            opened = await caller.CallAsync<Storage.Remote.OpenedRepository>(
-                Storage.Remote.RepoOp.Create, new Storage.Remote.CreateArgs(id, path, chunkSize, compression, packSizeMiB * 1024L * 1024), cancellationToken).ConfigureAwait(false);
+            var encryption = key is null ? null : await key.Keys.ArgsAsync(key.Id, Guid.CreateVersion7(), cancellationToken).ConfigureAwait(false);
+            try
+            {
+                opened = await caller.CallAsync<Storage.Remote.OpenedRepository>(Storage.Remote.RepoOp.Create, args with { Encryption = encryption }, cancellationToken).ConfigureAwait(false);
+            }
+            catch (RepositoryKeyRequiredException ex)
+            {
+                // An encrypted repository found there: with the scale-out repository's key only.
+                if (Misfit($"{path} on the proxy", ex.Encryption.Fingerprint, key, what) is { } misfit)
+                {
+                    throw new ScaleOutRequestException(misfit, StatusCodes.Status409Conflict);
+                }
+
+                opened = await caller.CallAsync<Storage.Remote.OpenedRepository>(
+                    Storage.Remote.RepoOp.Create, args with { Encryption = await key!.Keys.ArgsAsync(key.Id, ex.RepositoryId, cancellationToken).ConfigureAwait(false) },
+                    cancellationToken).ConfigureAwait(false);
+            }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException or KeyNotFoundException)
         {
             throw new ScaleOutRequestException($"The directory {path} on the proxy cannot be used: {ex.Message}");
+        }
+
+        // A plain repository found there with a key asked for, or an agent that ignored the key.
+        if (Misfit($"{path} on the proxy", opened.EncryptionFingerprint, key, what) is { } other)
+        {
+            await caller.CallAsync(Storage.Remote.RepoOp.Close, new Storage.Remote.RepoArgs(id), CancellationToken.None).ConfigureAwait(false);
+            throw new ScaleOutRequestException(other, StatusCodes.Status409Conflict);
         }
 
         return new ExtentDirectory(

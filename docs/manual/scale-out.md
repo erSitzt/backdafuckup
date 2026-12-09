@@ -58,6 +58,10 @@ New chains can go to the new extent at once. Existing chains stay where they are
 the directory already holds a repository with the same block size, it is imported as the extent, with its restore
 points.
 
+An [encrypted](repositories.md#encryption) repository makes an encrypted scale-out repository: every new extent is
+encrypted with the same key, each with a key of its own derived from it. A directory that holds a repository with
+another key, or without encryption, is refused: extents do not mix.
+
 ## The scale-out page
 
 The page of a scale-out repository has three tabs:

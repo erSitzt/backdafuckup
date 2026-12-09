@@ -322,3 +322,12 @@ Where the code differs from the design above, and why.
     key is added, the next open finds it by fingerprint and records it.
   - **The key list** keeps its table and DTO names (`TapeKeyEntity`, `TapeKeyDto`); only the API and the console moved.
   - **Scale-out extents** are not key-aware yet: that is P4.
+- **P4 (2026-12-10):**
+  - **S3 needed no code of its own:** the object store mirrors the local layout, so the opaque names and sealed files
+    of P2 are what the provider gets; sync, leftovers and checks already work on the opaque directory names. P4 adds
+    the tests: a provider scan over every object of a fake bucket (and a new cache that opens only with the key), the
+    repository contract on RustFS encrypted, and the API path against RustFS (create, import by fingerprint, refusal
+    without the key, the key file brings it back).
+  - **Scale-out:** the scale-out repository takes the key of the repository it was made from; every new extent is
+    created with that key (a master key per extent), on the server or on a proxy. A directory holding a repository
+    without encryption or with another key is refused (409), as is an agent without `repository-encryption-v1`.

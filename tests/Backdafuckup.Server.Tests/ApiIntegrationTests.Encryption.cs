@@ -13,7 +13,9 @@ using Backdafuckup.Server.Engine;
 using Backdafuckup.Storage;
 using Backdafuckup.Storage.Crypto;
 using Backdafuckup.Storage.Remote;
+using Backdafuckup.Storage.S3;
 using Backdafuckup.Tape.Crypto;
+using Backdafuckup.Testing.ObjectStores;
 using Backdafuckup.Testing.Proxy;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -255,6 +257,156 @@ public sealed partial class ApiIntegrationTests
         var unavailable = await Assert.ThrowsAsync<RepositoryUnavailableException>(() => manager.GetAsync(repository.Id, Ct));
         Assert.Contains("cannot open encrypted repositories yet", unavailable.Message, StringComparison.Ordinal);
         await StopAsync(old);
+    }
+
+    [Fact]
+    public async Task An_encrypted_scale_out_repository_encrypts_each_extent_with_its_key_refuses_others_and_moves_chains_between_them()
+    {
+        var client = await SignedInClientAsync();
+        var key = await Read<TapeKeyDto>(client.PostAsJsonAsync("/api/keys", new CreateTapeKeyDto("Scale", RepositoryPassphrase), Ct));
+        var crypt = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "Crypt", Path = Path.Combine(_root, "crypt"), EncryptionKeyId = key.Id }, Ct));
+
+        // A chain in it.
+        const string vmName = "scale-crypt-vm";
+        var (vm, disks) = _pool.AddVm(vmName, 4 << 20);
+        _pool.WriteDisk(disks[0], 0, RandomNumberGenerator.GetBytes(4 << 20));
+        var connection = await Read<ConnectionDto>(client.PostAsJsonAsync("/api/connections", new CreateConnectionDto { DisplayName = "Lab pool", Address = "xcp1", UserName = "root", Password = "secret" }, Ct));
+        var job = (await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", new SaveJobDto
+        {
+            Name = "Into the encrypted scale-out", ConnectionId = connection.Id, RepositoryId = crypt.Id, RetentionPoints = 7, RetryCount = 0,
+            Schedule = new ScheduleDto("Daily", "22:00", [], "Europe/Berlin"), Objects = [new JobObjectDto(vm, vmName)],
+        }, Ct))).Id;
+        var backup = await WaitForSessionAsync(client, (await Read<StartedDto>(client.PostAsJsonAsync($"/api/jobs/{job}/run", new RunJobDto(), Ct))).SessionId);
+        Assert.True(backup.Session.State == "Succeeded", backup.Session.Summary);
+        var points = (await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job}", Ct))!;
+        var vmNativeId = Assert.Single(points).VmNativeId;
+
+        // Extents do not mix: a directory holding a repository without encryption, or with another key, is refused.
+        var plainPath = Path.Combine(_root, "plain-extent");
+        await using (await LocalDirectoryRepository.CreateAsync(plainPath, Ct))
+        {
+        }
+
+        var plain = await client.PostAsJsonAsync($"/api/repositories/{crypt.Id}/extents", new AddExtentDto { Name = "E2", Path = plainPath, ScaleOutName = "Crypt scale" }, Ct);
+        Assert.Equal(HttpStatusCode.Conflict, plain.StatusCode);
+        Assert.Contains("without encryption", await plain.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        var otherPath = Path.Combine(_root, "other-key-extent");
+        var (_, otherFingerprint, _) = await ForeignEncryptedRepositoryAsync(otherPath, "the passphrase of another key");
+        var other = await client.PostAsJsonAsync($"/api/repositories/{crypt.Id}/extents", new AddExtentDto { Name = "E2", Path = otherPath, ScaleOutName = "Crypt scale" }, Ct);
+        Assert.Equal(HttpStatusCode.Conflict, other.StatusCode);
+        Assert.Contains($"encrypted with key {otherFingerprint}", await other.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+
+        async Task MoveAsync(Guid scaleOutId, Guid from, Guid to)
+        {
+            var move = await WaitForSessionAsync(client, (await Read<StartedDto>(client.PostAsJsonAsync($"/api/repositories/{scaleOutId}/moves",
+                new StartMovesDto([new ChainMoveDto(job, vmNativeId, from, to)]), Ct))).SessionId);
+            Assert.True(move.Session.State == "Succeeded", move.Session.Summary);
+            foreach (var point in (await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job}", Ct))!)
+            {
+                Assert.Equal(to, point.RepositoryId);
+                var verify = await Read<VerifyResultDto>(client.PostAsync($"/api/restore-points/{point.Id}/verify?full=true", null, Ct));
+                Assert.True(verify.Ok, string.Join("; ", verify.Problems));
+            }
+        }
+
+        // An extent on a proxy and one on this server: each encrypted with the key, under a master key of its own.
+        var proxy = await StartSourceProxyAsync(client, "crypt-extent-proxy");
+        try
+        {
+            var proxyPath = Path.Combine(_root, "crypt-proxy-extent");
+            var added = await client.PostAsJsonAsync($"/api/repositories/{crypt.Id}/extents", new AddExtentDto { Name = "E2", Path = proxyPath, ScaleOutName = "Crypt scale", HostProxyId = proxy.Id }, Ct);
+            Assert.True(added.IsSuccessStatusCode, await added.Content.ReadAsStringAsync(Ct));
+            var serverPath = Path.Combine(_root, "crypt-e3");
+            var scale = (await client.GetFromJsonAsync<List<RepositoryDto>>("/api/repositories", Ct))!.Single(r => r.Name == "Crypt scale");
+            var added3 = await client.PostAsJsonAsync($"/api/repositories/{scale.Id}/extents", new AddExtentDto { Name = "E3", Path = serverPath }, Ct);
+            Assert.True(added3.IsSuccessStatusCode, await added3.Content.ReadAsStringAsync(Ct));
+            var repositories = (await client.GetFromJsonAsync<List<RepositoryDto>>("/api/repositories", Ct))!;
+            var e2 = repositories.Single(r => r.Name == "E2");
+            var e3 = repositories.Single(r => r.Name == "E3");
+            Assert.All(new[] { scale, e2, e3 }, r => Assert.Equal((key.Id, key.Fingerprint), (r.EncryptionKeyId, r.EncryptionFingerprint)));
+            var descriptors = new List<RepositoryDescriptor>();
+            foreach (var path in new[] { Path.Combine(_root, "crypt"), proxyPath, serverPath })
+            {
+                descriptors.Add(await LocalDirectoryRepository.ReadDescriptorAsync(path, Ct));
+            }
+
+            Assert.All(descriptors, d => Assert.Equal(key.Fingerprint, d.Encryption?.Fingerprint));
+            Assert.Equal(3, descriptors.Select(d => d.RepositoryId).Distinct().Count());
+
+            // The chain moves to the proxy, to this server and back to its first extent, and reads back whole each time.
+            await MoveAsync(scale.Id, crypt.Id, e2.Id);
+            await MoveAsync(scale.Id, e2.Id, e3.Id);
+            foreach (var file in new[] { proxyPath, serverPath }.SelectMany(p => Directory.EnumerateFiles(p, "*", SearchOption.AllDirectories)).Where(f => Path.GetFileName(f) != ".owner.lock"))
+            {
+                Assert.DoesNotContain(vmName, file, StringComparison.Ordinal);
+                Assert.True((await File.ReadAllBytesAsync(file, Ct)).AsSpan().IndexOf(Encoding.UTF8.GetBytes(vmName)) < 0, $"{file} names the machine.");
+            }
+
+            await MoveAsync(scale.Id, e3.Id, crypt.Id);
+        }
+        finally
+        {
+            await proxy.StopAsync();
+        }
+    }
+
+    [Fact]
+    public async Task An_encrypted_repository_on_s3_shows_the_provider_nothing_and_comes_back_from_its_bucket_with_its_key()
+    {
+        var client = await SignedInClientAsync();
+        await using var s3 = await S3TestServer.StartRustFsAsync(Ct);
+        await s3.CreateBucketAsync("bdfu-crypt", Ct);
+        var request = new ObjectStoreRequestDto
+        {
+            Endpoint = s3.Endpoint.ToString(), Bucket = "bdfu-crypt", Prefix = "offsite", AccessKey = S3TestServer.AccessKey, SecretKey = S3TestServer.SecretKey,
+            TrustMode = "Pinned", PinnedSpkiSha256 = [s3.SpkiSha256],
+        };
+        var key = await Read<TapeKeyDto>(client.PostAsJsonAsync("/api/keys", new CreateTapeKeyDto("Offsite", RepositoryPassphrase), Ct));
+        var keyFile = await (await client.PostAsync($"/api/keys/{key.Id}/file", null, Ct)).Content.ReadAsStringAsync(Ct);
+        var created = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "Encrypted S3", Path = "", ObjectStore = request, EncryptionKeyId = key.Id }, Ct));
+        Assert.Equal(("ObjectStore", 3, key.Fingerprint), (created.Kind, created.Format, created.EncryptionFingerprint));
+
+        const string vmName = "s3-secret-vm";
+        var image = RandomNumberGenerator.GetBytes(4 << 20);
+        var point = await BackUpImageAsync(client, vmName, image, configureJob: j => j with { Name = "Into encrypted S3", RepositoryId = created.Id });
+        Assert.Equal(image, await ReadDiskAsync(point.Id));
+
+        // The bucket: opaque names, sealed bytes; only repo.json is readable, and it names the key's fingerprint.
+        await using (var store = new S3ObjectStore(s3.Settings("bdfu-crypt", "offsite")))
+        {
+            var keys = await store.ListAsync(string.Empty, Ct).Select(o => o.Key).ToListAsync(Ct);
+            Assert.Contains(keys, k => k.StartsWith("packs/", StringComparison.Ordinal));
+            foreach (var objectKey in keys)
+            {
+                Assert.DoesNotContain(vmName, objectKey, StringComparison.Ordinal);
+                var bytes = (await store.TryGetAsync(objectKey, Ct))!;
+                Assert.True(bytes.AsSpan().IndexOf(Encoding.UTF8.GetBytes(vmName)) < 0, $"{objectKey} names the machine.");
+                Assert.True(bytes.AsSpan().IndexOf(image.AsSpan(1 << 20, 64)) < 0, $"{objectKey} holds the disk's content.");
+            }
+
+            Assert.Contains(key.Fingerprint, Encoding.UTF8.GetString((await store.TryGetAsync("repo.json", Ct))!), StringComparison.Ordinal);
+        }
+
+        // Removed and added again: the key of its fingerprint opens it.
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/jobs/{point.JobId}", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/repositories/{created.Id}", Ct)).StatusCode);
+        var probe = await Read<ObjectStoreProbeDto>(client.PostAsJsonAsync("/api/repositories/object-store/probe", request, Ct));
+        Assert.Equal(("Repository", key.Fingerprint), (probe.State, probe.EncryptionFingerprint));
+        var again = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "Encrypted S3 again", Path = "", ObjectStore = request }, Ct));
+        Assert.Equal((created.RepositoryUuid, key.Id), (again.RepositoryUuid, again.EncryptionKeyId));
+        var imported = Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>("/api/restore-points", Ct))!, p => p.RepositoryId == again.Id);
+        Assert.Equal(image, await ReadDiskAsync(imported.Id));
+
+        // A server without the key: refused with the fingerprint; with the key file it comes back.
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/repositories/{again.Id}", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/keys/{key.Id}", Ct)).StatusCode);
+        var refused = await client.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "Encrypted S3 third", Path = "", ObjectStore = request }, Ct);
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Contains(key.Fingerprint, await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        var back = await Read<TapeKeyDto>(client.PostAsJsonAsync("/api/keys", new CreateTapeKeyDto("Offsite again", null, keyFile, Existing: true), Ct));
+        var third = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "Encrypted S3 third", Path = "", ObjectStore = request }, Ct));
+        Assert.Equal(back.Id, third.EncryptionKeyId);
+        Assert.Equal(image, await ReadDiskAsync(Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>("/api/restore-points", Ct))!, p => p.RepositoryId == third.Id).Id));
     }
 
     /// <summary>An agent's socket as of an agent from before repository encryption: its hello does not announce it.</summary>

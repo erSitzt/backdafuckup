@@ -43,13 +43,19 @@ public sealed class SiloFixture : S3ServerFixture
 /// <summary>The repository contract on a real S3 service (spec 2026-11-27-0924): each test in a prefix of its own.</summary>
 public abstract class S3RepositoryContractTests(S3ServerFixture fixture) : RepositoryContractTests
 {
+    /// <summary>Whether the repository is encrypted (spec 2026-12-09-2316).</summary>
+    protected virtual bool Encrypted => false;
+
+    protected override int ExpectedFormatVersion => Encrypted ? 3 : base.ExpectedFormatVersion;
+
     private readonly string _root = Path.Combine(Path.GetTempPath(), "bdfu-contract-tests", Guid.NewGuid().ToString("N"));
     private LocalDirectoryRepository? _repository;
 
     protected override async Task<IBackupRepository> CreateAsync() =>
         _repository = await ObjectStoreRepository.CreateAsync(
             new S3ObjectStore(fixture.Server.Settings(S3ServerFixture.Bucket, $"contract/{Guid.NewGuid():N}")), _root,
-            new ObjectStoreOptions { OwnerId = Guid.NewGuid(), OwnerName = "contract tests" }, TestContext.Current.CancellationToken, ChunkSize, 3, Time, 4 * (ChunkSize + 1024));
+            new ObjectStoreOptions { OwnerId = Guid.NewGuid(), OwnerName = "contract tests" }, TestContext.Current.CancellationToken, ChunkSize, 3, Time, 4 * (ChunkSize + 1024),
+            Encrypted ? TestEncryption.NewSetup() : null);
 
     public override async ValueTask DisposeAsync()
     {
@@ -67,6 +73,12 @@ public abstract class S3RepositoryContractTests(S3ServerFixture fixture) : Repos
 
 [Trait("Category", "Integration")]
 public sealed class RustFsRepositoryContractTests(RustFsFixture fixture) : S3RepositoryContractTests(fixture), IClassFixture<RustFsFixture>;
+
+[Trait("Category", "Integration")]
+public sealed class EncryptedRustFsRepositoryContractTests(RustFsFixture fixture) : S3RepositoryContractTests(fixture), IClassFixture<RustFsFixture>
+{
+    protected override bool Encrypted => true;
+}
 
 [Trait("Category", "Integration")]
 public sealed class SiloRepositoryContractTests(SiloFixture fixture) : S3RepositoryContractTests(fixture), IClassFixture<SiloFixture>;

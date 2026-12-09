@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 14
-translated-from: 361f373af2c0
+translated-from: 7d461e08a978
 ---
 # Scale-out-Repositories
 
@@ -61,6 +61,11 @@ Das Scale-out-Repository erscheint auf der Seite Repositories unter **Scale-out*
 Neue Ketten können sofort auf den neuen Extent gehen. Vorhandene Ketten bleiben, wo sie sind, bis Sie sie verschieben
 oder neu verteilen. Enthält das Verzeichnis schon ein Repository mit derselben Blockgröße, wird es als Extent
 importiert, mit seinen Restore-Points.
+
+Ein [verschlüsseltes](repositories.md#encryption) Repository ergibt ein verschlüsseltes Scale-out-Repository: Jeder
+neue Extent wird mit demselben Schlüssel verschlüsselt, jeder mit einem eigenen, daraus abgeleiteten Schlüssel. Ein
+Verzeichnis, das ein Repository mit einem anderen Schlüssel oder ohne Verschlüsselung enthält, wird abgelehnt: Extents
+mischen sich nicht.
 
 ## Die Scale-out-Seite {#the-scale-out-page}
 

@@ -156,6 +156,72 @@ public sealed class RepositoryEncryptionTests : IDisposable
             Assert.True(repo.IsEncrypted);
         }
 
+        var needles = Needles(machine, disk, 6, ids);
+        foreach (var path in Directory.EnumerateFileSystemEntries(_root, "*", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(_root, path);
+            AssertNameShowsNothing(relative, machine);
+            if (File.Exists(path) && Path.GetFileName(path) != LocalDirectoryRepository.DescriptorFileName)
+            {
+                AssertShowsNothing(relative, await File.ReadAllBytesAsync(path, Ct), needles);
+            }
+        }
+
+        // repo.json names the key and how to derive it, nothing more.
+        var descriptor = await File.ReadAllTextAsync(Path.Combine(_root, LocalDirectoryRepository.DescriptorFileName), Ct);
+        Assert.Contains(TestEncryption.Fingerprint, descriptor, StringComparison.Ordinal);
+        Assert.Contains("encryption-v1", descriptor, StringComparison.Ordinal);
+        Assert.DoesNotContain(machine, descriptor, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_provider_sees_only_opaque_names_and_sealed_bytes_and_the_bucket_with_the_key_is_enough_to_read_it_again()
+    {
+        const string machine = "secret-machine-name";
+        var disk = RandomDisk(6);
+        var store = new Testing.ObjectStores.FakeObjectStore(_time);
+        var kek = RandomNumberGenerator.GetBytes(32);
+        var ids = new List<ChunkId>();
+        Guid rpId;
+        await using (var repo = await ObjectStoreRepository.CreateAsync(
+                         store, _root, new ObjectStoreOptions { OwnerId = Guid.NewGuid(), OwnerName = "first" }, Ct, ChunkSize, 3, _time, SmallPacks, TestEncryption.NewSetup(kek)))
+        {
+            (rpId, _) = await BackupAsync(repo, machine, disk);
+            ids.AddRange(await repo.ListRestorePointChunksAsync(rpId, Ct));
+        }
+
+        var needles = Needles(machine, disk, 6, ids);
+        Assert.NotEmpty(store.Keys);
+        foreach (var key in store.Keys)
+        {
+            AssertNameShowsNothing(key, machine);
+            if (key != LocalDirectoryRepository.DescriptorFileName && !key.EndsWith("/" + LocalDirectoryRepository.DescriptorFileName, StringComparison.Ordinal))
+            {
+                AssertShowsNothing(key, store.Get(key), needles);
+            }
+        }
+
+        // Another server with an empty cache: without the key it does not open; with it, everything reads back.
+        var cache = _root + "-back";
+        await Assert.ThrowsAsync<RepositoryKeyRequiredException>(() => ObjectStoreRepository.OpenAsync(
+            store.Reopen(), cache, new ObjectStoreOptions { OwnerId = Guid.NewGuid(), OwnerName = "second" }, Ct, _time));
+        var descriptor = await LocalDirectoryRepository.ReadDescriptorAsync(_root, Ct);
+        using var repositoryKey = RepositoryKey.FromKek(kek, descriptor.RepositoryId);
+        await using var again = await ObjectStoreRepository.OpenAsync(
+            store.Reopen(), cache, new ObjectStoreOptions { OwnerId = Guid.NewGuid(), OwnerName = "second", TakeOver = true }, Ct, _time, repositoryKey);
+        var verify = await again.VerifyAsync(rpId, VerifyDepth.Full, null, Ct);
+        Assert.True(verify.Ok, string.Join("; ", verify.Problems));
+        var names = new List<string>();
+        await foreach (var info in again.ListRestorePointsAsync(Ct))
+        {
+            names.Add(info.Manifest.Source.VmName);
+        }
+
+        Assert.Equal([machine], names);
+    }
+
+    private static List<(string What, byte[] Bytes)> Needles(string machine, byte[] disk, int chunks, IEnumerable<ChunkId> ids)
+    {
         var needles = new List<(string What, byte[] Bytes)>
         {
             ("the machine's name", Encoding.UTF8.GetBytes(machine)),
@@ -172,32 +238,27 @@ public sealed class RepositoryEncryptionTests : IDisposable
             needles.Add(($"the plain id {id}", bytes));
         }
 
-        for (var c = 0; c < 6; c++)
+        for (var c = 0; c < chunks; c++)
         {
             needles.Add(($"content of chunk {c}", disk.AsSpan(c * ChunkSize, 48).ToArray()));
         }
 
-        foreach (var path in Directory.EnumerateFileSystemEntries(_root, "*", SearchOption.AllDirectories))
-        {
-            var relative = Path.GetRelativePath(_root, path);
-            Assert.DoesNotContain(machine, relative, StringComparison.Ordinal);
-            Assert.DoesNotContain("disk-0", relative, StringComparison.Ordinal);
-            Assert.DoesNotMatch(@"\d{8}T\d{6}Z", relative);
-            if (File.Exists(path) && Path.GetFileName(path) != LocalDirectoryRepository.DescriptorFileName)
-            {
-                var content = await File.ReadAllBytesAsync(path, Ct);
-                foreach (var (what, bytes) in needles)
-                {
-                    Assert.True(content.AsSpan().IndexOf(bytes) < 0, $"{relative} shows {what}.");
-                }
-            }
-        }
+        return needles;
+    }
 
-        // repo.json names the key and how to derive it, nothing more.
-        var descriptor = await File.ReadAllTextAsync(Path.Combine(_root, LocalDirectoryRepository.DescriptorFileName), Ct);
-        Assert.Contains(TestEncryption.Fingerprint, descriptor, StringComparison.Ordinal);
-        Assert.Contains("encryption-v1", descriptor, StringComparison.Ordinal);
-        Assert.DoesNotContain(machine, descriptor, StringComparison.Ordinal);
+    private static void AssertNameShowsNothing(string name, string machine)
+    {
+        Assert.DoesNotContain(machine, name, StringComparison.Ordinal);
+        Assert.DoesNotContain("disk-0", name, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"\d{8}T\d{6}Z", name);
+    }
+
+    private static void AssertShowsNothing(string where, byte[] content, List<(string What, byte[] Bytes)> needles)
+    {
+        foreach (var (what, bytes) in needles)
+        {
+            Assert.True(content.AsSpan().IndexOf(bytes) < 0, $"{where} shows {what}.");
+        }
     }
 
     [Fact]
