@@ -855,6 +855,24 @@ public sealed class InstantRecoveryFileSystem : INfsFileSystem, IDisposable
             root == "/" || path.Equals(root.TrimEnd('/'), StringComparison.Ordinal) || path.StartsWith(root.TrimEnd('/') + "/", StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// For tests: the process dies. Its files close as the operating system closes them (Windows lets no second open
+    /// write to them before), without the times' checkpoint and the overlays' flush.
+    /// </summary>
+    internal void Abandon()
+    {
+        lock (_nodes)
+        {
+            foreach (var node in _nodes.Values)
+            {
+                node.Data?.Abandon();
+                node.Data = null;
+            }
+        }
+
+        _journal.Dispose();
+    }
+
     public void Dispose()
     {
         CheckpointTimes();

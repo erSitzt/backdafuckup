@@ -1,0 +1,12 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)..'))" />
+
+  <!--
+    Tests run in the invariant culture, whatever the machine's (a Windows runner is en-US), so texts such as
+    "92 % busy" come out the same everywhere. A test that needs another culture sets it itself. A project with its own
+    xunit.runner.json sets the culture there.
+  -->
+  <ItemGroup Condition="$(MSBuildProjectName.EndsWith('.Tests')) And !Exists('$(MSBuildProjectDirectory)/xunit.runner.json')">
+    <Content Include="$(MSBuildThisFileDirectory)xunit.runner.json" Link="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

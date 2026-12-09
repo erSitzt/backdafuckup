@@ -137,6 +137,7 @@ public sealed class RepositoryDisksTests : IDisposable
     [Fact]
     public async Task The_scan_lists_only_the_targets_LUNs_and_says_why_one_cannot_be_used()
     {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "LinuxRepositoryDisks runs on a Linux proxy; the fake root has its paths and unit names.");
         var candidates = await Disks().ScanAsync(["192.0.2.8"], Target, Ct);
 
         Assert.Equal(["sdb", "sdc", "sdd", "sde"], candidates.Select(c => c.Device));
@@ -158,6 +159,7 @@ public sealed class RepositoryDisksTests : IDisposable
     [Fact]
     public async Task A_dry_run_lists_every_command_and_file_and_changes_nothing()
     {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "LinuxRepositoryDisks runs on a Linux proxy; the fake root has its paths and unit names.");
         var result = await Disks().PrepareAsync(Request(), dryRun: true, Ct);
 
         Assert.True(result.Succeeded, string.Join('\n', result.Output));
@@ -176,6 +178,7 @@ public sealed class RepositoryDisksTests : IDisposable
     [Fact]
     public async Task Preparing_partitions_formats_mounts_and_records_the_disk_and_a_repository_opens_on_it_only_while_mounted()
     {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "LinuxRepositoryDisks runs on a Linux proxy; the fake root has its paths and unit names.");
         var disks = Disks();
         var result = await disks.PrepareAsync(Request(), dryRun: false, Ct);
 
@@ -226,6 +229,7 @@ public sealed class RepositoryDisksTests : IDisposable
     [Fact]
     public async Task Removing_a_disk_unmounts_it_forgets_it_and_logs_out_of_its_target_and_leaves_its_data()
     {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "LinuxRepositoryDisks runs on a Linux proxy; the fake root has its paths and unit names.");
         var disks = Disks();
         Assert.True((await disks.PrepareAsync(Request(), dryRun: false, Ct)).Succeeded);
         var unit = LinuxRepositoryDisks.MountUnit(MountPath("nas1"));
@@ -265,6 +269,7 @@ public sealed class RepositoryDisksTests : IDisposable
     [Fact]
     public async Task A_LUN_that_is_not_blank_or_changed_size_is_refused_before_anything_is_written()
     {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "LinuxRepositoryDisks runs on a Linux proxy; the fake root has its paths and unit names.");
         var disks = Disks();
 
         var signature = await disks.PrepareAsync(Request(serial: "6001405aa1b2c3d4e5f6a7b8c9d0e1f3"), dryRun: false, Ct);
@@ -289,6 +294,7 @@ public sealed class RepositoryDisksTests : IDisposable
     [Fact]
     public async Task A_file_system_shut_down_after_a_long_path_loss_is_reported_and_mounted_again_once_the_LUN_answers()
     {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "LinuxRepositoryDisks runs on a Linux proxy; the fake root has its paths and unit names.");
         var disks = Disks();
         Assert.True((await disks.PrepareAsync(Request(), dryRun: false, Ct)).Succeeded);
         Assert.Empty(disks.NeedingRemount());
@@ -315,6 +321,7 @@ public sealed class RepositoryDisksTests : IDisposable
     [Fact]
     public async Task The_targets_of_repository_disks_get_the_longer_iscsi_timeout_now_and_for_the_next_login()
     {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "LinuxRepositoryDisks runs on a Linux proxy; the fake root has its paths and unit names.");
         var disks = Disks();
         Assert.True((await disks.PrepareAsync(Request(), dryRun: false, Ct)).Succeeded);
         foreach (var (session, target, timeout) in new[] { ("session1", Target, "120"), ("session2", OtherTarget, "120") })

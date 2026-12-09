@@ -150,6 +150,7 @@ public sealed class FileSystemTests : IDisposable
         var verifier = fs.WriteVerifier;
 
         // The process dies: no orderly close; a record was being appended.
+        fs.Abandon();
         await File.AppendAllTextAsync(Path.Combine(_root, "namespace.log"), "@\0\0\0garbage", Ct);
 
         using var again = Open();

@@ -53,7 +53,8 @@ public sealed class ServerCertificateTests : IDisposable
     {
         Directory.CreateDirectory(_folder);
         var pfx = Path.Combine(_folder, "own.pfx");
-        using (var key = System.Security.Cryptography.ECDsa.Create())
+        // P-256 like the server's own certificate: Windows TLS serves no handshake with ECDsa.Create()'s default, P-521.
+        using (var key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256))
         {
             var request = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=backup01.example.com", key, System.Security.Cryptography.HashAlgorithmName.SHA256);
             using var own = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));

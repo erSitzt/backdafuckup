@@ -289,6 +289,13 @@ internal sealed partial class OverlayFile : IDisposable
         destination.Span[valid..].Clear();
     }
 
+    /// <summary>For tests: the process dies. The files close as the operating system closes them, without the flush.</summary>
+    internal void Abandon()
+    {
+        _data.Dispose();
+        _map?.Dispose();
+    }
+
     public void Dispose()
     {
         Flush();
