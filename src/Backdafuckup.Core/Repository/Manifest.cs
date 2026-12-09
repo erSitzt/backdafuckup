@@ -413,12 +413,40 @@ public sealed record RepositoryDescriptor
     /// <summary>Chunks in pack files with an index (<c>packs/</c>, <c>index/</c>); loose chunks stay readable.</summary>
     public const int PackFormatVersion = 2;
 
+    /// <summary>
+    /// Packs, with <see cref="Features"/> that an older version must not ignore (encryption, object lock). A repository
+    /// without features stays at <see cref="PackFormatVersion"/>, readable by older versions.
+    /// </summary>
+    public const int FeatureFormatVersion = 3;
+
     public const int CurrentFormatVersion = PackFormatVersion;
+
+    /// <summary>Contents, chunk ids and names are encrypted (see <see cref="Encryption"/>).</summary>
+    public const string EncryptionFeature = "encryption-v1";
+
+    /// <summary>The objects are written with an S3 object lock (repositories on object storage).</summary>
+    public const string ObjectLockFeature = "object-lock-v1";
+
+    /// <summary>The features this version knows; a repository naming another one is refused.</summary>
+    public static readonly IReadOnlySet<string> KnownFeatures = new HashSet<string>(StringComparer.Ordinal) { EncryptionFeature, ObjectLockFeature };
 
     public int FormatVersion { get; init; } = CurrentFormatVersion;
 
-    /// <summary>Pack settings; set exactly when <see cref="FormatVersion"/> is <see cref="PackFormatVersion"/>.</summary>
+    /// <summary>Pack settings; set exactly when the repository is packed (<see cref="IsPacked"/>).</summary>
     public RepositoryPacks? Packs { get; init; }
+
+    /// <summary>Features of format 3 (<see cref="EncryptionFeature"/>, <see cref="ObjectLockFeature"/>); null before.</summary>
+    public IReadOnlyList<string>? Features { get; init; }
+
+    /// <summary>How the key of an encrypted repository is found; no key material.</summary>
+    public RepositoryEncryption? Encryption { get; init; }
+
+    /// <summary>Whether chunks are in packs (format 2 and later).</summary>
+    [JsonIgnore]
+    public bool IsPacked => FormatVersion >= PackFormatVersion;
+
+    /// <summary>Whether the repository names <paramref name="feature"/>.</summary>
+    public bool Has(string feature) => Features?.Contains(feature, StringComparer.Ordinal) == true;
 
     public required Guid RepositoryId { get; init; }
 
@@ -432,6 +460,17 @@ public sealed record RepositoryDescriptor
 }
 
 public sealed record RepositoryCompression(string Codec, int Level);
+
+/// <summary>
+/// The key an encrypted repository needs, and how a key encryption key (KEK) is derived from its passphrase: Argon2id
+/// with these parameters. <paramref name="Fingerprint"/> names the KEK like a tape key's; <paramref name="Check"/> is a
+/// MAC over the descriptor under the repository's key, so that a wrong key or a changed <c>repo.json</c> is told
+/// apart from damaged data.
+/// </summary>
+public sealed record RepositoryEncryption(string Algorithm, string Fingerprint, string Kdf, int MemoryKiB, int Iterations, int Parallelism, string Salt, string Check)
+{
+    public const string Aes256Gcm = "aes-256-gcm";
+}
 
 /// <param name="TargetSize">Size at which a pack is sealed and the next one begins, in bytes.</param>
 public sealed record RepositoryPacks(long TargetSize);

@@ -87,6 +87,12 @@ internal sealed class PackStore : IDisposable
         }
     }
 
+    /// <summary>Whether records are sealed (an encrypted repository): their headers carry the encrypted flag.</summary>
+    public bool Encrypted { get; init; }
+
+    /// <summary>How a salvage scan checks a record against its stored id; null: as a plain record.</summary>
+    public PackFormat.StoredRecordCheck? RecordCheck { get; init; }
+
     /// <summary>Tests only: runs before an appender is created (to hold a writer inside its first put).</summary>
     internal Action? CreatingAppender { get; set; }
 
@@ -959,7 +965,7 @@ internal sealed class PackStore : IDisposable
                     return null;
                 }
 
-                var entries = owner == Guid.Empty ? [] : PackFormat.Salvage(handle, maxChunkSize);
+                var entries = owner == Guid.Empty ? [] : PackFormat.Salvage(handle, maxChunkSize, RecordCheck, Encrypted);
                 if (entries.Count == 0)
                 {
                     count = 0;

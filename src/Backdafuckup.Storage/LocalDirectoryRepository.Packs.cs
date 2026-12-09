@@ -79,6 +79,11 @@ public sealed partial class LocalDirectoryRepository : IChunkLocator, IRepositor
     public async Task UpgradeToPacksAsync(long packTargetSize, CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
+        if (_descriptor.IsPacked)
+        {
+            return;
+        }
+
         CheckPackTargetSize(packTargetSize, _descriptor.ChunkSize, allowLoose: false);
         await _gcMutex.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -242,7 +247,7 @@ public sealed partial class LocalDirectoryRepository : IChunkLocator, IRepositor
                 continue;
             }
 
-            if (_packs is { } packs && packs.TryLocate(id, out var location))
+            if (_packs is { } packs && packs.TryLocate(StorageId(id), out var location))
             {
                 packed.Add((location, id));
                 continue;
@@ -335,7 +340,16 @@ public sealed partial class LocalDirectoryRepository : IChunkLocator, IRepositor
             for (var c = start; c < end; c++)
             {
                 var chunk = plan.Chunks[c];
-                yield return new StoredChunk(chunk.Id, buffer.AsMemory((int)(chunk.Offset - origin), chunk.StoredLength), chunk.RawLength);
+                var record = buffer.AsMemory((int)(chunk.Offset - origin), chunk.StoredLength);
+                if (_cipher is { } cipher && chunk.Source < sources.Packs.Length)
+                {
+                    // Records leave the repository plain (the exchange form): copies, tape and proxies get them so.
+                    var plain = new byte[record.Length];
+                    var length = cipher.OpenRecord(chunk.Id, StorageId(chunk.Id), record.Span, plain);
+                    record = plain.AsMemory(0, length);
+                }
+
+                yield return new StoredChunk(chunk.Id, record, chunk.RawLength);
             }
         }
     }
@@ -523,7 +537,11 @@ public sealed partial class LocalDirectoryRepository : IChunkLocator, IRepositor
 
     private async Task OpenPacksAsync(CancellationToken cancellationToken)
     {
-        var store = new PackStore(Root, Info.RepositoryId, _descriptor.Packs!.TargetSize, _time, _remote);
+        var store = new PackStore(Root, Info.RepositoryId, _descriptor.Packs!.TargetSize, _time, _remote)
+        {
+            Encrypted = _cipher is not null,
+            RecordCheck = _cipher is { } cipher ? (storedId, record, scratch) => CheckSealedRecord(cipher, storedId, record, scratch) : null,
+        };
         try
         {
             _openReport = [.. _openReport, .. await store.OpenAsync(_descriptor.ChunkSize, cancellationToken).ConfigureAwait(false)];
@@ -534,8 +552,32 @@ public sealed partial class LocalDirectoryRepository : IChunkLocator, IRepositor
             throw;
         }
 
-        _looseMayExist = Directory.Exists(_chunksDirectory) && Directory.EnumerateFiles(_chunksDirectory, "*", SearchOption.AllDirectories).Any();
+        _looseMayExist = _cipher is null && Directory.Exists(_chunksDirectory) && Directory.EnumerateFiles(_chunksDirectory, "*", SearchOption.AllDirectories).Any();
         _packs = store;
+    }
+
+    /// <summary>
+    /// Salvage of an encrypted repository: a record found in an unsealed pack must open under its stored id, decode,
+    /// and its content's keyed id must be that id.
+    /// </summary>
+    private int CheckSealedRecord(Crypto.RepositoryCipher cipher, ChunkId storedId, ReadOnlySpan<byte> record, Span<byte> scratch)
+    {
+        var plain = ArrayPool<byte>.Shared.Rent(record.Length);
+        try
+        {
+            var length = cipher.OpenRecord(storedId, storedId, record, plain);
+            var raw = ChunkCodec.DecodeUnverified(storedId, plain.AsSpan(0, length), scratch);
+            if (cipher.StorageId(ChunkId.Compute(scratch[..raw])) != storedId)
+            {
+                throw new ChunkCorruptException(storedId, "content does not match its keyed id");
+            }
+
+            return raw;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(plain);
+        }
     }
 
     private void DeleteLooseOfSealed(Dictionary<PackFile, List<string>> waiting)
@@ -644,7 +686,7 @@ public sealed partial class LocalDirectoryRepository : IChunkLocator, IRepositor
                 // Repacked since the plan was made: read each chunk where it lies now.
                 foreach (var chunk in plan.Chunks.Skip(run.Start).Take(run.End - run.Start))
                 {
-                    if (!packs.TryLocate(chunk.Id, out var moved) || moved.StoredLength != chunk.StoredLength)
+                    if (!packs.TryLocate(StorageId(chunk.Id), out var moved) || moved.StoredLength != chunk.StoredLength)
                     {
                         throw new ChunkMissingException(chunk.Id, Root);
                     }
@@ -678,7 +720,7 @@ public sealed partial class LocalDirectoryRepository : IChunkLocator, IRepositor
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
             // Packed meanwhile.
-            if (_packs is { } packs && packs.TryLocate(first.Id, out var moved) && moved.StoredLength == length)
+            if (_packs is { } packs && packs.TryLocate(StorageId(first.Id), out var moved) && moved.StoredLength == length)
             {
                 await packs.ReadStoredAsync(moved, buffer, cancellationToken).ConfigureAwait(false);
             }

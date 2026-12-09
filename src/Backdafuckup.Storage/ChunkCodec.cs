@@ -11,7 +11,7 @@ namespace Backdafuckup.Storage;
 /// 0  4  magic "BDCK"
 /// 4  1  version (1)
 /// 5  1  codec (0 = none, 1 = zstd)
-/// 6  2  flags (bit 0 reserved: encrypted)
+/// 6  2  flags (bit 0: sealed by an encrypted repository, see RepositoryCipher; never set by producers)
 /// 8  4  raw (uncompressed) length
 /// 12 4  payload length
 /// </code>
@@ -69,8 +69,21 @@ public static class ChunkCodec
         return (buffer, HeaderSize + payloadLength);
     }
 
-    /// <summary>Validates a chunk header and returns (codec, raw length, payload length).</summary>
-    public static (byte Codec, int RawLength, int PayloadLength) ReadHeader(ChunkId id, ReadOnlySpan<byte> header)
+    /// <summary>
+    /// Validates the header of a plain chunk record (as producers send it: no flags) and returns (codec, raw length,
+    /// payload length).
+    /// </summary>
+    public static (byte Codec, int RawLength, int PayloadLength) ReadHeader(ChunkId id, ReadOnlySpan<byte> header) =>
+        ReadHeader(id, header, allowedFlags: 0);
+
+    /// <summary>
+    /// Validates the header of a record as a repository stores it: plain (no flags), or in an encrypted repository
+    /// sealed (only flag bit 0, see <c>RepositoryCipher</c>).
+    /// </summary>
+    public static (byte Codec, int RawLength, int PayloadLength) ReadStoredHeader(ChunkId id, ReadOnlySpan<byte> header, bool encrypted) =>
+        ReadHeader(id, header, allowedFlags: encrypted ? (ushort)1 : (ushort)0);
+
+    private static (byte Codec, int RawLength, int PayloadLength) ReadHeader(ChunkId id, ReadOnlySpan<byte> header, ushort allowedFlags)
     {
         if (header.Length < HeaderSize || BinaryPrimitives.ReadUInt32BigEndian(header) != Magic)
         {
@@ -83,7 +96,7 @@ public static class ChunkCodec
         }
 
         var flags = BinaryPrimitives.ReadUInt16BigEndian(header[6..]);
-        if (flags != 0)
+        if (flags != allowedFlags)
         {
             throw new ChunkCorruptException(id, $"unsupported chunk flags 0x{flags:x4}");
         }
@@ -106,6 +119,21 @@ public static class ChunkCodec
 
     /// <summary>Decodes a complete chunk file into <paramref name="destination"/> and verifies its hash.</summary>
     public static int Decode(ChunkId id, ReadOnlySpan<byte> file, Span<byte> destination)
+    {
+        var raw = DecodeUnverified(id, file, destination);
+        if (ChunkId.Compute(destination[..raw]) != id)
+        {
+            throw new ChunkCorruptException(id, "content hash mismatch");
+        }
+
+        return raw;
+    }
+
+    /// <summary>
+    /// Decodes a complete plain record without checking its hash (the caller hashes the content itself);
+    /// <paramref name="id"/> only names the chunk in errors.
+    /// </summary>
+    public static int DecodeUnverified(ChunkId id, ReadOnlySpan<byte> file, Span<byte> destination)
     {
         var (codec, raw, payload) = ReadHeader(id, file);
         if (file.Length != HeaderSize + payload)
@@ -140,11 +168,6 @@ public static class ChunkCodec
         if (written != raw)
         {
             throw new ChunkCorruptException(id, $"decoded {written} bytes, expected {raw}");
-        }
-
-        if (ChunkId.Compute(destination[..raw]) != id)
-        {
-            throw new ChunkCorruptException(id, "content hash mismatch");
         }
 
         return raw;

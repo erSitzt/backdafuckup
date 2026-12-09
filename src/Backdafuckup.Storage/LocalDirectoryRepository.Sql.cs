@@ -18,8 +18,7 @@ public sealed partial class LocalDirectoryRepository
             throw new InvalidOperationException($"SQL backup {sqlBackupId} already exists.");
         }
 
-        var vmDirectory = Path.Combine(_sqlBackupsDirectory, SafeName(vmId));
-        var directory = Path.Combine(vmDirectory, $"{_time.GetUtcNow():yyyyMMdd'T'HHmmss'Z'}_{sqlBackupId:N}");
+        var (vmDirectory, directory) = NewObjectDirectory(_sqlBackupsDirectory, sqlBackupId, vmId);
         Directory.CreateDirectory(directory);
         var writer = new SqlBackupWriter(this, sqlBackupId, vmDirectory, directory);
         if (!_activeWriters.TryAdd(sqlBackupId, writer))
@@ -166,7 +165,7 @@ public sealed partial class LocalDirectoryRepository
             ? directory
             : throw new KeyNotFoundException($"SQL backup {sqlBackupId} does not exist in repository {Info.RepositoryId}.");
 
-    private static async Task<SqlBackupManifest?> TryReadSqlBackupManifestAsync(string directory, CancellationToken cancellationToken)
+    private async Task<SqlBackupManifest?> TryReadSqlBackupManifestAsync(string directory, CancellationToken cancellationToken)
     {
         var path = Path.Combine(directory, ManifestFileName);
         if (!File.Exists(path))
@@ -174,7 +173,9 @@ public sealed partial class LocalDirectoryRepository
             return null;
         }
 
-        var manifest = JsonSerializer.Deserialize(await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false), SqlBackupJsonContext.Default.SqlBackupManifest);
+        var manifest = JsonSerializer.Deserialize(
+            await ReadObjectFileAsync(SqlBackupArea, directory, ObjectIdOf(directory), ManifestFileName, cancellationToken).ConfigureAwait(false),
+            SqlBackupJsonContext.Default.SqlBackupManifest);
         if (manifest is { FormatVersion: > SqlBackupManifest.CurrentFormatVersion })
         {
             throw new NotSupportedException($"SQL backup manifest format version {manifest.FormatVersion} is not supported.");
@@ -183,9 +184,10 @@ public sealed partial class LocalDirectoryRepository
         return manifest;
     }
 
-    private static async Task<ChunkIndex> ReadSqlBackupIndexAsync(string directory, SqlBackupManifest manifest, SqlBackupFile file, CancellationToken cancellationToken)
+    private async Task<ChunkIndex> ReadSqlBackupIndexAsync(string directory, SqlBackupManifest manifest, SqlBackupFile file, CancellationToken cancellationToken)
     {
-        var raw = ChunkIndexFormat.Decompress(await File.ReadAllBytesAsync(Path.Combine(directory, file.Index.File), cancellationToken).ConfigureAwait(false));
+        var raw = ChunkIndexFormat.Decompress(
+            await ReadObjectFileAsync(SqlBackupArea, directory, ObjectIdOf(directory), file.Index.File, cancellationToken).ConfigureAwait(false));
         if (ChunkIndexFormat.Sha256Hex(raw) != file.Index.Sha256)
         {
             throw new InvalidDataException($"Index of '{file.FileName}' in SQL backup {manifest.SqlBackupId} is corrupt (hash mismatch).");
@@ -222,13 +224,13 @@ public sealed partial class LocalDirectoryRepository
                 throw new ArgumentException($"'{name}' is not a file of a SQL backup.", nameof(name));
             }
 
-            await AtomicFile.WriteAsync(Repository._tempDirectory, Path.Combine(directory, name), content, overwrite: true, cancellationToken).ConfigureAwait(false);
+            await Repository.WriteObjectFileAsync(SqlBackupArea, directory, Id, name, content, overwrite: true, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>For imports: the files the original manifest describes, as if written here (their indexes come raw).</summary>
         public void RegisterImported(SqlBackupFile file) => _files[file.Key] = new SqlBackupStoredFile(file.Key, file.Length, file.Sha256, file.Index, 0, 0);
 
-        public bool HasFile(string name) => File.Exists(Path.Combine(directory, name));
+        public bool HasFile(string name) => File.Exists(Path.Combine(directory, Repository.StoredFileName(Id, name)));
 
         public async Task<SqlBackupStoredFile> WriteFileAsync(string key, Stream content, CancellationToken cancellationToken)
         {
@@ -292,7 +294,7 @@ public sealed partial class LocalDirectoryRepository
                 var index = new ChunkIndex(chunkSize, length, [.. entries]);
                 var raw = ChunkIndexFormat.Serialize(index);
                 var name = $"file-{SafeName(key)}.idx";
-                await AtomicFile.WriteAsync(Repository._tempDirectory, Path.Combine(directory, name), ChunkIndexFormat.Compress(raw), overwrite: true, cancellationToken).ConfigureAwait(false);
+                await Repository.WriteObjectFileAsync(SqlBackupArea, directory, Id, name, ChunkIndexFormat.Compress(raw), overwrite: true, cancellationToken).ConfigureAwait(false);
                 var stored = new SqlBackupStoredFile(
                     key, length, Convert.ToHexStringLower(hash.GetHashAndReset()), new ManifestIndexRef(name, ChunkIndexFormat.Sha256Hex(raw), index.Entries.LongLength), newChunks, newBytes);
                 _files[key] = stored;
@@ -328,7 +330,7 @@ public sealed partial class LocalDirectoryRepository
 
             await SealForCommitAsync(cancellationToken).ConfigureAwait(false);
             FileSystemSync.SyncFileSystem(Repository.Root);
-            var json = JsonSerializer.SerializeToUtf8Bytes(manifest, SqlBackupJsonContext.Default.SqlBackupManifest);
+            var json = Repository.SealObjectFile(SqlBackupArea, Id, ManifestFileName, JsonSerializer.SerializeToUtf8Bytes(manifest, SqlBackupJsonContext.Default.SqlBackupManifest));
             if (Repository._remote is { } remote)
             {
                 await remote.PublishObjectAsync(directory, json, cancellationToken).ConfigureAwait(false);
@@ -406,7 +408,7 @@ public sealed partial class LocalDirectoryRepository
         {
             var file = Manifest.Files.FirstOrDefault(f => f.Key == key)
                 ?? throw new KeyNotFoundException($"SQL backup {Manifest.SqlBackupId} has no file '{key}'.");
-            return (file, await ReadSqlBackupIndexAsync(Directory, Manifest, file, cancellationToken).ConfigureAwait(false));
+            return (file, await repository.ReadSqlBackupIndexAsync(Directory, Manifest, file, cancellationToken).ConfigureAwait(false));
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

@@ -159,10 +159,17 @@ public static class PackFormat
     }
 
     /// <summary>
-    /// Reads every record from the start of a pack without its trailer (for packs whose trailer is damaged). Stops at the
-    /// first record that does not decode; each returned record has been verified against its id.
+    /// Checks a stored record against the id written before it (decoding it, and in an encrypted repository opening it)
+    /// and returns its raw length; throws <see cref="ChunkCorruptException"/> when it does not match.
     /// </summary>
-    public static List<PackTrailerEntry> Salvage(Microsoft.Win32.SafeHandles.SafeFileHandle handle, int maxRawLength)
+    public delegate int StoredRecordCheck(ChunkId storedId, ReadOnlySpan<byte> record, Span<byte> scratch);
+
+    /// <summary>
+    /// Reads every record from the start of a pack without its trailer (for packs whose trailer is damaged). Stops at the
+    /// first record that does not decode; each returned record has been verified against its id (by
+    /// <paramref name="check"/> when given, else as a plain record whose id is its hash).
+    /// </summary>
+    public static List<PackTrailerEntry> Salvage(Microsoft.Win32.SafeHandles.SafeFileHandle handle, int maxRawLength, StoredRecordCheck? check = null, bool encrypted = false)
     {
         var entries = new List<PackTrailerEntry>();
         var length = RandomAccess.GetLength(handle);
@@ -180,7 +187,7 @@ public static class PackFormat
             int payload, raw;
             try
             {
-                (_, raw, payload) = ChunkCodec.ReadHeader(id, idBytes.AsSpan(RecordIdSize));
+                (_, raw, payload) = ChunkCodec.ReadStoredHeader(id, idBytes.AsSpan(RecordIdSize), encrypted);
             }
             catch (ChunkCorruptException)
             {
@@ -201,7 +208,14 @@ public static class PackFormat
 
             try
             {
-                ChunkCodec.Decode(id, record, plain);
+                if (check is null)
+                {
+                    ChunkCodec.Decode(id, record, plain);
+                }
+                else
+                {
+                    check(id, record, plain);
+                }
             }
             catch (ChunkCorruptException)
             {

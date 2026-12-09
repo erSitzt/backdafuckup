@@ -291,3 +291,22 @@ Roadmap entry "in progress". Commit.
   - an attack cannot remove a locked restore point;
   - rollback brings everything back;
   - a new server reads everything with only the passphrase.
+
+## Implementation notes
+
+Where the code differs from the design above, and why.
+
+- **P0–P2 (2026-12-09):**
+  - **BDEF files are sealed whole** (one AES-GCM message per file), not in 4 MiB segments. Manifests, indexes and blobs are
+    read whole anyway, so segments would add format without a reader that streams. A later format can add segments under
+    a new BDEF version.
+  - **Object directory names** are the object id encrypted with the name key (one AES block, `<n[..2]>/<n>`), not an
+    HMAC: the repository maps a directory back to its id without reading the manifest (open, leftovers, recovery).
+  - **`manifest.json` and `manifest.deleted` keep their names** inside the opaque directory; every other file name is
+    `HMAC(nameKey, id ‖ name)`. The names say only that a directory is a restore point, which its place says anyway.
+  - **No separate raw read path:** repack and moves already copy stored records as they are, so a sealed record moves
+    byte for byte (tested).
+  - **No MAC on index segments yet:** a segment maps keyed ids to places in packs; a changed segment points at records
+    whose sealed bytes then fail to open, which the read path reports as damaged. To revisit with Object Lock (P6).
+  - **Ids:** inside the repository only keyed ids are used for packs (prefixes, trailers, segments, stripes, protection,
+    GC marks). BDIX, trees and SQL indexes keep plain ids inside their encrypted files.

@@ -397,7 +397,8 @@ internal sealed class ObjectStoreBackend : IAsyncDisposable
     /// Garbage collection: deletes leftovers without a manifest whose newest part is older than <paramref name="cutoff"/>
     /// and that no active writer owns, and aborts multipart uploads older than a day. Returns how many objects it removed.
     /// </summary>
-    public async Task<int> RemoveLeftoversAsync(DateTimeOffset cutoff, Func<Guid, bool> active, CancellationToken cancellationToken)
+    /// <param name="active">Whether the object directory of this name belongs to an active writer.</param>
+    public async Task<int> RemoveLeftoversAsync(DateTimeOffset cutoff, Func<string, bool> active, CancellationToken cancellationToken)
     {
         var removed = 0;
         foreach (var area in ObjectAreas)
@@ -405,9 +406,7 @@ internal sealed class ObjectStoreBackend : IAsyncDisposable
             foreach (var (key, files) in await ListObjectsAsync(area, cancellationToken).ConfigureAwait(false))
             {
                 var name = key[(key.LastIndexOf('/') + 1)..];
-                var separator = name.LastIndexOf('_');
-                if (files.ContainsKey(ManifestName) || files.Values.Max(f => f.LastModified) > cutoff
-                    || (separator >= 0 && Guid.TryParseExact(name[(separator + 1)..], "N", out var id) && active(id)))
+                if (files.ContainsKey(ManifestName) || files.Values.Max(f => f.LastModified) > cutoff || active(name))
                 {
                     continue;
                 }

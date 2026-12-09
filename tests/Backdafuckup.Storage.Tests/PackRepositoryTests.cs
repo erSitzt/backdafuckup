@@ -384,12 +384,20 @@ public sealed class PackRepositoryTests : IDisposable
 
         var descriptor = Path.Combine(_root, "repo.json");
         var json = JsonNode.Parse(await File.ReadAllTextAsync(descriptor, Ct))!;
-        json["formatVersion"] = 3;
+        json["formatVersion"] = 4;
         await File.WriteAllTextAsync(descriptor, json.ToJsonString(), Ct);
         var packs = Packs();
 
         var error = await Assert.ThrowsAsync<NotSupportedException>(() => LocalDirectoryRepository.OpenAsync(_root, Ct, _time));
         Assert.Contains(_root, error.Message, StringComparison.Ordinal);
+        Assert.Equal(packs, Packs());
+
+        // Format 3 with a feature this version does not know is refused the same way.
+        json["formatVersion"] = 3;
+        json["features"] = new JsonArray("immutable-v9");
+        await File.WriteAllTextAsync(descriptor, json.ToJsonString(), Ct);
+        error = await Assert.ThrowsAsync<NotSupportedException>(() => LocalDirectoryRepository.OpenAsync(_root, Ct, _time));
+        Assert.Contains("immutable-v9", error.Message, StringComparison.Ordinal);
         Assert.Equal(packs, Packs());
     }
 

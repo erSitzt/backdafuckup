@@ -23,6 +23,9 @@ public abstract class RepositoryContractTests : IAsyncDisposable
     /// <summary>A new, empty repository for one test.</summary>
     protected abstract Task<IBackupRepository> CreateAsync();
 
+    /// <summary>The format the repository reports: 2 (packs), 3 when encrypted.</summary>
+    protected virtual int ExpectedFormatVersion => 2;
+
     public abstract ValueTask DisposeAsync();
 
     [Fact]
@@ -287,7 +290,7 @@ public abstract class RepositoryContractTests : IAsyncDisposable
         var repo = await CreateAsync();
         await BackupAsync(repo, "vm-1", RandomNumberGenerator.GetBytes(ChunkSize * 2));
         var maintenance = Assert.IsAssignableFrom<IRepositoryMaintenance>(repo);
-        Assert.Equal(2, maintenance.FormatVersion);
+        Assert.Equal(ExpectedFormatVersion, maintenance.FormatVersion);
         Assert.False(maintenance.LooseChunksMayExist);
         Assert.NotNull(await maintenance.GetPackStatsAsync(Ct));
     }
@@ -364,6 +367,32 @@ public sealed class LocalRepositoryContractTests : RepositoryContractTests
 
     protected override async Task<IBackupRepository> CreateAsync() =>
         _repository = await LocalDirectoryRepository.CreateAsync(_root, TestContext.Current.CancellationToken, ChunkSize, 3, Time, 4 * (ChunkSize + 1024));
+
+    public override async ValueTask DisposeAsync()
+    {
+        if (_repository is not null)
+        {
+            await _repository.DisposeAsync();
+        }
+
+        if (Directory.Exists(_root))
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+    }
+}
+
+/// <summary>The contract for an encrypted directory repository (spec 2026-12-09-2316).</summary>
+public sealed class EncryptedLocalRepositoryContractTests : RepositoryContractTests
+{
+    protected override int ExpectedFormatVersion => 3;
+
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "bdfu-contract-tests", Guid.NewGuid().ToString("N"));
+    private LocalDirectoryRepository? _repository;
+
+    protected override async Task<IBackupRepository> CreateAsync() =>
+        _repository = await LocalDirectoryRepository.CreateAsync(
+            _root, TestContext.Current.CancellationToken, ChunkSize, 3, Time, 4 * (ChunkSize + 1024), TestEncryption.NewSetup());
 
     public override async ValueTask DisposeAsync()
     {
@@ -514,6 +543,33 @@ public sealed class ObjectStoreRepositoryContractTests : RepositoryContractTests
         _repository = await ObjectStoreRepository.CreateAsync(
             new Testing.ObjectStores.FakeObjectStore(Time), _root, new ObjectStoreOptions { OwnerId = Guid.NewGuid(), OwnerName = "contract tests" }, TestContext.Current.CancellationToken,
             ChunkSize, 3, Time, 4 * (ChunkSize + 1024));
+
+    public override async ValueTask DisposeAsync()
+    {
+        if (_repository is not null)
+        {
+            await _repository.DisposeAsync();
+        }
+
+        if (Directory.Exists(_root))
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+    }
+}
+
+/// <summary>The contract for an encrypted repository on object storage (spec 2026-12-09-2316), the store in memory.</summary>
+public sealed class EncryptedObjectStoreRepositoryContractTests : RepositoryContractTests
+{
+    protected override int ExpectedFormatVersion => 3;
+
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "bdfu-contract-tests", Guid.NewGuid().ToString("N"));
+    private LocalDirectoryRepository? _repository;
+
+    protected override async Task<IBackupRepository> CreateAsync() =>
+        _repository = await ObjectStoreRepository.CreateAsync(
+            new Testing.ObjectStores.FakeObjectStore(Time), _root, new ObjectStoreOptions { OwnerId = Guid.NewGuid(), OwnerName = "contract tests" }, TestContext.Current.CancellationToken,
+            ChunkSize, 3, Time, 4 * (ChunkSize + 1024), TestEncryption.NewSetup());
 
     public override async ValueTask DisposeAsync()
     {

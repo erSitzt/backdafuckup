@@ -1,14 +1,28 @@
+using System.Text.Json;
 using Backdafuckup.Core.Repository;
 
 namespace Backdafuckup.Storage;
 
-/// <summary>Restore points out of the repository and into it as files and stored chunks (tape copies).</summary>
+/// <summary>
+/// Restore points out of the repository and into it as files and stored chunks (copies, tape). Files and records leave
+/// and enter in the plain form (the exchange form): an encrypted repository opens its files and records on the way out
+/// and seals them on the way in, so that any repository can take what another one gives.
+/// </summary>
 public sealed partial class LocalDirectoryRepository : IRepositoryTransfer
 {
     public async Task<IReadOnlyList<RepositoryFile>> ReadRestorePointFilesAsync(Guid restorePointId, CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
         var directory = GetRestorePointDirectory(restorePointId);
+        if (_cipher is not null)
+        {
+            var objectId = ObjectIdOf(directory);
+            var json = await ReadObjectFileAsync(RestorePointArea, directory, objectId, ManifestFileName, cancellationToken).ConfigureAwait(false);
+            var manifest = JsonSerializer.Deserialize(json, CoreJsonContext.Default.RestorePointManifest)
+                ?? throw new InvalidDataException($"Restore point {restorePointId} in '{Root}' has no readable manifest.");
+            return await ReadPlainFilesAsync(RestorePointArea, directory, objectId, json, ReferencedFiles(manifest), cancellationToken).ConfigureAwait(false);
+        }
+
         var result = new List<RepositoryFile> { new(ManifestFileName, await File.ReadAllBytesAsync(Path.Combine(directory, ManifestFileName), cancellationToken).ConfigureAwait(false)) };
         foreach (var path in Directory.EnumerateFiles(directory).Order(StringComparer.Ordinal))
         {
@@ -56,6 +70,15 @@ public sealed partial class LocalDirectoryRepository : IRepositoryTransfer
     {
         ThrowIfDisposed();
         var directory = GetSqlBackupDirectory(sqlBackupId);
+        if (_cipher is not null)
+        {
+            var objectId = ObjectIdOf(directory);
+            var json = await ReadObjectFileAsync(SqlBackupArea, directory, objectId, ManifestFileName, cancellationToken).ConfigureAwait(false);
+            var manifest = JsonSerializer.Deserialize(json, SqlBackupJsonContext.Default.SqlBackupManifest)
+                ?? throw new InvalidDataException($"SQL backup {sqlBackupId} in '{Root}' has no readable manifest.");
+            return await ReadPlainFilesAsync(SqlBackupArea, directory, objectId, json, manifest.Files.Select(f => f.Index.File), cancellationToken).ConfigureAwait(false);
+        }
+
         var result = new List<RepositoryFile> { new(ManifestFileName, await File.ReadAllBytesAsync(Path.Combine(directory, ManifestFileName), cancellationToken).ConfigureAwait(false)) };
         foreach (var path in Directory.EnumerateFiles(directory).Order(StringComparer.Ordinal))
         {
@@ -210,6 +233,19 @@ public sealed partial class LocalDirectoryRepository : IRepositoryTransfer
             var root = await reader.ReadFileTreeIndexAsync(tree.Key, cancellationToken).ConfigureAwait(false);
             FileTreeWalker.Visit(ChunkStreamRef.OfIds(root.DiskSize, root.Entries), Chunks, _descriptor.ChunkSize, visit, walkedListings);
         }
+    }
+
+    /// <summary>An object's manifest and the files it refers to, opened, under their own names.</summary>
+    private async Task<IReadOnlyList<RepositoryFile>> ReadPlainFilesAsync(
+        string area, string directory, Guid objectId, byte[] manifest, IEnumerable<string> files, CancellationToken cancellationToken)
+    {
+        var result = new List<RepositoryFile> { new(ManifestFileName, manifest) };
+        foreach (var name in files.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        {
+            result.Add(new RepositoryFile(name, await ReadObjectFileAsync(area, directory, objectId, name, cancellationToken).ConfigureAwait(false)));
+        }
+
+        return result;
     }
 
     /// <summary>The files a manifest refers to: indexes of disks, memory image and file trees, and its blobs.</summary>

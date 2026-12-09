@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Backdafuckup.Core.Repository;
+using Backdafuckup.Storage.Crypto;
 
 namespace Backdafuckup.Storage;
 
@@ -23,14 +24,15 @@ public static class ObjectStoreRepository
         int chunkSize = LocalDirectoryRepository.DefaultChunkSize,
         int compressionLevel = LocalDirectoryRepository.DefaultCompressionLevel,
         TimeProvider? time = null,
-        long packTargetSize = LocalDirectoryRepository.DefaultPackTargetSize)
+        long packTargetSize = LocalDirectoryRepository.DefaultPackTargetSize,
+        RepositoryEncryptionSetup? encryption = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(options);
         time ??= TimeProvider.System;
         try
         {
-            var descriptor = LocalDirectoryRepository.NewDescriptor(chunkSize, compressionLevel, packTargetSize, time, allowLoose: false);
+            var descriptor = LocalDirectoryRepository.NewDescriptor(chunkSize, compressionLevel, packTargetSize, time, allowLoose: false, encryption);
             await foreach (var item in store.ListAsync(string.Empty, cancellationToken).ConfigureAwait(false))
             {
                 throw new InvalidOperationException(item.Key == LocalDirectoryRepository.DescriptorFileName
@@ -47,15 +49,17 @@ public static class ObjectStoreRepository
             throw;
         }
 
-        return await OpenAsync(store, cacheRoot, options, cancellationToken, time).ConfigureAwait(false);
+        return await OpenAsync(store, cacheRoot, options, cancellationToken, time, encryption?.Key).ConfigureAwait(false);
     }
 
     /// <summary>
     /// Opens the repository in <paramref name="store"/>: takes its lease (refused while another installation holds it),
     /// brings the local cache in <paramref name="cacheRoot"/> up to date (it is made anew when it belongs to another
-    /// repository) and recovers from interrupted writes. The store belongs to the repository from then on.
+    /// repository) and recovers from interrupted writes. The store belongs to the repository from then on. An encrypted
+    /// repository needs its <paramref name="key"/>, checked before the lease is taken.
     /// </summary>
-    public static async Task<LocalDirectoryRepository> OpenAsync(IObjectStore store, string cacheRoot, ObjectStoreOptions options, CancellationToken cancellationToken, TimeProvider? time = null)
+    public static async Task<LocalDirectoryRepository> OpenAsync(
+        IObjectStore store, string cacheRoot, ObjectStoreOptions options, CancellationToken cancellationToken, TimeProvider? time = null, RepositoryKey? key = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(options);
@@ -67,10 +71,13 @@ public static class ObjectStoreRepository
         {
             var (descriptor, json) = await backend.GetDescriptorAsync(cancellationToken).ConfigureAwait(false)
                 ?? throw new InvalidOperationException($"{store.Location} is not a backup repository ({LocalDirectoryRepository.DescriptorFileName} is missing).");
-            if (descriptor.FormatVersion != RepositoryDescriptor.PackFormatVersion || descriptor.Packs is null)
+            if (!descriptor.IsPacked || descriptor.Packs is null)
             {
-                throw new NotSupportedException($"The repository at {store.Location} has format version {descriptor.FormatVersion}; object storage holds pack repositories (version 2) only.");
+                throw new NotSupportedException($"The repository at {store.Location} has format version {descriptor.FormatVersion}; object storage holds pack repositories (version 2 and later) only.");
             }
+
+            LocalDirectoryRepository.CheckDescriptor(descriptor, store.Location);
+            LocalDirectoryRepository.CipherFor(descriptor, key, store.Location)?.Dispose();
 
             await backend.AcquireLeaseAsync(cancellationToken).ConfigureAwait(false);
 
@@ -92,7 +99,7 @@ public static class ObjectStoreRepository
 
             PackStore.CreateDirectories(root);
             await File.WriteAllBytesAsync(local, json, cancellationToken).ConfigureAwait(false);
-            return await LocalDirectoryRepository.OpenCoreAsync(root, cancellationToken, time, backend).ConfigureAwait(false);
+            return await LocalDirectoryRepository.OpenCoreAsync(root, cancellationToken, time, backend, key).ConfigureAwait(false);
         }
         catch
         {

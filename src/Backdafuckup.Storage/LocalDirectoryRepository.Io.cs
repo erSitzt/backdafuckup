@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Text.Json;
 using Backdafuckup.Core.Repository;
+using Backdafuckup.Storage.Crypto;
 using Microsoft.Win32.SafeHandles;
 
 namespace Backdafuckup.Storage;
@@ -14,7 +15,8 @@ public sealed partial class LocalDirectoryRepository
             ThrowIfZero(id);
             if (repository._packs is { } packs)
             {
-                for (var attempt = 0; attempt < 2 && packs.TryLocate(id, out var location); attempt++)
+                var storageId = repository.StorageId(id);
+                for (var attempt = 0; attempt < 2 && packs.TryLocate(storageId, out var location); attempt++)
                 {
                     var buffer = ArrayPool<byte>.Shared.Rent((int)location.StoredLength);
                     try
@@ -33,7 +35,7 @@ public sealed partial class LocalDirectoryRepository
                             throw new ChunkMissingException(id, repository.Root, $"pack '{location.Pack.Path}' is gone");
                         }
 
-                        return DecodePacked(id, location, buffer.AsSpan(0, (int)location.StoredLength), destination.Span);
+                        return DecodePacked(id, storageId, location, buffer.AsSpan(0, (int)location.StoredLength), destination.Span);
                     }
                     catch (InvalidDataException ex)
                     {
@@ -81,7 +83,8 @@ public sealed partial class LocalDirectoryRepository
             ThrowIfZero(id);
             if (repository._packs is { } packs)
             {
-                for (var attempt = 0; attempt < 2 && packs.TryLocate(id, out var location); attempt++)
+                var storageId = repository.StorageId(id);
+                for (var attempt = 0; attempt < 2 && packs.TryLocate(storageId, out var location); attempt++)
                 {
                     var buffer = ArrayPool<byte>.Shared.Rent((int)location.StoredLength);
                     try
@@ -100,7 +103,7 @@ public sealed partial class LocalDirectoryRepository
                             throw new ChunkMissingException(id, repository.Root, $"pack '{location.Pack.Path}' is gone");
                         }
 
-                        return DecodePacked(id, location, buffer.AsSpan(0, (int)location.StoredLength), destination);
+                        return DecodePacked(id, storageId, location, buffer.AsSpan(0, (int)location.StoredLength), destination);
                     }
                     catch (InvalidDataException ex)
                     {
@@ -151,15 +154,30 @@ public sealed partial class LocalDirectoryRepository
             }
         }
 
-        private static int DecodePacked(ChunkId id, PackLocation location, ReadOnlySpan<byte> record, Span<byte> destination)
+        private int DecodePacked(ChunkId id, ChunkId storageId, PackLocation location, ReadOnlySpan<byte> record, Span<byte> destination)
         {
+            byte[]? plain = null;
             try
             {
+                if (repository._cipher is { } cipher)
+                {
+                    plain = ArrayPool<byte>.Shared.Rent(record.Length);
+                    var length = cipher.OpenRecord(id, storageId, record, plain);
+                    return ChunkCodec.Decode(id, plain.AsSpan(0, length), destination);
+                }
+
                 return ChunkCodec.Decode(id, record, destination);
             }
             catch (ChunkCorruptException ex)
             {
                 throw new ChunkCorruptException(id, $"{ex.Reason} (pack '{location.Pack.Path}', offset {location.Offset})");
+            }
+            finally
+            {
+                if (plain is not null)
+                {
+                    ArrayPool<byte>.Shared.Return(plain);
+                }
             }
         }
 
@@ -189,7 +207,12 @@ public sealed partial class LocalDirectoryRepository
 
     private sealed class RestorePointReader(LocalDirectoryRepository repository, string directory, RestorePointManifest manifest) : IRestorePointReader
     {
+        private readonly Guid _objectId = repository.ObjectIdOf(directory);
+
         public RestorePointManifest Manifest { get; } = manifest;
+
+        private Task<byte[]> ReadFileAsync(string name, CancellationToken cancellationToken) =>
+            repository.ReadObjectFileAsync(RestorePointArea, directory, _objectId, name, cancellationToken);
 
         public IChunkReader Chunks => repository.Chunks;
 
@@ -197,7 +220,7 @@ public sealed partial class LocalDirectoryRepository
         {
             var disk = Manifest.AllImages.FirstOrDefault(d => d.Key == diskKey)
                 ?? throw new KeyNotFoundException($"Restore point {Manifest.RestorePointId} has no disk '{diskKey}'.");
-            var raw = ChunkIndexFormat.Decompress(await File.ReadAllBytesAsync(Path.Combine(directory, disk.Index.File), cancellationToken).ConfigureAwait(false));
+            var raw = ChunkIndexFormat.Decompress(await ReadFileAsync(disk.Index.File, cancellationToken).ConfigureAwait(false));
             if (ChunkIndexFormat.Sha256Hex(raw) != disk.Index.Sha256)
             {
                 throw new InvalidDataException($"Index of disk '{diskKey}' in restore point {Manifest.RestorePointId} is corrupt (hash mismatch).");
@@ -216,7 +239,7 @@ public sealed partial class LocalDirectoryRepository
         {
             var tree = Manifest.FileTrees.FirstOrDefault(t => t.Key == key)
                 ?? throw new KeyNotFoundException($"Restore point {Manifest.RestorePointId} has no file tree '{key}'.");
-            var raw = ChunkIndexFormat.Decompress(await File.ReadAllBytesAsync(Path.Combine(directory, tree.Index.File), cancellationToken).ConfigureAwait(false));
+            var raw = ChunkIndexFormat.Decompress(await ReadFileAsync(tree.Index.File, cancellationToken).ConfigureAwait(false));
             if (ChunkIndexFormat.Sha256Hex(raw) != tree.Index.Sha256)
             {
                 throw new InvalidDataException($"The root index of file tree '{key}' in restore point {Manifest.RestorePointId} is corrupt (hash mismatch).");
@@ -233,7 +256,7 @@ public sealed partial class LocalDirectoryRepository
 
         public async Task<Stream> OpenBlobAsync(ManifestBlob blob, CancellationToken cancellationToken)
         {
-            var raw = ChunkIndexFormat.Decompress(await File.ReadAllBytesAsync(Path.Combine(directory, blob.File), cancellationToken).ConfigureAwait(false));
+            var raw = ChunkIndexFormat.Decompress(await ReadFileAsync(blob.File, cancellationToken).ConfigureAwait(false));
             if (ChunkIndexFormat.Sha256Hex(raw) != blob.Sha256 || raw.LongLength != blob.Length)
             {
                 throw new InvalidDataException($"Blob '{blob.File}' in restore point {Manifest.RestorePointId} is corrupt (hash mismatch).");
@@ -368,14 +391,15 @@ public sealed partial class LocalDirectoryRepository
             }
 
             var repository = Repository;
-            lock (repository._stripes[id.Stripe(StripeCount)])
+            var storageId = repository.StorageId(id);
+            lock (repository._stripes[storageId.Stripe(StripeCount)])
             {
                 lock (_protectedLock)
                 {
-                    _protected.Add(id);
+                    _protected.Add(storageId);
                 }
 
-                return repository._packs is { } packs ? TryDeduplicate(packs, id) : File.Exists(repository.ChunkPath(id.ToHex()));
+                return repository._packs is { } packs ? TryDeduplicate(packs, storageId, id) : File.Exists(repository.ChunkPath(id.ToHex()));
             }
         }
 
@@ -438,15 +462,16 @@ public sealed partial class LocalDirectoryRepository
         private async ValueTask<ChunkPutResult> StorePackedAsync(PackStore packs, ChunkId id, int rawLength, Func<EncodedChunk> encode)
         {
             var repository = Repository;
-            var stripe = repository._stripes[id.Stripe(StripeCount)];
+            var storageId = repository.StorageId(id);
+            var stripe = repository._stripes[storageId.Stripe(StripeCount)];
             lock (stripe)
             {
                 lock (_protectedLock)
                 {
-                    _protected.Add(id);
+                    _protected.Add(storageId);
                 }
 
-                if (TryDeduplicate(packs, id))
+                if (TryDeduplicate(packs, storageId, id))
                 {
                     return new ChunkPutResult(ChunkPutOutcome.Deduplicated, 0);
                 }
@@ -454,13 +479,32 @@ public sealed partial class LocalDirectoryRepository
 
             var compressStart = System.Diagnostics.Stopwatch.GetTimestamp();
             var (buffer, length, pooled) = encode();
+            if (repository._cipher is { } cipher)
+            {
+                // Sealed outside the lock like the compression; what goes into the pack is the sealed record.
+                var plain = (buffer, length, pooled);
+                buffer = ArrayPool<byte>.Shared.Rent(length + RepositoryCipher.RecordOverhead);
+                pooled = true;
+                try
+                {
+                    length = cipher.SealRecord(storageId, plain.buffer.AsSpan(0, plain.length), buffer);
+                }
+                finally
+                {
+                    if (plain.pooled)
+                    {
+                        ArrayPool<byte>.Shared.Return(plain.buffer);
+                    }
+                }
+            }
+
             var compressTicks = System.Diagnostics.Stopwatch.GetTimestamp() - compressStart;
             OpenPack? full;
             try
             {
                 lock (stripe)
                 {
-                    if (TryDeduplicate(packs, id))
+                    if (TryDeduplicate(packs, storageId, id))
                     {
                         return new ChunkPutResult(ChunkPutOutcome.Deduplicated, 0);
                     }
@@ -469,8 +513,8 @@ public sealed partial class LocalDirectoryRepository
                     // flushes. An appender that loses this race would keep its open pack (and the chunk in it) in
                     // incoming/, where the next open deletes it although the committed restore point refers to it.
                     var appender = _appender ?? LazyInitializer.EnsureInitialized(ref _appender, packs.CreateAppender);
-                    var location = appender.Append(id, buffer.AsMemory(0, length), (uint)rawLength, out full);
-                    packs.AddLive(id, location);
+                    var location = appender.Append(storageId, buffer.AsMemory(0, length), (uint)rawLength, out full);
+                    packs.AddLive(storageId, location);
                 }
             }
             finally
@@ -490,9 +534,9 @@ public sealed partial class LocalDirectoryRepository
         }
 
         /// <summary>Under the chunk's stripe lock: is there a copy to reuse? Records open packs as dependencies.</summary>
-        private bool TryDeduplicate(PackStore packs, ChunkId id)
+        private bool TryDeduplicate(PackStore packs, ChunkId storageId, ChunkId id)
         {
-            if (packs.TryLocateForDedup(id, out var location))
+            if (packs.TryLocateForDedup(storageId, out var location))
             {
                 if (location.Pack.State == PackState.Open && location.Pack.Owner != _appender)
                 {
@@ -582,6 +626,9 @@ public sealed partial class LocalDirectoryRepository
     {
         public Guid RestorePointId => Id;
 
+        private Task WriteFileAsync(string name, ReadOnlyMemory<byte> content, CancellationToken cancellationToken) =>
+            Repository.WriteObjectFileAsync(RestorePointArea, directory, Id, name, content, overwrite: true, cancellationToken);
+
         public ValueTask<ChunkPutResult> PutChunkAsync(ChunkId id, ReadOnlyMemory<byte> plaintext, CancellationToken cancellationToken) =>
             StoreChunkAsync(id, plaintext, cancellationToken);
 
@@ -599,11 +646,11 @@ public sealed partial class LocalDirectoryRepository
                 throw new ArgumentException($"'{name}' is not a file of a restore point.", nameof(name));
             }
 
-            await AtomicFile.WriteAsync(Repository._tempDirectory, Path.Combine(directory, name), content, overwrite: true, cancellationToken).ConfigureAwait(false);
+            await WriteFileAsync(name, content, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>For imports: whether a file was written.</summary>
-        public bool HasFile(string name) => File.Exists(Path.Combine(directory, name));
+        public bool HasFile(string name) => File.Exists(Path.Combine(directory, Repository.StoredFileName(Id, name)));
 
         public async Task<ManifestIndexRef> WriteDiskIndexAsync(string diskKey, ChunkIndex index, CancellationToken cancellationToken)
         {
@@ -615,7 +662,7 @@ public sealed partial class LocalDirectoryRepository
 
             var raw = ChunkIndexFormat.Serialize(index);
             var file = $"disk-{SafeName(diskKey)}.idx";
-            await AtomicFile.WriteAsync(Repository._tempDirectory, Path.Combine(directory, file), ChunkIndexFormat.Compress(raw), overwrite: true, cancellationToken).ConfigureAwait(false);
+            await WriteFileAsync(file, ChunkIndexFormat.Compress(raw), cancellationToken).ConfigureAwait(false);
             return new ManifestIndexRef(file, ChunkIndexFormat.Sha256Hex(raw), index.Entries.LongLength);
         }
 
@@ -629,7 +676,7 @@ public sealed partial class LocalDirectoryRepository
 
             var raw = ChunkIndexFormat.Serialize(root);
             var file = $"tree-{SafeName(key)}.idx";
-            await AtomicFile.WriteAsync(Repository._tempDirectory, Path.Combine(directory, file), ChunkIndexFormat.Compress(raw), overwrite: true, cancellationToken).ConfigureAwait(false);
+            await WriteFileAsync(file, ChunkIndexFormat.Compress(raw), cancellationToken).ConfigureAwait(false);
             return new ManifestIndexRef(file, ChunkIndexFormat.Sha256Hex(raw), root.Entries.LongLength);
         }
 
@@ -640,7 +687,7 @@ public sealed partial class LocalDirectoryRepository
             await content.CopyToAsync(memory, cancellationToken).ConfigureAwait(false);
             var raw = memory.ToArray();
             var file = $"{SafeName(name)}.zst";
-            await AtomicFile.WriteAsync(Repository._tempDirectory, Path.Combine(directory, file), ChunkIndexFormat.Compress(raw), overwrite: true, cancellationToken).ConfigureAwait(false);
+            await WriteFileAsync(file, ChunkIndexFormat.Compress(raw), cancellationToken).ConfigureAwait(false);
             return new ManifestBlob(file, ChunkIndexFormat.Sha256Hex(raw), raw.LongLength, format);
         }
 
@@ -667,7 +714,7 @@ public sealed partial class LocalDirectoryRepository
             // Make all chunk/index/blob data durable before the manifest (the commit point) appears.
             await SealForCommitAsync(cancellationToken).ConfigureAwait(false);
             FileSystemSync.SyncFileSystem(Repository.Root);
-            var json = JsonSerializer.SerializeToUtf8Bytes(manifest, CoreJsonContext.Default.RestorePointManifest);
+            var json = Repository.SealObjectFile(RestorePointArea, Id, ManifestFileName, JsonSerializer.SerializeToUtf8Bytes(manifest, CoreJsonContext.Default.RestorePointManifest));
 
             // On object storage the commit is the manifest put there (after the object's files); the local copy follows.
             if (Repository._remote is { } remote)

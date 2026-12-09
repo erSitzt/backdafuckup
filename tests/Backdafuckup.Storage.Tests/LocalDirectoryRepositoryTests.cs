@@ -18,6 +18,9 @@ public abstract class LocalDirectoryRepositoryTests : IDisposable
     /// <summary>0 for format 1; small packs for format 2, so that writers fill several of them.</summary>
     protected abstract long PackTargetSize { get; }
 
+    /// <summary>Set for an encrypted repository (format 3).</summary>
+    protected virtual Crypto.RepositoryEncryptionSetup? Encryption => null;
+
     internal static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public void Dispose()
@@ -250,6 +253,7 @@ public abstract class LocalDirectoryRepositoryTests : IDisposable
     [Fact]
     public async Task Uncommitted_writes_leave_no_restore_point_behind()
     {
+        string orphan;
         await using (var repo = await CreateAsync())
         {
             var writer = repo.BeginWrite(Guid.NewGuid(), "vm-1", null);
@@ -258,14 +262,14 @@ public abstract class LocalDirectoryRepositoryTests : IDisposable
             await writer.DisposeAsync();
 
             Assert.Empty(await ToListAsync(repo.ListRestorePointsAsync(Ct)));
-            Assert.False(Directory.Exists(Path.Combine(_root, "restore-points", "vm-1")));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(_root, "restore-points")));
+            orphan = repo.NewObjectDirectory(Path.Combine(_root, "restore-points"), Guid.NewGuid(), "vm-2").Directory;
         }
 
         // A crash before commit leaves a directory without manifest; opening the repository removes it.
-        var orphan = Path.Combine(_root, "restore-points", "vm-2", $"20260101T000000Z_{Guid.NewGuid():N}");
         Directory.CreateDirectory(orphan);
         await File.WriteAllTextAsync(Path.Combine(orphan, "disk-0.idx"), "partial", Ct);
-        await using var reopened = await LocalDirectoryRepository.OpenAsync(_root, Ct, _time);
+        await using var reopened = await OpenAsync();
         Assert.False(Directory.Exists(orphan));
     }
 
@@ -274,7 +278,7 @@ public abstract class LocalDirectoryRepositoryTests : IDisposable
     {
         await using var repo = await CreateAsync();
 
-        await Assert.ThrowsAsync<RepositoryLockedException>(() => LocalDirectoryRepository.OpenAsync(_root, Ct));
+        await Assert.ThrowsAsync<RepositoryLockedException>(() => LocalDirectoryRepository.OpenAsync(_root, Ct, key: Encryption?.Key));
     }
 
     [Fact]
@@ -321,7 +325,7 @@ public abstract class LocalDirectoryRepositoryTests : IDisposable
             (rpId, _) = await BackupAsync(repo, "vm-1", disk);
         }
 
-        await using var reopened = await LocalDirectoryRepository.OpenAsync(_root, Ct, _time);
+        await using var reopened = await OpenAsync();
         var all = await ToListAsync(reopened.ListRestorePointsAsync(Ct));
         Assert.Single(all);
         Assert.Equal(rpId, all[0].RestorePointId);
@@ -403,7 +407,9 @@ public abstract class LocalDirectoryRepositoryTests : IDisposable
     }
 
     protected async Task<LocalDirectoryRepository> CreateAsync() =>
-        await LocalDirectoryRepository.CreateAsync(_root, Ct, ChunkSize, 3, _time, PackTargetSize);
+        await LocalDirectoryRepository.CreateAsync(_root, Ct, ChunkSize, 3, _time, PackTargetSize, Encryption);
+
+    protected Task<LocalDirectoryRepository> OpenAsync() => LocalDirectoryRepository.OpenAsync(_root, Ct, _time, Encryption?.Key);
 
     internal static byte[] RandomDisk(int chunks) => RandomNumberGenerator.GetBytes(ChunkSize * chunks);
 
@@ -532,4 +538,13 @@ public sealed class PackedRepositoryTests : LocalDirectoryRepositoryTests
 {
     // Four 64 KiB chunks per pack: writers seal several packs, GC repacks and deletes them.
     protected override long PackTargetSize => 4 * (ChunkSize + 1024);
+}
+
+/// <summary>The same as <see cref="PackedRepositoryTests"/> for an encrypted repository (spec 2026-12-09-2316).</summary>
+[Trait("Category", "Unit")]
+public sealed class EncryptedPackedRepositoryTests : LocalDirectoryRepositoryTests
+{
+    protected override long PackTargetSize => 4 * (ChunkSize + 1024);
+
+    protected override Crypto.RepositoryEncryptionSetup? Encryption { get; } = TestEncryption.NewSetup();
 }

@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Backdafuckup.Core.Repository;
+using Backdafuckup.Storage.Crypto;
 
 namespace Backdafuckup.Storage;
 
@@ -19,6 +20,9 @@ namespace Backdafuckup.Storage;
 /// &lt;root&gt;/sql-backups/&lt;vm&gt;/&lt;ts&gt;_&lt;id&gt;/      manifest.json (commit point), file-*.idx (SQL Server backup files)
 /// &lt;root&gt;/tmp/                              staging for atomic writes
 /// </code>
+/// An encrypted repository (format 3, <see cref="RepositoryCipher"/>) has packs only; its objects are
+/// <c>&lt;area&gt;/&lt;n[0..2]&gt;/&lt;n&gt;/</c> with n the object's id encrypted, its files are named by an HMAC of their names
+/// (but for the manifest) and sealed whole, and its packs hold keyed ids and sealed records.
 /// Garbage collection is mark-and-sweep: chunks referenced by committed manifests, by active writers or by
 /// writers that committed while GC was running are kept; deletions of restore points wait for GC. In format 2 it
 /// deletes packs without referenced chunks and repacks packs that are mostly unreferenced.
@@ -35,6 +39,8 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
     public const string DescriptorFileName = "repo.json";
     public const string ManifestFileName = "manifest.json";
     private const string DeletedManifestFileName = "manifest.deleted";
+    private const string RestorePointArea = "restore-points";
+    private const string SqlBackupArea = "sql-backups";
     internal const int StripeCount = 4096;
     private static readonly TimeSpan GcSafetyWindow = TimeSpan.FromMinutes(10);
 
@@ -56,16 +62,18 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
     private readonly SemaphoreSlim _gcMutex = new(1, 1);
     private readonly Lock _lateMarksLock = new();
     private readonly ObjectStoreBackend? _remote;
+    private readonly RepositoryCipher? _cipher;
     private HashSet<ChunkId>? _lateMarks;
     private int _disposed;
 
-    private LocalDirectoryRepository(string root, RepositoryDescriptor descriptor, FileStream ownerLock, TimeProvider time, ObjectStoreBackend? remote = null)
+    private LocalDirectoryRepository(string root, RepositoryDescriptor descriptor, FileStream ownerLock, TimeProvider time, ObjectStoreBackend? remote, RepositoryCipher? cipher)
     {
         Root = root;
         _descriptor = descriptor;
         _ownerLock = ownerLock;
         _time = time;
         _remote = remote;
+        _cipher = cipher;
         _chunksDirectory = Path.Combine(root, "chunks");
         _restorePointsDirectory = Path.Combine(root, "restore-points");
         _sqlBackupsDirectory = Path.Combine(root, "sql-backups");
@@ -80,6 +88,12 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
     /// <summary>Whether its data is in an object store (the directory is a cache).</summary>
     public bool OnObjectStore => _remote is not null;
 
+    /// <summary>Whether contents, chunk ids and names are encrypted (format 3 with <see cref="RepositoryDescriptor.EncryptionFeature"/>).</summary>
+    public bool IsEncrypted => _cipher is not null;
+
+    /// <summary>The self-description (<c>repo.json</c>).</summary>
+    public RepositoryDescriptor Descriptor => _descriptor;
+
     public RepositoryInfo Info { get; }
 
     public IChunkReader Chunks { get; }
@@ -91,10 +105,11 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
         int chunkSize = DefaultChunkSize,
         int compressionLevel = DefaultCompressionLevel,
         TimeProvider? time = null,
-        long packTargetSize = DefaultPackTargetSize)
+        long packTargetSize = DefaultPackTargetSize,
+        RepositoryEncryptionSetup? encryption = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        var descriptor = NewDescriptor(chunkSize, compressionLevel, packTargetSize, time ?? TimeProvider.System, allowLoose: true);
+        var descriptor = NewDescriptor(chunkSize, compressionLevel, packTargetSize, time ?? TimeProvider.System, allowLoose: encryption is null, encryption);
         var root = Path.GetFullPath(path);
         Directory.CreateDirectory(root);
         if (File.Exists(Path.Combine(root, DescriptorFileName)))
@@ -119,11 +134,11 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
         var json = JsonSerializer.SerializeToUtf8Bytes(descriptor, CoreJsonContext.Default.RepositoryDescriptor);
         await AtomicFile.WriteAsync(Path.Combine(root, "tmp"), Path.Combine(root, DescriptorFileName), json, overwrite: false, cancellationToken).ConfigureAwait(false);
         AtomicFile.SyncDirectory(root);
-        return await OpenAsync(root, cancellationToken, time).ConfigureAwait(false);
+        return await OpenAsync(root, cancellationToken, time, encryption?.Key).ConfigureAwait(false);
     }
 
-    /// <summary>The self-description of a new repository, its settings checked.</summary>
-    internal static RepositoryDescriptor NewDescriptor(int chunkSize, int compressionLevel, long packTargetSize, TimeProvider time, bool allowLoose)
+    /// <summary>The self-description of a new repository, its settings checked; encrypted (format 3) with <paramref name="encryption"/>.</summary>
+    internal static RepositoryDescriptor NewDescriptor(int chunkSize, int compressionLevel, long packTargetSize, TimeProvider time, bool allowLoose, RepositoryEncryptionSetup? encryption = null)
     {
         if (chunkSize < 64 * 1024 || chunkSize > 16 * 1024 * 1024 || (chunkSize % (64 * 1024)) != 0)
         {
@@ -134,23 +149,24 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
         ArgumentOutOfRangeException.ThrowIfGreaterThan(compressionLevel, 19);
         CheckPackTargetSize(packTargetSize, chunkSize, allowLoose);
         var packed = packTargetSize > 0;
-        return new RepositoryDescriptor
+        var descriptor = new RepositoryDescriptor
         {
             FormatVersion = packed ? RepositoryDescriptor.PackFormatVersion : RepositoryDescriptor.LooseFormatVersion,
-            RepositoryId = Guid.CreateVersion7(),
+            RepositoryId = encryption?.RepositoryId ?? Guid.CreateVersion7(),
             CreatedUtc = time.GetUtcNow(),
             ChunkSize = chunkSize,
             Compression = new RepositoryCompression(compressionLevel > 0 ? "zstd" : "none", compressionLevel),
             Packs = packed ? new RepositoryPacks(packTargetSize) : null,
         };
+
+        return encryption is null ? descriptor : encryption.Apply(descriptor);
     }
 
-    /// <summary>Opens an existing repository, takes ownership and recovers from interrupted operations.</summary>
-    public static Task<LocalDirectoryRepository> OpenAsync(string path, CancellationToken cancellationToken, TimeProvider? time = null) =>
-        OpenCoreAsync(path, cancellationToken, time, remote: null);
-
-    /// <summary>Opens the repository in <paramref name="path"/>, or the local cache of one on object storage (<paramref name="remote"/>, its lease taken).</summary>
-    internal static async Task<LocalDirectoryRepository> OpenCoreAsync(string path, CancellationToken cancellationToken, TimeProvider? time, ObjectStoreBackend? remote)
+    /// <summary>
+    /// Reads and checks <c>repo.json</c> of the repository in <paramref name="path"/> without opening it, e.g. to find
+    /// the key an encrypted one needs (<see cref="RepositoryDescriptor.Encryption"/>).
+    /// </summary>
+    public static async Task<RepositoryDescriptor> ReadDescriptorAsync(string path, CancellationToken cancellationToken)
     {
         var root = Path.GetFullPath(path);
         var descriptorPath = Path.Combine(root, DescriptorFileName);
@@ -160,16 +176,79 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
         }
 
         var descriptor = JsonSerializer.Deserialize(await File.ReadAllBytesAsync(descriptorPath, cancellationToken).ConfigureAwait(false), CoreJsonContext.Default.RepositoryDescriptor)
-            ?? throw new InvalidDataException($"Invalid {DescriptorFileName}.");
-        if (descriptor.FormatVersion is not (RepositoryDescriptor.LooseFormatVersion or RepositoryDescriptor.PackFormatVersion))
+            ?? throw new InvalidDataException($"Invalid {DescriptorFileName} in '{root}'.");
+        CheckDescriptor(descriptor, root);
+        return descriptor;
+    }
+
+    /// <summary>Refuses a descriptor this version cannot handle (unknown format or feature, missing settings).</summary>
+    internal static void CheckDescriptor(RepositoryDescriptor descriptor, string location)
+    {
+        if (descriptor.FormatVersion is not (RepositoryDescriptor.LooseFormatVersion or RepositoryDescriptor.PackFormatVersion or RepositoryDescriptor.FeatureFormatVersion))
         {
-            throw new NotSupportedException($"Repository format version {descriptor.FormatVersion} of '{root}' is not supported by this version.");
+            throw new NotSupportedException($"Repository format version {descriptor.FormatVersion} of '{location}' is not supported by this version.");
         }
 
-        if (descriptor.FormatVersion == RepositoryDescriptor.PackFormatVersion && descriptor.Packs is null)
+        if (descriptor.IsPacked && descriptor.Packs is null)
         {
-            throw new InvalidDataException($"{DescriptorFileName} of '{root}' has format version 2 but no pack settings.");
+            throw new InvalidDataException($"{DescriptorFileName} of '{location}' has format version {descriptor.FormatVersion} but no pack settings.");
         }
+
+        var unknown = (descriptor.Features ?? []).Where(f => !RepositoryDescriptor.KnownFeatures.Contains(f)).ToList();
+        if (unknown.Count > 0)
+        {
+            throw new NotSupportedException($"The repository '{location}' uses {string.Join(", ", unknown)}, which this version does not know. Update the backup server (and its proxies).");
+        }
+
+        if (descriptor.Has(RepositoryDescriptor.EncryptionFeature) != descriptor.Encryption is not null)
+        {
+            throw new InvalidDataException($"{DescriptorFileName} of '{location}' is inconsistent: its encryption feature and its key description do not match.");
+        }
+
+        if (descriptor.Encryption is { Algorithm: var algorithm } && algorithm != RepositoryEncryption.Aes256Gcm)
+        {
+            throw new NotSupportedException($"The repository '{location}' is encrypted with '{algorithm}', which this version does not know.");
+        }
+    }
+
+    /// <summary>The cipher of an encrypted repository, its key checked against <c>repo.json</c>; null when it is not encrypted.</summary>
+    internal static RepositoryCipher? CipherFor(RepositoryDescriptor descriptor, RepositoryKey? key, string location)
+    {
+        if (descriptor.Encryption is not { } encryption)
+        {
+            return null;
+        }
+
+        if (key is null)
+        {
+            throw new RepositoryKeyRequiredException(descriptor.RepositoryId, location, encryption);
+        }
+
+        var cipher = new RepositoryCipher(key);
+        if (!string.Equals(cipher.DescriptorCheck(descriptor), encryption.Check, StringComparison.Ordinal))
+        {
+            cipher.Dispose();
+            throw new RepositoryKeyMismatchException(descriptor.RepositoryId, location, encryption.Fingerprint);
+        }
+
+        return cipher;
+    }
+
+    /// <summary>
+    /// Opens an existing repository, takes ownership and recovers from interrupted operations. An encrypted one needs
+    /// its <paramref name="key"/> (else <see cref="RepositoryKeyRequiredException"/>); a key that does not fit throws
+    /// <see cref="RepositoryKeyMismatchException"/>. An unencrypted one ignores a key.
+    /// </summary>
+    public static Task<LocalDirectoryRepository> OpenAsync(string path, CancellationToken cancellationToken, TimeProvider? time = null, RepositoryKey? key = null) =>
+        OpenCoreAsync(path, cancellationToken, time, remote: null, key);
+
+    /// <summary>Opens the repository in <paramref name="path"/>, or the local cache of one on object storage (<paramref name="remote"/>, its lease taken).</summary>
+    internal static async Task<LocalDirectoryRepository> OpenCoreAsync(string path, CancellationToken cancellationToken, TimeProvider? time, ObjectStoreBackend? remote, RepositoryKey? key)
+    {
+        var root = Path.GetFullPath(path);
+        var descriptor = await ReadDescriptorAsync(root, cancellationToken).ConfigureAwait(false);
+        var location = remote?.Location ?? root;
+        var cipher = CipherFor(descriptor, key, location);
 
         FileStream ownerLock;
         try
@@ -178,10 +257,11 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
         }
         catch (IOException ex)
         {
+            cipher?.Dispose();
             throw new RepositoryLockedException(root, ex);
         }
 
-        var repository = new LocalDirectoryRepository(root, descriptor, ownerLock, time ?? TimeProvider.System, remote);
+        var repository = new LocalDirectoryRepository(root, descriptor, ownerLock, time ?? TimeProvider.System, remote, cipher);
         try
         {
             if (remote is not null)
@@ -192,7 +272,7 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
             }
 
             repository.Recover();
-            if (descriptor.FormatVersion == RepositoryDescriptor.PackFormatVersion)
+            if (descriptor.IsPacked)
             {
                 await repository.OpenPacksAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -215,8 +295,7 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
             throw new InvalidOperationException($"Restore point {restorePointId} already exists.");
         }
 
-        var vmDirectory = Path.Combine(_restorePointsDirectory, SafeName(vmId));
-        var directory = Path.Combine(vmDirectory, $"{_time.GetUtcNow():yyyyMMdd'T'HHmmss'Z'}_{restorePointId:N}");
+        var (vmDirectory, directory) = NewObjectDirectory(_restorePointsDirectory, restorePointId, vmId);
         Directory.CreateDirectory(directory);
         var writer = new Writer(this, restorePointId, vmDirectory, directory);
         if (!_activeWriters.TryAdd(restorePointId, writer))
@@ -331,7 +410,7 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
                 }
 
                 await using var reader = new RestorePointReader(this, directory, manifest);
-                await VisitChunksAsync(reader, id => marked.Add(id), walkedListings, cancellationToken).ConfigureAwait(false);
+                await VisitChunksAsync(reader, id => marked.Add(StorageId(id)), walkedListings, cancellationToken).ConfigureAwait(false);
 
                 restorePoints++;
                 progress?.Report($"Marked restore point {id} ({restorePoints} done, {marked.Count} chunks referenced)");
@@ -354,7 +433,7 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
                     {
                         if (!entry.IsZero)
                         {
-                            marked.Add(entry);
+                            marked.Add(StorageId(entry));
                         }
                     }
                 }
@@ -416,7 +495,8 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
                 : default;
             if (_remote is { } remote)
             {
-                var leftovers = await remote.RemoveLeftoversAsync(new DateTimeOffset(cutoff, TimeSpan.Zero), _activeWriters.ContainsKey, cancellationToken).ConfigureAwait(false);
+                var leftovers = await remote.RemoveLeftoversAsync(
+                    new DateTimeOffset(cutoff, TimeSpan.Zero), name => TryParseObjectName(name, out var id) && _activeWriters.ContainsKey(id), cancellationToken).ConfigureAwait(false);
                 if (leftovers > 0)
                 {
                     progress?.Report($"Removed {leftovers} leftover(s) of interrupted backups or deletes in {remote.Location}.");
@@ -643,6 +723,7 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
 
         await _ownerLock.DisposeAsync().ConfigureAwait(false);
         _gcMutex.Dispose();
+        _cipher?.Dispose();
     }
 
     internal string ChunkPath(string hex) => Path.Combine(_chunksDirectory, hex[..4], hex);
@@ -655,15 +736,73 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
         RecoverObjects(_sqlBackupsDirectory, _sqlBackups);
     }
 
-    private static void RecoverObjects(string root, ConcurrentDictionary<Guid, string> objects)
+    /// <summary>
+    /// The directory of a new object (restore point or SQL backup) in <paramref name="area"/> and the directory that
+    /// groups it: per machine and named by time and id, or in an encrypted repository by the encrypted id.
+    /// </summary>
+    internal (string Group, string Directory) NewObjectDirectory(string area, Guid id, string vmId)
+    {
+        if (_cipher is { } cipher)
+        {
+            var name = cipher.ObjectName(id);
+            var group = Path.Combine(area, name[..2]);
+            return (group, Path.Combine(group, name));
+        }
+
+        var vmDirectory = Path.Combine(area, SafeName(vmId));
+        return (vmDirectory, Path.Combine(vmDirectory, $"{_time.GetUtcNow():yyyyMMdd'T'HHmmss'Z'}_{id:N}"));
+    }
+
+    /// <summary>The object id behind an object directory's name (see <see cref="NewObjectDirectory"/>).</summary>
+    internal bool TryParseObjectName(string name, out Guid id)
+    {
+        if (_cipher is { } cipher)
+        {
+            return cipher.TryParseObjectName(name, out id);
+        }
+
+        var separator = name.LastIndexOf('_');
+        id = Guid.Empty;
+        return separator >= 0 && Guid.TryParseExact(name[(separator + 1)..], "N", out id);
+    }
+
+    private Guid ObjectIdOf(string directory) =>
+        TryParseObjectName(Path.GetFileName(directory), out var id) ? id : throw new InvalidDataException($"'{directory}' is not the directory of a restore point or SQL backup.");
+
+    /// <summary>The name a file of an object is stored under: its own, or in an encrypted repository an HMAC of it (but for the manifest).</summary>
+    internal string StoredFileName(Guid objectId, string name) =>
+        _cipher is { } cipher && name is not (ManifestFileName or DeletedManifestFileName) ? cipher.FileName(objectId, name) : name;
+
+    /// <summary>Reads a file of an object as written (opened in an encrypted repository).</summary>
+    private async Task<byte[]> ReadObjectFileAsync(string area, string directory, Guid objectId, string name, CancellationToken cancellationToken)
+    {
+        var stored = await File.ReadAllBytesAsync(Path.Combine(directory, StoredFileName(objectId, name)), cancellationToken).ConfigureAwait(false);
+        return _cipher is { } cipher ? cipher.OpenFile(FileContext(area, objectId, name), stored) : stored;
+    }
+
+    /// <summary>Writes a file of an object atomically (sealed in an encrypted repository).</summary>
+    private async Task WriteObjectFileAsync(string area, string directory, Guid objectId, string name, ReadOnlyMemory<byte> content, bool overwrite, CancellationToken cancellationToken)
+    {
+        var stored = _cipher is { } cipher ? cipher.SealFile(FileContext(area, objectId, name), content.Span) : content;
+        await AtomicFile.WriteAsync(_tempDirectory, Path.Combine(directory, StoredFileName(objectId, name)), stored, overwrite, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>A file's content as it is stored: as it is, or sealed in an encrypted repository.</summary>
+    private byte[] SealObjectFile(string area, Guid objectId, string name, byte[] content) =>
+        _cipher is { } cipher ? cipher.SealFile(FileContext(area, objectId, name), content) : content;
+
+    private static string FileContext(string area, Guid objectId, string name) => $"{area}/{objectId:N}/{name}";
+
+    /// <summary>The id a chunk is stored and indexed under: its own, or in an encrypted repository its keyed id.</summary>
+    internal ChunkId StorageId(ChunkId id) => _cipher?.StorageId(id) ?? id;
+
+    private void RecoverObjects(string root, ConcurrentDictionary<Guid, string> objects)
     {
         foreach (var vmDirectory in Directory.EnumerateDirectories(root))
         {
             foreach (var directory in Directory.EnumerateDirectories(vmDirectory))
             {
-                var name = Path.GetFileName(directory);
-                var separator = name.LastIndexOf('_');
-                if (separator < 0 || !Guid.TryParseExact(name[(separator + 1)..], "N", out var id))
+                if (!TryParseObjectName(Path.GetFileName(directory), out var id))
                 {
                     continue;
                 }
@@ -743,7 +882,7 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
     /// </param>
     private async Task CheckChunkHeaderAsync(ChunkId id, Dictionary<PackFile, string?>? checkedPacks, CancellationToken cancellationToken)
     {
-        if (_packs is { } packs && packs.TryLocate(id, out var location))
+        if (_packs is { } packs && packs.TryLocate(StorageId(id), out var location))
         {
             if (location.Pack.Remote && _remote is { } remote)
             {
@@ -765,7 +904,7 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
             try
             {
                 await packs.ReadRangeAsync(location.Pack, location.Offset, packed, cancellationToken).ConfigureAwait(false);
-                var (_, raw, payloadLength) = ChunkCodec.ReadHeader(id, packed);
+                var (_, raw, payloadLength) = ChunkCodec.ReadStoredHeader(id, packed, IsEncrypted);
                 if (ChunkCodec.HeaderSize + payloadLength != location.StoredLength || raw != location.RawLength)
                 {
                     throw new ChunkCorruptException(id, $"header does not match the index (pack '{location.Pack.Path}', offset {location.Offset})");
@@ -803,7 +942,7 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
         }
     }
 
-    private static async Task<RestorePointManifest?> TryReadManifestAsync(string directory, CancellationToken cancellationToken)
+    private async Task<RestorePointManifest?> TryReadManifestAsync(string directory, CancellationToken cancellationToken)
     {
         var path = Path.Combine(directory, ManifestFileName);
         if (!File.Exists(path))
@@ -811,7 +950,9 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
             return null;
         }
 
-        var manifest = JsonSerializer.Deserialize(await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false), CoreJsonContext.Default.RestorePointManifest);
+        var manifest = JsonSerializer.Deserialize(
+            await ReadObjectFileAsync(RestorePointArea, directory, ObjectIdOf(directory), ManifestFileName, cancellationToken).ConfigureAwait(false),
+            CoreJsonContext.Default.RestorePointManifest);
         if (manifest is { FormatVersion: > RestorePointManifest.CurrentFormatVersion })
         {
             throw new NotSupportedException($"Manifest format version {manifest.FormatVersion} is not supported.");
