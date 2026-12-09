@@ -317,7 +317,8 @@ public sealed class RepositoryHost(
     private async Task<LocalDirectoryRepository> OpenObjectStoreAsync(OpenArgs args)
     {
         var (store, cache) = ObjectStore(args.RepositoryId, args.ObjectStore!);
-        var repository = await ObjectStoreRepository.OpenAsync(store, cache, args.ObjectStore!.Options(), CancellationToken.None, _time).ConfigureAwait(false);
+        using var key = KeyFor(args.Encryption, args.Expected);
+        var repository = await ObjectStoreRepository.OpenAsync(store, cache, args.ObjectStore!.Options(), CancellationToken.None, _time, key).ConfigureAwait(false);
         if (args.Expected is { } expected && repository.Info.RepositoryId != expected)
         {
             await repository.DisposeAsync().ConfigureAwait(false);
@@ -359,9 +360,25 @@ public sealed class RepositoryHost(
         }
 
         var (store, cache) = ObjectStore(args.RepositoryId, settings);
-        var repository = import
-            ? await ObjectStoreRepository.OpenAsync(store, cache, settings.Options(), cancellationToken, _time).ConfigureAwait(false)
-            : await ObjectStoreRepository.CreateAsync(store, cache, settings.Options(), cancellationToken, args.ChunkSize, args.CompressionLevel, _time, args.PackTargetSize).ConfigureAwait(false);
+        LocalDirectoryRepository repository;
+        if (import)
+        {
+            repository = await OpenFoundAsync(args.Encryption, key => ObjectStoreRepository.OpenAsync(store, cache, settings.Options(), cancellationToken, _time, key)).ConfigureAwait(false);
+        }
+        else
+        {
+            var setup = args.Encryption?.ToSetup();
+            try
+            {
+                repository = await ObjectStoreRepository.CreateAsync(
+                    store, cache, settings.Options(), cancellationToken, args.ChunkSize, args.CompressionLevel, _time, args.PackTargetSize, setup).ConfigureAwait(false);
+            }
+            finally
+            {
+                setup?.Key.Dispose();
+            }
+        }
+
         repository.RepackUnusedPercent = settings.RepackUnusedPercent;
         _repositories[args.RepositoryId] = new Lazy<Task<LocalDirectoryRepository>>(Task.FromResult(repository));
         _log($"Repository {settings} {(import ? "found and opened" : "created")} (cache {cache}).");
@@ -375,7 +392,8 @@ public sealed class RepositoryHost(
             throw new InvalidOperationException(refusal);
         }
 
-        var repository = await LocalDirectoryRepository.OpenAsync(args.Path, CancellationToken.None, _time).ConfigureAwait(false);
+        using var key = KeyFor(args.Encryption, args.Expected);
+        var repository = await LocalDirectoryRepository.OpenAsync(args.Path, CancellationToken.None, _time, key).ConfigureAwait(false);
         if (args.Expected is { } expected && repository.Info.RepositoryId != expected)
         {
             await repository.DisposeAsync().ConfigureAwait(false);
@@ -411,9 +429,24 @@ public sealed class RepositoryHost(
         // A repository there already is taken over (imported) as it is.
         var path = Path.GetFullPath(args.Path);
         var import = File.Exists(Path.Combine(path, LocalDirectoryRepository.DescriptorFileName));
-        var repository = import
-            ? await LocalDirectoryRepository.OpenAsync(path, cancellationToken, _time).ConfigureAwait(false)
-            : await LocalDirectoryRepository.CreateAsync(path, cancellationToken, args.ChunkSize, args.CompressionLevel, _time, args.PackTargetSize).ConfigureAwait(false);
+        LocalDirectoryRepository repository;
+        if (import)
+        {
+            repository = await OpenFoundAsync(args.Encryption, key => LocalDirectoryRepository.OpenAsync(path, cancellationToken, _time, key)).ConfigureAwait(false);
+        }
+        else
+        {
+            var setup = args.Encryption?.ToSetup();
+            try
+            {
+                repository = await LocalDirectoryRepository.CreateAsync(path, cancellationToken, args.ChunkSize, args.CompressionLevel, _time, args.PackTargetSize, setup).ConfigureAwait(false);
+            }
+            finally
+            {
+                setup?.Key.Dispose();
+            }
+        }
+
         if (_repositories.Values.Any(r => r.IsValueCreated && r.Value.IsCompletedSuccessfully && r.Value.Result.Info.RepositoryId == repository.Info.RepositoryId))
         {
             await repository.DisposeAsync().ConfigureAwait(false);
@@ -606,13 +639,50 @@ public sealed class RepositoryHost(
             ? lazy.Value.Result
             : throw new KeyNotFoundException($"Repository {repositoryId} is not open on this host.");
 
+    /// <summary>
+    /// Opens the repository found where a new one was to be created, with the key sent. That key was derived for the new
+    /// repository's id and cannot open another one: then the repository found says which key it needs
+    /// (<see cref="RepositoryKeyRequiredException"/>), so that the caller can send that one.
+    /// </summary>
+    private static async Task<LocalDirectoryRepository> OpenFoundAsync(RepositoryKeyArgs? encryption, Func<Crypto.RepositoryKey?, Task<LocalDirectoryRepository>> open)
+    {
+        using var key = encryption?.ToKey();
+        try
+        {
+            return await open(key).ConfigureAwait(false);
+        }
+        catch (RepositoryKeyMismatchException ex) when (encryption is not null && ex.RepositoryId != encryption.RepositoryUuid)
+        {
+            return await open(null).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The key sent for the repository, if it is the one for <paramref name="expected"/> (a key derived for another repository cannot open it).</summary>
+    private static Crypto.RepositoryKey? KeyFor(RepositoryKeyArgs? encryption, Guid? expected)
+    {
+        if (encryption is null)
+        {
+            return null;
+        }
+
+        if (expected is { } id && id != encryption.RepositoryUuid)
+        {
+            throw new ArgumentException($"The key sent ({encryption}) is for another repository than {id}.");
+        }
+
+        return encryption.ToKey();
+    }
+
     private static OpenedRepository Describe(LocalDirectoryRepository repository)
     {
         var info = repository.Info;
         var stats = repository.GetStorageStats();
         return new OpenedRepository(
             info.RepositoryId, info.Location, info.ChunkSize, info.Hash, info.Compression, info.CompressionLevel, repository.FormatVersion, repository.PackTargetSize,
-            repository.LooseChunksMayExist, repository.OpenReport, stats.TotalBytes, stats.FreeBytes);
+            repository.LooseChunksMayExist, repository.OpenReport, stats.TotalBytes, stats.FreeBytes)
+        {
+            EncryptionFingerprint = repository.Descriptor.Encryption?.Fingerprint,
+        };
     }
 
     /// <summary>One connection: its lanes, the operations running, and what they hold.</summary>

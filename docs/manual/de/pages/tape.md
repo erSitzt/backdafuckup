@@ -1,7 +1,7 @@
 ---
 routes: [/infrastructure/tape]
 manual: tape
-translated-from: d88f3c3bcea7
+translated-from: fd14ab682217
 ---
 # Tape
 
@@ -21,7 +21,7 @@ Tape und die Tape-Agenten.
 
 ## Administrator {#administrator}
 - **Add library** durchsucht diesen Server, einen Tape-Agenten oder einen Backup-Proxy nach Wechslern und Laufwerken.
-- **Media pools** enthält die Pools und die **Keys**. Laden Sie jede Schlüsseldatei mit **Key file (once)** herunter und
-  bewahren Sie sie getrennt von den Tapes auf.
+- **Media pools** enthält die Pools. Ihre Schlüssel liegen unter **Administration → Settings**, Reiter **Keys**; laden
+  Sie dort jede Schlüsseldatei herunter und bewahren Sie sie getrennt von den Tapes auf.
 - **Add tape job** kopiert Restore-Points von Backup-Jobs in einen Pool. **Tape agents** fügt Linux-Hosts hinzu, deren
   Libraries der Server nicht selbst erreicht.

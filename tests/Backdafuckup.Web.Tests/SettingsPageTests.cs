@@ -53,7 +53,7 @@ public sealed class SettingsPageTests : BunitContext
         Render<MudPopoverProvider>();
         var cut = Render<Settings>();
         cut.WaitForAssertion(() => Assert.Contains("Sign-in through Active Directory", cut.Markup, StringComparison.Ordinal));
-        Assert.Equal(["Active Directory sign-in (on)", "Identity provider sign-in", "Sessions", "Key ring (not exported)", "Updates"], cut.FindAll(".mud-tab").Select(t => t.TextContent.Trim()));
+        Assert.Equal(["Active Directory sign-in (on)", "Identity provider sign-in", "Sessions", "Key ring (not exported)", "Keys", "Updates"], cut.FindAll(".mud-tab").Select(t => t.TextContent.Trim()));
         Assert.Equal("corp.example", cut.Find("input[placeholder='corp.example']").GetAttribute("value"));
 
         cut.FindAll("button").Single(b => b.TextContent.Trim() == "Save").Click();
@@ -90,6 +90,21 @@ public sealed class SettingsPageTests : BunitContext
         Assert.False(Save().HasAttribute("disabled"));
         Save().Click();
         cut.WaitForAssertion(() => Assert.Equal(new UpdateSettingsDto(false, "example/fork"), _api.SavedUpdates));
+    }
+
+    [Fact]
+    public void The_keys_tab_lists_what_uses_each_key_warns_of_undownloaded_key_files_and_names_the_keys_repositories_ask_for()
+    {
+        Render<MudPopoverProvider>();
+        Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/administration/settings?tab=keys");
+        var cut = Render<Settings>();
+        cut.WaitForAssertion(() => Assert.Contains("Vault", cut.Find("[data-testid='keys-tab']").TextContent, StringComparison.Ordinal));
+        var tab = cut.Find("[data-testid='keys-tab']").TextContent;
+        Assert.Contains("pool Weekly, repository Offsite", tab, StringComparison.Ordinal);
+        Assert.Contains("not used", tab, StringComparison.Ordinal);
+        Assert.Contains("Spare: the key file was not downloaded yet", tab, StringComparison.Ordinal);
+        Assert.Contains("need the key(s) 9C1D-0000-0000-0002", cut.Find("[data-testid='keys-wanted']").TextContent, StringComparison.Ordinal);
+        Assert.Single(cut.FindAll("[data-testid='keys-tab'] button"), b => b.TextContent.Contains("Key file (once)", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -143,6 +158,12 @@ public sealed class SettingsPageTests : BunitContext
                 ("GET", "api/sign-in-sources/oidc") => new OidcSettingsDto(false, "Entra ID", string.Empty, string.Empty, null, false, "roles",
                     new Dictionary<string, string>(), null, "https://backup.test/signin-oidc"),
                 ("PUT", "api/sign-in-sources/ad") => ad,
+                ("GET", "api/keys") => new List<TapeKeyDto>
+                {
+                    new(Guid.CreateVersion7(), "Vault", "9C1D-0000-0000-0001", DateTimeOffset.Parse("2026-12-01T08:00:00Z"), true, ["Weekly"]) { Repositories = ["Offsite"] },
+                    new(Guid.CreateVersion7(), "Spare", "9C1D-0000-0000-0003", DateTimeOffset.Parse("2026-12-02T08:00:00Z"), false, []),
+                },
+                ("GET", "api/keys/wanted") => new List<WantedKeyDto> { new("9C1D-0000-0000-0002") },
                 _ => null,
             };
             if (request.Method == HttpMethod.Put && path == "api/settings/updates")

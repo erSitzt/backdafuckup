@@ -27,6 +27,15 @@ public static class RemoteJson
             SqlBackupPinnedException pinned => new RemoteError(nameof(SqlBackupPinnedException), exception.Message) { Id = pinned.SqlBackupId },
             ChunkCorruptException corrupt => new RemoteError(nameof(ChunkCorruptException), corrupt.Reason) { Chunk = ChunkIds.Hex(corrupt.ChunkId) },
             ChunkMissingException missing => new RemoteError(nameof(ChunkMissingException), exception.Message) { Chunk = ChunkIds.Hex(missing.ChunkId) },
+            RepositoryKeyRequiredException required => new RemoteError(nameof(RepositoryKeyRequiredException), exception.Message)
+            {
+                Id = required.RepositoryId, Location = required.Location, Encryption = required.Encryption,
+            },
+            RepositoryKeyMismatchException mismatch => new RemoteError(nameof(RepositoryKeyMismatchException), exception.Message)
+            {
+                Id = mismatch.RepositoryId, Location = mismatch.Location,
+                Encryption = new RepositoryEncryption(string.Empty, mismatch.Fingerprint, string.Empty, 0, 0, 0, string.Empty, string.Empty),
+            },
             _ => new RemoteError(exception.GetType().Name, exception.Message),
         };
 
@@ -45,6 +54,8 @@ public static class RemoteJson
             nameof(SqlBackupPinnedException) when error.Id is { } id => new SqlBackupPinnedException(id),
             nameof(ChunkCorruptException) when error.Chunk is { } chunk => new ChunkCorruptException(ChunkIds.FromHex(chunk), error.Message),
             nameof(ChunkMissingException) when error.Chunk is { } chunk => new ChunkMissingException(ChunkIds.FromHex(chunk), detail: error.Message),
+            nameof(RepositoryKeyRequiredException) when error is { Id: { } id, Encryption: { } encryption } => new RepositoryKeyRequiredException(id, error.Location ?? "?", encryption),
+            nameof(RepositoryKeyMismatchException) when error is { Id: { } id, Encryption: { } encryption } => new RepositoryKeyMismatchException(id, error.Location ?? "?", encryption.Fingerprint),
             nameof(InvalidOperationException) => new InvalidOperationException(error.Message),
             nameof(ArgumentException) => new ArgumentException(error.Message),
             nameof(InvalidDataException) => new InvalidDataException(error.Message),

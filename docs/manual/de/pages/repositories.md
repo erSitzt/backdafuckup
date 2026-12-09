@@ -1,7 +1,7 @@
 ---
 routes: [/infrastructure/repositories]
 manual: repositories#add-a-directory-repository
-translated-from: 30b7490da140
+translated-from: 93d5cba59bc6
 ---
 # Repositories
 
@@ -19,7 +19,8 @@ Scale-out-Repositories, mit ihrem Platz und ihren Restore-Points.
 
 ## Administrator {#administrator}
 - **Add repository** fügt ein Verzeichnis dieses Servers oder eines Backup-Proxys oder einen Ordner eines S3-Buckets
-  hinzu. Ein Verzeichnis, das schon ein Repository enthält, wird mit seinen Restore-Points importiert.
+  hinzu. Ein Verzeichnis, das schon ein Repository enthält, wird mit seinen Restore-Points importiert. **Encryption**
+  verschlüsselt ein neues Repository mit einem Schlüssel unter **Administration → Settings**, Reiter **Keys**.
 - **Add extent (makes it a scale-out repository)…** verteilt ein Repository auf mehrere Volumes.
 - **Remove unreferenced data now** gibt den Platz gelöschter Restore-Points sofort frei.
 - **Remove from the console (data is kept)** vergisst ein Repository; fügen Sie denselben Pfad erneut hinzu, um es zu

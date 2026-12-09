@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 12
-translated-from: bc7a6bd06e0c
+translated-from: 2ffff5f6c45f
 ---
 # S3-Repositories
 
@@ -15,9 +15,10 @@ Dieses Kapitel ist für Administratoren. Sie brauchen die Rolle Administrator, e
 dafür.
 
 > [!WARNING]
-> backdafuckup verschlüsselt die Daten nicht, die es im Bucket speichert. Nur TLS schützt sie auf dem Weg. Die Konsole
-> markiert diese Repositories als **unencrypted at the provider**. Wählen Sie den Anbieter und die Zugriffsregeln des
-> Buckets mit Blick darauf.
+> Wählen Sie einen Schlüssel unter **Encryption**, wenn Sie das Repository hinzufügen: Dann sieht der Anbieter nur die
+> Größen und die Zahl seiner Objekte (siehe [Verschlüsselung](repositories.md#encryption)). Ohne Verschlüsselung liegen
+> die Daten so im Bucket, wie sie sind, und nur TLS schützt sie auf dem Weg; die Konsole markiert ein solches
+> Repository als **unencrypted at the provider**.
 
 ## Bevor Sie beginnen {#before-you-start}
 
@@ -65,8 +66,10 @@ Dienste ohne Regionen akzeptieren jede Region; behalten Sie `us-east-1`.
     geschrieben wird (20 bis 100, Voreinstellung 50). Jedes Neuschreiben lädt die Daten erneut herunter und hoch.
 11. Stellen Sie **Block size**, **Compression level** und **Pack file size** ein wie für ein Verzeichnis (siehe
     [Blockgröße, Kompression und Pack-Größe](repositories.md#block-size-compression-and-pack-size)).
-12. Wählen Sie **Test** und lesen Sie das Ergebnis (siehe unten).
-13. Wählen Sie **Add**.
+12. **Encryption:** ein Schlüssel der [Schlüsselliste](keys.md). Das Formular wählt den ersten Schlüssel; **None** legt
+    die Daten unverschlüsselt beim Anbieter ab.
+13. Wählen Sie **Test** und lesen Sie das Ergebnis (siehe unten).
+14. Wählen Sie **Add**.
 
 Wenn ein Proxy das Repository hält, läuft **Test** trotzdem vom Backup-Server aus. Erreicht der Server den Endpunkt
 nicht, schlägt der Test fehl; legen Sie das Repository trotzdem an: Der Proxy prüft den Bucket erneut, wenn er das

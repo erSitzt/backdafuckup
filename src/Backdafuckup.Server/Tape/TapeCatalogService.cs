@@ -9,14 +9,20 @@ using Microsoft.Extensions.Options;
 namespace Backdafuckup.Server.Tape;
 
 /// <summary>Keys, media pools, tape jobs, sets and copies: what the console edits and lists.</summary>
-public sealed class TapeCatalogService(IDbContextFactory<AppDbContext> dbFactory, CredentialProtector protector, IOptions<TapeOptions> options, TimeProvider time)
+public sealed class TapeCatalogService(
+    IDbContextFactory<AppDbContext> dbFactory, CredentialProtector protector, IOptions<TapeOptions> options, TimeProvider time, RepositoryKeys? repositoryKeys = null)
 {
     public async Task<IReadOnlyList<TapeKeyDto>> KeysAsync(CancellationToken cancellationToken)
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         var keys = await db.TapeKeys.AsNoTracking().OrderBy(k => k.Name).ToListAsync(cancellationToken).ConfigureAwait(false);
         var pools = await db.MediaPools.AsNoTracking().Where(p => p.KeyId != null).Select(p => new { p.KeyId, p.Name }).ToListAsync(cancellationToken).ConfigureAwait(false);
-        return keys.Select(k => new TapeKeyDto(k.Id, k.Name, k.Fingerprint, k.CreatedUtc, k.KeyFileDownloaded, pools.Where(p => p.KeyId == k.Id).Select(p => p.Name).ToList())).ToList();
+        var repositories = await db.Repositories.AsNoTracking().Where(r => r.EncryptionKeyId != null).OrderBy(r => r.Name).Select(r => new { r.EncryptionKeyId, r.Name })
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        return keys.Select(k => new TapeKeyDto(k.Id, k.Name, k.Fingerprint, k.CreatedUtc, k.KeyFileDownloaded, pools.Where(p => p.KeyId == k.Id).Select(p => p.Name).ToList())
+        {
+            Repositories = repositories.Where(r => r.EncryptionKeyId == k.Id).Select(r => r.Name).ToList(),
+        }).ToList();
     }
 
     /// <summary>Derives the key from the passphrase (Argon2id; seconds and 256 MiB) and keeps only the key, protected.</summary>
@@ -31,7 +37,7 @@ public sealed class TapeCatalogService(IDbContextFactory<AppDbContext> dbFactory
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         if (await db.TapeKeys.AnyAsync(k => k.Name == name, cancellationToken).ConfigureAwait(false))
         {
-            throw new TapeRequestException($"A tape key named '{name}' exists already.", StatusCodes.Status409Conflict);
+            throw new TapeRequestException($"A key named '{name}' exists already.", StatusCodes.Status409Conflict);
         }
 
         var (kek, parameters) = request.KeyFile is { Length: > 0 } file ? FromKeyFile(file)
@@ -59,6 +65,7 @@ public sealed class TapeCatalogService(IDbContextFactory<AppDbContext> dbFactory
         db.TapeKeys.Add(key);
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         System.Security.Cryptography.CryptographicOperations.ZeroMemory(kek);
+        repositoryKeys?.Added(fingerprint);
         return new TapeKeyDto(key.Id, key.Name, key.Fingerprint, key.CreatedUtc, key.KeyFileDownloaded, []);
     }
 
@@ -66,7 +73,7 @@ public sealed class TapeCatalogService(IDbContextFactory<AppDbContext> dbFactory
     {
         if (passphrase is not { Length: >= 12 })
         {
-            throw new TapeRequestException("The passphrase needs at least 12 characters. Without it (or the key file) nothing on the tapes can be read.");
+            throw new TapeRequestException("The passphrase needs at least 12 characters. Without it (or the key file) nothing encrypted with the key can be read.");
         }
 
         var parameters = new TapeKdfParameters(options.Value.KdfMemoryKiB, options.Value.KdfIterations, options.Value.KdfParallelism, System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
@@ -82,11 +89,14 @@ public sealed class TapeCatalogService(IDbContextFactory<AppDbContext> dbFactory
         }
         catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidDataException or FormatException)
         {
-            throw new TapeRequestException($"This is not a readable tape key file: {ex.Message}");
+            throw new TapeRequestException($"This is not a readable key file: {ex.Message}");
         }
     }
 
-    /// <summary>An existing key from its passphrase: tried with the parameters of every key the tapes' labels name that is not here.</summary>
+    /// <summary>
+    /// An existing key from its passphrase: tried with the parameters of every key that the tapes' labels name, or that an
+    /// encrypted repository asked for (spec 2026-12-09-2316), and that is not here.
+    /// </summary>
     private async Task<(byte[] Kek, TapeKdfParameters Parameters)> FromTapesAsync(AppDbContext db, string? passphrase, CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(passphrase))
@@ -97,12 +107,16 @@ public sealed class TapeCatalogService(IDbContextFactory<AppDbContext> dbFactory
         var here = await db.TapeKeys.Select(k => k.Fingerprint).ToListAsync(cancellationToken).ConfigureAwait(false);
         var named = (await db.TapeMedia.Where(m => m.LabelEncryption != null).Select(m => m.LabelEncryption!).Distinct().ToListAsync(cancellationToken).ConfigureAwait(false))
             .Select(json => Backdafuckup.Tape.Format.TapeJson.Deserialize<Backdafuckup.Tape.Format.TapeLabelEncryption>(System.Text.Encoding.UTF8.GetBytes(json)))
+            .Select(e => (e.Fingerprint, e.MemoryKiB, e.Iterations, e.Parallelism, e.Salt))
+            .Concat((repositoryKeys?.Wanted ?? []).Select(e => (e.Fingerprint, e.MemoryKiB, e.Iterations, e.Parallelism, e.Salt)))
             .Where(e => !here.Contains(e.Fingerprint))
             .DistinctBy(e => e.Fingerprint)
             .ToList();
         if (named.Count == 0)
         {
-            throw new TapeRequestException("No tape read here names a key this server does not have. Read the tapes' labels first (Rebuild catalog, or Read its label), or add the key by its key file.");
+            throw new TapeRequestException(
+                "No tape read here and no repository added here names a key this server does not have. Read the tapes' labels first (Rebuild catalog, or Read its label), " +
+                "or add the encrypted repository first (it says which key it needs), or add the key by its key file.");
         }
 
         foreach (var encryption in named)
@@ -117,7 +131,7 @@ public sealed class TapeCatalogService(IDbContextFactory<AppDbContext> dbFactory
             System.Security.Cryptography.CryptographicOperations.ZeroMemory(kek);
         }
 
-        throw new TapeRequestException($"The passphrase matches none of the keys the tapes here name ({string.Join(", ", named.Select(e => e.Fingerprint))}).");
+        throw new TapeRequestException($"The passphrase matches none of the keys the tapes and repositories here name ({string.Join(", ", named.Select(e => e.Fingerprint))}).");
     }
 
     /// <summary>The key file, once: afterwards only the passphrase can bring the key to another server.</summary>
@@ -125,7 +139,7 @@ public sealed class TapeCatalogService(IDbContextFactory<AppDbContext> dbFactory
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         var key = await db.TapeKeys.FirstOrDefaultAsync(k => k.Id == keyId, cancellationToken).ConfigureAwait(false)
-            ?? throw new TapeRequestException($"Tape key {keyId} does not exist.", StatusCodes.Status404NotFound);
+            ?? throw new TapeRequestException($"Key {keyId} does not exist.", StatusCodes.Status404NotFound);
         if (key.KeyFileDownloaded)
         {
             throw new TapeRequestException($"The key file of {key.Name} was downloaded already; it is offered once.", StatusCodes.Status409Conflict);
@@ -141,7 +155,14 @@ public sealed class TapeCatalogService(IDbContextFactory<AppDbContext> dbFactory
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         var key = await db.TapeKeys.FirstOrDefaultAsync(k => k.Id == keyId, cancellationToken).ConfigureAwait(false)
-            ?? throw new TapeRequestException($"Tape key {keyId} does not exist.", StatusCodes.Status404NotFound);
+            ?? throw new TapeRequestException($"Key {keyId} does not exist.", StatusCodes.Status404NotFound);
+        if (await db.Repositories.Where(r => r.EncryptionKeyId == keyId).Select(r => r.Name).OrderBy(n => n).ToListAsync(cancellationToken).ConfigureAwait(false) is { Count: > 0 } encrypted)
+        {
+            throw new TapeRequestException(
+                $"Key {key.Name} ({key.Fingerprint}) encrypts the repositories {string.Join(", ", encrypted)}; without it they cannot be read. Remove them first.",
+                StatusCodes.Status409Conflict);
+        }
+
         if (await db.MediaPools.AnyAsync(p => p.KeyId == keyId, cancellationToken).ConfigureAwait(false)
             || await db.MediaSets.AnyAsync(s => s.KeyFingerprint == key.Fingerprint && s.State != MediaSetState.Expired && s.State != MediaSetState.Overwritten, cancellationToken).ConfigureAwait(false))
         {

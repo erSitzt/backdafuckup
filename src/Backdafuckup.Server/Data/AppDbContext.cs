@@ -438,6 +438,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
                 v => v == null ? null : JsonSerializer.Serialize(v, JsonSerializerOptions.Default),
                 v => v == null ? null : JsonSerializer.Deserialize<ObjectStoreSettings>(v, JsonSerializerOptions.Default));
             e.HasOne(x => x.Credential).WithMany().HasForeignKey(x => x.CredentialId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<TapeKeyEntity>().WithMany().HasForeignKey(x => x.EncryptionKeyId).OnDelete(DeleteBehavior.Restrict);
+            e.Property(x => x.EncryptionFingerprint).HasMaxLength(32);
         });
 
         builder.Entity<ChainPlacementEntity>(e =>

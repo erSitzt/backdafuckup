@@ -204,7 +204,8 @@ public sealed class RepositoryManager(
     Microsoft.Extensions.Logging.ILogger<RepositoryManager> logger,
     Proxies.ProxyRepositoryChannels? proxyRepositories = null,
     Proxies.ProxyAgents? proxyAgents = null,
-    ObjectStoreRepositories? objectStores = null) : IAsyncDisposable
+    ObjectStoreRepositories? objectStores = null,
+    RepositoryKeys? keys = null) : IAsyncDisposable
 {
     /// <summary>Why a repository at <paramref name="path"/> on the proxy cannot be used now, as its repository disks say; null: nothing known against it.</summary>
     public string? ProxyDiskProblem(Guid proxyId, string path) => proxyAgents?.RepositoryDiskProblem(proxyId, path);
@@ -376,6 +377,56 @@ public sealed class RepositoryManager(
             throw new RepositoryUnavailableException(MaintenanceReason(entity, scaleOut));
         }
 
+        // Encrypted (spec 2026-12-09-2316): its key from the key list, derived for it. A repository the catalog does not
+        // know as encrypted (imported before its key was added) asks for its key, which is then looked up by fingerprint.
+        var what = entity.HostProxyId is null ? $"{entity.Name} ({entity.Path})" : $"{entity.Name} ({entity.Path} on a proxy)";
+        Backdafuckup.Storage.Remote.RepositoryKeyArgs? encryption = null;
+        if (entity.EncryptionKeyId is { } keyId)
+        {
+            if (keys is null)
+            {
+                throw new RepositoryUnavailableException($"{what} is encrypted, and this server has no key list.");
+            }
+
+            try
+            {
+                encryption = await keys.ArgsAsync(keyId, entity.RepositoryUuid, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (KeyNotFoundException ex)
+            {
+                throw new RepositoryUnavailableException($"{what} is encrypted with the key {entity.EncryptionFingerprint}: {ex.Message}");
+            }
+        }
+
+        try
+        {
+            return await OpenWithAsync(db, entity, encryption).ConfigureAwait(false);
+        }
+        catch (RepositoryKeyRequiredException ex) when (encryption is null && keys is not null)
+        {
+            if (await keys.ByFingerprintAsync(ex.Encryption.Fingerprint, ex.RepositoryId, CancellationToken.None).ConfigureAwait(false) is not { } found)
+            {
+                throw new RepositoryUnavailableException(keys.Want(ex.Encryption, what));
+            }
+
+            entity.EncryptionKeyId = found.KeyId;
+            entity.EncryptionFingerprint = ex.Encryption.Fingerprint;
+            await db.SaveChangesAsync().ConfigureAwait(false);
+            logger.LogInformation("Repository {Name} ({Path}) is encrypted with the key {Fingerprint}, found in the key list.", entity.Name, entity.Path, ex.Encryption.Fingerprint);
+            return await OpenWithAsync(db, entity, found.Args).ConfigureAwait(false);
+        }
+        catch (RepositoryKeyRequiredException ex)
+        {
+            throw new RepositoryUnavailableException($"{what}: {ex.Message}");
+        }
+        catch (RepositoryKeyMismatchException ex)
+        {
+            throw new RepositoryUnavailableException($"{what}: {ex.Message}");
+        }
+    }
+
+    private async Task<IBackupRepository> OpenWithAsync(AppDbContext db, BackupRepositoryEntity entity, Backdafuckup.Storage.Remote.RepositoryKeyArgs? encryption)
+    {
         // A repository on a backup proxy (spec 2026-11-24-1246): only its agent opens it; it is reached through the proxy.
         if (entity.HostProxyId is { } proxyId)
         {
@@ -395,15 +446,21 @@ public sealed class RepositoryManager(
                 objectStoreArgs = ObjectStoreRepositories.Args(objectStore, credential.Username, objectStores.Unprotect(credential), proxyId, proxyName);
             }
 
+            if (encryption is not null && proxyAgents?.Connected().FirstOrDefault(p => p.Id == proxyId) is { } connected
+                && !connected.Capabilities.Contains(Core.Proxies.ProxyCapabilities.RepositoryEncryption, StringComparer.Ordinal))
+            {
+                throw new RepositoryUnavailableException($"{entity.Name} ({entity.Path}) is encrypted; the agent of proxy {proxyName} cannot open encrypted repositories yet. Update the agent.");
+            }
+
             var remote = new Backdafuckup.Storage.Remote.RemoteRepository(
                 entity.Id, entity.Path, entity.RepositoryUuid, () => channels.Caller(proxyId), $"proxy {proxyName}", options.Value.RepackUnusedPercent,
                 entity.Kind == RepositoryKind.ObjectStore ? Math.Min(options.Value.RepackMaxBytesPerRun, ObjectStoreRepackMaxBytesPerRun) : options.Value.RepackMaxBytesPerRun,
-                proxyId, objectStoreArgs);
+                proxyId, objectStoreArgs, encryption);
             try
             {
                 await remote.EnsureOpenAsync(CancellationToken.None).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException or KeyNotFoundException)
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or KeyNotFoundException && ex is not (RepositoryKeyRequiredException or RepositoryKeyMismatchException))
             {
                 throw new RepositoryUnavailableException($"{entity.Name} on proxy {proxyName} ({entity.Path}) cannot be reached: {ex.Message}");
             }
@@ -429,16 +486,19 @@ public sealed class RepositoryManager(
 
             try
             {
-                repository = await stores.OpenAsync(entity, credential, CancellationToken.None).ConfigureAwait(false);
+                using var key = encryption?.ToKey();
+                repository = await stores.OpenAsync(entity, credential, CancellationToken.None, key: key).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or NotSupportedException or System.Security.Cryptography.CryptographicException)
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or NotSupportedException or System.Security.Cryptography.CryptographicException
+                && ex is not (RepositoryKeyRequiredException or RepositoryKeyMismatchException))
             {
                 throw new RepositoryUnavailableException($"{entity.Name} ({entity.Path}) cannot be opened: {ex.Message}");
             }
         }
         else
         {
-            repository = await LocalDirectoryRepository.OpenAsync(entity.Path, CancellationToken.None, time).ConfigureAwait(false);
+            using var key = encryption?.ToKey();
+            repository = await LocalDirectoryRepository.OpenAsync(entity.Path, CancellationToken.None, time, key).ConfigureAwait(false);
         }
 
         if (repository.Info.RepositoryId != entity.RepositoryUuid)

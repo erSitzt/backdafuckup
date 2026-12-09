@@ -60,7 +60,7 @@ public sealed partial class ApiIntegrationTests
         // The key again: a wrong passphrase matches none; the right one finds how the tape's key was made; so does the key file.
         var wrong = await client.PostAsJsonAsync("/api/tape/keys", new CreateTapeKeyDto("Vault", "not the passphrase", Existing: true), Ct);
         Assert.Equal(HttpStatusCode.BadRequest, wrong.StatusCode);
-        Assert.Contains($"matches none of the keys the tapes here name ({key.Fingerprint})", await wrong.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Contains($"matches none of the keys the tapes and repositories here name ({key.Fingerprint})", await wrong.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         var byPassphrase = await Read<TapeKeyDto>(client.PostAsJsonAsync("/api/tape/keys", new CreateTapeKeyDto("Vault", "correct horse battery staple", Existing: true), Ct));
         Assert.Equal((key.Fingerprint, false), (byPassphrase.Fingerprint, byPassphrase.KeyFileDownloaded));
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/tape/keys/{byPassphrase.Id}", Ct)).StatusCode);

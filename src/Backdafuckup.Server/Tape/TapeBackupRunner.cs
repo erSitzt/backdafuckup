@@ -64,6 +64,19 @@ public sealed class TapeBackupRunner(
         }
 
         log.Info($"{points.Count} restore point(s) and {sqlBackups.Count} SQL Server backup(s) to copy into set {set.Id} of pool {pool.Name} ({string.Join(", ", points.Select(p => p.VmName).Concat(sqlBackups.Select(s => s.VmName)).Distinct())}).");
+        if (pool.Encryption == TapeEncryption.None)
+        {
+            // Encrypted data leaving encryption is said once per run (spec 2026-12-09-2316).
+            var sourceIds = points.Select(p => p.RepositoryId).Concat(sqlBackups.Select(s => s.RepositoryId)).Distinct().ToList();
+            await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+            var encrypted = await db.Repositories.AsNoTracking().Where(r => sourceIds.Contains(r.Id) && r.EncryptionFingerprint != null).Select(r => r.Name)
+                .ToListAsync(cancellationToken).ConfigureAwait(false);
+            if (encrypted.Count > 0)
+            {
+                log.Warning($"Restore points of the encrypted repositories {string.Join(", ", encrypted)} go onto tapes of pool {pool.Name}, which does not encrypt: there they are unencrypted.");
+            }
+        }
+
         var holder = $"Tape job {job.Name}";
         var drive = library.Drives.OrderBy(d => d.ElementAddress).First();
         foreach (var candidate in library.Drives.OrderBy(d => d.ElementAddress))

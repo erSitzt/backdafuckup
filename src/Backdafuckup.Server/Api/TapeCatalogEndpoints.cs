@@ -9,19 +9,29 @@ namespace Backdafuckup.Server.Api;
 /// <summary>Tape keys, media pools, sets, tape jobs and copies (restore points on tape), and bringing copies back.</summary>
 public static class TapeCatalogEndpoints
 {
-    public static void MapTapeCatalogEndpoints(this IEndpointRouteBuilder app)
+    private static void MapKeys(RouteGroupBuilder group)
     {
-        var tape = app.MapGroup("/api/tape");
-
-        tape.MapGet("/keys", async (TapeCatalogService catalog, CancellationToken ct) => Results.Ok(await catalog.KeysAsync(ct)));
-        tape.MapPost("/keys", (CreateTapeKeyDto request, TapeCatalogService catalog, CancellationToken ct) => Run(async () => Results.Ok(await catalog.CreateKeyAsync(request, ct))));
-        tape.MapPost("/keys/{id:guid}/file", (Guid id, TapeCatalogService catalog, CancellationToken ct) => Run(async () =>
-            Results.File(Backdafuckup.Tape.Format.TapeJson.Serialize(await catalog.TakeKeyFileAsync(id, ct)), "application/json", $"bdfu-tape-key-{id:N}.json")));
-        tape.MapDelete("/keys/{id:guid}", (Guid id, TapeCatalogService catalog, CancellationToken ct) => Run(async () =>
+        group.MapGet("/keys", async (TapeCatalogService catalog, CancellationToken ct) => Results.Ok(await catalog.KeysAsync(ct)));
+        group.MapPost("/keys", (CreateTapeKeyDto request, TapeCatalogService catalog, CancellationToken ct) => Run(async () => Results.Ok(await catalog.CreateKeyAsync(request, ct))));
+        group.MapPost("/keys/{id:guid}/file", (Guid id, TapeCatalogService catalog, CancellationToken ct) => Run(async () =>
+            Results.File(Backdafuckup.Tape.Format.TapeJson.Serialize(await catalog.TakeKeyFileAsync(id, ct)), "application/json", $"bdfu-key-{id:N}.json")));
+        group.MapDelete("/keys/{id:guid}", (Guid id, TapeCatalogService catalog, CancellationToken ct) => Run(async () =>
         {
             await catalog.DeleteKeyAsync(id, ct);
             return Results.NoContent();
         }));
+    }
+
+    public static void MapTapeCatalogEndpoints(this IEndpointRouteBuilder app)
+    {
+        var tape = app.MapGroup("/api/tape");
+
+        // The shared key list (spec 2026-12-09-2316): keys of tape pools and of encrypted repositories. /api/tape/keys
+        // is the older name of the same endpoints.
+        MapKeys(app.MapGroup("/api"));
+        MapKeys(tape);
+        app.MapGet("/api/keys/wanted", (RepositoryKeys keys) => Results.Ok(keys.Wanted.Select(e => new WantedKeyDto(e.Fingerprint)).ToList()))
+            .WithDescription("Keys that repositories asked for and that are not in the key list (their fingerprints); adding one by its passphrase tries them.");
 
         tape.MapGet("/pools", async (TapeCatalogService catalog, CancellationToken ct) => Results.Ok(await catalog.PoolsAsync(ct)));
         tape.MapPost("/pools", (MediaPoolRequestDto request, TapeCatalogService catalog, CancellationToken ct) => Run(async () => Results.Ok(await catalog.SavePoolAsync(null, request, ct))));

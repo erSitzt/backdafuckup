@@ -20,13 +20,13 @@
             provider on the internet, or a service of your own). If the directory or the bucket's folder already contains a
             backdafuckup repository, it is imported together with its <Term Key="restore-point">restore points</Term>.
         </Hint>
-        <MudRadioGroup T="bool" @bind-Value="_onObjectStore" Class="mb-2">
+        <MudRadioGroup T="bool" @bind-Value="OnObjectStore" Class="mb-2">
             <MudRadio T="bool" Value="false" Color="Color.Primary">Directory</MudRadio>
             <MudRadio T="bool" Value="true" Color="Color.Primary">S3-compatible object storage</MudRadio>
         </MudRadioGroup>
         <MudGrid>
             <MudItem xs="12" md="4"><MudTextField @bind-Value="_name" Label="Name" Variant="Variant.Outlined" /></MudItem>
-            @if (!_onObjectStore)
+            @if (!OnObjectStore)
             {
                 <MudItem xs="12" md="4"><RepositoryHostSelect @bind-Value="_hostProxyId" Hosts="_hosts" /></MudItem>
                 <MudItem xs="12" md="4"><MudTextField @bind-Value="_path" Label="@(_hostProxyId is null ? "Path" : "Path on the proxy")" Variant="Variant.Outlined"
@@ -57,6 +57,25 @@
                     <MudSelectItem T="int" Value="16">16 MiB (small repositories)</MudSelectItem>
                 </MudSelect>
             </MudItem>
+            <MudItem xs="12" md="4">
+                <MudSelect T="Guid?" @bind-Value="_encryptionKeyId" Label="Encryption" Variant="Variant.Outlined" data-testid="repository-encryption"
+                           HelperText="Fixed when the repository is created. Encrypted, its data and names are unreadable without the key.">
+                    <MudSelectItem T="Guid?" Value="@((Guid?)null)">None</MudSelectItem>
+                    @foreach (var key in _keyList)
+                    {
+                        <MudSelectItem T="Guid?" Value="@((Guid?)key.Id)">@key.Name (@key.Fingerprint)</MudSelectItem>
+                    }
+                </MudSelect>
+                <MudLink Href="administration/settings?tab=keys" Typo="Typo.caption">@(_keyList.Count == 0 ? "Create a key first (Settings → Keys)…" : "New key…")</MudLink>
+            </MudItem>
+            @if (OnObjectStore && _encryptionKeyId is null)
+            {
+                <MudItem xs="12">
+                    <MudAlert Severity="Severity.Warning" Dense="true">
+                        Without encryption the provider stores your data as it is: contents, machine names and times. Choose a key unless the storage is your own.
+                    </MudAlert>
+                </MudItem>
+            }
         </MudGrid>
         <div class="d-flex gap-2 mt-4">
             <MudButton OnClick="@(() => _adding = false)">Cancel</MudButton>
@@ -253,7 +272,16 @@ else
                                 <td><StateChip State="@r.State" /></td>
                                 <td class="c-560"><CapacityBar Repository="r" /></td>
                                 <td class="c-760 num">@r.RestorePoints<span class="cell-sub">@Fmt.Bytes(r.LogicalBytes) of VM disks</span></td>
-                                <td class="c-950"><span class="mini-chip warning" title="Its data lies at the provider unencrypted; only TLS protects it on the way. Encryption follows in a later version.">unencrypted at the provider</span></td>
+                                <td class="c-950">
+                                    @if (r.EncryptionFingerprint is null)
+                                    {
+                                        <span class="mini-chip warning" title="Its data lies at the provider unencrypted; only TLS protects it on the way. To encrypt it, copy its restore points into a new repository with a key.">unencrypted at the provider</span>
+                                    }
+                                    else
+                                    {
+                                        @Encryption(r)
+                                    }
+                                </td>
                                 <td class="c-1100">from @store.RepackUnusedPercent % unused<span class="cell-sub">@(store.MinRepackAgeDays > 0 ? $"after {store.MinRepackAgeDays} days" : "at once")</span></td>
                                 <td class="repo-actions">@Actions(r)</td>
                             </tr>
@@ -302,7 +330,7 @@ else
                                         <td><ExtentStateChips Extent="extent" /></td>
                                         <td class="c-560"><CapacityBar Repository="extent" /></td>
                                         <td class="c-760 num">@extent.RestorePoints<span class="cell-sub">@extent.Chains chain(s)</span></td>
-                                        <td class="c-950">@(extent.Format == 2 ? "Pack files" : extent.Format == 1 ? "One file per chunk" : "")</td>
+                                        <td class="c-950">@(extent.Format >= 2 ? "Pack files" : extent.Format == 1 ? "One file per chunk" : "")</td>
                                         <td class="repo-actions"><ExtentMenu Extent="extent" Changed="LoadAsync" /></td>
                                     </tr>
                                 }
@@ -400,16 +428,29 @@ else
             <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="@(() => RemoveAsync(context))">Remove from the console (data is kept)</MudMenuItem>
         </MudMenu>;
 
+    /// <summary>Whether a repository is encrypted, and with which key.</summary>
+    private RenderFragment Encryption(RepositoryDto context) => @<span>
+        @if (context.EncryptionFingerprint is { } fingerprint)
+        {
+            <span class="mini-chip success" title="@($"Encrypted with the key {fingerprint}: without it, its data and names are unreadable.")" data-testid="chip-encrypted">encrypted</span><span class="cell-sub mono">@fingerprint</span>
+        }
+    </span>;
+
     /// <summary>How a repository stores its chunks.</summary>
     private RenderFragment Storage(RepositoryDto context) => @<span>
         @if (context.Format == 2)
         {
             <span>Pack files</span><span class="cell-sub">@Fmt.Bytes(context.PackSize) each@(context.PackingUnfinished ? ", packing old chunks" : "")</span>
         }
+        else if (context.Format == 3)
+        {
+            <span>Pack files</span><span class="cell-sub">@Fmt.Bytes(context.PackSize) each</span>
+        }
         else if (context.Format == 1)
         {
             <span>One file per chunk</span><span class="cell-sub">convert to pack files</span>
         }
+        @Encryption(context)
     </span>;
 
     private List<RepositoryDto>? _items;
@@ -430,6 +471,22 @@ else
     private string _extentPath = string.Empty;
     private Guid? _extentHost;
     private bool _onObjectStore;
+    private List<TapeKeyDto> _keyList = [];
+    private Guid? _encryptionKeyId;
+
+    // Data at a provider is encrypted by default when a key exists (spec 2026-12-09-2316).
+    private bool OnObjectStore
+    {
+        get => _onObjectStore;
+        set
+        {
+            _onObjectStore = value;
+            if (value && _encryptionKeyId is null && _keyList.Count > 0)
+            {
+                _encryptionKeyId = _keyList[0].Id;
+            }
+        }
+    }
     private Guid? _s3Host;
     private ObjectStoreForm _objectStore = new();
     private RepositoryDto? _editingStore;
@@ -474,7 +531,16 @@ else
     private async Task StartAddingAsync()
     {
         _adding = true;
+        _encryptionKeyId = null;
         await LoadProxiesAsync();
+        try
+        {
+            _keyList = await Api.GetAsync<List<TapeKeyDto>>("api/keys");
+        }
+        catch (ApiException)
+        {
+            _keyList = [];
+        }
     }
 
     private async Task LoadAsync()
@@ -508,8 +574,9 @@ else
         {
             await Api.PostAsync("api/repositories", new CreateRepositoryDto
             {
-                Name = _name.Trim(), Path = _onObjectStore ? string.Empty : _path.Trim(), ChunkSizeKiB = _chunkKiB, CompressionLevel = _compression, MaxConcurrentTasks = _maxTasks,
-                PackSizeMiB = _packMiB, HostProxyId = _onObjectStore ? _s3Host : _hostProxyId, ObjectStore = _onObjectStore ? _objectStore.ToRequest() : null,
+                Name = _name.Trim(), Path = OnObjectStore ? string.Empty : _path.Trim(), ChunkSizeKiB = _chunkKiB, CompressionLevel = _compression, MaxConcurrentTasks = _maxTasks,
+                PackSizeMiB = _packMiB, HostProxyId = OnObjectStore ? _s3Host : _hostProxyId, ObjectStore = OnObjectStore ? _objectStore.ToRequest() : null,
+                EncryptionKeyId = _encryptionKeyId,
             });
             Snackbar.Add($"Repository {_name} added.", Severity.Success);
             _adding = false;

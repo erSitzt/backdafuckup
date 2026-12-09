@@ -2,7 +2,7 @@
 audience: [administrator, operator, restore-operator]
 group: back-up
 order: 40
-translated-from: 3831d7954913
+translated-from: bcb11436d685
 ---
 # Tape
 
@@ -213,25 +213,18 @@ abgeschlossene Set wird für die Aufbewahrung des Pools behalten.
 
 Ein Schlüssel entsteht aus einer Passphrase, die nie gespeichert wird. Der Server behält nur den daraus abgeleiteten
 Schlüssel und zeigt seinen Fingerabdruck. Jedes Set bekommt daraus einen eigenen Schlüssel, und das Label jedes Tapes
-nennt den Fingerabdruck.
-
-Einen Schlüssel anlegen (Rolle Administrator):
-
-1. Öffnen Sie den Reiter **Media pools**. Wählen Sie unter **Keys** **New key**.
-2. Geben Sie einen **Key name** ein, die Passphrase unter **Passphrase** und noch einmal unter **Again**.
-3. Wählen Sie **Create key**.
-4. Wählen Sie **Key file (once)** und bewahren Sie die Datei getrennt von den Tapes auf. Die Konsole bietet sie nur
-   einmal an.
+nennt den Fingerabdruck. Tape-Pools und Repositories teilen sich eine Liste von Schlüsseln, unter
+**Administration → Settings**, Reiter **Keys**: siehe [Einen Schlüssel anlegen](keys.md#create-a-key). Laden Sie die
+Schlüsseldatei einmal herunter und bewahren Sie sie getrennt von den Tapes auf.
 
 > [!WARNING]
 > Ohne die Passphrase oder die Schlüsseldatei lassen sich verschlüsselte Tapes nicht lesen, auch nicht von
 > backdafuckup. Bewahren Sie beide sicher und getrennt von den Tapes auf.
 
-Um Tapes eines anderen Servers zu lesen, oder nach einer verlorenen Datenbank, wählen Sie
-**Existing key (tapes of another server, or after a lost database)**. Fügen Sie den Inhalt der Schlüsseldatei ein oder
-geben Sie die Passphrase ein, und wählen Sie **Add key**. Eine Passphrase funktioniert erst, nachdem die Labels der
-Tapes hier gelesen wurden (mit **Read its label** oder einem Neuaufbau des Katalogs), denn das Label sagt, wie der
-Schlüssel entstanden ist.
+Um Tapes eines anderen Servers zu lesen, oder nach einer verlorenen Datenbank, fügen Sie ihren Schlüssel als
+vorhandenen Schlüssel hinzu (siehe [Einen vorhandenen Schlüssel hinzufügen](keys.md#add-an-existing-key)). Eine
+Passphrase funktioniert erst, nachdem die Labels der Tapes hier gelesen wurden (mit **Read its label** oder einem
+Neuaufbau des Katalogs), denn das Label sagt, wie der Schlüssel entstanden ist.
 
 Ein Schlüssel lässt sich nicht entfernen, solange ein Pool oder ein behaltenes Set ihn verwendet.
 

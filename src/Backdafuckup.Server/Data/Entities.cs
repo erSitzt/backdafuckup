@@ -419,6 +419,15 @@ public sealed class BackupRepositoryEntity
     public Guid? CredentialId { get; set; }
 
     public Credential? Credential { get; set; }
+
+    /// <summary>
+    /// The key it is encrypted with (spec 2026-12-09-2316), from the shared key list; the key cannot be deleted while a
+    /// repository uses it. For a scale-out row: the key every extent is encrypted with (each derives its own).
+    /// </summary>
+    public Guid? EncryptionKeyId { get; set; }
+
+    /// <summary>The fingerprint of that key, as the repository's repo.json names it; null: not encrypted.</summary>
+    public string? EncryptionFingerprint { get; set; }
 }
 
 public enum ScheduleKind

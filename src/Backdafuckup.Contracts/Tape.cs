@@ -120,15 +120,23 @@ public sealed record CreateTapeAgentDto(string Name);
 public sealed record TapeAgentSecretDto(TapeAgentDto Agent, string EnvironmentFile);
 
 
-/// <summary>A tape key: only its fingerprint is ever shown.</summary>
+/// <summary>A key of the shared key list (tape pools and encrypted repositories): only its fingerprint is ever shown.</summary>
 /// <param name="Pools">Pools that encrypt with it.</param>
-public sealed record TapeKeyDto(Guid Id, string Name, string Fingerprint, DateTimeOffset CreatedUtc, bool KeyFileDownloaded, IReadOnlyList<string> Pools);
+public sealed record TapeKeyDto(Guid Id, string Name, string Fingerprint, DateTimeOffset CreatedUtc, bool KeyFileDownloaded, IReadOnlyList<string> Pools)
+{
+    /// <summary>Repositories encrypted with it (spec 2026-12-09-2316).</summary>
+    public IReadOnlyList<string> Repositories { get; init; } = [];
+}
 
 /// <summary>
 /// A new key from a passphrase (at least 12 characters; never stored), or an existing one: from its key file (its text),
-/// or with <paramref name="Existing"/> from its passphrase and the parameters a tape's label names (read the label first).
+/// or with <paramref name="Existing"/> from its passphrase and the parameters a tape's label or an encrypted repository
+/// names (read the label, or add the repository, first).
 /// </summary>
 public sealed record CreateTapeKeyDto(string Name, string? Passphrase, string? KeyFile = null, bool Existing = false);
+
+/// <summary>A key a repository asked for that is not in the key list (spec 2026-12-09-2316): only its fingerprint.</summary>
+public sealed record WantedKeyDto(string Fingerprint);
 
 /// <param name="NewSet"><c>EveryRun</c>, <c>Daily</c>, <c>Weekly</c>, <c>Monthly</c> or <c>Never</c>.</param>
 /// <param name="RetentionDays">How long a set is kept after it closed; null for ever.</param>

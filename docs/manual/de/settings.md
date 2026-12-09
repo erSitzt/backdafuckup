@@ -2,13 +2,14 @@
 audience: [administrator]
 group: administration
 order: 50
-translated-from: fa2ff53ea344
+translated-from: ca65140aa657
 ---
 # Einstellungen
 
 **Administration → Settings** enthält Einstellungen des ganzen Servers, die Sie in der Konsole ändern: die Anmeldung
 über Active Directory, die Anmeldung über einen Identity Provider, die Datenpfad-Zahlen von Sessions, den Export des
-Schlüsselbunds des Servers und die Suche nach neuen Versionen. Sie brauchen die Rolle Administrator.
+Schlüsselbunds des Servers, die Schlüssel von Tape-Pools und Repositories und die Suche nach neuen Versionen. Sie
+brauchen die Rolle Administrator.
 
 Die Benutzer selbst, ihre Rollen und die Objektgruppen stehen unter **Users & Roles** (siehe
 [Benutzer, Rollen und Anmeldung](users-and-roles.md)). Einstellungen, die der Server beim Start liest, etwa Ports,
@@ -62,6 +63,11 @@ Die Kosten der Updates sind eine eigene Metrik (siehe [Monitoring mit Prometheus
 Der Reiter **Key ring** exportiert den Schlüsselbund des Servers in eine mit einer Passphrase verschlüsselte Datei und
 zeigt, ob der letzte Export noch jeden Schlüssel enthält. Siehe
 [Den Schlüsselbund exportieren](server.md#export-the-key-ring).
+
+## Schlüssel {#keys}
+
+Der Reiter **Keys** enthält die Schlüssel, die Tape-Pools und Repositories verschlüsseln: einen Schlüssel anlegen, seine
+Schlüsseldatei einmal herunterladen und den Schlüssel eines anderen Servers hinzufügen. Siehe [Schlüssel](keys.md).
 
 ## Updates {#updates}
 

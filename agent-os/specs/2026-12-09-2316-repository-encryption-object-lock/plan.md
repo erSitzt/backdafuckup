@@ -310,3 +310,15 @@ Where the code differs from the design above, and why.
     whose sealed bytes then fail to open, which the read path reports as damaged. To revisit with Object Lock (P6).
   - **Ids:** inside the repository only keyed ids are used for packs (prefixes, trailers, segments, stripes, protection,
     GC marks). BDIX, trees and SQL indexes keep plain ids inside their encrypted files.
+- **P3 (2026-12-10):**
+  - **No `RepoOp.Describe`:** a create that finds an encrypted repository at its location (on the server or on a proxy)
+    answers with `RepositoryKeyRequiredException`, which carries the descriptor's encryption block across the remote
+    protocol. The server looks the key up by fingerprint and creates again with it; without one it answers 409 with the
+    fingerprint. One round trip less, and no operation that reads a repository without opening it.
+  - **Wanted keys live in memory:** the KDF parameters of repositories that asked for a key are kept by the running
+    server only (bounded and checked for plausibility, as `repo.json` is untrusted). After a restart, adding the
+    repository again asks again.
+  - **A catalogued repository without its key** (catalog restored without keys) is offline with "key needed"; once the
+    key is added, the next open finds it by fingerprint and records it.
+  - **The key list** keeps its table and DTO names (`TapeKeyEntity`, `TapeKeyDto`); only the API and the console moved.
+  - **Scale-out extents** are not key-aware yet: that is P4.

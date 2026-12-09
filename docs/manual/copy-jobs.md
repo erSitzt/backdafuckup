@@ -35,6 +35,13 @@ VM stay on one extent while it can take them.
 
 Once a copy job has copies, its target cannot change. For another target, create a new copy job.
 
+### Encrypted repositories
+
+Copies go between encrypted and unencrypted repositories in both directions: the source decrypts, the target encrypts
+with its own key. A copy from an [encrypted repository](repositories.md#encryption) into one without encryption stores
+the data there unencrypted; the form and the session log warn. To encrypt existing backups, copy them into a new
+encrypted repository.
+
 ## When a copy job runs
 
 Under **When**, choose:

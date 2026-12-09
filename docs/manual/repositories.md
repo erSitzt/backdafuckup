@@ -94,7 +94,8 @@ You need the Administrator role.
 9. **Max concurrent tasks:** how many disks may be written into the repository at the same time, by all jobs together
    (default 4). A disk over the limit waits for a free slot, and its session log says so. Lower it for a slow volume;
    how many VMs and disks one job reads at the same time is set in the job under **Transport and performance**.
-10. Select **Add**.
+10. **Encryption:** **None**, or a key of the [key list](keys.md) (see [Encryption](#encryption)).
+11. Select **Add**.
 
 The repository appears under **On the backup server**. Choose it as the **Backup repository** of a job
 ([Create a backup job](backup-jobs.md#create-a-backup-job)).
@@ -135,7 +136,7 @@ Steps:
 3. **On:** choose the proxy. Only proxies that can hold repositories are listed.
 4. **Path on the proxy:** the full path on the proxy's machine. If the proxy has repository disks, they show as chips
    below the field: select one to take its path.
-5. Set **Block size**, **Compression level** and **Pack file size** as for a directory on the server.
+5. Set **Block size**, **Compression level**, **Pack file size** and **Encryption** as for a directory on the server.
 6. Select **Add**.
 
 The repository appears under **On backup proxies**, with the proxy's name. What you should know:
@@ -148,6 +149,29 @@ The repository appears under **On backup proxies**, with the proxy's name. What 
   the agent is installed again.
 - Network ports for backups that go from proxy to proxy or that the proxy reads over NBD:
   [Repositories on a proxy](proxies.md#repositories-on-a-proxy).
+
+## Encryption
+
+A repository of any kind can be encrypted with a key of the [key list](keys.md). You choose the key under
+**Encryption** when you add the repository; it cannot change later. The files of an encrypted repository show only
+their sizes and how many there are:
+
+- the data, the manifests, the disk indexes and the metadata are encrypted (AES-256-GCM);
+- the names of folders and files name neither machines nor times;
+- the pieces of data are stored under keyed names, so nobody can test whether a known file is in the repository.
+
+The list shows **encrypted** and the key's fingerprint under **Storage**, for S3 under **Protection**.
+
+What you should know:
+
+- Restores, verify, copy jobs, tape jobs and the cleanup work as before. A copy into a repository without encryption,
+  and a tape job into a pool without encryption, store the data there unencrypted; their forms and session logs warn.
+- An existing repository cannot be encrypted afterwards. To encrypt its restore points, add an encrypted repository and
+  copy them into it with a [backup copy job](copy-jobs.md).
+- A backup proxy needs an agent that can hold encrypted repositories; an older agent is refused with the reason.
+- A restore from tape unpacks the restore point into a cache on the server's disk, which is not encrypted.
+- Another server adds an encrypted repository only with its key (see [Add an existing key](keys.md#add-an-existing-key)).
+  Without it, the repository is refused with the fingerprint of the key it needs.
 
 ## Keep a second copy
 

@@ -18,7 +18,8 @@ repositories, with their space and restore points.
 
 ## Administrator
 - **Add repository** adds a directory of this server or of a backup proxy, or a folder of an S3 bucket. A directory that
-  already holds a repository is imported with its restore points.
+  already holds a repository is imported with its restore points. **Encryption** encrypts a new repository with a key
+  of **Administration → Settings**, tab **Keys**.
 - **Add extent (makes it a scale-out repository)…** spreads a repository over several volumes.
 - **Remove unreferenced data now** frees the space of deleted restore points at once.
 - **Remove from the console (data is kept)** forgets a repository; add the same path again to import it.

@@ -33,7 +33,11 @@ internal static class ApiMapping
         r.ObjectStore is { } o
             ? new ObjectStoreInfoDto(o.Endpoint, o.Region, o.Bucket, o.Prefix, o.PathStyle, o.ChecksumsWhenRequired, o.TrustMode.ToString(), o.PinnedSpkiSha256,
                 r.Credential?.Username ?? string.Empty, o.QuotaBytes is { } q ? q >> 30 : null, o.MinRepackAgeDays, o.RepackUnusedPercent)
-            : null);
+            : null)
+    {
+        EncryptionKeyId = r.EncryptionKeyId,
+        EncryptionFingerprint = r.EncryptionFingerprint,
+    };
 
     public static ScaleOutSettingsDto ToDto(this ScaleOutSettings s) => new()
     {

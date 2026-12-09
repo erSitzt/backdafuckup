@@ -7,7 +7,7 @@ order: 50
 
 **Administration → Settings** holds settings of the whole server that you change in the console: sign-in through Active
 Directory, sign-in through an identity provider, the data path numbers of sessions, the export of the server's key
-ring, and the check for new versions. You need the Administrator role.
+ring, the keys of tape pools and repositories, and the check for new versions. You need the Administrator role.
 
 The users themselves, their roles and the object groups are on **Users & Roles** (see
 [Users, roles and sign-in](users-and-roles.md)). Settings that the server reads when it starts, such as ports, limits
@@ -59,6 +59,11 @@ The cost of the updates is a metric of its own (see [Monitoring with Prometheus]
 
 The tab **Key ring** exports the server's key ring into a file encrypted with a passphrase, and shows whether the last
 export still holds every key. See [Export the key ring](server.md#export-the-key-ring).
+
+## Keys
+
+The tab **Keys** holds the keys that encrypt tape pools and repositories: create a key, download its key file once, and
+add the key of another server. See [Keys](keys.md).
 
 ## Updates
 

@@ -239,6 +239,12 @@ public sealed record CreateRepositoryDto
 
     /// <summary>A repository on S3-compatible object storage instead of a directory (<see cref="Path"/> is then ignored).</summary>
     public ObjectStoreRequestDto? ObjectStore { get; init; }
+
+    /// <summary>
+    /// Encrypts the new repository with this key of the key list (spec 2026-12-09-2316); null: not encrypted. A
+    /// repository found at the place is added as it is, with the key its repo.json names.
+    /// </summary>
+    public Guid? EncryptionKeyId { get; init; }
 }
 
 /// <summary>
@@ -291,7 +297,11 @@ public sealed record ObjectStoreRequestDto
 /// "Unreachable" or "Denied" (see the message).
 /// </summary>
 /// <param name="HeldBy">The installation that holds the repository there now (its lease is fresh), if another.</param>
-public sealed record ObjectStoreProbeDto(string State, string Message, CertificateDto? Certificate, Guid? RepositoryId = null, int? ChunkSizeKiB = null, string? HeldBy = null);
+public sealed record ObjectStoreProbeDto(string State, string Message, CertificateDto? Certificate, Guid? RepositoryId = null, int? ChunkSizeKiB = null, string? HeldBy = null)
+{
+    /// <summary>For "Repository": the fingerprint of the key it is encrypted with; null: not encrypted.</summary>
+    public string? EncryptionFingerprint { get; init; }
+}
 
 /// <summary>A repository on object storage as the list shows it (no secret).</summary>
 public sealed record ObjectStoreInfoDto(
@@ -330,7 +340,14 @@ public sealed record RepositoryDto(
     int Extents = 0,
     ScaleOutSettingsDto? Settings = null,
     Guid? HostProxyId = null,
-    ObjectStoreInfoDto? ObjectStore = null);
+    ObjectStoreInfoDto? ObjectStore = null)
+{
+    /// <summary>Encrypted with this key of the key list (spec 2026-12-09-2316); null: not encrypted.</summary>
+    public Guid? EncryptionKeyId { get; init; }
+
+    /// <summary>The fingerprint of the key it is encrypted with (also when that key is not in the list); null: not encrypted.</summary>
+    public string? EncryptionFingerprint { get; init; }
+}
 
 // ---- Jobs ----
 public sealed record ScheduleDto(string Kind, string TimeOfDay, IReadOnlyList<DayOfWeek> Days, string TimeZoneId);

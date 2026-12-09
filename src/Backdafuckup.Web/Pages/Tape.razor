@@ -480,58 +480,11 @@ else
             }
 
             <MudText Typo="Typo.subtitle1" Class="mt-2 mb-1">Keys</MudText>
-            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">
-                A key comes from a passphrase, which is never stored. Without the passphrase or the key file, encrypted tapes cannot be read,
-                not even by backdafuckup. Download the key file once and keep it apart from the tapes.
-                <ManualLink To="tape#encryption-and-keys" />
-            </MudAlert>
-            <MudSimpleTable Dense="true" Elevation="0" Class="mb-2">
-                <tbody>
-                    @foreach (var key in _keys ?? [])
-                    {
-                        <tr>
-                            <td>@key.Name<span class="cell-sub mono">@key.Fingerprint</span></td>
-                            <td>@(key.Pools.Count == 0 ? "not used" : string.Join(", ", key.Pools))</td>
-                            <td style="text-align:right; white-space:nowrap">
-                                @if (!key.KeyFileDownloaded)
-                                {
-                                    <RoleGate Min="@UserRoles.Administrator"><MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.Download" OnClick="@(() => DownloadKeyAsync(key))">Key file (once)</MudButton></RoleGate>
-                                }
-                                <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="@($"Remove key {key.Name}")">
-                                    <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" aria-label="@($"Remove key {key.Name}")" OnClick="@(() => DeleteAsync($"api/tape/keys/{key.Id}", $"Remove key {key.Name}? Tapes encrypted with it can then only be read with its passphrase or key file."))" />
-                                </MudTooltip></RoleGate>
-                            </td>
-                        </tr>
-                    }
-                </tbody>
-            </MudSimpleTable>
-            <MudRadioGroup T="bool" @bind-Value="_existingKey" Class="mb-1">
-                <MudRadio Value="false" Dense="true">New key</MudRadio>
-                <MudRadio Value="true" Dense="true">Existing key (tapes of another server, or after a lost database)</MudRadio>
-            </MudRadioGroup>
-            @if (!_existingKey)
-            {
-                <div class="d-flex gap-2 align-start flex-wrap">
-                    <MudTextField @bind-Value="_keyName" Label="Key name" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:220px" />
-                    <MudTextField @bind-Value="_passphrase" Label="Passphrase" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:280px"
-                                  HelperText="At least 12 characters." />
-                    <MudTextField @bind-Value="_passphrase2" Label="Again" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:200px" />
-                    <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Key" Class="mt-1" Disabled="@(_busy || string.IsNullOrWhiteSpace(_keyName) || _passphrase.Length < 12 || _passphrase != _passphrase2)" OnClick="CreateKeyAsync">Create key</MudButton></RoleGate>
-                </div>
-            }
-            else
-            {
-                <Hint Manual="tape#encryption-and-keys" Class="mb-2">
-                    With its key file: paste the file's content. With its passphrase: the tapes' labels must have been read here first
-                    (<i>Rebuild the catalog</i>, or <i>Read its label</i>), so the server knows how the key was made.
-                </Hint>
-                <div class="d-flex gap-2 align-start flex-wrap">
-                    <MudTextField @bind-Value="_keyName" Label="Key name" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:220px" />
-                    <MudTextField @bind-Value="_passphrase" Label="Passphrase" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:240px" Disabled="@(_keyFile.Length > 0)" />
-                    <MudTextField @bind-Value="_keyFile" Label="or the key file's content" Lines="2" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:360px" Class="mono" Disabled="@(_passphrase.Length > 0)" />
-                    <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Key" Class="mt-1" Disabled="@(_busy || string.IsNullOrWhiteSpace(_keyName) || (_passphrase.Length == 0 && _keyFile.Trim().Length == 0))" OnClick="AddExistingKeyAsync">Add key</MudButton></RoleGate>
-                </div>
-            }
+            <Hint Manual="keys" Class="mb-2">
+                Pools encrypt with a key of the shared key list, which is under <MudLink Href="administration/settings?tab=keys">Settings → Keys</MudLink>
+                (@(_keys is { Count: > 0 } keys ? string.Join(", ", keys.Select(k => $"{k.Name} {k.Fingerprint}")) : "none yet")). Without the passphrase or the key
+                file, encrypted tapes cannot be read, not even by backdafuckup.
+            </Hint>
         </MudTabPanel>
 
         <MudTabPanel Text="Tape jobs">
@@ -584,6 +537,15 @@ else
                                 }
                             </MudSelect>
                         </MudItem>
+                        @if (EncryptedSourcesIntoPlainPool(jf) is { Count: > 0 } encrypted)
+                        {
+                            <MudItem xs="12">
+                                <MudAlert Severity="Severity.Warning" Dense="true" data-testid="tape-unencrypted-pool">
+                                    @string.Join(", ", encrypted) @(encrypted.Count == 1 ? "is an encrypted repository" : "are encrypted repositories"), the pool does not encrypt:
+                                    its tapes hold the restore points unencrypted. Choose a pool that encrypts unless that is what you want.
+                                </MudAlert>
+                            </MudItem>
+                        }
                         <MudItem xs="12" md="4">
                             <MudSelect T="Guid?" @bind-Value="jf.AfterJobId" Label="Run after" Variant="Variant.Outlined" Clearable="true">
                                 @foreach (var job in _backupJobs ?? [])
@@ -768,11 +730,6 @@ else
     private Guid? _jobEditing;
     private TapeCopyDto? _restoring;
     private Guid? _restoreRepository;
-    private string _keyName = string.Empty;
-    private string _passphrase = string.Empty;
-    private string _passphrase2 = string.Empty;
-    private bool _existingKey;
-    private string _keyFile = string.Empty;
     private TapeAgentSecretDto? _agentSecret;
     private string _agentName = string.Empty;
 
@@ -831,7 +788,7 @@ else
         _media = await Api.GetAsync<List<TapeMediumDto>>("api/tape/media");
         _agents = await Api.GetAsync<List<TapeAgentDto>>("api/tape/agents");
         _pools = await Api.GetAsync<List<MediaPoolDto>>("api/tape/pools");
-        _keys = await Api.GetAsync<List<TapeKeyDto>>("api/tape/keys");
+        _keys = await Api.GetAsync<List<TapeKeyDto>>("api/keys");
         _tapeJobs = await Api.GetAsync<List<TapeJobDto>>("api/tape/jobs");
         _copies = await Api.GetAsync<List<TapeCopyDto>>("api/tape/copies");
         _elements = elements;
@@ -1017,6 +974,18 @@ else
         return string.Join(" · ", new[] { schedule, after is null ? null : $"after {after}" }.OfType<string>().DefaultIfEmpty("on demand"));
     }
 
+    /// <summary>The encrypted repositories of a tape job's backup jobs, when its pool does not encrypt (spec 2026-12-09-2316).</summary>
+    private List<string> EncryptedSourcesIntoPlainPool(TapeJobForm form)
+    {
+        if (_pools?.FirstOrDefault(p => p.Id == form.PoolId) is not { Encryption: "None" } || _backupJobs is null || _repositories is null)
+        {
+            return [];
+        }
+
+        var sources = _backupJobs.Where(j => form.SourceJobIds.Contains(j.Id)).Select(j => j.RepositoryId).ToHashSet();
+        return [.. _repositories.Where(r => r.EncryptionFingerprint is not null && sources.Contains(r.Id)).Select(r => r.Name)];
+    }
+
     private async Task LoadFormsDataAsync()
     {
         _backupJobs = await Api.GetAsync<List<JobDto>>("api/jobs");
@@ -1056,41 +1025,6 @@ else
 
             _poolForm = null;
         });
-    }
-
-    private async Task CreateKeyAsync()
-    {
-        await SaveAsync(async () =>
-        {
-            var key = await Api.PostAsync<TapeKeyDto>("api/tape/keys", new CreateTapeKeyDto(_keyName.Trim(), _passphrase));
-            Snackbar.Add($"Key {key.Name} created: fingerprint {key.Fingerprint}. Download its key file now and keep it apart from the tapes.", Severity.Success);
-            _keyName = _passphrase = _passphrase2 = string.Empty;
-        });
-    }
-
-    private async Task AddExistingKeyAsync()
-    {
-        await SaveAsync(async () =>
-        {
-            var file = _keyFile.Trim();
-            var key = await Api.PostAsync<TapeKeyDto>("api/tape/keys", new CreateTapeKeyDto(_keyName.Trim(), file.Length > 0 ? null : _passphrase, file.Length > 0 ? file : null, Existing: true));
-            Snackbar.Add($"Key {key.Name} added: fingerprint {key.Fingerprint}. Rebuild the catalog to read the sets encrypted with it.", Severity.Success);
-            _keyName = _passphrase = _passphrase2 = _keyFile = string.Empty;
-        });
-    }
-
-    private async Task DownloadKeyAsync(TapeKeyDto key)
-    {
-        var response = await Api.PostRawAsync($"api/tape/keys/{key.Id}/file", null);
-        if (!response.IsSuccessStatusCode)
-        {
-            Snackbar.Add(await ApiClient.ReadProblemAsync(response), Severity.Error);
-            return;
-        }
-
-        await JS.InvokeVoidAsync("bdfuSaveText", $"bdfu-tape-key-{key.Fingerprint}.json", await response.Content.ReadAsStringAsync(), "application/json");
-        Snackbar.Add("Key file saved. It is not offered again.", Severity.Success);
-        await RefreshAsync();
     }
 
     private async Task NewTapeJob()

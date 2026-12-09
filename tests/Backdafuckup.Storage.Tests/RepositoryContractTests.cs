@@ -412,8 +412,11 @@ public sealed class EncryptedLocalRepositoryContractTests : RepositoryContractTe
 /// The contract for a repository on another host: the directory repository behind a <see cref="Remote.RepositoryHost"/>,
 /// reached through <see cref="Remote.RemoteRepository"/> over two in-memory WebSocket lanes, as the server reaches a proxy's.
 /// </summary>
-public sealed class RemoteRepositoryContractTests : RepositoryContractTests
+public class RemoteRepositoryContractTests : RepositoryContractTests
 {
+    /// <summary>The key the repository is created and opened with; null: not encrypted.</summary>
+    protected virtual Remote.RepositoryKeyArgs? Encryption => null;
+
     private readonly string _root = Path.Combine(Path.GetTempPath(), "bdfu-contract-tests", Guid.NewGuid().ToString("N"));
     private readonly CancellationTokenSource _stop = new();
     private Remote.RepositoryHost? _host;
@@ -436,8 +439,9 @@ public sealed class RemoteRepositoryContractTests : RepositoryContractTests
         _caller = new Remote.RepositoryCaller(callerSide, "test host");
         var id = Guid.NewGuid();
         var created = await _caller.CallAsync<Remote.OpenedRepository>(
-            Remote.RepoOp.Create, new Remote.CreateArgs(id, _root, ChunkSize, 3, 4 * (ChunkSize + 1024)), TestContext.Current.CancellationToken);
-        var repository = new Remote.RemoteRepository(id, _root, created.RepositoryUuid, () => _caller, "test host");
+            Remote.RepoOp.Create, new Remote.CreateArgs(id, _root, ChunkSize, 3, 4 * (ChunkSize + 1024), Encryption: Encryption), TestContext.Current.CancellationToken);
+        Assert.Equal(Encryption?.Fingerprint, created.EncryptionFingerprint);
+        var repository = new Remote.RemoteRepository(id, _root, created.RepositoryUuid, () => _caller, "test host", encryption: Encryption);
         await repository.EnsureOpenAsync(TestContext.Current.CancellationToken);
         return repository;
     }
@@ -473,6 +477,16 @@ public sealed class RemoteRepositoryContractTests : RepositoryContractTests
             Directory.Delete(_root, recursive: true);
         }
     }
+}
+
+/// <summary>The contract for an encrypted repository on another host: its key travels with create and open (spec 2026-12-09-2316).</summary>
+public sealed class EncryptedRemoteRepositoryContractTests : RemoteRepositoryContractTests
+{
+    private readonly Remote.RepositoryKeyArgs _encryption = Remote.RepositoryKeyArgs.From(TestEncryption.NewSetup());
+
+    protected override int ExpectedFormatVersion => 3;
+
+    protected override Remote.RepositoryKeyArgs? Encryption => _encryption;
 }
 
 /// <summary>Two connected WebSockets in memory (each side reads what the other writes).</summary>

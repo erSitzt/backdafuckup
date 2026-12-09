@@ -42,6 +42,13 @@ else
                     }
                 </MudSelect>
             </div>
+            @if (EncryptedSourcesIntoPlain() is { Count: > 0 } encrypted)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2" data-testid="copy-unencrypted-target">
+                    @string.Join(", ", encrypted) @(encrypted.Count == 1 ? "is" : "are") encrypted, the target is not: the copies are stored there unencrypted.
+                    Choose an encrypted repository unless that is what you want. <ManualLink To="copy-jobs#encrypted-repositories" />
+                </MudAlert>
+            }
             <MudCheckBox T="bool" @bind-Value="_sql" Label="With their SQL Server log and full backups, for point-in-time restores from the copies" Color="Color.Primary" />
 
             <div class="form-subhead">When</div>
@@ -114,6 +121,18 @@ else
 
     private List<JobDto>? _backupJobs;
     private List<RepositoryDto>? _repositories;
+
+    /// <summary>The encrypted repositories of the chosen backup jobs, when the target is not encrypted (spec 2026-12-09-2316).</summary>
+    private List<string> EncryptedSourcesIntoPlain()
+    {
+        if (_repositories is null || _backupJobs is null || _repositories.FirstOrDefault(r => r.Id == _target) is not { EncryptionFingerprint: null })
+        {
+            return [];
+        }
+
+        var sources = _backupJobs.Where(j => _sources.Contains(j.Id)).Select(j => j.RepositoryId).ToHashSet();
+        return [.. _repositories.Where(r => r.EncryptionFingerprint is not null && (sources.Contains(r.Id) || r.ScaleOutId is { } owner && sources.Contains(owner))).Select(r => r.Name).Distinct()];
+    }
     private bool _busy;
     private string _name = string.Empty;
     private string? _description;

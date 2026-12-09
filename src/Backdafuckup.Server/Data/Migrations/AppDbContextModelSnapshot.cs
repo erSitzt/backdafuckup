@@ -623,6 +623,15 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("credential_id");
 
+                    b.Property<string>("EncryptionFingerprint")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("encryption_fingerprint");
+
+                    b.Property<Guid?>("EncryptionKeyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("encryption_key_id");
+
                     b.Property<string>("ExtentState")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -708,6 +717,9 @@ namespace Backdafuckup.Server.Data.Migrations
 
                     b.HasIndex("CredentialId")
                         .HasDatabaseName("ix_repositories_credential_id");
+
+                    b.HasIndex("EncryptionKeyId")
+                        .HasDatabaseName("ix_repositories_encryption_key_id");
 
                     b.HasIndex("Name")
                         .IsUnique()
@@ -4459,6 +4471,12 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasForeignKey("CredentialId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_repositories_credentials_credential_id");
+
+                    b.HasOne("Backdafuckup.Server.Data.TapeKeyEntity", null)
+                        .WithMany()
+                        .HasForeignKey("EncryptionKeyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_repositories_tape_keys_encryption_key_id");
 
                     b.HasOne("Backdafuckup.Server.Data.BackupRepositoryEntity", null)
                         .WithMany()

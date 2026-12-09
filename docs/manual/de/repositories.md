@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 10
-translated-from: a3b8b24da129
+translated-from: bc7c7cd5178a
 ---
 # Repositories
 
@@ -100,7 +100,8 @@ Sie brauchen die Rolle Administrator.
    Jobs zusammen (Voreinstellung 4). Ein Datenträger über dem Limit wartet auf einen freien Platz, und sein Session-Log
    sagt das. Senken Sie den Wert für ein langsames Volume; wie viele VMs und Datenträger ein Job gleichzeitig liest,
    stellen Sie im Job unter **Transport and performance** ein.
-10. Wählen Sie **Add**.
+10. **Encryption:** **None** oder ein Schlüssel der [Schlüsselliste](keys.md) (siehe [Verschlüsselung](#encryption)).
+11. Wählen Sie **Add**.
 
 Das Repository erscheint unter **On the backup server**. Wählen Sie es als **Backup repository** eines Jobs
 ([Einen Backup-Job anlegen](backup-jobs.md#create-a-backup-job)).
@@ -142,7 +143,8 @@ Die Schritte:
 3. **On:** Wählen Sie den Proxy. Nur Proxys, die Repositories halten können, stehen in der Liste.
 4. **Path on the proxy:** der vollständige Pfad auf der Maschine des Proxys. Hat der Proxy Repository-Datenträger,
    erscheinen sie als Chips unter dem Feld: Wählen Sie einen, um seinen Pfad zu übernehmen.
-5. Stellen Sie **Block size**, **Compression level** und **Pack file size** ein wie für ein Verzeichnis auf dem Server.
+5. Stellen Sie **Block size**, **Compression level**, **Pack file size** und **Encryption** ein wie für ein Verzeichnis
+   auf dem Server.
 6. Wählen Sie **Add**.
 
 Das Repository erscheint unter **On backup proxies**, mit dem Namen des Proxys. Was Sie wissen sollten:
@@ -155,6 +157,33 @@ Das Repository erscheint unter **On backup proxies**, mit dem Namen des Proxys. 
   Repositories offline, bis der Agent wieder installiert ist.
 - Netzwerk-Ports für Backups, die von Proxy zu Proxy gehen oder die der Proxy über NBD liest:
   [Repositories auf einem Proxy](proxies.md#repositories-on-a-proxy).
+
+## Verschlüsselung {#encryption}
+
+Ein Repository jeder Art lässt sich mit einem Schlüssel der [Schlüsselliste](keys.md) verschlüsseln. Sie wählen den
+Schlüssel unter **Encryption**, wenn Sie das Repository hinzufügen; später lässt er sich nicht ändern. Die Dateien eines
+verschlüsselten Repositorys zeigen nur ihre Größen und wie viele es sind:
+
+- die Daten, die Manifeste, die Datenträger-Indizes und die Metadaten sind verschlüsselt (AES-256-GCM);
+- die Namen von Ordnern und Dateien nennen weder Maschinen noch Zeiten;
+- die Datenstücke liegen unter verschlüsselten Namen, sodass niemand prüfen kann, ob eine bekannte Datei im Repository
+  liegt.
+
+Die Liste zeigt **encrypted** und den Fingerabdruck des Schlüssels unter **Storage**, bei S3 unter **Protection**.
+
+Was Sie wissen sollten:
+
+- Restores, Verify, Copy-Jobs, Tape-Jobs und das Aufräumen funktionieren wie bisher. Eine Kopie in ein Repository ohne
+  Verschlüsselung und ein Tape-Job in einen Pool ohne Verschlüsselung legen die Daten dort unverschlüsselt ab; ihre
+  Formulare und Session-Logs warnen.
+- Ein vorhandenes Repository lässt sich nachträglich nicht verschlüsseln. Um seine Restore-Points zu verschlüsseln,
+  fügen Sie ein verschlüsseltes Repository hinzu und kopieren Sie sie mit einem [Backup-Copy-Job](copy-jobs.md) hinein.
+- Ein Backup-Proxy braucht einen Agent, der verschlüsselte Repositories halten kann; ein älterer Agent wird mit dem
+  Grund abgelehnt.
+- Ein Restore von Tape entpackt den Restore-Point in einen Cache auf der Platte des Servers, der nicht verschlüsselt ist.
+- Ein anderer Server fügt ein verschlüsseltes Repository nur mit seinem Schlüssel hinzu (siehe
+  [Einen vorhandenen Schlüssel hinzufügen](keys.md#add-an-existing-key)). Ohne ihn wird das Repository mit dem
+  Fingerabdruck des Schlüssels abgelehnt, den es braucht.
 
 ## Eine zweite Kopie behalten {#keep-a-second-copy}
 

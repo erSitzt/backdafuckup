@@ -69,6 +69,9 @@ public static class ProxyAgentProtocol
     /// <summary>Holds repositories on S3-compatible object storage (their keys come with the server's open request).</summary>
     public const string CapabilityRepositoryObjectStore = Core.Proxies.ProxyCapabilities.RepositoryObjectStore;
 
+    /// <summary>Creates and opens encrypted repositories with the key the server sends (spec 2026-12-09-2316).</summary>
+    public const string CapabilityRepositoryEncryption = Core.Proxies.ProxyCapabilities.RepositoryEncryption;
+
     public const string EnrollPath = "api/agent/proxies/enroll";
 
     /// <summary>The agent's program file of the server's package, for its self-update (authenticated with the agent key).</summary>

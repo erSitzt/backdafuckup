@@ -73,6 +73,12 @@ public static class ProxyCapabilities
 
     /// <summary>Holds repositories on S3-compatible object storage, which it reaches itself (spec 2026-11-27-0924).</summary>
     public const string RepositoryObjectStore = "repository-s3-v1";
+
+    /// <summary>
+    /// Holds encrypted repositories (spec 2026-12-09-2316): it creates and opens them with the repository key the server
+    /// sends. An agent without it would create a repository unencrypted, so the server refuses to ask it.
+    /// </summary>
+    public const string RepositoryEncryption = "repository-encryption-v1";
 }
 
 /// <summary>Where a proxy agent runs: the .NET runtime identifier of its build.</summary>

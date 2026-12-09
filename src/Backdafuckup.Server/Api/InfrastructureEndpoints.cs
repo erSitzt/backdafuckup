@@ -505,7 +505,7 @@ public static class InfrastructureEndpoints
         repositories.MapGet("/", async (AppDbContext db, RepositoryManager manager, ScaleOut.IVolumeSpace volumes, CancellationToken ct) => await ListRepositoriesAsync(db, manager, volumes, ct));
 
         repositories.MapPost("/", async (CreateRepositoryDto request, AppDbContext db, TimeProvider time, Sql.SqlCatalogBackfill backfill, Proxies.ProxyAgents proxies,
-            RepositoryManager manager, ObjectStoreRepositories objectStores, CredentialProtector protector, CancellationToken ct) =>
+            RepositoryManager manager, ObjectStoreRepositories objectStores, CredentialProtector protector, RepositoryKeys keys, CancellationToken ct) =>
         {
             if (await db.Repositories.AnyAsync(r => r.Name == request.Name, ct))
             {
@@ -517,28 +517,63 @@ public static class InfrastructureEndpoints
                 return Results.ValidationProblem(new Dictionary<string, string[]> { [nameof(CreateRepositoryDto.PackSizeMiB)] = ["The pack size must be between 16 and 512 MiB."] });
             }
 
+            if (request.EncryptionKeyId is { } chosenKey && !await db.TapeKeys.AnyAsync(k => k.Id == chosenKey, ct))
+            {
+                return Results.Problem($"The key {chosenKey} is not in the key list (Settings → Keys).", statusCode: StatusCodes.Status400BadRequest);
+            }
+
             if (request.ObjectStore is { } objectStore)
             {
                 return request.HostProxyId is { } holder
-                    ? await CreateOnProxyObjectStoreAsync(request, objectStore, holder, db, proxies, protector, manager, time, backfill, ct)
-                    : await CreateOnObjectStoreAsync(request, objectStore, db, objectStores, protector, manager, time, backfill, ct);
+                    ? await CreateOnProxyObjectStoreAsync(request, objectStore, holder, db, proxies, protector, manager, keys, time, backfill, ct)
+                    : await CreateOnObjectStoreAsync(request, objectStore, db, objectStores, protector, manager, keys, time, backfill, ct);
             }
 
             if (request.HostProxyId is { } proxyId)
             {
-                return await CreateOnProxyAsync(request, proxyId, db, proxies, manager, time, backfill, ct);
+                return await CreateOnProxyAsync(request, proxyId, db, proxies, manager, keys, time, backfill, ct);
             }
 
             var path = Path.GetFullPath(request.Path.Trim());
             var import = File.Exists(Path.Combine(path, LocalDirectoryRepository.DescriptorFileName));
             LocalDirectoryRepository repository;
+            Guid? keyId = null;
             try
             {
-                repository = import
-                    ? await LocalDirectoryRepository.OpenAsync(path, ct, time)
-                    : await LocalDirectoryRepository.CreateAsync(path, ct, request.ChunkSizeKiB * 1024, request.CompressionLevel, time, request.PackSizeMiB * 1024L * 1024);
+                if (import)
+                {
+                    // Added as it is: an encrypted one with the key its repo.json names, from the key list.
+                    var descriptor = await LocalDirectoryRepository.ReadDescriptorAsync(path, ct);
+                    Storage.Remote.RepositoryKeyArgs? found = null;
+                    if (descriptor.Encryption is { } encryption)
+                    {
+                        if (await keys.ByFingerprintAsync(encryption.Fingerprint, descriptor.RepositoryId, ct) is not { } byFingerprint)
+                        {
+                            return Results.Problem(keys.Want(encryption, $"The repository at {path}"), statusCode: StatusCodes.Status409Conflict);
+                        }
+
+                        (keyId, found) = byFingerprint;
+                    }
+
+                    using var key = found?.ToKey();
+                    repository = await LocalDirectoryRepository.OpenAsync(path, ct, time, key);
+                }
+                else
+                {
+                    Storage.Crypto.RepositoryEncryptionSetup? setup = null;
+                    if (request.EncryptionKeyId is { } chosen)
+                    {
+                        (setup, _) = await keys.SetupAsync(chosen, Guid.CreateVersion7(), ct);
+                        keyId = chosen;
+                    }
+
+                    using (setup?.Key)
+                    {
+                        repository = await LocalDirectoryRepository.CreateAsync(path, ct, request.ChunkSizeKiB * 1024, request.CompressionLevel, time, request.PackSizeMiB * 1024L * 1024, setup);
+                    }
+                }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException or KeyNotFoundException)
             {
                 return Results.Problem($"The directory cannot be used: {ex.Message}", statusCode: StatusCodes.Status400BadRequest);
             }
@@ -562,6 +597,8 @@ public static class InfrastructureEndpoints
                     MaxConcurrentTasks = request.MaxConcurrentTasks,
                     TotalBytes = stats.TotalBytes,
                     FreeBytes = stats.FreeBytes,
+                    EncryptionKeyId = keyId,
+                    EncryptionFingerprint = repository.Descriptor.Encryption?.Fingerprint,
                 };
                 db.Repositories.Add(entity);
                 await db.SaveChangesAsync(ct);
@@ -931,7 +968,7 @@ public static class InfrastructureEndpoints
     /// </summary>
     private static async Task<IResult> CreateOnObjectStoreAsync(
         CreateRepositoryDto request, ObjectStoreRequestDto objectStore, AppDbContext db, ObjectStoreRepositories objectStores, CredentialProtector protector,
-        RepositoryManager manager, TimeProvider time, Sql.SqlCatalogBackfill backfill, CancellationToken ct)
+        RepositoryManager manager, RepositoryKeys keys, TimeProvider time, Sql.SqlCatalogBackfill backfill, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(objectStore.SecretKey))
         {
@@ -952,14 +989,42 @@ public static class InfrastructureEndpoints
         var id = Guid.CreateVersion7();
         LocalDirectoryRepository repository;
         bool imported;
+        Guid? keyId = null;
+        Storage.Crypto.RepositoryEncryptionSetup? setup = null;
         try
         {
+            if (request.EncryptionKeyId is { } chosen)
+            {
+                (setup, _) = await keys.SetupAsync(chosen, Guid.CreateVersion7(), ct);
+            }
+
             (repository, imported) = await objectStores.CreateOrOpenAsync(
-                id, settings, objectStore.AccessKey, objectStore.SecretKey, request.ChunkSizeKiB * 1024, request.CompressionLevel, settings.PackTargetSize, objectStore.TakeOver, ct);
+                id, settings, objectStore.AccessKey, objectStore.SecretKey, request.ChunkSizeKiB * 1024, request.CompressionLevel, settings.PackTargetSize, objectStore.TakeOver, ct,
+                setup,
+                async descriptor =>
+                {
+                    // An encrypted repository there: the key its repo.json names, from the key list (else it asks for it).
+                    if (await keys.ByFingerprintAsync(descriptor.Encryption!.Fingerprint, descriptor.RepositoryId, ct) is not { } found)
+                    {
+                        return null;
+                    }
+
+                    keyId = found.KeyId;
+                    return found.Args.ToKey();
+                });
+            keyId = imported ? keyId : request.EncryptionKeyId;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
+        catch (RepositoryKeyRequiredException ex)
+        {
+            return Results.Problem(keys.Want(ex.Encryption, $"The repository at {path} ({settings.Endpoint})"), statusCode: StatusCodes.Status409Conflict);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException or KeyNotFoundException)
         {
             return Results.Problem($"{path} at {settings.Endpoint} cannot be used: {ex.Message}", statusCode: StatusCodes.Status400BadRequest);
+        }
+        finally
+        {
+            setup?.Key.Dispose();
         }
 
         BackupRepositoryEntity entity;
@@ -996,6 +1061,8 @@ public static class InfrastructureEndpoints
                 State = RepositoryState.Online,
                 ObjectStore = settings with { PackTargetSize = repository.PackTargetSize },
                 Credential = credential,
+                EncryptionKeyId = keyId,
+                EncryptionFingerprint = repository.Descriptor.Encryption?.Fingerprint,
             };
             db.Repositories.Add(entity);
             await db.SaveChangesAsync(ct);
@@ -1011,7 +1078,7 @@ public static class InfrastructureEndpoints
             await backfill.RecordSnapshotFullsAsync(ct);
         }
 
-        return Results.Created($"/api/repositories/{entity.Id}", entity.ToDto(0, 0, RepositoryDescriptor.PackFormatVersion, entity.ObjectStore.PackTargetSize));
+        return Results.Created($"/api/repositories/{entity.Id}", entity.ToDto(0, 0, repository.FormatVersion, entity.ObjectStore.PackTargetSize));
     }
 
     /// <summary>
@@ -1021,7 +1088,7 @@ public static class InfrastructureEndpoints
     /// </summary>
     private static async Task<IResult> CreateOnProxyObjectStoreAsync(
         CreateRepositoryDto request, ObjectStoreRequestDto objectStore, Guid proxyId, AppDbContext db, Proxies.ProxyAgents proxies, CredentialProtector protector,
-        RepositoryManager manager, TimeProvider time, Sql.SqlCatalogBackfill backfill, CancellationToken ct)
+        RepositoryManager manager, RepositoryKeys keys, TimeProvider time, Sql.SqlCatalogBackfill backfill, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(objectStore.SecretKey))
         {
@@ -1049,6 +1116,11 @@ public static class InfrastructureEndpoints
             return Results.Problem($"The agent of proxy {proxy.Name} cannot hold repositories on object storage yet; it can after its next update.", statusCode: StatusCodes.Status400BadRequest);
         }
 
+        if (request.EncryptionKeyId is not null && !proxy.Capabilities.Contains(Core.Proxies.ProxyCapabilities.RepositoryEncryption, StringComparer.Ordinal))
+        {
+            return Results.Problem($"The agent of proxy {proxy.Name} cannot hold encrypted repositories yet; it can after its next update.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
         Storage.Remote.RepositoryCaller caller;
         try
         {
@@ -1060,19 +1132,15 @@ public static class InfrastructureEndpoints
         }
 
         var id = Guid.CreateVersion7();
-        Storage.Remote.OpenedRepository opened;
-        try
+        var (opened, keyId, refused) = await CreateOnHostAsync(
+            caller,
+            new Storage.Remote.CreateArgs(
+                id, path, request.ChunkSizeKiB * 1024, request.CompressionLevel, settings.PackTargetSize,
+                ObjectStoreRepositories.Args(settings, objectStore.AccessKey, objectStore.SecretKey, proxyId, proxy.Name, objectStore.TakeOver)),
+            request.EncryptionKeyId, keys, $"Proxy {proxy.Name} cannot use {path} at {settings.Endpoint}", $"The repository at {path} ({settings.Endpoint})", ct);
+        if (refused is not null)
         {
-            opened = await caller.CallAsync<Storage.Remote.OpenedRepository>(
-                Storage.Remote.RepoOp.Create,
-                new Storage.Remote.CreateArgs(
-                    id, path, request.ChunkSizeKiB * 1024, request.CompressionLevel, settings.PackTargetSize,
-                    ObjectStoreRepositories.Args(settings, objectStore.AccessKey, objectStore.SecretKey, proxyId, proxy.Name, objectStore.TakeOver)),
-                ct);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
-        {
-            return Results.Problem($"Proxy {proxy.Name} cannot use {path} at {settings.Endpoint}: {ex.Message}", statusCode: StatusCodes.Status400BadRequest);
+            return refused;
         }
 
         if (await db.Repositories.AnyAsync(r => r.RepositoryUuid == opened.RepositoryUuid, ct))
@@ -1106,6 +1174,8 @@ public static class InfrastructureEndpoints
                 CreatedUtc = now,
                 UpdatedUtc = now,
             },
+            EncryptionKeyId = keyId,
+            EncryptionFingerprint = opened.EncryptionFingerprint,
         };
         db.Repositories.Add(entity);
         await db.SaveChangesAsync(ct);
@@ -1115,7 +1185,51 @@ public static class InfrastructureEndpoints
             await backfill.RecordSnapshotFullsAsync(ct);
         }
 
-        return Results.Created($"/api/repositories/{entity.Id}", entity.ToDto(0, 0, RepositoryDescriptor.PackFormatVersion, opened.PackTargetSize));
+        return Results.Created($"/api/repositories/{entity.Id}", entity.ToDto(0, 0, opened.FormatVersion, opened.PackTargetSize));
+    }
+
+    /// <summary>
+    /// Has the proxy create the repository (encrypted with key <paramref name="keyId"/>, spec 2026-12-09-2316), or open
+    /// the one at the place. An encrypted one found there is opened with the key its repo.json names, from the key list;
+    /// without it the answer says which key to add. <c>Refused</c>: the problem to answer with.
+    /// </summary>
+    private static async Task<(Storage.Remote.OpenedRepository Opened, Guid? KeyId, IResult? Refused)> CreateOnHostAsync(
+        Storage.Remote.RepositoryCaller caller, Storage.Remote.CreateArgs args, Guid? keyId, RepositoryKeys keys, string cannot, string what, CancellationToken ct)
+    {
+        try
+        {
+            var encryption = keyId is { } chosen ? await keys.ArgsAsync(chosen, Guid.CreateVersion7(), ct) : null;
+            Storage.Remote.OpenedRepository opened;
+            try
+            {
+                opened = await caller.CallAsync<Storage.Remote.OpenedRepository>(Storage.Remote.RepoOp.Create, args with { Encryption = encryption }, ct);
+            }
+            catch (RepositoryKeyRequiredException ex)
+            {
+                if (await keys.ByFingerprintAsync(ex.Encryption.Fingerprint, ex.RepositoryId, ct) is not { } found)
+                {
+                    return (null!, null, Results.Problem(keys.Want(ex.Encryption, what), statusCode: StatusCodes.Status409Conflict));
+                }
+
+                opened = await caller.CallAsync<Storage.Remote.OpenedRepository>(Storage.Remote.RepoOp.Create, args with { Encryption = found.Args }, ct);
+                return (opened, found.KeyId, null);
+            }
+
+            if (!opened.Imported && encryption is not null && !string.Equals(opened.EncryptionFingerprint, encryption.Fingerprint, StringComparison.Ordinal))
+            {
+                // An agent from before encryption at rest ignores the key: what it made is not what was asked for.
+                await caller.CallAsync(Storage.Remote.RepoOp.Close, new Storage.Remote.RepoArgs(args.RepositoryId), ct);
+                return (null!, null, Results.Problem(
+                    $"{cannot}: its agent created the repository at {opened.Location} without encryption. Update the agent, then delete that directory and add the repository again.",
+                    statusCode: StatusCodes.Status409Conflict));
+            }
+
+            return (opened, opened.Imported ? null : keyId, null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException or KeyNotFoundException)
+        {
+            return (null!, null, Results.Problem($"{cannot}: {ex.Message}", statusCode: StatusCodes.Status400BadRequest));
+        }
     }
 
     /// <summary>
@@ -1123,8 +1237,8 @@ public static class InfrastructureEndpoints
     /// opens the one there, whose restore points are imported) and holds it from then on.
     /// </summary>
     private static async Task<IResult> CreateOnProxyAsync(
-        CreateRepositoryDto request, Guid proxyId, AppDbContext db, Proxies.ProxyAgents proxies, RepositoryManager manager, TimeProvider time, Sql.SqlCatalogBackfill backfill,
-        CancellationToken ct)
+        CreateRepositoryDto request, Guid proxyId, AppDbContext db, Proxies.ProxyAgents proxies, RepositoryManager manager, RepositoryKeys keys, TimeProvider time,
+        Sql.SqlCatalogBackfill backfill, CancellationToken ct)
     {
         var path = request.Path.Trim();
         if (path.Length == 0 || !(path.StartsWith('/') || (path.Length > 2 && path[1] == ':' && path[2] is '\\' or '/')))
@@ -1147,16 +1261,19 @@ public static class InfrastructureEndpoints
             return Results.Problem(ex.Message, statusCode: ex.StatusCode);
         }
 
-        var id = Guid.CreateVersion7();
-        Storage.Remote.OpenedRepository opened;
-        try
+        if (request.EncryptionKeyId is not null && proxies.Connected().FirstOrDefault(p => p.Id == proxyId) is { } connected
+            && !connected.Capabilities.Contains(Core.Proxies.ProxyCapabilities.RepositoryEncryption, StringComparer.Ordinal))
         {
-            opened = await caller.CallAsync<Storage.Remote.OpenedRepository>(
-                Storage.Remote.RepoOp.Create, new Storage.Remote.CreateArgs(id, path, request.ChunkSizeKiB * 1024, request.CompressionLevel, request.PackSizeMiB * 1024L * 1024), ct);
+            return Results.Problem($"The agent of proxy {connected.Name} cannot hold encrypted repositories yet; it can after its next update.", statusCode: StatusCodes.Status400BadRequest);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
+
+        var id = Guid.CreateVersion7();
+        var (opened, keyId, refused) = await CreateOnHostAsync(
+            caller, new Storage.Remote.CreateArgs(id, path, request.ChunkSizeKiB * 1024, request.CompressionLevel, request.PackSizeMiB * 1024L * 1024),
+            request.EncryptionKeyId, keys, $"The directory {path} on the proxy cannot be used", $"The repository at {path} on the proxy", ct);
+        if (refused is not null)
         {
-            return Results.Problem($"The directory {path} on the proxy cannot be used: {ex.Message}", statusCode: StatusCodes.Status400BadRequest);
+            return refused;
         }
 
         if (await db.Repositories.AnyAsync(r => r.RepositoryUuid == opened.RepositoryUuid, ct))
@@ -1178,6 +1295,8 @@ public static class InfrastructureEndpoints
             TotalBytes = opened.TotalBytes,
             FreeBytes = opened.FreeBytes,
             State = RepositoryState.Online,
+            EncryptionKeyId = keyId,
+            EncryptionFingerprint = opened.EncryptionFingerprint,
         };
         db.Repositories.Add(entity);
         await db.SaveChangesAsync(ct);

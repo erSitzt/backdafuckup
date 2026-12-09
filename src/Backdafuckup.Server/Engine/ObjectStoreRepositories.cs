@@ -67,34 +67,45 @@ public sealed class ObjectStoreRepositories(ServerPaths paths, CredentialProtect
         QuotaBytes = settings.QuotaBytes,
     };
 
-    /// <summary>Opens a catalogued repository on object storage (its lease taken, its cache brought up to date).</summary>
-    public async Task<LocalDirectoryRepository> OpenAsync(BackupRepositoryEntity entity, Credential credential, CancellationToken cancellationToken, bool takeOver = false)
+    /// <summary>Opens a catalogued repository on object storage (its lease taken, its cache brought up to date); <paramref name="key"/> for an encrypted one.</summary>
+    public async Task<LocalDirectoryRepository> OpenAsync(
+        BackupRepositoryEntity entity, Credential credential, CancellationToken cancellationToken, bool takeOver = false, Storage.Crypto.RepositoryKey? key = null)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(credential);
         var settings = entity.ObjectStore ?? throw new InvalidOperationException($"{entity.Name} has no object storage settings.");
         var store = new S3ObjectStore(Settings(settings, credential.Username, protector.Unprotect(credential.ProtectedSecret)));
-        var repository = await ObjectStoreRepository.OpenAsync(store, CacheDirectory(entity.Id), Options(settings, takeOver), cancellationToken, time).ConfigureAwait(false);
+        var repository = await ObjectStoreRepository.OpenAsync(store, CacheDirectory(entity.Id), Options(settings, takeOver), cancellationToken, time, key).ConfigureAwait(false);
         repository.RepackUnusedPercent = settings.RepackUnusedPercent;
         return repository;
     }
 
-    /// <summary>Creates a repository in the empty prefix, or opens the one there (to import it): <c>Imported</c> says which.</summary>
+    /// <summary>
+    /// Creates a repository in the empty prefix (encrypted with <paramref name="encryption"/>), or opens the one there
+    /// (to import it): <c>Imported</c> says which. An encrypted one found there is opened with <paramref name="found"/>,
+    /// which is asked for the key of the repository id and key fingerprint its repo.json names.
+    /// </summary>
     public async Task<(LocalDirectoryRepository Repository, bool Imported)> CreateOrOpenAsync(
         Guid repositoryId, ObjectStoreSettings settings, string accessKey, string secretKey, int chunkSize, int compressionLevel, long packTargetSize, bool takeOver,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Storage.Crypto.RepositoryEncryptionSetup? encryption = null,
+        Func<RepositoryDescriptor, Task<Storage.Crypto.RepositoryKey?>>? found = null)
     {
         var s3 = Settings(settings, accessKey, secretKey);
         await using (var probe = new S3ObjectStore(s3))
         {
-            if (await probe.HeadAsync(LocalDirectoryRepository.DescriptorFileName, cancellationToken).ConfigureAwait(false) is not null)
+            if (await probe.TryGetAsync(LocalDirectoryRepository.DescriptorFileName, cancellationToken).ConfigureAwait(false) is { } json)
             {
-                return (await ObjectStoreRepository.OpenAsync(new S3ObjectStore(s3), CacheDirectory(repositoryId), Options(settings, takeOver), cancellationToken, time).ConfigureAwait(false), true);
+                var descriptor = JsonSerializer.Deserialize(json, CoreJsonContext.Default.RepositoryDescriptor)
+                    ?? throw new InvalidDataException($"{LocalDirectoryRepository.DescriptorFileName} of {s3.Location} is empty.");
+                using var key = descriptor.Encryption is not null && found is not null ? await found(descriptor).ConfigureAwait(false) : null;
+                return (await ObjectStoreRepository.OpenAsync(new S3ObjectStore(s3), CacheDirectory(repositoryId), Options(settings, takeOver), cancellationToken, time, key)
+                    .ConfigureAwait(false), true);
             }
         }
 
         var created = await ObjectStoreRepository.CreateAsync(
-            new S3ObjectStore(s3), CacheDirectory(repositoryId), Options(settings, takeOver), cancellationToken, chunkSize, compressionLevel, time, packTargetSize).ConfigureAwait(false);
+            new S3ObjectStore(s3), CacheDirectory(repositoryId), Options(settings, takeOver), cancellationToken, chunkSize, compressionLevel, time, packTargetSize, encryption)
+            .ConfigureAwait(false);
         return (created, false);
     }
 
@@ -167,8 +178,12 @@ public sealed class ObjectStoreRepositories(ServerPaths paths, CredentialProtect
                 return new ObjectStoreProbeDto(
                     "Repository",
                     $"{s3.Location} holds a repository (created {descriptor?.CreatedUtc:yyyy-MM-dd}): it is added and its restore points are imported." +
+                    (descriptor?.Encryption is { } encryption ? $" It is encrypted with the key {encryption.Fingerprint}, which must be in the key list (Settings → Keys)." : string.Empty) +
                     (heldBy is null ? string.Empty : $" It is in use by {heldBy} now; adding it here takes it over from there."),
-                    certificate, descriptor?.RepositoryId, descriptor?.ChunkSize / 1024, heldBy);
+                    certificate, descriptor?.RepositoryId, descriptor?.ChunkSize / 1024, heldBy)
+                {
+                    EncryptionFingerprint = descriptor?.Encryption?.Fingerprint,
+                };
             }
 
             return new ObjectStoreProbeDto("NotEmpty", $"{s3.Location} holds other objects (e.g. '{first.Key}'); a repository needs a prefix of its own.", certificate);

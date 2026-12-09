@@ -5,7 +5,7 @@
 
 <PageTitle>Settings – backdafuckup</PageTitle>
 <PageHeader Title="Settings"
-            Description="Settings of the whole server: sign-in through Active Directory or an identity provider, whose groups give the roles, the data path numbers of sessions, and the export of the server's key ring. Users, roles and object groups are under Users &amp; Roles." />
+            Description="Settings of the whole server: sign-in through Active Directory or an identity provider, whose groups give the roles, the data path numbers of sessions, the export of the server's key ring, and the keys that encrypt tape pools and repositories. Users, roles and object groups are under Users &amp; Roles." />
 
 @if (_error is not null)
 {
@@ -272,6 +272,9 @@ else
                 }
             </MudPaper>
         </MudTabPanel>
+        <MudTabPanel Text="Keys" Icon="@Icons.Material.Filled.EnhancedEncryption">
+            <KeyListPanel />
+        </MudTabPanel>
         <MudTabPanel Text="@($"Updates{(_updates is { Check: false } ? " (off)" : string.Empty)}")" Icon="@Icons.Material.Filled.SystemUpdateAlt">
             <MudPaper Class="pa-4" Elevation="1" data-testid="updates-tab">
                 <div class="d-flex align-center mb-2" style="gap:12px">
@@ -318,7 +321,7 @@ else
     private string _keyPassphrase = string.Empty;
     private string _keyPassphrase2 = string.Empty;
 
-    /// <summary>?tab=key-ring opens the key ring's tab (from Home and the getting-started card).</summary>
+    /// <summary>?tab=key-ring opens the key ring's tab (from Home and the getting-started card), ?tab=keys the key list (from tape and repository forms).</summary>
     [SupplyParameterFromQuery(Name = "tab")] public string? TabParameter { get; set; }
     private bool _dataPath = true;
     private UpdateSettingsDto? _updates;
@@ -368,6 +371,10 @@ else
         if (string.Equals(TabParameter, "key-ring", StringComparison.OrdinalIgnoreCase))
         {
             _tab = 3;
+        }
+        else if (string.Equals(TabParameter, "keys", StringComparison.OrdinalIgnoreCase))
+        {
+            _tab = 4;
         }
 
         try

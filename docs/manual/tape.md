@@ -196,23 +196,17 @@ for the pool's retention.
   application-managed encryption.
 
 A key comes from a passphrase, which is never stored. The server keeps only the key derived from it and shows its
-fingerprint. Every set gets its own key from it, and every tape's label names the fingerprint.
-
-To create a key (Administrator role):
-
-1. Open the tab **Media pools**. Under **Keys**, choose **New key**.
-2. Enter a **Key name**, the passphrase under **Passphrase** and again under **Again**.
-3. Select **Create key**.
-4. Select **Key file (once)** and keep the file apart from the tapes. The console offers it only once.
+fingerprint. Every set gets its own key from it, and every tape's label names the fingerprint. Tape pools and
+repositories share one list of keys, under **Administration → Settings**, tab **Keys**: see
+[Create a key](keys.md#create-a-key). Download the key file once and keep it apart from the tapes.
 
 > [!WARNING]
 > Without the passphrase or the key file, encrypted tapes cannot be read, not even by backdafuckup. Keep both safe and
 > away from the tapes.
 
-To read tapes of another server, or after a lost database, choose
-**Existing key (tapes of another server, or after a lost database)**. Paste the key file's content, or enter the
-passphrase, and select **Add key**. A passphrase works only after the tapes' labels have been read here (with
-**Read its label** or a catalog rebuild), because the label says how the key was made.
+To read tapes of another server, or after a lost database, add their key as an existing key (see
+[Add an existing key](keys.md#add-an-existing-key)). A passphrase works only after the tapes' labels have been read here
+(with **Read its label** or a catalog rebuild), because the label says how the key was made.
 
 A key cannot be removed while a pool or a kept set uses it.
 

@@ -10,9 +10,56 @@ namespace Backdafuckup.Storage.Remote;
 /// repo.json. With <paramref name="ObjectStore"/> it is on object storage, which the host reaches itself (spec
 /// 2026-11-27-0924); <paramref name="Path"/> then only names it.
 /// </summary>
-public sealed record OpenArgs(Guid RepositoryId, string Path, Guid? Expected, int RepackUnusedPercent, long RepackMaxBytesPerRun, ObjectStoreArgs? ObjectStore = null);
+/// <param name="Encryption">The key of an encrypted repository (spec 2026-12-09-2316); hosts announce <c>repository-encryption-v1</c>.</param>
+public sealed record OpenArgs(
+    Guid RepositoryId, string Path, Guid? Expected, int RepackUnusedPercent, long RepackMaxBytesPerRun, ObjectStoreArgs? ObjectStore = null, RepositoryKeyArgs? Encryption = null);
 
-public sealed record CreateArgs(Guid RepositoryId, string Path, int ChunkSize, int CompressionLevel, long PackTargetSize, ObjectStoreArgs? ObjectStore = null);
+/// <param name="Encryption">Creates the repository encrypted with this key (for the repository id it names), or opens the encrypted repository found there.</param>
+public sealed record CreateArgs(
+    Guid RepositoryId, string Path, int ChunkSize, int CompressionLevel, long PackTargetSize, ObjectStoreArgs? ObjectStore = null, RepositoryKeyArgs? Encryption = null);
+
+/// <summary>
+/// The key of one encrypted repository as it travels to its host (over the repository connection, TLS): the
+/// repository key derived for <paramref name="RepositoryUuid"/>, never the key encryption key it comes from, and how
+/// <c>repo.json</c> describes that key (fingerprint and Argon2id parameters, no key material). It stays in the host's
+/// memory. <see cref="ToString"/> never shows the key.
+/// </summary>
+public sealed record RepositoryKeyArgs(Guid RepositoryUuid, string Key, string Fingerprint, string Kdf, int MemoryKiB, int Iterations, int Parallelism, string Salt)
+{
+    public static RepositoryKeyArgs From(Crypto.RepositoryEncryptionSetup setup)
+    {
+        ArgumentNullException.ThrowIfNull(setup);
+        var key = setup.Key.Export();
+        try
+        {
+            return new RepositoryKeyArgs(setup.RepositoryId, Convert.ToBase64String(key), setup.Fingerprint, setup.Kdf, setup.MemoryKiB, setup.Iterations, setup.Parallelism, setup.Salt);
+        }
+        finally
+        {
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(key);
+        }
+    }
+
+    /// <summary>The repository key; the caller disposes it.</summary>
+    public Crypto.RepositoryKey ToKey()
+    {
+        var bytes = Convert.FromBase64String(Key);
+        try
+        {
+            return new Crypto.RepositoryKey(bytes);
+        }
+        finally
+        {
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes);
+        }
+    }
+
+    /// <summary>What a new repository is created with; the caller disposes its key.</summary>
+    public Crypto.RepositoryEncryptionSetup ToSetup() => new(RepositoryUuid, ToKey(), Fingerprint, Kdf, MemoryKiB, Iterations, Parallelism, Salt);
+
+    /// <summary>Never the key.</summary>
+    public override string ToString() => $"key {Fingerprint} of repository {RepositoryUuid}";
+}
 
 /// <summary>
 /// A repository on S3-compatible object storage held by the host: where it is, its keys (they travel only over the
@@ -53,7 +100,11 @@ public sealed record ObjectStoreArgs(
 /// <param name="Imported">Create found a repository at the path and opened it instead (its restore points are imported then).</param>
 public sealed record OpenedRepository(
     Guid RepositoryUuid, string Location, int ChunkSize, string Hash, string Compression, int CompressionLevel,
-    int FormatVersion, long PackTargetSize, bool LooseChunksMayExist, IReadOnlyList<string> OpenReport, long TotalBytes, long FreeBytes, bool Imported = false);
+    int FormatVersion, long PackTargetSize, bool LooseChunksMayExist, IReadOnlyList<string> OpenReport, long TotalBytes, long FreeBytes, bool Imported = false)
+{
+    /// <summary>The fingerprint of the key it is encrypted with; null: not encrypted (or a host from before encryption).</summary>
+    public string? EncryptionFingerprint { get; init; }
+}
 
 public sealed record RepoArgs(Guid RepositoryId);
 

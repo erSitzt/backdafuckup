@@ -13,9 +13,9 @@ out of it, and restores, verify, cleanups and tape jobs read from it directly.
 This chapter is for administrators. You need the Administrator role, a bucket and an access key for it.
 
 > [!WARNING]
-> backdafuckup does not encrypt the data it stores in the bucket. Only TLS protects it on the way. The console marks
-> these repositories as **unencrypted at the provider**. Choose the provider and the bucket's access rules with that in
-> mind.
+> Choose a key under **Encryption** when you add the repository: then the provider sees only the sizes and the number of
+> its objects (see [Encryption](repositories.md#encryption)). Without encryption the data lies in the bucket as it is, and
+> only TLS protects it on the way; the console marks such a repository as **unencrypted at the provider**.
 
 ## Before you start
 
@@ -59,8 +59,10 @@ Services without regions accept any region; keep `us-east-1`.
     50 by default). Each rewrite downloads and uploads the data again.
 11. Set **Block size**, **Compression level** and **Pack file size** as for a directory (see
     [Block size, compression and pack size](repositories.md#block-size-compression-and-pack-size)).
-12. Select **Test** and read the result (see below).
-13. Select **Add**.
+12. **Encryption:** a key of the [key list](keys.md). The form chooses the first key; **None** stores the data
+    unencrypted at the provider.
+13. Select **Test** and read the result (see below).
+14. Select **Add**.
 
 When a proxy holds the repository, **Test** still runs from the backup server. If the server cannot reach the endpoint,
 the test fails; add the repository anyway: the proxy checks the bucket again when it creates or opens the repository.

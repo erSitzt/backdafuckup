@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Net.WebSockets;
+using Backdafuckup.Core.Repository;
 
 namespace Backdafuckup.Storage.Remote;
 
@@ -56,6 +57,12 @@ public sealed record RemoteError(string Type, string Message)
 
     /// <summary>The chunk a "corrupt" or "missing" error is about.</summary>
     public string? Chunk { get; init; }
+
+    /// <summary>Where the repository is that a "key required" or "key mismatch" error is about.</summary>
+    public string? Location { get; init; }
+
+    /// <summary>The key a "key required" error asks for (fingerprint and derivation; a "key mismatch" names only the fingerprint).</summary>
+    public RepositoryEncryption? Encryption { get; init; }
 }
 
 /// <summary>

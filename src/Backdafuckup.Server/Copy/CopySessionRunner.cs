@@ -94,6 +94,18 @@ public sealed class CopySessionRunner(
                 }, cancellationToken).ConfigureAwait(false);
             }
 
+            // Encrypted data leaving encryption is said once per run (spec 2026-12-09-2316).
+            var sourceIds = selection.ToCopy.Select(p => p.RepositoryId).Distinct().ToList();
+            var encryptedSources = await db.Repositories.AsNoTracking().Where(r => sourceIds.Contains(r.Id) && r.EncryptionFingerprint != null).Select(r => r.Name)
+                .ToListAsync(cancellationToken).ConfigureAwait(false);
+            var plainTargets = await db.Repositories.AsNoTracking()
+                .Where(r => scope.RepositoryIds.Contains(r.Id) && r.Kind != RepositoryKind.ScaleOut && r.EncryptionFingerprint == null).Select(r => r.Name)
+                .ToListAsync(cancellationToken).ConfigureAwait(false);
+            if (encryptedSources.Count > 0 && plainTargets.Count > 0)
+            {
+                log.Warning($"Restore points of the encrypted repositories {string.Join(", ", encryptedSources)} are copied into {string.Join(", ", plainTargets)}, which is not encrypted: there they are stored unencrypted.");
+            }
+
             sql = await CopySelection.SelectSqlAsync(db, job, scope.RepositoryIds, selection.ToCopy, cancellationToken).ConfigureAwait(false);
             foreach (var backup in sql.NotKept)
             {

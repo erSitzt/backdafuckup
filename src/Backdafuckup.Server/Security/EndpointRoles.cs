@@ -123,6 +123,12 @@ public static class EndpointRoles
         ["PUT /api/jobs/{id:guid}"] = Security.Policies.Administer,
         ["POST /api/jobs/{id:guid}/enabled/{enabled:bool}"] = Security.Policies.ScopedOperate,
         ["POST /api/jobs/{id:guid}/run"] = Security.Policies.ScopedOperate,
+        // keys (the shared key list of tape pools and encrypted repositories, spec 2026-12-09-2316)
+        ["GET /api/keys"] = Security.Policies.ReadOnly,
+        ["POST /api/keys"] = Security.Policies.Administer,
+        ["DELETE /api/keys/{id:guid}"] = Security.Policies.Administer,
+        ["POST /api/keys/{id:guid}/file"] = Security.Policies.Administer, // the key file, once
+        ["GET /api/keys/wanted"] = Security.Policies.ReadOnly,
         // kubernetes
         ["POST /api/kubernetes/cluster-restores"] = Security.Policies.Restore,
         ["GET /api/kubernetes/cluster-runs/{sessionId:guid}"] = Security.Policies.ReadOnly,

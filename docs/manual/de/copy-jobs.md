@@ -2,7 +2,7 @@
 audience: [administrator, operator]
 group: back-up
 order: 30
-translated-from: 8cadf5d3c5ba
+translated-from: 3e00eba73d1a
 ---
 # Backup-Copy-Jobs
 
@@ -36,6 +36,14 @@ nicht einen seiner Extents. Die Kopien einer VM bleiben auf einem Extent, solang
 
 Sobald ein Copy-Job Kopien hat, lässt sich sein Ziel nicht mehr ändern. Für ein anderes Ziel legen Sie einen neuen
 Copy-Job an.
+
+### Verschlüsselte Repositories {#encrypted-repositories}
+
+Kopien gehen in beide Richtungen zwischen verschlüsselten und unverschlüsselten Repositories: Die Quelle entschlüsselt,
+das Ziel verschlüsselt mit seinem eigenen Schlüssel. Eine Kopie aus einem
+[verschlüsselten Repository](repositories.md#encryption) in eines ohne Verschlüsselung legt die Daten dort
+unverschlüsselt ab; das Formular und das Session-Log warnen. Um vorhandene Backups zu verschlüsseln, kopieren Sie sie in
+ein neues verschlüsseltes Repository.
 
 ## Wann ein Copy-Job läuft {#when-a-copy-job-runs}
 

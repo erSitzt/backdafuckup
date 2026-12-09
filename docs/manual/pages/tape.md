@@ -19,7 +19,7 @@ the tape agents.
 
 ## Administrator
 - **Add library** scans this server, a tape agent or a backup proxy for changers and drives.
-- **Media pools** holds the pools and the **Keys**. Download each key file with **Key file (once)** and keep it apart
-  from the tapes.
+- **Media pools** holds the pools. Their keys are under **Administration → Settings**, tab **Keys**; download each key
+  file there and keep it apart from the tapes.
 - **Add tape job** copies restore points of backup jobs into a pool. **Tape agents** adds Linux hosts whose libraries
   the server cannot reach itself.
