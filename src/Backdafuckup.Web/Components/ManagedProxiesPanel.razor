@@ -71,17 +71,25 @@ else
     <div class="mb-2">
         @if (image.Present)
         {
-            <MudText Typo="Typo.body2">Image: Debian cloud image, build @image.Version, on the server (@Fmt.Bytes(image.Bytes)).</MudText>
+            <MudText Typo="Typo.body2">Image: @(image.FromSettings ? "from the server's settings" : "Debian cloud image"), build @image.Version, on the server (@Fmt.Bytes(image.Bytes)).</MudText>
         }
         else if (image.Downloading)
         {
             <MudText Typo="Typo.body2">Downloading the image, build @image.Version: @Fmt.Bytes(image.DownloadedBytes) of @(image.DownloadTotal is { } total ? Fmt.Bytes(total) : "?").</MudText>
             <MudProgressLinear Value="@Progress(image)" Indeterminate="@(image.DownloadTotal is null)" Class="mt-1" Style="max-width:420px" />
         }
+        else if (image.Url is null)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true">
+                Image: build @image.Version from the server's settings is not on the server. Copy <span class="mono">@image.FileName</span> into
+                <span class="mono">@image.Folder</span> on the backup server; it is used only with SHA-512
+                <span class="mono" title="@image.Sha512">@image.Sha512[..16]…</span>.
+            </MudAlert>
+        }
         else
         {
             <div class="d-flex align-center gap-2 flex-wrap">
-                <MudText Typo="Typo.body2">Image: build @image.Version is not on the server yet; the first proxy VM downloads it from cloud.debian.org (about 230 MB).</MudText>
+                <MudText Typo="Typo.body2">Image: build @image.Version is not on the server yet; the first proxy VM downloads it from @Host(image.Url)@(image.FromSettings ? null : " (about 230 MB)").</MudText>
                 <RoleGate Min="@UserRoles.Administrator">
                     <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Download" Disabled="_busy" OnClick="DownloadAsync">Download now</MudButton>
                 </RoleGate>
@@ -248,6 +256,8 @@ else
     private bool _polling;
 
     private string Url => $"api/connections/{Connection.Id}/managed-proxies";
+
+    private static string Host(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : url;
 
     protected override async Task OnInitializedAsync()
     {

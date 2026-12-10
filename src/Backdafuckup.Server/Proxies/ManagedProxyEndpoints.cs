@@ -136,8 +136,8 @@ public static class ManagedProxyEndpoints
     }
 
     internal static ManagedProxyImageDto ToDto(ManagedProxyImageState state, string folder) =>
-        new(state.Version, state.FileName, state.Url.AbsoluteUri, state.Sha512, state.Present, state.Bytes, folder, state.Problem, state.Downloading, state.DownloadedBytes,
-            state.DownloadTotal);
+        new(state.Version, state.FileName, state.Url?.AbsoluteUri, state.Sha512, state.Present, state.Bytes, folder, state.Problem, state.Downloading, state.DownloadedBytes,
+            state.DownloadTotal, state.FromSettings);
 
     private static async Task<ManagedProxiesDto> ListAsync(
         HypervisorConnection connection, AppDbContext db, ProxyAgents agents, ManagedProxyBroker broker, ManagedProxyImages images, CancellationToken ct)

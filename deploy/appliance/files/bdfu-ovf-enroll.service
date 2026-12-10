@@ -1,0 +1,14 @@
+[Unit]
+Description=Enroll the backup proxy from the OVF properties (proxy appliance deployed by hand)
+Wants=network-online.target
+After=network-online.target open-vm-tools.service
+ConditionVirtualization=vmware
+ConditionPathExists=!/var/lib/backdafuckup-appliance/enrolled
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/bdfu-ovf-enroll
+TimeoutStartSec=15min
+
+[Install]
+WantedBy=multi-user.target

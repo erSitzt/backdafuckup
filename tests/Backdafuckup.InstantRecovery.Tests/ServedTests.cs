@@ -52,7 +52,9 @@ public sealed class ServedTests : IDisposable
 
         var image = new ImageFromDockerfileBuilder()
             .WithDockerfileDirectory(Path.Combine(AppContext.BaseDirectory, "libnfs"))
-            .WithName("backdafuckup/libnfs-test:1")
+            // Not the name the NFS tests build under: Testcontainers writes the build context to /tmp/<name>.tar, and the
+            // two projects run at the same time in CI. The layers come from the same cache.
+            .WithName("backdafuckup/libnfs-test-ir:1")
             .WithCleanUp(false)
             .Build();
         await image.CreateAsync(Ct);

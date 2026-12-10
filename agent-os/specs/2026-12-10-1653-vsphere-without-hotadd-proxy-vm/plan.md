@@ -169,9 +169,25 @@ Built as planned, with these differences:
 - Without managed proxies: the message names both ways.
 - Add the missing VMFS verify-mismatch test (trip, then reset). Update the texts and the manual.
 
-### Task 5: P3, own appliance prepared
+### Task 5: P3, own appliance prepared (done 2026-12-10)
 `IProxyImageSource.ApplianceImage` (Debian based), the `deploy/appliance` build script, the OVF writer with a test, and a
 CI artifact job. Not part of releases.
+
+Built so:
+- **Image source:** the setting `ManagedProxies:Image` (Version, FileName, Sha512, optional Url, DiskFile) replaces the
+  pinned release; no interface was needed, as the appliance has the form of the Debian image (GNU sparse tar, xz).
+  Settings that cannot work stop the server's start, naming the setting. Without a Url the console asks for the file
+  and offers no download.
+- **No agent in the image** (unlike the plan): the install command always downloads the server's own agent, so a
+  preinstalled one would only be replaced. The appliance adds open-vm-tools and a first-start service that runs the
+  install command from the OVF property `bdfu.installCommand` (hand deployment from the OVA) and turns SSH off.
+- **Build:** `build.sh` (download, SHA-512, tar) and `customize.sh` (root: offset loop device, chroot, apt, fstrim).
+  Tried in a privileged Debian container on the pinned image: 757 MB allocated, a 202 MB `.tar.xz` with 32 xz blocks
+  that the server's reader reads bit-identical to the disk (the opt-in test with BDFU_DEBIAN_IMAGE/BDFU_DEBIAN_DISK);
+  the OVA (qemu-img streamOptimized, 8 GiB) has 290 MB.
+- **OVA:** `VSphereOvf` in Backdafuckup.VSphere writes descriptor, SHA-256 manifest and disk as ustar; `ova.cs` is a
+  file-based .NET app with `#:project`. Not deployed in a vCenter yet.
+- **CI:** workflow `appliance` (by hand, and on main when the folder changes) uploads the files as an artifact.
 
 ### Task 6: P4, console and manual (done 2026-12-10, before Task 5)
 

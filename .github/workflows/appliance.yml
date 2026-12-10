@@ -1,0 +1,42 @@
+name: appliance
+
+# Builds the proxy appliance (deploy/appliance, based on Debian) as a workflow artifact: by hand, and on main when its
+# build changes. It is not part of releases yet; managed proxy VMs use it only through the setting ManagedProxies:Image.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - deploy/appliance/**
+      - src/Backdafuckup.VSphere/VSphereOvf.cs
+      - .github/workflows/appliance.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: appliance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends qemu-utils
+      # Downloads the pinned Debian cloud image (checked by SHA-512), customizes it in a chroot (sudo), packs it.
+      - run: deploy/appliance/build.sh --out appliance-out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: proxy-appliance
+          path: |
+            appliance-out/*.tar.xz
+            appliance-out/*.ova
+            appliance-out/SHA512SUMS
+            appliance-out/image-settings.json
+          retention-days: 14
+          # The files are compressed already.
+          compression-level: 0

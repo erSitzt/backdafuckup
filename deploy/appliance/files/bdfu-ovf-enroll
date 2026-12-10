@@ -1,0 +1,41 @@
+#!/bin/bash
+# First start of a proxy appliance deployed by hand from its OVA: runs the install command from the OVF property
+# bdfu.installCommand (vCenter passes it to the guest as guestinfo.ovfEnv), so the proxy enrolls, and turns SSH off, as
+# nobody can log in (no password, no key). A managed proxy VM has no OVF environment: for it this does nothing.
+set -uo pipefail
+
+done_file=/var/lib/backdafuckup-appliance/enrolled
+environment=$(vmware-rpctool 'info-get guestinfo.ovfEnv' 2>/dev/null) || exit 0
+[[ -n "$environment" ]] || exit 0
+
+command=$(printf '%s' "$environment" | python3 -I -c '
+import sys
+import xml.etree.ElementTree as et
+oe = "{http://schemas.dmtf.org/ovf/environment/1}"
+for p in et.parse(sys.stdin).getroot().iter(oe + "Property"):
+    if p.get(oe + "key") == "bdfu.installCommand":
+        print(p.get(oe + "value", "").strip())
+')
+if [[ -z "$command" ]]; then
+    echo "The OVF property bdfu.installCommand is empty: nothing to install. Set it on the VM (vApp Options) and restart."
+    exit 0
+fi
+
+if [[ "$command" != "curl -sSL "*"| sudo bash" || "$command" == *$'\n'* ]]; then
+    echo "The OVF property bdfu.installCommand is not the install command of a proxy (curl -sSL … | sudo bash): not run." >&2
+    exit 1
+fi
+
+systemctl disable --now ssh.service ssh.socket 2>/dev/null || true
+for attempt in $(seq 1 30); do
+    if bash -c "$command"; then
+        mkdir -p "$(dirname "$done_file")"
+        touch "$done_file"
+        exit 0
+    fi
+
+    echo "Install attempt $attempt of 30 failed (backup server reachable? install token still valid?); again in 20 s." >&2
+    sleep 20
+done
+
+exit 1

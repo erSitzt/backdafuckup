@@ -162,6 +162,97 @@ public sealed class ManagedProxyImageTests
     }
 
     [Fact]
+    public async Task An_image_from_the_settings_replaces_the_pinned_one_and_without_an_address_is_copied_or_uploaded()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "bdfu-mp-image-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var content = await TarOfAsync(RandomNumberGenerator.GetBytes(1 << 20));
+            var settings = new ManagedProxyImageOptions
+            {
+                Version = "appl-20261209-2687-3f17092",
+                FileName = "bdfu-proxy-appliance-appl-20261209-2687-3f17092.tar.xz",
+                Sha512 = Convert.ToHexString(SHA512.HashData(content)),
+            };
+            Assert.Null(settings.Problem());
+            using var gate = new SemaphoreSlim(int.MaxValue);
+            var handler = new SlowImage(content, gate);
+            var images = new ManagedProxyImages(new ServerPaths(root, root, root), new Clients(handler), new Lifetime(),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<ManagedProxyImages>.Instance, Microsoft.Extensions.Options.Options.Create(settings));
+
+            var state = images.State();
+            Assert.Equal(("appl-20261209-2687-3f17092", true, (Uri?)null), (state.Version, state.FromSettings, state.Url));
+            Assert.Equal(settings.Sha512.ToLowerInvariant(), state.Sha512);
+
+            // No address: the download names the folder and the upload, and asks nobody on the internet.
+            images.StartDownload();
+            await WaitAsync(() => !images.State().Downloading);
+            Assert.Contains($"copy it into {images.Directory}", images.State().Problem, StringComparison.Ordinal);
+            Assert.Equal(0, handler.Requests);
+
+            // The upload with its SHA-512 is taken (the tar is plain here; the server reads .tar and .tar.xz alike).
+            images.Release = images.Release with { FileName = "appliance.tar" };
+            var uploaded = await images.UploadAsync(new MemoryStream(content), Ct);
+            Assert.Equal((true, (long?)(1 << 20)), (uploaded.Present, uploaded.DiskBytes));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("Appliance-1", "a.tar.xz", "Version")]
+    [InlineData("appl-1", "../a.tar.xz", "FileName")]
+    [InlineData("appl-1", "a.zip", "FileName")]
+    [InlineData("appl-1", "a.tar", "Sha512")]
+    [InlineData("appl-1", "a.tar", "Url")]
+    public void Image_settings_that_cannot_work_stop_the_start_naming_the_setting(string version, string fileName, string wrong)
+    {
+        var settings = new ManagedProxyImageOptions
+        {
+            Version = version,
+            FileName = fileName,
+            Sha512 = wrong == "Sha512" ? "abc" : new string('a', 128),
+            Url = wrong == "Url" ? "http://images.corp.example/a.tar" : null,
+        };
+
+        var result = new ManagedProxyImageOptions.Validator().Validate(null, settings);
+
+        Assert.True(result.Failed);
+        Assert.Contains($"ManagedProxies:Image:{wrong}", result.FailureMessage, StringComparison.Ordinal);
+        Assert.Null(settings.Release());
+        Assert.True(new ManagedProxyImageOptions.Validator().Validate(null, new ManagedProxyImageOptions()).Succeeded);
+    }
+
+    /// <summary>The appliance is built from the Debian build the server pins; deploy/appliance/build.sh names it once more.</summary>
+    [Fact]
+    public void The_appliance_build_starts_from_the_pinned_debian_build()
+    {
+        var script = File.ReadAllText(Path.Combine(RepositoryRoot(), "deploy", "appliance", "build.sh"));
+        string Value(string name) => System.Text.RegularExpressions.Regex.Match(script, $"^{name}=(\\S+)$", System.Text.RegularExpressions.RegexOptions.Multiline).Groups[1].Value;
+        var build = Value("debian_build");
+        var file = Value("debian_file").Replace("${debian_build}", build, StringComparison.Ordinal);
+        var url = Value("debian_url").Replace("${debian_build}", build, StringComparison.Ordinal).Replace("${debian_file}", file, StringComparison.Ordinal);
+
+        Assert.Equal(ManagedProxyImages.Pinned.Version, "debian13-" + build);
+        Assert.Equal(ManagedProxyImages.Pinned.FileName, file);
+        Assert.Equal(ManagedProxyImages.Pinned.Url!.AbsoluteUri, url);
+        Assert.Equal(ManagedProxyImages.Pinned.Sha512, Value("debian_sha512"));
+    }
+
+    private static string RepositoryRoot()
+    {
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (folder is not null && !File.Exists(Path.Combine(folder.FullName, "backdafuckup.slnx")))
+        {
+            folder = folder.Parent;
+        }
+
+        return folder?.FullName ?? throw new InvalidOperationException("The repository root (backdafuckup.slnx) is not above " + AppContext.BaseDirectory);
+    }
+
+    [Fact]
     public void Numbers_are_octal_text_or_binary()
     {
         var block = new byte[24];

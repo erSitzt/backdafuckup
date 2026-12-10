@@ -4,21 +4,24 @@ using System.Security.Cryptography;
 using Backdafuckup.Core.Hypervisor;
 using Backdafuckup.Core.Operations;
 using Backdafuckup.Server.Hosting;
+using Microsoft.Extensions.Options;
 using SharpCompress.Compressors.Xz;
 
 namespace Backdafuckup.Server.Proxies;
 
 /// <summary>A cloud image build that managed proxy VMs run: where it is published and its SHA-512.</summary>
 /// <param name="Version">Short and stable: it goes into the template's name.</param>
-public sealed record ManagedProxyImageRelease(string Version, string FileName, Uri Url, string Sha512, string DiskFile);
+/// <param name="Url">Where it is downloaded from; null for an image the admin copies or uploads.</param>
+public sealed record ManagedProxyImageRelease(string Version, string FileName, Uri? Url, string Sha512, string DiskFile);
 
 /// <summary>What the server has of the pinned image.</summary>
 /// <param name="Problem">Why the last download started from the console failed.</param>
 /// <param name="Downloading">A download started from the console runs; <paramref name="DownloadedBytes"/> of <paramref name="DownloadTotal"/> so far.</param>
+/// <param name="FromSettings">The image is set by <c>ManagedProxies:Image</c>, not the pinned Debian cloud image.</param>
 public sealed record ManagedProxyImageState(
     string Version,
     string FileName,
-    Uri Url,
+    Uri? Url,
     string Sha512,
     bool Present,
     long? Bytes,
@@ -26,15 +29,22 @@ public sealed record ManagedProxyImageState(
     string? Problem,
     bool Downloading = false,
     long? DownloadedBytes = null,
-    long? DownloadTotal = null);
+    long? DownloadTotal = null,
+    bool FromSettings = false);
 
 /// <summary>
 /// The cloud image of managed proxy VMs (spec 2026-12-10-1653): one pinned, dated Debian build per product release,
 /// downloaded from cloud.debian.org or uploaded by the admin, kept only when its SHA-512 is the pinned one (Debian
 /// publishes no signature for cloud images, only SHA512SUMS over HTTPS). Its <c>disk.raw</c> is read straight out of the
-/// <c>tar.xz</c> for the template upload.
+/// <c>tar.xz</c> for the template upload. The setting <c>ManagedProxies:Image</c> names another image instead, such as the
+/// proxy appliance.
 /// </summary>
-public sealed class ManagedProxyImages(ServerPaths paths, IHttpClientFactory clients, IHostApplicationLifetime lifetime, ILogger<ManagedProxyImages> logger)
+public sealed class ManagedProxyImages(
+    ServerPaths paths,
+    IHttpClientFactory clients,
+    IHostApplicationLifetime lifetime,
+    ILogger<ManagedProxyImages> logger,
+    IOptions<ManagedProxyImageOptions>? options = null)
 {
     public const string ClientName = "managed-proxy-image";
 
@@ -54,8 +64,8 @@ public sealed class ManagedProxyImages(ServerPaths paths, IHttpClientFactory cli
     private long _downloaded;
     private long? _downloadTotal;
 
-    /// <summary>The release in use (tests set their own small one).</summary>
-    internal ManagedProxyImageRelease Release { get; set; } = Pinned;
+    /// <summary>The release in use: the setting's, or the pinned one (tests set their own small one).</summary>
+    internal ManagedProxyImageRelease Release { get; set; } = options?.Value.Release() ?? Pinned;
 
     public string Directory => Path.Combine(paths.DataDirectory, "managed-proxy-images");
 
@@ -69,7 +79,8 @@ public sealed class ManagedProxyImages(ServerPaths paths, IHttpClientFactory cli
         {
             var downloading = _download is { IsCompleted: false };
             return new ManagedProxyImageState(Release.Version, Release.FileName, Release.Url, Release.Sha512, file.Exists, file.Exists ? file.Length : null, verified?.DiskBytes,
-                downloading ? null : _downloadProblem, downloading, downloading ? Interlocked.Read(ref _downloaded) : null, downloading ? _downloadTotal : null);
+                downloading ? null : _downloadProblem, downloading, downloading ? Interlocked.Read(ref _downloaded) : null, downloading ? _downloadTotal : null,
+                Release != Pinned);
         }
     }
 
@@ -184,18 +195,25 @@ public sealed class ManagedProxyImages(ServerPaths paths, IHttpClientFactory cli
 
     private async Task DownloadAsync(IOperationLog log, CancellationToken cancellationToken)
     {
+        if (Release.Url is not { } url)
+        {
+            throw new IOException(
+                $"The proxy image {Release.FileName} (build {Release.Version}, setting ManagedProxies:Image) has no download address: copy it into {Directory} " +
+                "on the backup server, or upload it with PUT /api/managed-proxies/image.");
+        }
+
         var temporary = FilePath + ".download";
         var watch = Stopwatch.StartNew();
-        log.Info($"Downloading the proxy image {Release.FileName} from {Release.Url.Host} (build {Release.Version}); this happens once.");
+        log.Info($"Downloading the proxy image {Release.FileName} from {url.Host} (build {Release.Version}); this happens once.");
         string hash;
         long bytes;
         try
         {
             using var client = clients.CreateClient(ClientName);
-            using var response = await client.GetAsync(Release.Url, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                throw new IOException($"{Release.Url} answered HTTP {(int)response.StatusCode} {response.ReasonPhrase}.");
+                throw new IOException($"{url} answered HTTP {(int)response.StatusCode} {response.ReasonPhrase}.");
             }
 
             lock (_lock)
@@ -215,7 +233,7 @@ public sealed class ManagedProxyImages(ServerPaths paths, IHttpClientFactory cli
         {
             File.Delete(temporary);
             throw new IOException(
-                $"The proxy image could not be downloaded from {Release.Url.Host}:443 ({ex.Message}). Without internet access, copy {Release.FileName} " +
+                $"The proxy image could not be downloaded from {url.Host}:{url.Port} ({ex.Message}). Without internet access, copy {Release.FileName} " +
                 $"into {Directory} on the backup server, or upload it with PUT /api/managed-proxies/image.", ex);
         }
         catch
@@ -227,7 +245,7 @@ public sealed class ManagedProxyImages(ServerPaths paths, IHttpClientFactory cli
         if (hash != Release.Sha512)
         {
             File.Delete(temporary);
-            throw new InvalidDataException($"The download of {Release.Url} has SHA-512 {hash[..16]}…, not the pinned {Release.Sha512[..16]}…: it was not kept.");
+            throw new InvalidDataException($"The download of {url} has SHA-512 {hash[..16]}…, not the pinned {Release.Sha512[..16]}…: it was not kept.");
         }
 
         File.Move(temporary, FilePath, overwrite: true);

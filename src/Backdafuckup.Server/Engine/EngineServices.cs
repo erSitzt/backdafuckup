@@ -769,6 +769,8 @@ public static class EngineServiceCollectionExtensions
         services.AddSingleton<Proxies.ProxyPackage>();
         services.AddSingleton<Proxies.ProxyAgents>();
         services.TryAddSingleton<Proxies.ManagedProxyOptions>();
+        services.AddOptions<Proxies.ManagedProxyImageOptions>().Bind(configuration.GetSection("ManagedProxies:Image")).ValidateOnStart();
+        services.AddSingleton<IValidateOptions<Proxies.ManagedProxyImageOptions>, Proxies.ManagedProxyImageOptions.Validator>();
         services.AddSingleton<Proxies.ManagedProxyImages>();
         services.AddSingleton<Proxies.ManagedProxyBroker>();
         services.AddHostedService<Proxies.ManagedProxySweeper>();

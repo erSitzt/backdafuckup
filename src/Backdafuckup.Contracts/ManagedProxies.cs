@@ -58,14 +58,16 @@ public sealed record ManagedProxyVmDto(
     int Leases,
     string? Error);
 
-/// <summary>The pinned cloud image: where it comes from, its SHA-512, whether the server has it.</summary>
+/// <summary>The image of managed proxy VMs: where it comes from, its SHA-512, whether the server has it.</summary>
+/// <param name="Url">Where the server downloads it; null for an image from the settings that is copied or uploaded.</param>
 /// <param name="Folder">Where the server keeps it: an installation without internet access copies the file there.</param>
+/// <param name="FromSettings">The server's settings name this image (such as the proxy appliance), not the pinned Debian cloud image.</param>
 /// <param name="Problem">Why the last download started from the console failed.</param>
 /// <param name="Downloading">A download runs: <paramref name="DownloadedBytes"/> of <paramref name="DownloadTotal"/> so far.</param>
 public sealed record ManagedProxyImageDto(
     string Version,
     string FileName,
-    string Url,
+    string? Url,
     string Sha512,
     bool Present,
     long? Bytes,
@@ -73,7 +75,8 @@ public sealed record ManagedProxyImageDto(
     string? Problem = null,
     bool Downloading = false,
     long? DownloadedBytes = null,
-    long? DownloadTotal = null);
+    long? DownloadTotal = null,
+    bool FromSettings = false);
 
 /// <summary>A vCenter connection's managed proxy settings (null: never set), its proxy VMs and the image.</summary>
 public sealed record ManagedProxiesDto(ManagedProxySettingsDto? Settings, IReadOnlyList<ManagedProxyVmDto> Proxies, ManagedProxyImageDto Image);

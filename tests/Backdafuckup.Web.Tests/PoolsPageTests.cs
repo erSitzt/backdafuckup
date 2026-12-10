@@ -133,6 +133,28 @@ public sealed class PoolsPageTests : BunitContext
     }
 
     [Fact]
+    public void An_image_from_the_server_settings_without_an_address_asks_for_the_file_and_offers_no_download()
+    {
+        var vcenterId = Guid.Parse("01a1f31e-0000-7000-8000-0000000000c4");
+        _api.Answers["api/connections"] = new List<ConnectionDto>
+        {
+            new(vcenterId, "VSphere", "Lab vCenter", "vcenter.corp.example", 443, "vcenter.corp.example", null, "VMware vCenter Server", "7.0.3", "Connected", null, null, "backup@vsphere.local", false, []),
+        };
+        _api.Answers[$"api/connections/{vcenterId}/managed-proxies"] = new ManagedProxiesDto(
+            new ManagedProxySettingsDto(false, ManagedProxyLifecycleDto.Kept, []),
+            [],
+            new ManagedProxyImageDto("appl-20261209-2687-3f17092", "bdfu-proxy-appliance-appl-20261209-2687-3f17092.tar.xz", null, new string('b', 128), false, null,
+                "/var/lib/backdafuckup/managed-proxy-images", FromSettings: true));
+        TestAuth.SignedIn(Services, UserRoles.Administrator);
+        Render<MudPopoverProvider>();
+        var cut = Render<Pools>();
+
+        cut.WaitForAssertion(() => Assert.Contains("from the server's settings is not on the server", cut.Markup, StringComparison.Ordinal));
+        Assert.Contains("bdfu-proxy-appliance-appl-20261209-2687-3f17092.tar.xz", cut.Markup, StringComparison.Ordinal);
+        Assert.DoesNotContain(cut.FindAll("button"), b => b.TextContent.Trim() == "Download now");
+    }
+
+    [Fact]
     public void Managed_proxy_vms_are_left_out_for_an_operator()
     {
         var vcenterId = Guid.Parse("01a1f31e-0000-7000-8000-0000000000c3");
