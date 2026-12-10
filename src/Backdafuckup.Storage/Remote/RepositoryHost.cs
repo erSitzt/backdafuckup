@@ -371,7 +371,7 @@ public sealed class RepositoryHost(
             try
             {
                 repository = await ObjectStoreRepository.CreateAsync(
-                    store, cache, settings.Options(), cancellationToken, args.ChunkSize, args.CompressionLevel, _time, args.PackTargetSize, setup).ConfigureAwait(false);
+                    store, cache, settings.Options(), cancellationToken, args.ChunkSize, args.CompressionLevel, _time, args.PackTargetSize, setup, settings.LockSettings()).ConfigureAwait(false);
             }
             finally
             {
@@ -682,6 +682,7 @@ public sealed class RepositoryHost(
             repository.LooseChunksMayExist, repository.OpenReport, stats.TotalBytes, stats.FreeBytes)
         {
             EncryptionFingerprint = repository.Descriptor.Encryption?.Fingerprint,
+            ObjectLock = repository.Descriptor.ObjectLock,
         };
     }
 

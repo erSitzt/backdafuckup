@@ -2128,6 +2128,10 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("domain_controller");
 
+                    b.Property<DateTimeOffset?>("ImmutableUntilUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("immutable_until_utc");
+
                     b.Property<Guid?>("ImportedFromTapeCopyId")
                         .HasColumnType("uuid")
                         .HasColumnName("imported_from_tape_copy_id");
@@ -2568,6 +2572,10 @@ namespace Backdafuckup.Server.Data.Migrations
                     b.Property<int>("FileCount")
                         .HasColumnType("integer")
                         .HasColumnName("file_count");
+
+                    b.Property<DateTimeOffset?>("ImmutableUntilUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("immutable_until_utc");
 
                     b.Property<string>("Instance")
                         .IsRequired()

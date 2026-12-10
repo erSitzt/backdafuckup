@@ -1,7 +1,7 @@
 ---
 routes: [/infrastructure/repositories]
 manual: repositories#add-a-directory-repository
-translated-from: 93d5cba59bc6
+translated-from: 63b65b111352
 ---
 # Repositories
 
@@ -12,6 +12,8 @@ Scale-out-Repositories, mit ihrem Platz und ihren Restore-Points.
 - Die Filterknöpfe zeigen eine Art von Repository; **Needs attention** zeigt die, die offline, zu 80 % oder mehr voll
   oder in Wartung sind oder noch eine Datei je Chunk speichern.
 - **Space** zeigt den freien Platz auf dem Volume jedes Repositorys oder sein Kontingent auf S3.
+- **Protection** eines S3-Repositorys zeigt, ob seine Daten verschlüsselt sind, und **immutable *n* days**, wenn seine
+  Restore-Points mit S3 Object Lock aufbewahrt werden.
 
 ## Operator {#operator}
 - **Import restore points missing in the catalog** im Menü eines Repositorys (**⋮**) fügt Restore-Points hinzu, die im

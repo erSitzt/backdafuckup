@@ -8,8 +8,9 @@ namespace Backdafuckup.Server.Engine;
 
 /// <summary>
 /// Deletes the restore points a <see cref="RetentionPolicy"/> no longer keeps, object by object (for backup jobs and copy
-/// jobs). A point that runs an instant recovery or is in use stays and is removed by a later run; a point a scale-out move
-/// is switching is left to the next run. Returns the repositories that lost points, for garbage collection.
+/// jobs). A point that runs an instant recovery or is in use stays and is removed by a later run, as is one that is
+/// immutable (S3 Object Lock) until its time has come; a point a scale-out move is switching is left to the next run.
+/// Returns the repositories that lost points, for garbage collection.
 /// </summary>
 internal static class RestorePointRetention
 {
@@ -42,6 +43,12 @@ internal static class RestorePointRetention
                     continue;
                 }
 
+                if (old.ImmutableUntilUtc is { } until && until > DateTimeOffset.UtcNow)
+                {
+                    log.Info($"Retention: restore point of {old.VmName} from {old.CreatedUtc.ToLocalTime():g} is immutable until {until.ToLocalTime():g} (S3 Object Lock) and is removed after that.");
+                    continue;
+                }
+
                 // Marked first (compare-and-set): a scale-out move cannot switch it meanwhile, and its repository is fixed.
                 if (await CatalogDeletes.MarkRestorePointAsync(db, old.Id, cancellationToken).ConfigureAwait(false) is not { } repositoryId)
                 {
@@ -67,6 +74,11 @@ internal static class RestorePointRetention
                 {
                     await CatalogDeletes.UnmarkRestorePointAsync(db, old.Id, cancellationToken).ConfigureAwait(false);
                     log.Info($"Retention: restore point of {old.VmName} from {old.CreatedUtc.ToLocalTime():g} is in use and will be removed later.");
+                }
+                catch (ImmutableObjectException ex)
+                {
+                    await CatalogDeletes.UnmarkRestorePointAsync(db, old.Id, cancellationToken).ConfigureAwait(false);
+                    log.Info($"Retention: restore point of {old.VmName} from {old.CreatedUtc.ToLocalTime():g} is immutable until {ex.Until.ToLocalTime():g} (S3 Object Lock) and is removed after that.");
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {

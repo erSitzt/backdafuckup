@@ -33,6 +33,10 @@ internal static class ApiMapping
         r.ObjectStore is { } o
             ? new ObjectStoreInfoDto(o.Endpoint, o.Region, o.Bucket, o.Prefix, o.PathStyle, o.ChecksumsWhenRequired, o.TrustMode.ToString(), o.PinnedSpkiSha256,
                 r.Credential?.Username ?? string.Empty, o.QuotaBytes is { } q ? q >> 30 : null, o.MinRepackAgeDays, o.RepackUnusedPercent)
+            {
+                ObjectLockMode = o.ObjectLockMode,
+                ImmutableDays = o.ImmutableDays,
+            }
             : null)
     {
         EncryptionKeyId = r.EncryptionKeyId,
@@ -140,5 +144,8 @@ internal static class ApiMapping
         ObjectKind: r.ObjectKind,
         SessionId: r.SessionId,
         CopyJobId: r.CopyJobId,
-        CopiedFromId: r.CopiedFromId);
+        CopiedFromId: r.CopiedFromId)
+    {
+        ImmutableUntilUtc = r.ImmutableUntilUtc,
+    };
 }

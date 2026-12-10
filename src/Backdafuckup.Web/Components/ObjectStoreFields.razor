@@ -1,9 +1,6 @@
 @* The fields of a repository on S3-compatible object storage, with a test of the bucket and the endpoint's certificate. *@
 @inject ApiClient Api
 
-<MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
-    Its data lies at the provider unencrypted: only TLS protects it on the way. Encryption of repositories follows in a later version.
-</MudAlert>
 <MudGrid>
     <MudItem xs="12" md="6"><MudTextField @bind-Value="Form.Endpoint" Label="Endpoint (https)" Placeholder="https://s3.eu-central-1.amazonaws.com" Variant="Variant.Outlined" /></MudItem>
     <MudItem xs="12" md="2"><MudTextField @bind-Value="Form.Region" Label="Region" Variant="Variant.Outlined" HelperText="Services without regions: us-east-1." /></MudItem>
@@ -36,6 +33,45 @@
         <MudNumericField T="int" @bind-Value="Form.RepackUnusedPercent" Label="Repack a pack from (% unused)" Min="20" Max="100" Variant="Variant.Outlined"
                          HelperText="Repacking downloads and uploads the data again." />
     </MudItem>
+    @if (Editing)
+    {
+        @if (Form.ObjectLock)
+        {
+            <MudItem xs="12">
+                <Hint Manual="s3-repositories#object-lock">
+                    Immutable restore points: @Form.ImmutableDays days, @Form.ObjectLockMode.ToLowerInvariant() mode (S3 Object Lock, fixed when the repository was created).
+                </Hint>
+            </MudItem>
+        }
+    }
+    else
+    {
+        <MudItem xs="12" md="4">
+            <MudSwitch T="bool" @bind-Value="Form.ObjectLock" Label="Immutable restore points (S3 Object Lock)" Color="Color.Primary" data-testid="s3-object-lock" />
+            <FieldNote>The bucket must have Object Lock. Fixed when the repository is created.</FieldNote>
+        </MudItem>
+        @if (Form.ObjectLock)
+        {
+            <MudItem xs="12" md="4">
+                <MudSelect T="string" @bind-Value="Form.ObjectLockMode" Label="Lock mode" Variant="Variant.Outlined" data-testid="s3-object-lock-mode"
+                           HelperText="Compliance: nobody can delete early. Governance: only with a special permission.">
+                    <MudSelectItem T="string" Value="@("Compliance")">Compliance</MudSelectItem>
+                    <MudSelectItem T="string" Value="@("Governance")">Governance</MudSelectItem>
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="12" md="4">
+                <MudNumericField T="int" @bind-Value="Form.ImmutableDays" Label="Immutable for (days)" Min="1" Max="3650" Variant="Variant.Outlined" data-testid="s3-immutable-days"
+                                 HelperText="A restore point cannot be deleted for this long after it is made." />
+            </MudItem>
+            @if (Form.ObjectLockMode == "Compliance")
+            {
+                <MudItem xs="12">
+                    <MudCheckBox T="bool" @bind-Value="Form.ConfirmCompliance" Color="Color.Warning" data-testid="s3-confirm-compliance"
+                                 Label="I understand: nobody can delete these restore points before their time, not even the provider's administrators, and the time cannot be shortened. The space is paid for that long." />
+                </MudItem>
+            }
+        }
+    }
 </MudGrid>
 <div class="d-flex align-center gap-2 mt-3">
     <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.NetworkCheck" OnClick="TestAsync" Disabled="_testing">Test</MudButton>
@@ -66,6 +102,17 @@
         @if (probe.HeldBy is { } holder)
         {
             <MudCheckBox T="bool" @bind-Value="Form.TakeOver" Label="@($"Take it over from {holder}")" Color="Color.Warning" Class="mt-2" />
+        }
+        @if (probe.ObjectLockEnabled is not null)
+        {
+            <div class="cell-sub" data-testid="s3-probe-lock">
+                S3 Object Lock @(probe.ObjectLockEnabled == true ? "on" : "off") · versioning @(probe.VersioningEnabled == true ? "on" : "off")
+                · default retention @(probe.DefaultRetention ?? "none")@(probe.ClockSkewSeconds is { } skew ? $" · clock {Math.Abs(skew)} s off" : string.Empty)
+            </div>
+        }
+        @if (Form.ObjectLock && !Editing && probe.State == "Empty" && probe.ObjectLockProblem is { } lockProblem)
+        {
+            <div class="mt-1" data-testid="s3-probe-lock-problem"><strong>Immutable restore points are not possible here:</strong> @lockProblem</div>
         }
     </MudAlert>
 }

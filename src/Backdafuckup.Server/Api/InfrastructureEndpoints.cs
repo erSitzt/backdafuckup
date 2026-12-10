@@ -651,11 +651,13 @@ public static class InfrastructureEndpoints
                 return entity is null ? Results.NotFound() : Results.Problem($"{entity.Name} is not on object storage.", statusCode: StatusCodes.Status409Conflict);
             }
 
-            if (ObjectStoreSettingsOf(request, current.PackTargetSize, out var problem) is not { } settings)
+            if (ObjectStoreSettingsOf(request with { ObjectLockMode = null }, current.PackTargetSize, out var problem) is not { } changed)
             {
                 return Results.ValidationProblem(problem!);
             }
 
+            // Object Lock is the repository's own (its repo.json): it stays as it is.
+            var settings = changed.WithLock(current.LockSettings());
             var secret = string.IsNullOrEmpty(request.SecretKey) ? protector.Unprotect(credential.ProtectedSecret) : request.SecretKey;
 
             // Held by a proxy: the proxy (which may reach the bucket where this server cannot) opens it with the new settings,
@@ -934,6 +936,27 @@ public static class InfrastructureEndpoints
             problems[nameof(ObjectStoreRequestDto.QuotaGiB)] = ["More than 0 GiB, or empty for no limit."];
         }
 
+        // S3 Object Lock (spec 2026-12-09-2316): Compliance only when confirmed, since nobody can undo it.
+        string? lockMode = null;
+        if (!string.IsNullOrWhiteSpace(request.ObjectLockMode))
+        {
+            lockMode = request.ObjectLockMode.Trim().ToLowerInvariant();
+            if (lockMode is not (RepositoryObjectLock.Compliance or RepositoryObjectLock.Governance))
+            {
+                problems[nameof(ObjectStoreRequestDto.ObjectLockMode)] = ["Compliance, Governance, or empty for none."];
+            }
+            else if (lockMode == RepositoryObjectLock.Compliance && !request.ConfirmCompliance)
+            {
+                problems[nameof(ObjectStoreRequestDto.ConfirmCompliance)] =
+                    ["In compliance mode nobody can delete a restore point before its time, not even the provider's administrators, and the time cannot be shortened: confirm it."];
+            }
+
+            if (request.ImmutableDays is < RepositoryObjectLock.MinDays or > RepositoryObjectLock.MaxDays)
+            {
+                problems[nameof(ObjectStoreRequestDto.ImmutableDays)] = [$"{RepositoryObjectLock.MinDays} to {RepositoryObjectLock.MaxDays} days."];
+            }
+        }
+
         var settings = new ObjectStoreSettings
         {
             Endpoint = request.Endpoint.Trim(),
@@ -948,6 +971,8 @@ public static class InfrastructureEndpoints
             MinRepackAgeDays = request.MinRepackAgeDays,
             RepackUnusedPercent = request.RepackUnusedPercent,
             PackTargetSize = packTargetSize,
+            ObjectLockMode = lockMode,
+            ImmutableDays = lockMode is null ? 0 : request.ImmutableDays,
         };
         try
         {
@@ -1059,7 +1084,7 @@ public static class InfrastructureEndpoints
                 TotalBytes = stats.TotalBytes,
                 FreeBytes = stats.FreeBytes == long.MaxValue ? null : stats.FreeBytes,
                 State = RepositoryState.Online,
-                ObjectStore = settings with { PackTargetSize = repository.PackTargetSize },
+                ObjectStore = (settings with { PackTargetSize = repository.PackTargetSize }).WithLock(repository.Descriptor.ObjectLock),
                 Credential = credential,
                 EncryptionKeyId = keyId,
                 EncryptionFingerprint = repository.Descriptor.Encryption?.Fingerprint,
@@ -1121,6 +1146,12 @@ public static class InfrastructureEndpoints
             return Results.Problem($"The agent of proxy {proxy.Name} cannot hold encrypted repositories yet; it can after its next update.", statusCode: StatusCodes.Status400BadRequest);
         }
 
+        // An older agent would write the repository unlocked.
+        if (settings.ObjectLockMode is not null && !proxy.Capabilities.Contains(Core.Proxies.ProxyCapabilities.RepositoryObjectLock, StringComparer.Ordinal))
+        {
+            return Results.Problem($"The agent of proxy {proxy.Name} cannot hold repositories with S3 Object Lock yet; it can after its next update.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
         Storage.Remote.RepositoryCaller caller;
         try
         {
@@ -1164,7 +1195,7 @@ public static class InfrastructureEndpoints
             TotalBytes = opened.TotalBytes,
             FreeBytes = opened.FreeBytes == long.MaxValue ? null : opened.FreeBytes,
             State = RepositoryState.Online,
-            ObjectStore = settings with { PackTargetSize = opened.PackTargetSize },
+            ObjectStore = (settings with { PackTargetSize = opened.PackTargetSize }).WithLock(opened.ObjectLock),
             Credential = new Credential
             {
                 Kind = CredentialKind.ObjectStorage,
@@ -1324,6 +1355,12 @@ public static class InfrastructureEndpoints
             {
                 var space = openStore.GetStorageStats();
                 (repository.State, repository.TotalBytes, repository.FreeBytes) = (RepositoryState.Online, space.TotalBytes, space.FreeBytes == long.MaxValue ? null : space.FreeBytes);
+            }
+
+            // With S3 Object Lock: restore points gone from the bucket (deleted outside this server).
+            if (manager.Alarm(repository.Id) is { } alarm)
+            {
+                repository.LastError = alarm;
             }
 
             // On a proxy: online while its repository connection is up; the space as the proxy last reported it.

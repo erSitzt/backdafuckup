@@ -714,12 +714,23 @@ public sealed partial class LocalDirectoryRepository
             // Make all chunk/index/blob data durable before the manifest (the commit point) appears.
             await SealForCommitAsync(cancellationToken).ConfigureAwait(false);
             FileSystemSync.SyncFileSystem(Repository.Root);
+
+            // With Object Lock every pack the restore point uses is locked as long as it is, before it is committed.
+            var visited = manifest;
+            var until = await Repository.LockForCommitAsync(
+                async visit =>
+                {
+                    await using var reader = new RestorePointReader(Repository, directory, visited);
+                    await Repository.VisitChunksAsync(reader, visit, [], cancellationToken).ConfigureAwait(false);
+                },
+                cancellationToken).ConfigureAwait(false);
+            manifest = manifest with { ImmutableUntilUtc = until };
             var json = Repository.SealObjectFile(RestorePointArea, Id, ManifestFileName, JsonSerializer.SerializeToUtf8Bytes(manifest, CoreJsonContext.Default.RestorePointManifest));
 
             // On object storage the commit is the manifest put there (after the object's files); the local copy follows.
             if (Repository._remote is { } remote)
             {
-                await remote.PublishObjectAsync(directory, json, cancellationToken).ConfigureAwait(false);
+                await remote.PublishObjectAsync(directory, json, until, cancellationToken).ConfigureAwait(false);
             }
 
             await AtomicFile.WriteAsync(Repository._tempDirectory, Path.Combine(directory, ManifestFileName), json, overwrite: false, cancellationToken).ConfigureAwait(false);

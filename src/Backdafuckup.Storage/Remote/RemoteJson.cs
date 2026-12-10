@@ -25,6 +25,7 @@ public static class RemoteJson
         {
             RestorePointPinnedException => new RemoteError(nameof(RestorePointPinnedException), exception.Message) { Id = IdIn(exception.Message) },
             SqlBackupPinnedException pinned => new RemoteError(nameof(SqlBackupPinnedException), exception.Message) { Id = pinned.SqlBackupId },
+            ImmutableObjectException immutable => new RemoteError(nameof(ImmutableObjectException), exception.Message) { Id = immutable.Id, Until = immutable.Until, What = immutable.What },
             ChunkCorruptException corrupt => new RemoteError(nameof(ChunkCorruptException), corrupt.Reason) { Chunk = ChunkIds.Hex(corrupt.ChunkId) },
             ChunkMissingException missing => new RemoteError(nameof(ChunkMissingException), exception.Message) { Chunk = ChunkIds.Hex(missing.ChunkId) },
             RepositoryKeyRequiredException required => new RemoteError(nameof(RepositoryKeyRequiredException), exception.Message)
@@ -52,6 +53,7 @@ public static class RemoteJson
             nameof(KeyNotFoundException) => new KeyNotFoundException(error.Message),
             nameof(RestorePointPinnedException) when error.Id is { } id => new RestorePointPinnedException(id),
             nameof(SqlBackupPinnedException) when error.Id is { } id => new SqlBackupPinnedException(id),
+            nameof(ImmutableObjectException) when error is { Id: { } id, Until: { } until } => new ImmutableObjectException(error.What ?? ImmutableObjectException.RestorePoint, id, until),
             nameof(ChunkCorruptException) when error.Chunk is { } chunk => new ChunkCorruptException(ChunkIds.FromHex(chunk), error.Message),
             nameof(ChunkMissingException) when error.Chunk is { } chunk => new ChunkMissingException(ChunkIds.FromHex(chunk), detail: error.Message),
             nameof(RepositoryKeyRequiredException) when error is { Id: { } id, Encryption: { } encryption } => new RepositoryKeyRequiredException(id, error.Location ?? "?", encryption),

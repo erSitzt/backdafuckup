@@ -385,11 +385,18 @@ public sealed partial class LocalDirectoryRepository : IChunkLocator, IRepositor
         // On object storage a repack costs requests and an upload, and a provider with a minimum storage time bills
         // the rest of it anyway: younger packs are only deleted when nothing in them is used.
         var repackCutoff = _remote is { Options.MinRepackAge: var age } && age > TimeSpan.Zero ? cutoff - age : cutoff;
+
+        // With Object Lock a pack is repacked or deleted only once its lock has ended.
+        var lockedRemote = _remote is { Lock: not null } remote ? remote : null;
         foreach (var pack in packs.Packs.Where(p => p.State == PackState.Sealed).ToList())
         {
             var used = live.TryGetValue(pack, out var bytes) ? bytes + fixedBytes : 0;
             var dead = Math.Max(0, pack.Length - used);
             if (pack.SealedUtc > cutoff)
+            {
+                unused += dead;
+            }
+            else if (lockedRemote is not null && await lockedRemote.IsPackLockedAsync(pack, cancellationToken).ConfigureAwait(false))
             {
                 unused += dead;
             }
@@ -506,10 +513,31 @@ public sealed partial class LocalDirectoryRepository : IChunkLocator, IRepositor
             // The copies are durable and indexed before a single old pack goes.
             await appender.FlushAsync().ConfigureAwait(false);
             await packs.PersistAsync(cancellationToken).ConfigureAwait(false);
-            foreach (var pack in candidates.Where(p => p.State == PackState.Retiring))
+
+            // A commit may have extended a pack's lock meanwhile: checked again where commits extend them.
+            var gate = lockedRemote?.Lock!.Gate;
+            if (gate is not null)
             {
-                freed += await packs.DeletePackAsync(pack, cancellationToken).ConfigureAwait(false);
-                deletedPacks++;
+                await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            try
+            {
+                foreach (var pack in candidates.Where(p => p.State == PackState.Retiring).ToList())
+                {
+                    if (lockedRemote is not null && await lockedRemote.IsPackLockedAsync(pack, cancellationToken).ConfigureAwait(false))
+                    {
+                        pack.State = PackState.Sealed;
+                        continue;
+                    }
+
+                    freed += await packs.DeletePackAsync(pack, cancellationToken).ConfigureAwait(false);
+                    deletedPacks++;
+                }
+            }
+            finally
+            {
+                gate?.Release();
             }
         }
         catch
@@ -660,6 +688,14 @@ public sealed partial class LocalDirectoryRepository : IChunkLocator, IRepositor
             yield break;
         }
 
+        await foreach (var id in SqlBackupIdsAsync(directory, manifest, cancellationToken).ConfigureAwait(false))
+        {
+            yield return id;
+        }
+    }
+
+    private async IAsyncEnumerable<ChunkId> SqlBackupIdsAsync(string directory, SqlBackupManifest manifest, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
         foreach (var file in manifest.Files)
         {
             foreach (var id in (await ReadSqlBackupIndexAsync(directory, manifest, file, cancellationToken).ConfigureAwait(false)).Entries)
@@ -669,6 +705,49 @@ public sealed partial class LocalDirectoryRepository : IChunkLocator, IRepositor
                     yield return id;
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// With Object Lock, before an object is committed: the end of its lock, after every pack it uses (found through
+    /// <paramref name="visitChunks"/>) and repo.json are locked until then at least. Null without Object Lock. Packs not
+    /// uploaded yet get a later lock when they are.
+    /// </summary>
+    private async Task<DateTimeOffset?> LockForCommitAsync(Func<Action<ChunkId>, Task> visitChunks, CancellationToken cancellationToken)
+    {
+        if (_remote is not { Lock: { } objectLock } remote)
+        {
+            return null;
+        }
+
+        var until = objectLock.ImmutableUntil();
+        var used = new HashSet<Guid>();
+        await objectLock.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await visitChunks(id =>
+            {
+                if (_packs!.TryLocate(StorageId(id), out var location) && location.Pack.Remote)
+                {
+                    used.Add(location.Pack.Id);
+                }
+            }).ConfigureAwait(false);
+            await remote.LockForCommitAsync(used, until, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            objectLock.Gate.Release();
+        }
+
+        return until;
+    }
+
+    /// <summary>Refuses to delete an object of a repository with Object Lock before its lock ends.</summary>
+    private void ThrowIfImmutable(string what, Guid id, DateTimeOffset? until)
+    {
+        if (_remote?.Lock is not null && until is { } end && end > _time.GetUtcNow())
+        {
+            throw new ImmutableObjectException(what, id, end);
         }
     }
 

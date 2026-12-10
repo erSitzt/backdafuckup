@@ -63,6 +63,12 @@ public sealed class ProxyRepositoryReconciler(
                     logger.LogInformation("Removed the unfinished restore point {RestorePoint} of {Vm} from a repository on a proxy.", point.Id, point.VmName);
                 }
             }
+            catch (Core.Repository.ImmutableObjectException ex)
+            {
+                // A delete of an immutable point (S3 Object Lock) that was cut off: it stays until its time.
+                point.State = RestorePointState.Available;
+                point.ImmutableUntilUtc = ex.Until;
+            }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or KeyNotFoundException)
             {
                 logger.LogWarning(ex, "Could not reconcile restore point {RestorePoint} in a repository on a proxy.", point.Id);

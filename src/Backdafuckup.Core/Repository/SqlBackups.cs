@@ -32,6 +32,9 @@ public sealed record SqlBackupManifest
 
     public required DateTimeOffset CreatedUtc { get; init; }
 
+    /// <summary>In a repository with Object Lock: the backup cannot be deleted before this (set at commit).</summary>
+    public DateTimeOffset? ImmutableUntilUtc { get; init; }
+
     public required SqlBackupKind Kind { get; init; }
 
     public ManifestJob? Job { get; init; }

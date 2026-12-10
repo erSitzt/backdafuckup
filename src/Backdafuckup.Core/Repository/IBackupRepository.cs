@@ -222,6 +222,20 @@ public interface IBackupRepository : IAsyncDisposable
 public sealed class RestorePointPinnedException(Guid restorePointId)
     : InvalidOperationException($"Restore point {restorePointId} is in use and cannot be deleted.");
 
+/// <summary>A restore point or SQL Server backup in a repository with Object Lock that cannot be deleted yet.</summary>
+public sealed class ImmutableObjectException(string what, Guid id, DateTimeOffset until)
+    : InvalidOperationException($"{what} {id} is immutable until {until:yyyy-MM-dd HH:mm} UTC (S3 Object Lock) and cannot be deleted before.")
+{
+    public const string RestorePoint = "Restore point";
+    public const string SqlBackup = "SQL Server backup";
+
+    public string What { get; } = what;
+
+    public Guid Id { get; } = id;
+
+    public DateTimeOffset Until { get; } = until;
+}
+
 public sealed class SqlBackupPinnedException(Guid sqlBackupId)
     : InvalidOperationException($"SQL backup {sqlBackupId} is in use by a restore and cannot be deleted.")
 {

@@ -11,6 +11,8 @@ repositories, with their space and restore points.
 - The filter buttons show one kind of repository; **Needs attention** shows those that are offline, 80 % full or more,
   in maintenance, or still store one file per chunk.
 - **Space** shows the free space of each repository's volume, or its quota on S3.
+- **Protection** of an S3 repository shows whether its data is encrypted, and **immutable *n* days** when its restore
+  points are kept with S3 Object Lock.
 
 ## Operator
 - **Import restore points missing in the catalog** in a repository's menu (**⋮**) adds restore points that are in the

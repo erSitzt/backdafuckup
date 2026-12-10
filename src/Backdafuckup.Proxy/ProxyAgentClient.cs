@@ -127,7 +127,7 @@ public sealed class ProxyAgentClient(
                 ProxyAgentProtocol.CapabilityNbd,
                 .. sanRefusal is null ? [ProxyAgentProtocol.CapabilitySan] : Array.Empty<string>(),
                 .. tape is not null ? [ProxyAgentProtocol.CapabilityTape] : Array.Empty<string>(),
-                .. repositories is not null ? [ProxyAgentProtocol.CapabilityRepository, ProxyAgentProtocol.CapabilityCopyLocal, ProxyAgentProtocol.CapabilityRepositoryEncryption] : Array.Empty<string>(),
+                .. repositories is not null ? [ProxyAgentProtocol.CapabilityRepository, ProxyAgentProtocol.CapabilityCopyLocal, ProxyAgentProtocol.CapabilityRepositoryEncryption, ProxyAgentProtocol.CapabilityRepositoryObjectLock] : Array.Empty<string>(),
                 .. repositories?.Host.ReadsSources == true ? [ProxyAgentProtocol.CapabilityDirectSources] : Array.Empty<string>(),
                 .. repositories?.Host.HoldsObjectStores == true ? [ProxyAgentProtocol.CapabilityRepositoryObjectStore] : Array.Empty<string>(),
                 .. repositories is { Host.WritesElsewhere: true, CanListen: true } ? [ProxyAgentProtocol.CapabilityProxyToProxy, ProxyAgentProtocol.CapabilityCopyPush] : Array.Empty<string>(),

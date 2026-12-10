@@ -58,6 +58,11 @@ public sealed record RemoteError(string Type, string Message)
     /// <summary>The chunk a "corrupt" or "missing" error is about.</summary>
     public string? Chunk { get; init; }
 
+    /// <summary>Until when an "immutable" error's object is kept, and what it is.</summary>
+    public DateTimeOffset? Until { get; init; }
+
+    public string? What { get; init; }
+
     /// <summary>Where the repository is that a "key required" or "key mismatch" error is about.</summary>
     public string? Location { get; init; }
 

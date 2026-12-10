@@ -138,7 +138,8 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
     }
 
     /// <summary>The self-description of a new repository, its settings checked; encrypted (format 3) with <paramref name="encryption"/>.</summary>
-    internal static RepositoryDescriptor NewDescriptor(int chunkSize, int compressionLevel, long packTargetSize, TimeProvider time, bool allowLoose, RepositoryEncryptionSetup? encryption = null)
+    internal static RepositoryDescriptor NewDescriptor(
+        int chunkSize, int compressionLevel, long packTargetSize, TimeProvider time, bool allowLoose, RepositoryEncryptionSetup? encryption = null, RepositoryObjectLock? objectLock = null)
     {
         if (chunkSize < 64 * 1024 || chunkSize > 16 * 1024 * 1024 || (chunkSize % (64 * 1024)) != 0)
         {
@@ -158,6 +159,21 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
             Compression = new RepositoryCompression(compressionLevel > 0 ? "zstd" : "none", compressionLevel),
             Packs = packed ? new RepositoryPacks(packTargetSize) : null,
         };
+
+        if (objectLock is not null)
+        {
+            if (objectLock.Problem() is { } problem)
+            {
+                throw new ArgumentException(problem, nameof(objectLock));
+            }
+
+            descriptor = descriptor with
+            {
+                FormatVersion = RepositoryDescriptor.FeatureFormatVersion,
+                Features = [RepositoryDescriptor.ObjectLockFeature],
+                ObjectLock = objectLock,
+            };
+        }
 
         return encryption is null ? descriptor : encryption.Apply(descriptor);
     }
@@ -203,6 +219,16 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
         if (descriptor.Has(RepositoryDescriptor.EncryptionFeature) != descriptor.Encryption is not null)
         {
             throw new InvalidDataException($"{DescriptorFileName} of '{location}' is inconsistent: its encryption feature and its key description do not match.");
+        }
+
+        if (descriptor.Has(RepositoryDescriptor.ObjectLockFeature) != descriptor.ObjectLock is not null)
+        {
+            throw new InvalidDataException($"{DescriptorFileName} of '{location}' is inconsistent: its Object Lock feature and its Object Lock settings do not match.");
+        }
+
+        if (descriptor.ObjectLock?.Problem() is { } lockProblem)
+        {
+            throw new InvalidDataException($"{DescriptorFileName} of '{location}': {lockProblem}");
         }
 
         if (descriptor.Encryption is { Algorithm: var algorithm } && algorithm != RepositoryEncryption.Aes256Gcm)
@@ -348,6 +374,11 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
 
             if (_restorePoints.TryGetValue(restorePointId, out var directory))
             {
+                if (_remote?.Lock is not null)
+                {
+                    ThrowIfImmutable(ImmutableObjectException.RestorePoint, restorePointId, (await TryReadManifestAsync(directory, cancellationToken).ConfigureAwait(false))?.ImmutableUntilUtc);
+                }
+
                 await RemoveObjectDirectoryAsync(_restorePoints, restorePointId, directory, cancellationToken).ConfigureAwait(false);
             }
         }
@@ -501,6 +532,11 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
                 {
                     progress?.Report($"Removed {leftovers} leftover(s) of interrupted backups or deletes in {remote.Location}.");
                 }
+            }
+
+            if (_remote?.Lock is { } objectLock)
+            {
+                await objectLock.SaveAsync(cancellationToken).ConfigureAwait(false);
             }
 
             PurgeTemp(olderThan: TimeSpan.FromHours(1));

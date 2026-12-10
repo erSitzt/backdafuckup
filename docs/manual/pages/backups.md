@@ -24,4 +24,5 @@ points and restore from any of them.
 - **Verify all data** in a restore point's menu (**⋮**) reads and checks every block of it.
 
 ## Administrator
-- **Delete restore point** in the same menu removes a restore point for good.
+- **Delete restore point** in the same menu removes a restore point for good. A restore point marked
+  **immutable until …** (S3 Object Lock) can be deleted only after that.

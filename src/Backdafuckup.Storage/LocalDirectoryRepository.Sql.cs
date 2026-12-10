@@ -71,6 +71,11 @@ public sealed partial class LocalDirectoryRepository
 
             if (_sqlBackups.TryGetValue(sqlBackupId, out var directory))
             {
+                if (_remote?.Lock is not null)
+                {
+                    ThrowIfImmutable(ImmutableObjectException.SqlBackup, sqlBackupId, (await TryReadSqlBackupManifestAsync(directory, cancellationToken).ConfigureAwait(false))?.ImmutableUntilUtc);
+                }
+
                 await RemoveObjectDirectoryAsync(_sqlBackups, sqlBackupId, directory, cancellationToken).ConfigureAwait(false);
             }
         }
@@ -330,10 +335,21 @@ public sealed partial class LocalDirectoryRepository
 
             await SealForCommitAsync(cancellationToken).ConfigureAwait(false);
             FileSystemSync.SyncFileSystem(Repository.Root);
+            var visited = manifest;
+            var until = await Repository.LockForCommitAsync(
+                async visit =>
+                {
+                    await foreach (var id in Repository.SqlBackupIdsAsync(directory, visited, cancellationToken).ConfigureAwait(false))
+                    {
+                        visit(id);
+                    }
+                },
+                cancellationToken).ConfigureAwait(false);
+            manifest = manifest with { ImmutableUntilUtc = until };
             var json = Repository.SealObjectFile(SqlBackupArea, Id, ManifestFileName, JsonSerializer.SerializeToUtf8Bytes(manifest, SqlBackupJsonContext.Default.SqlBackupManifest));
             if (Repository._remote is { } remote)
             {
-                await remote.PublishObjectAsync(directory, json, cancellationToken).ConfigureAwait(false);
+                await remote.PublishObjectAsync(directory, json, until, cancellationToken).ConfigureAwait(false);
             }
 
             await AtomicFile.WriteAsync(Repository._tempDirectory, Path.Combine(directory, ManifestFileName), json, overwrite: false, cancellationToken).ConfigureAwait(false);

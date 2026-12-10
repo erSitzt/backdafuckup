@@ -215,6 +215,15 @@ public sealed class RepositoryManager(
     // Extents entering or in maintenance: new opens are refused with the reason, what is open is closed once idle.
     private readonly ConcurrentDictionary<Guid, string> _unavailable = new();
 
+    // Repositories with S3 Object Lock that lost restore points outside this server (found when they were opened).
+    private readonly ConcurrentDictionary<Guid, string> _alarms = new();
+
+    /// <summary>
+    /// Why a repository with S3 Object Lock needs attention: restore points the catalog knows are gone from its bucket
+    /// (deleted outside this server). Null: nothing found.
+    /// </summary>
+    public string? Alarm(Guid repositoryId) => _alarms.GetValueOrDefault(repositoryId);
+
     public async Task<IBackupRepository> GetAsync(Guid repositoryId, CancellationToken cancellationToken)
     {
         if (_unavailable.TryGetValue(repositoryId, out var reason))
@@ -400,7 +409,7 @@ public sealed class RepositoryManager(
 
         try
         {
-            return await OpenWithAsync(db, entity, encryption).ConfigureAwait(false);
+            return await CheckLockedAsync(db, entity, await OpenWithAsync(db, entity, encryption).ConfigureAwait(false)).ConfigureAwait(false);
         }
         catch (RepositoryKeyRequiredException ex) when (encryption is null && keys is not null)
         {
@@ -413,7 +422,7 @@ public sealed class RepositoryManager(
             entity.EncryptionFingerprint = ex.Encryption.Fingerprint;
             await db.SaveChangesAsync().ConfigureAwait(false);
             logger.LogInformation("Repository {Name} ({Path}) is encrypted with the key {Fingerprint}, found in the key list.", entity.Name, entity.Path, ex.Encryption.Fingerprint);
-            return await OpenWithAsync(db, entity, found.Args).ConfigureAwait(false);
+            return await CheckLockedAsync(db, entity, await OpenWithAsync(db, entity, found.Args).ConfigureAwait(false)).ConfigureAwait(false);
         }
         catch (RepositoryKeyRequiredException ex)
         {
@@ -423,6 +432,40 @@ public sealed class RepositoryManager(
         {
             throw new RepositoryUnavailableException($"{what}: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// With S3 Object Lock nothing the catalog knows may be gone from the bucket: restore points that are were deleted
+    /// outside this server (stolen keys, a script). They stay in the catalog, the repository raises the alarm, and their
+    /// locked versions are there for a rollback of the bucket.
+    /// </summary>
+    private async Task<IBackupRepository> CheckLockedAsync(AppDbContext db, BackupRepositoryEntity entity, IBackupRepository repository)
+    {
+        _alarms.TryRemove(entity.Id, out _);
+        if (entity.ObjectStore?.ObjectLockMode is null)
+        {
+            return repository;
+        }
+
+        var found = new HashSet<Guid>();
+        await foreach (var info in repository.ListRestorePointsAsync(CancellationToken.None).ConfigureAwait(false))
+        {
+            found.Add(info.RestorePointId);
+        }
+
+        var known = await db.RestorePoints.AsNoTracking().Where(r => r.RepositoryId == entity.Id && r.State == RestorePointState.Available)
+            .Select(r => new { r.Id, r.VmName, r.CreatedUtc }).ToListAsync().ConfigureAwait(false);
+        var gone = known.Where(r => !found.Contains(r.Id)).OrderBy(r => r.CreatedUtc).ToList();
+        if (gone.Count > 0)
+        {
+            var alarm = $"{gone.Count} restore point(s) the catalog knows are gone from {entity.Path} (the oldest: {gone[0].VmName} of {gone[0].CreatedUtc:yyyy-MM-dd HH:mm} UTC): " +
+                        "they were deleted outside this server. S3 Object Lock keeps their locked versions: roll the repository back to a time before that " +
+                        "(Repositories, the repository's menu, Roll back) instead of deleting them here; and change its access keys.";
+            _alarms[entity.Id] = alarm;
+            logger.LogError("Repository {Name}: {Alarm}", entity.Name, alarm);
+        }
+
+        return repository;
     }
 
     private async Task<IBackupRepository> OpenWithAsync(AppDbContext db, BackupRepositoryEntity entity, Backdafuckup.Storage.Remote.RepositoryKeyArgs? encryption)
@@ -450,6 +493,12 @@ public sealed class RepositoryManager(
                 && !connected.Capabilities.Contains(Core.Proxies.ProxyCapabilities.RepositoryEncryption, StringComparer.Ordinal))
             {
                 throw new RepositoryUnavailableException($"{entity.Name} ({entity.Path}) is encrypted; the agent of proxy {proxyName} cannot open encrypted repositories yet. Update the agent.");
+            }
+
+            if (entity.ObjectStore?.ObjectLockMode is not null && proxyAgents?.Connected().FirstOrDefault(p => p.Id == proxyId) is { } holder
+                && !holder.Capabilities.Contains(Core.Proxies.ProxyCapabilities.RepositoryObjectLock, StringComparer.Ordinal))
+            {
+                throw new RepositoryUnavailableException($"{entity.Name} ({entity.Path}) is kept with S3 Object Lock; the agent of proxy {proxyName} cannot open such repositories yet. Update the agent.");
             }
 
             var remote = new Backdafuckup.Storage.Remote.RemoteRepository(

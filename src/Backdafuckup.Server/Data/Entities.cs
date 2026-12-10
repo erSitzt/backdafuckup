@@ -340,6 +340,22 @@ public sealed record ObjectStoreSettings
 
     /// <summary>The repository's pack size (from its repo.json, for the list).</summary>
     public long PackTargetSize { get; init; }
+
+    /// <summary>
+    /// S3 Object Lock (spec 2026-12-09-2316): "compliance" or "governance"; null: none. Asked for a new repository; then
+    /// what its repo.json says (it cannot be changed).
+    /// </summary>
+    public string? ObjectLockMode { get; init; }
+
+    /// <summary>With <see cref="ObjectLockMode"/>: how many days a restore point cannot be deleted after it is made.</summary>
+    public int ImmutableDays { get; init; }
+
+    /// <summary>The Object Lock settings, or null.</summary>
+    public Core.Repository.RepositoryObjectLock? LockSettings() => ObjectLockMode is { } mode ? new Core.Repository.RepositoryObjectLock(mode, ImmutableDays) : null;
+
+    /// <summary>These settings with the Object Lock a repository has.</summary>
+    public ObjectStoreSettings WithLock(Core.Repository.RepositoryObjectLock? objectLock) =>
+        this with { ObjectLockMode = objectLock?.Mode, ImmutableDays = objectLock?.Days ?? 0 };
 }
 
 /// <summary>What new data may do on an extent of a scale-out repository.</summary>
@@ -717,6 +733,9 @@ public sealed class RestorePointEntity
 
     /// <summary>The restore point this is a copy of (it may be deleted since).</summary>
     public Guid? CopiedFromId { get; set; }
+
+    /// <summary>In a repository with S3 Object Lock: it cannot be deleted before this (spec 2026-12-09-2316); null otherwise.</summary>
+    public DateTimeOffset? ImmutableUntilUtc { get; set; }
 
     public Guid? JobId { get; set; }
 

@@ -340,3 +340,23 @@ Where the code differs from the design above, and why.
   - Tested on the fake store (with a fake clock), RustFS and SILO: lock PUT, delete marker, refused delete by id,
     retention only grows, Governance without the bypass permission, expiry, If-None-Match on a versioned bucket, a
     multipart upload locked, a bucket without Object Lock.
+- **P6 (2026-12-10):**
+  - **Lock lengths:** packs and `repo.json` are locked for N + G (G = 7 days), so a pack is extended about once a
+    week. Restore-point and SQL files and the manifest are locked exactly N days from the commit, without G: retention
+    can delete them the moment the console says "immutable until".
+  - **Commit:** the walk over the restore point's chunks (including blocks taken over unchanged) finds their packs
+    through the pack index and extends what ends too early, under the repository's GC gate, before the manifest goes up.
+    The manifest carries `ImmutableUntilUtc`; the catalog copies it.
+  - **The retention ledger** (`index/retention`, unlocked) maps each locked key to its version id and lock end. When it
+    is missing or damaged it is rebuilt from `ListVersions("packs/")` (the oldest version of a key); the lock end of a
+    rebuilt entry is read with one HEAD when it is needed. Old versions of the ledger are deleted after each save.
+  - **Clock margin:** a lock counts as ended only five minutes after its end, against skew between the server and the
+    service.
+  - **GC** keeps a locked pack (its dead bytes count as unused) and deletes an expired one by its recorded version id,
+    after checking the lock again under the gate.
+  - **Removal of a repository** only forgets catalog rows; its data stays in the bucket, so it needs no guard.
+  - **No index-segment MAC:** segments stay unlocked and are rebuilt from pack trailers; a tampered segment leads to
+    records that fail to open, as in P2. Recovery (P7) rebuilds them.
+  - **The alarm** is computed when the repository opens (Available restore points the catalog knows that the bucket's
+    listing lacks) and kept in memory; the repository list shows it as its error. It points to "Roll back" (P7).
+  - **Proxies:** `repository-object-lock-v1` is checked on create and on open, like encryption.

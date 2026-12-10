@@ -115,9 +115,9 @@ public sealed class ProxyRepositoryRole(
                 lanes.Clear(); // disposed by the host
                 log("Repositories: the server ended the connection; connecting again.");
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            catch (Exception) when (cancellationToken.IsCancellationRequested)
             {
-                return;
+                return; // stopping: a connection cut off half-way may fail in any way
             }
             catch (Exception ex) when (ex is WebSocketException or IOException or HttpRequestException or InvalidDataException or OperationCanceledException)
             {

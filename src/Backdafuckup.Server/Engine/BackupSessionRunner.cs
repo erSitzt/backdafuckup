@@ -695,6 +695,7 @@ internal sealed class VmBackupTask(
             {
                 var entity = await db.RestorePoints.FirstAsync(r => r.Id == restorePointId, CancellationToken.None).ConfigureAwait(false);
                 ApplyManifest(entity, manifest, committed.Path);
+                entity.ImmutableUntilUtc = committed.Manifest.ImmutableUntilUtc;
                 if (guest?.Quiescer?.SqlSnapshot is { Count: > 0 } recorded)
                 {
                     await SqlBackupCatalog.RecordSnapshotAsync(db, entity, recorded, time.GetUtcNow(), CancellationToken.None).ConfigureAwait(false);
@@ -1910,9 +1911,11 @@ internal sealed class VmBackupTask(
             .ConfigureAwait(false);
     }
 
+    /// <param name="manifestPath">Where the manifest is in its repository; null for a restore point only on tape (whose lock is not here).</param>
     internal static void ApplyManifest(RestorePointEntity entity, RestorePointManifest manifest, string? manifestPath)
     {
         entity.State = RestorePointState.Available;
+        entity.ImmutableUntilUtc = manifestPath is null ? null : manifest.ImmutableUntilUtc;
         entity.Kind = manifest.Kind;
         entity.CreatedUtc = manifest.CreatedUtc;
         entity.VmName = manifest.Vm.Name;

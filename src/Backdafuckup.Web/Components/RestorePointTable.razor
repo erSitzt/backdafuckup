@@ -54,7 +54,9 @@
             var verify = ObjectKindUi.IsNamespace(point.ObjectKind) ? Auth.Needs(UserRoles.Operator) : Auth.NeedsOn(UserRoles.Operator, point.VmNativeId);
             <MudMenuItem title="@verify" Disabled="@(verify is not null)" Icon="@AppIcons.Verify" OnClick="@(() => VerifyAsync(point))">Verify all data</MudMenuItem>
             <MudDivider />
-            <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="!Auth.Can(UserRoles.Administrator)" Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="@(() => DeleteAsync(point))">Delete restore point</MudMenuItem>
+            var immutable = point.ImmutableUntilUtc is { } until && until > DateTimeOffset.UtcNow ? $"Immutable until {Fmt.Time(until)} (S3 Object Lock of its repository)." : null;
+            <MudMenuItem title="@(immutable ?? Auth.Needs(UserRoles.Administrator))" Disabled="@(!Auth.Can(UserRoles.Administrator) || immutable is not null)" Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error"
+                         OnClick="@(() => DeleteAsync(point))">@(immutable is null ? "Delete restore point" : "Delete restore point (immutable)")</MudMenuItem>
         }
     </ChildContent>
 </MudMenu>
@@ -80,6 +82,11 @@
                         @if (p.OnTape is { Count: > 0 } pools)
                         {
                             <span class="mini-chip info" title="@($"A copy is on tape, in media pool {string.Join(", ", pools)}. It can be restored from there (Tape → On tape) when the disk copy is gone.")">@AppIcons.Svg(AppIcons.Tape, "mini-chip-icon")on tape</span>
+                        }
+                        @if (p.ImmutableUntilUtc is { } lockedUntil && lockedUntil > DateTimeOffset.UtcNow)
+                        {
+                            <span class="mini-chip info" data-testid="restore-point-immutable"
+                                  title="@($"S3 Object Lock: nobody can delete or change it before {Fmt.Time(lockedUntil)}, also not with the repository's keys; retention removes it after that.")">immutable until @Fmt.Time(lockedUntil)</span>
                         }
                     </td>
                     <td class="c-760 num" title="@string.Join("\n", p.Disks.Select(d => d.Kind == "files" ? $"{d.Name}: {d.FileCount} file(s) read file by file, {Fmt.Bytes(d.CapacityBytes)}{(d.IssueCount > 0 ? $", {d.IssueCount} not read" : string.Empty)}" : $"{d.Name}: {Fmt.Bytes(d.CapacityBytes)}"))">@p.Disks.Count (@Fmt.Bytes(p.LogicalBytes))@if (p.Disks.Any(d => d.Kind == "files")) {<span class="cell-sub">@p.Disks.Count(d => d.Kind == "files") as files</span>}</td>

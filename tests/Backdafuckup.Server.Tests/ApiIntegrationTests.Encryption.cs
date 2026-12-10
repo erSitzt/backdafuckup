@@ -191,7 +191,7 @@ public sealed partial class ApiIntegrationTests
             async Task<WebSocket> ConnectAsync(Uri uri, string agentKey, CancellationToken ct)
             {
                 var socket = await ConnectAgentSocketAsync(uri, agentKey, ct);
-                return old ? new WithoutEncryptionCapability(socket) : socket;
+                return old ? new WithoutCapability(socket, ProxyAgentProtocol.CapabilityRepositoryEncryption) : socket;
             }
 
             var role = new ProxyRepositoryRole(
@@ -409,11 +409,11 @@ public sealed partial class ApiIntegrationTests
         Assert.Equal(image, await ReadDiskAsync(Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>("/api/restore-points", Ct))!, p => p.RepositoryId == third.Id).Id));
     }
 
-    /// <summary>An agent's socket as of an agent from before repository encryption: its hello does not announce it.</summary>
-    private sealed class WithoutEncryptionCapability(WebSocket inner) : WebSocket
+    /// <summary>An agent's socket as of an agent from before <paramref name="capability"/>: its hello does not announce it.</summary>
+    private sealed class WithoutCapability(WebSocket inner, string capability) : WebSocket
     {
-        private static readonly byte[] Announced = Encoding.UTF8.GetBytes(ProxyAgentProtocol.CapabilityRepositoryEncryption);
-        private static readonly byte[] Unknown = Encoding.UTF8.GetBytes(ProxyAgentProtocol.CapabilityRepositoryEncryption[..^1] + "0");
+        private readonly byte[] _announced = Encoding.UTF8.GetBytes(capability);
+        private readonly byte[] _unknown = Encoding.UTF8.GetBytes(capability[..^1] + "0");
 
         public override WebSocketCloseStatus? CloseStatus => inner.CloseStatus;
 
@@ -448,16 +448,16 @@ public sealed partial class ApiIntegrationTests
         public override ValueTask SendAsync(ReadOnlyMemory<byte> buffer, WebSocketMessageType messageType, WebSocketMessageFlags messageFlags, CancellationToken cancellationToken) =>
             inner.SendAsync(Rewritten(buffer), messageType, messageFlags, cancellationToken);
 
-        private static ReadOnlyMemory<byte> Rewritten(ReadOnlyMemory<byte> buffer)
+        private ReadOnlyMemory<byte> Rewritten(ReadOnlyMemory<byte> buffer)
         {
-            var at = buffer.Span.IndexOf(Announced);
+            var at = buffer.Span.IndexOf(_announced);
             if (at < 0)
             {
                 return buffer;
             }
 
             var copy = buffer.ToArray();
-            Unknown.CopyTo(copy, at);
+            _unknown.CopyTo(copy, at);
             return copy;
         }
     }

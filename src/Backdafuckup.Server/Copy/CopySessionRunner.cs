@@ -547,7 +547,7 @@ public sealed class CopySessionRunner(
             }
 
             var keep = Sql.SqlRetentionWindow.Keep(group, start);
-            foreach (var backup in group.Where(b => !keep.Contains(b.Id)))
+            foreach (var backup in group.Where(b => !keep.Contains(b.Id) && (b.ImmutableUntilUtc is not { } until || until <= DateTimeOffset.UtcNow)))
             {
                 if (await CatalogDeletes.MarkSqlBackupAsync(db, backup.Id, cancellationToken).ConfigureAwait(false) is not { } repositoryId)
                 {
@@ -562,7 +562,7 @@ public sealed class CopySessionRunner(
                     await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
                     touched.Add(repositoryId);
                 }
-                catch (Exception ex) when (ex is SqlBackupPinnedException or IOException or UnauthorizedAccessException)
+                catch (Exception ex) when (ex is SqlBackupPinnedException or ImmutableObjectException or IOException or UnauthorizedAccessException)
                 {
                     await CatalogDeletes.UnmarkSqlBackupAsync(db, backup.Id, cancellationToken).ConfigureAwait(false);
                 }

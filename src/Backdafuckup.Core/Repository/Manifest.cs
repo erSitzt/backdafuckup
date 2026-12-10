@@ -51,6 +51,9 @@ public sealed record RestorePointManifest
 
     public required DateTimeOffset CreatedUtc { get; init; }
 
+    /// <summary>In a repository with Object Lock: the restore point cannot be deleted before this (set at commit).</summary>
+    public DateTimeOffset? ImmutableUntilUtc { get; init; }
+
     public required RestorePointKind Kind { get; init; }
 
     /// <summary>"crash" or "application" (guest frozen through the agent while the snapshot was taken).</summary>
@@ -441,6 +444,9 @@ public sealed record RepositoryDescriptor
     /// <summary>How the key of an encrypted repository is found; no key material.</summary>
     public RepositoryEncryption? Encryption { get; init; }
 
+    /// <summary>How long S3 Object Lock keeps what the repository writes (<see cref="ObjectLockFeature"/>).</summary>
+    public RepositoryObjectLock? ObjectLock { get; init; }
+
     /// <summary>Whether chunks are in packs (format 2 and later).</summary>
     [JsonIgnore]
     public bool IsPacked => FormatVersion >= PackFormatVersion;
@@ -474,6 +480,27 @@ public sealed record RepositoryEncryption(string Algorithm, string Fingerprint, 
 
 /// <param name="TargetSize">Size at which a pack is sealed and the next one begins, in bytes.</param>
 public sealed record RepositoryPacks(long TargetSize);
+
+/// <summary>
+/// S3 Object Lock of a repository on object storage: every restore point and SQL Server backup, and every pack it uses,
+/// cannot be deleted or overwritten for <paramref name="Days"/> after its commit, in <paramref name="Mode"/>
+/// (<see cref="Compliance"/>: by nobody; <see cref="Governance"/>: only with the special permission to bypass it).
+/// </summary>
+public sealed record RepositoryObjectLock(string Mode, int Days)
+{
+    public const string Compliance = "compliance";
+    public const string Governance = "governance";
+    public const int MinDays = 1;
+    public const int MaxDays = 3650;
+
+    /// <summary>Null when the settings are valid, else why not.</summary>
+    public string? Problem() =>
+        Mode is not (Compliance or Governance) ? $"Object Lock mode '{Mode}' is unknown (compliance or governance)."
+        : Days is < MinDays or > MaxDays ? $"Object Lock days must be between {MinDays} and {MaxDays}, not {Days}."
+        : null;
+
+    public override string ToString() => $"{Days} day(s), {Mode}";
+}
 
 /// <summary>A backup read from storage-array snapshots: which array and snapshots, how, and how long the VM snapshot lived.</summary>
 public sealed record ArraySnapshotInfo

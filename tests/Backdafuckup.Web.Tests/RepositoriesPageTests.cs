@@ -55,7 +55,7 @@ public sealed class RepositoriesPageTests : BunitContext
         {
             target.Change(true);
         }
-        cut.WaitForAssertion(() => Assert.Contains("Its data lies at the provider unencrypted", cut.Markup, StringComparison.Ordinal));
+        cut.WaitForAssertion(() => Assert.Contains("Without encryption the provider stores your data as it is", cut.Markup, StringComparison.Ordinal));
 
         _api.Answers["api/repositories/object-store/probe"] = new ObjectStoreProbeDto(
             "Untrusted", "The certificate of nas.example.test:9000 (CN=nas) is not trusted by the system's certificate authorities. Pin its key to use it.",
@@ -69,6 +69,52 @@ public sealed class RepositoriesPageTests : BunitContext
         cut.WaitForAssertion(() => Assert.Equal(2, _api.Probes.Count));
         Assert.Equal(("Pinned", Key), (_api.Probes[1].TrustMode, Assert.Single(_api.Probes[1].PinnedSpkiSha256)));
         cut.WaitForAssertion(() => Assert.Contains("is empty and writable", cut.Markup, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Immutable_restore_points_are_chosen_with_a_mode_days_and_a_confirmation_and_the_test_says_when_the_bucket_cannot_keep_them()
+    {
+        _api.Answers["api/repositories"] = new List<RepositoryDto>
+        {
+            new(Guid.NewGuid(), "Locked", "ObjectStore", "s3://locked/site1", Guid.NewGuid(), 1 << 20, 3, 4, "Online", 0, null, 12, 48L << 30, null, 3, 64L << 20,
+                ObjectStore: new ObjectStoreInfoDto("https://s3.example.test", "eu-central-1", "locked", "site1", true, true, "SystemCa", [], "AKIDEXAMPLE", null, 0, 50)
+                {
+                    ObjectLockMode = "compliance", ImmutableDays = 30,
+                }),
+        };
+        TestAuth.SignedIn(Services, UserRoles.Administrator);
+        Render<MudPopoverProvider>();
+        var cut = Render<Repositories>();
+        cut.WaitForAssertion(() => Assert.Contains("immutable 30 days (compliance)", cut.Find("[data-testid=repository-immutable]").TextContent, StringComparison.Ordinal));
+
+        cut.FindAll("button").Single(b => b.TextContent.Trim() == "Add repository").Click();
+        var radio = cut.FindAll("label").Single(l => l.TextContent.Contains("S3-compatible object storage", StringComparison.Ordinal));
+        var target = radio.QuerySelectorAll("*").First(e => e.HasAttribute("blazor:onclick") || e.HasAttribute("blazor:onchange"));
+        if (target.HasAttribute("blazor:onclick"))
+        {
+            target.Click();
+        }
+        else
+        {
+            target.Change(true);
+        }
+
+        cut.WaitForAssertion(() => Assert.Contains("Immutable restore points (S3 Object Lock)", cut.Markup, StringComparison.Ordinal));
+        Assert.DoesNotContain("Lock mode", cut.Markup, StringComparison.Ordinal);
+        cut.FindAll("label").Single(l => l.TextContent.Contains("Immutable restore points (S3 Object Lock)", StringComparison.Ordinal)).QuerySelector("input")!.Change(true);
+        cut.WaitForAssertion(() => Assert.Contains("Lock mode", cut.Markup, StringComparison.Ordinal));
+        Assert.Contains("not even the provider's administrators", cut.Markup, StringComparison.Ordinal);
+
+        _api.Answers["api/repositories/object-store/probe"] = new ObjectStoreProbeDto("Empty", "s3://plain/site2 is empty and writable.", null)
+        {
+            ObjectLockEnabled = false, VersioningEnabled = false, ClockSkewSeconds = 2,
+            ObjectLockProblem = "The bucket has no S3 Object Lock; it can only be turned on when a bucket is made.",
+        };
+        cut.FindAll("button").Single(b => b.TextContent.Trim() == "Test").Click();
+        cut.WaitForAssertion(() => Assert.Contains("not possible here", cut.Find("[data-testid=s3-probe-lock-problem]").TextContent, StringComparison.Ordinal));
+        Assert.Contains("S3 Object Lock off · versioning off · default retention none · clock 2 s off", System.Text.RegularExpressions.Regex.Replace(cut.Find("[data-testid=s3-probe-lock]").TextContent, @"\s+", " "), StringComparison.Ordinal);
+        var probe = Assert.Single(_api.Probes);
+        Assert.Equal(("Compliance", 30, false), (probe.ObjectLockMode, probe.ImmutableDays, probe.ConfirmCompliance));
     }
 
     [Fact]

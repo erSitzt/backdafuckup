@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 12
-translated-from: 2ffff5f6c45f
+translated-from: 07c3cdae72ab
 ---
 # S3-Repositories
 
@@ -35,6 +35,8 @@ dafür.
   lässt sich aus dem Bucket neu aufbauen.
 - Die Mindestspeicherdauer des Anbieters, falls er eine berechnet (zum Beispiel 90 Tage): Sie geben sie beim Anlegen des
   Repositorys ein, damit backdafuckup Daten nicht früher neu schreibt.
+- Für [unveränderliche Restore-Points](#object-lock): ein Bucket, der mit S3 Object Lock angelegt wurde. Object Lock
+  lässt sich nur beim Anlegen eines Buckets einschalten.
 
 ## Einstellungen für gängige Anbieter {#settings-for-common-providers}
 
@@ -68,8 +70,10 @@ Dienste ohne Regionen akzeptieren jede Region; behalten Sie `us-east-1`.
     [Blockgröße, Kompression und Pack-Größe](repositories.md#block-size-compression-and-pack-size)).
 12. **Encryption:** ein Schlüssel der [Schlüsselliste](keys.md). Das Formular wählt den ersten Schlüssel; **None** legt
     die Daten unverschlüsselt beim Anbieter ab.
-13. Wählen Sie **Test** und lesen Sie das Ergebnis (siehe unten).
-14. Wählen Sie **Add**.
+13. **Immutable restore points (S3 Object Lock):** optional, siehe [Unveränderliche Restore-Points](#object-lock).
+    Wählen Sie **Lock mode** und **Immutable for (days)**. Für den Compliance-Modus haken Sie die Bestätigung an.
+14. Wählen Sie **Test** und lesen Sie das Ergebnis (siehe unten).
+15. Wählen Sie **Add**.
 
 Wenn ein Proxy das Repository hält, läuft **Test** trotzdem vom Backup-Server aus. Erreicht der Server den Endpunkt
 nicht, schlägt der Test fehl; legen Sie das Repository trotzdem an: Der Proxy prüft den Bucket erneut, wenn er das
@@ -86,11 +90,55 @@ Repository anlegt oder öffnet.
 | Der Ordner enthält andere Objekte | Er wird abgelehnt. Wählen Sie einen anderen Ordner. |
 | Das Zertifikat ist nicht vertrauenswürdig | Prüfen Sie das Zertifikat, das das Ergebnis zeigt, und wählen Sie dann **Pin this key**. Das schaltet **Trust a pinned certificate key** ein und füllt **SHA-256 of the certificate's public key** aus. |
 | Eine andere Installation verwendet das Repository | Haken Sie **Take it over from …** nur an, wenn diese Installation es nicht mehr verwendet. |
+| S3 Object Lock | Eine Zeile zeigt, ob der Bucket Object Lock und Versionierung hat, seine Standard-Aufbewahrung und wie weit die Uhren von Server und Dienst auseinanderliegen. Mit **Immutable restore points** sagt das Ergebnis außerdem, warum sie in diesem Bucket nicht möglich sind. |
 | Der Endpunkt ist nicht erreichbar, oder der Zugriff wird verweigert | Die Meldung nennt die Ursache: Adresse, Zertifikat oder Schlüssel. |
 
 Jede backdafuckup-Installation erneuert jede Minute eine Lease auf ihre S3-Repositories. Ein Repository, dessen Lease
 jünger als zehn Minuten ist, wird abgelehnt, außer Sie übernehmen es bewusst. Zwei Installationen dürfen nie in
 dasselbe Repository schreiben.
+
+## Unveränderliche Restore-Points (S3 Object Lock) {#object-lock}
+
+Mit S3 Object Lock kann niemand einen Restore-Point für eine Anzahl von Tagen nach seinem Anlegen löschen oder
+überschreiben: keine Ransomware, niemand mit dem Zugriffsschlüssel des Repositorys und im Compliance-Modus auch nicht die
+Administratoren des Anbieters. Sie wählen es beim Hinzufügen des Repositorys; später lässt es sich weder ein- noch
+ausschalten noch ändern.
+
+**Den Bucket vorbereiten:**
+
+- Legen Sie beim Anbieter einen neuen Bucket mit **Object Lock** an. Object Lock schaltet auch die Versionierung ein.
+- Setzen Sie **keine Standard-Aufbewahrung** (default retention) für den Bucket. backdafuckup sperrt selbst, was es
+  schreibt; der Bucket-Test lehnt einen Bucket mit Standard-Aufbewahrung ab.
+- Geben Sie dem Zugriffsschlüssel kein Recht, die Governance-Aufbewahrung zu umgehen, und keines, die Object-Lock- oder
+  Versionierungs-Einstellungen des Buckets zu ändern. Dann kann selbst der Schlüssel nicht entfernen, was gesperrt ist.
+- Halten Sie die Uhr des Backup-Servers (oder Proxys) richtig, zum Beispiel mit NTP. Die Sperrzeiten kommen von seiner
+  Uhr; der Bucket-Test lehnt eine Abweichung von mehr als fünf Minuten ab.
+
+**Lock mode:**
+
+| Modus | Wer einen Restore-Point vor seiner Zeit löschen kann |
+|---|---|
+| Compliance (Standard) | Niemand, auch nicht die Administratoren des Anbieters. Die Zeit lässt sich nicht verkürzen. |
+| Governance | Nur ein Benutzer mit dem Recht, die Governance-Aufbewahrung zu umgehen. |
+
+**Immutable for (days):** 1 bis 3650. Wählen Sie mindestens so viele Tage, wie der Job Restore-Points aufbewahrt, plus
+die Zeit, die Sie brauchen, um einen Angriff zu bemerken.
+
+**Was dann geschieht:**
+
+- Jeder Restore-Point und jedes SQL-Server-Backup ist ab seinem Ende für die gewählten Tage gesperrt. Die Liste der
+  Restore-Points zeigt **immutable until …**, und **Delete restore point** ist bis dahin ausgegraut.
+- Die Aufbewahrung entfernt einen Restore-Point erst nach seiner Zeit. Bis dahin sagt das Job-Protokoll, dass er
+  bleibt.
+- Die Daten, die ein Restore-Point nutzt, sind mindestens genauso lange gesperrt. backdafuckup verlängert diese Sperren
+  etwa einmal pro Woche; Pack-Dateien bleiben deshalb bis zu eine Woche länger als die Restore-Points, die sie nutzen.
+  Planen Sie den Platz im Bucket dafür ein.
+- Die Liste der Repositorys zeigt **immutable *n* days (*Modus*)** in der Spalte **Protection**.
+
+**Wenn Restore-Points verschwinden:** Fehlen beim Öffnen des Repositorys Restore-Points im Bucket, die die Konsole
+kennt, hat sie jemand außerhalb von backdafuckup gelöscht. Die Zeile des Repositorys zeigt dazu einen Fehler, und die
+Restore-Points bleiben in der Konsole. Ihre gesperrten Versionen liegen weiter im Bucket. Ändern Sie sofort den
+Zugriffsschlüssel des Repositorys.
 
 ## Die Einstellungen eines S3-Repositorys ändern {#change-the-settings-of-an-s3-repository}
 
@@ -104,7 +152,7 @@ wurden.
 
 Endpunkt, Bucket und Ordner müssen genau dieses Repository enthalten. Es wird mit den neuen Einstellungen neu geöffnet.
 Wenn ein Proxy das Repository hält, werden die neuen Einstellungen nur behalten, wenn der Proxy das Repository mit ihnen
-öffnen kann.
+öffnen kann. Unveränderliche Restore-Points bleiben, wie sie beim Hinzufügen des Repositorys eingestellt wurden.
 
 ## Was Sie von Objektspeicher erwarten können {#what-to-expect-from-object-storage}
 

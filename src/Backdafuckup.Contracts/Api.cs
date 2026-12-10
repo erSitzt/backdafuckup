@@ -289,6 +289,19 @@ public sealed record ObjectStoreRequestDto
 
     /// <summary>Takes the repository over from another installation whose lease is still fresh.</summary>
     public bool TakeOver { get; init; }
+
+    /// <summary>
+    /// S3 Object Lock for a new repository (spec 2026-12-09-2316): "Compliance" (nobody can delete a restore point before
+    /// its time, not even the provider's administrators) or "Governance" (only with a special permission); null: none.
+    /// The bucket must have Object Lock. A repository found there keeps its own; it cannot be changed later.
+    /// </summary>
+    public string? ObjectLockMode { get; init; }
+
+    /// <summary>With <see cref="ObjectLockMode"/>: how many days a restore point cannot be deleted after it is made (1–3650).</summary>
+    public int ImmutableDays { get; init; } = 30;
+
+    /// <summary>Compliance cannot be shortened or removed by anybody: the form asks for this confirmation.</summary>
+    public bool ConfirmCompliance { get; init; }
 }
 
 /// <summary>
@@ -301,12 +314,37 @@ public sealed record ObjectStoreProbeDto(string State, string Message, Certifica
 {
     /// <summary>For "Repository": the fingerprint of the key it is encrypted with; null: not encrypted.</summary>
     public string? EncryptionFingerprint { get; init; }
+
+    /// <summary>Whether the bucket has S3 Object Lock; null: not known (the service did not say).</summary>
+    public bool? ObjectLockEnabled { get; init; }
+
+    /// <summary>Whether the bucket keeps versions.</summary>
+    public bool? VersioningEnabled { get; init; }
+
+    /// <summary>The bucket's default retention ("governance, 30 day(s)"), which a repository with Object Lock refuses; null: none.</summary>
+    public string? DefaultRetention { get; init; }
+
+    /// <summary>How far this server's clock is off the service's, in seconds (more than 300 is refused for Object Lock).</summary>
+    public int? ClockSkewSeconds { get; init; }
+
+    /// <summary>Whether a new repository there can have Object Lock, and if not, why not (null: it can).</summary>
+    public string? ObjectLockProblem { get; init; }
+
+    /// <summary>For "Repository": its Object Lock ("30 day(s), compliance"); null: none.</summary>
+    public string? RepositoryObjectLock { get; init; }
 }
 
 /// <summary>A repository on object storage as the list shows it (no secret).</summary>
 public sealed record ObjectStoreInfoDto(
     string Endpoint, string Region, string Bucket, string Prefix, bool PathStyle, bool ChecksumsWhenRequired, string TrustMode, IReadOnlyList<string> PinnedSpkiSha256,
-    string AccessKey, long? QuotaGiB, int MinRepackAgeDays, int RepackUnusedPercent);
+    string AccessKey, long? QuotaGiB, int MinRepackAgeDays, int RepackUnusedPercent)
+{
+    /// <summary>"compliance" or "governance" when restore points are kept with S3 Object Lock; null: none.</summary>
+    public string? ObjectLockMode { get; init; }
+
+    /// <summary>With <see cref="ObjectLockMode"/>: how many days a restore point cannot be deleted.</summary>
+    public int ImmutableDays { get; init; }
+}
 
 /// <summary>Converts a repository with one file per chunk to pack files of <see cref="PackSizeMiB"/>.</summary>
 public sealed record ConvertRepositoryDto
@@ -579,7 +617,11 @@ public sealed record RestorePointDto(
     IReadOnlyList<string>? OnTape = null,
     Guid? CopyJobId = null,
     Guid? CopiedFromId = null,
-    IReadOnlyList<RestorePointLeftOutDiskDto>? LeftOutDisks = null);
+    IReadOnlyList<RestorePointLeftOutDiskDto>? LeftOutDisks = null)
+{
+    /// <summary>In a repository with S3 Object Lock: it cannot be deleted before this; null otherwise.</summary>
+    public DateTimeOffset? ImmutableUntilUtc { get; init; }
+}
 
 /// <summary>A disk of the VM that its restore point does not contain; a restore creates it empty or leaves it out.</summary>
 /// <param name="Bootable">The VM boots from it: without it, the restored VM does not start.</param>

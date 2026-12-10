@@ -133,3 +133,6 @@ You rarely need this: each job deletes its older restore points itself after eve
 
 > [!NOTE]
 > A restore point that an open file browser or a running instant recovery uses is kept until they end.
+>
+> A restore point in an S3 repository with [immutable restore points](s3-repositories.md#object-lock) shows
+> **immutable until …**. Until then nobody can delete it, and **Delete restore point** is greyed out.

@@ -2,7 +2,7 @@
 audience: [restore-operator, sql-publisher]
 group: restore
 order: 10
-translated-from: c0300ad9b5be
+translated-from: 4e47dbdfe94e
 ---
 # Restore
 
@@ -141,3 +141,6 @@ Sie sie löschen.
 > [!NOTE]
 > Ein Restore-Point, den ein offener Dateibrowser oder eine laufende Instant Recovery nutzt, bleibt erhalten, bis diese
 > enden.
+>
+> Ein Restore-Point in einem S3-Repository mit [unveränderlichen Restore-Points](s3-repositories.md#object-lock) zeigt
+> **immutable until …**. Bis dahin kann ihn niemand löschen, und **Delete restore point** ist ausgegraut.

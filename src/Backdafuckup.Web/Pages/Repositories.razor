@@ -287,6 +287,11 @@ else
                                     {
                                         @Encryption(r)
                                     }
+                                    @if (store.ObjectLockMode is { } lockMode)
+                                    {
+                                        <span class="mini-chip" data-testid="repository-immutable"
+                                              title="@($"S3 Object Lock ({lockMode}): a restore point cannot be deleted for {store.ImmutableDays} days after it is made{(lockMode == "compliance" ? ", by nobody" : ", except with the permission to bypass governance retention")}.")">immutable @store.ImmutableDays days (@lockMode)</span>
+                                    }
                                 </td>
                                 <td class="c-1100">from @store.RepackUnusedPercent % unused<span class="cell-sub">@(store.MinRepackAgeDays > 0 ? $"after {store.MinRepackAgeDays} days" : "at once")</span></td>
                                 <td class="repo-actions">@Actions(r)</td>

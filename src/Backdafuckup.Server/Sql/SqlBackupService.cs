@@ -854,7 +854,8 @@ public sealed class SqlBackupService(
 
         var removed = 0;
         var touched = new HashSet<Guid>();
-        foreach (var backup in backups.Where(b => !keep.Contains(b.Id)))
+        // A backup that is immutable (S3 Object Lock) is removed by a run after its time.
+        foreach (var backup in backups.Where(b => !keep.Contains(b.Id) && (b.ImmutableUntilUtc is not { } until || until <= DateTimeOffset.UtcNow)))
         {
             // Marked first (compare-and-set): a scale-out move cannot switch it meanwhile, and its repository is fixed.
             if (await CatalogDeletes.MarkSqlBackupAsync(db, backup.Id, cancellationToken).ConfigureAwait(false) is not { } repositoryId)
@@ -871,9 +872,9 @@ public sealed class SqlBackupService(
                 touched.Add(repositoryId);
                 removed++;
             }
-            catch (Exception ex) when (ex is SqlBackupPinnedException or IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is SqlBackupPinnedException or ImmutableObjectException or IOException or UnauthorizedAccessException)
             {
-                // In use by a restore, or its repository unreachable now: removed with a later run.
+                // In use by a restore, still immutable, or its repository unreachable now: removed with a later run.
                 await CatalogDeletes.UnmarkSqlBackupAsync(db, backup.Id, cancellationToken).ConfigureAwait(false);
             }
         }

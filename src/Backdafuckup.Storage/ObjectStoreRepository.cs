@@ -12,9 +12,14 @@ namespace Backdafuckup.Storage;
 /// </summary>
 public static class ObjectStoreRepository
 {
+    /// <summary>How far this machine's clock may be off the service's for S3 Object Lock.</summary>
+    public static TimeSpan ObjectLockClockMargin => ObjectStoreLock.ClockMargin;
+
     /// <summary>
     /// Creates a repository in the empty prefix of <paramref name="store"/> and opens it with its local cache in
-    /// <paramref name="cacheRoot"/>. The store belongs to the repository from then on.
+    /// <paramref name="cacheRoot"/>. The store belongs to the repository from then on. With
+    /// <paramref name="objectLock"/> the bucket must have versioning and S3 Object Lock, and the prefix may hold no
+    /// versions either.
     /// </summary>
     public static async Task<LocalDirectoryRepository> CreateAsync(
         IObjectStore store,
@@ -25,14 +30,15 @@ public static class ObjectStoreRepository
         int compressionLevel = LocalDirectoryRepository.DefaultCompressionLevel,
         TimeProvider? time = null,
         long packTargetSize = LocalDirectoryRepository.DefaultPackTargetSize,
-        RepositoryEncryptionSetup? encryption = null)
+        RepositoryEncryptionSetup? encryption = null,
+        RepositoryObjectLock? objectLock = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(options);
         time ??= TimeProvider.System;
         try
         {
-            var descriptor = LocalDirectoryRepository.NewDescriptor(chunkSize, compressionLevel, packTargetSize, time, allowLoose: false, encryption);
+            var descriptor = LocalDirectoryRepository.NewDescriptor(chunkSize, compressionLevel, packTargetSize, time, allowLoose: false, encryption, objectLock);
             await foreach (var item in store.ListAsync(string.Empty, cancellationToken).ConfigureAwait(false))
             {
                 throw new InvalidOperationException(item.Key == LocalDirectoryRepository.DescriptorFileName
@@ -41,7 +47,24 @@ public static class ObjectStoreRepository
             }
 
             var json = JsonSerializer.SerializeToUtf8Bytes(descriptor, CoreJsonContext.Default.RepositoryDescriptor);
-            await store.PutAsync(LocalDirectoryRepository.DescriptorFileName, json, ifAbsent: true, cancellationToken).ConfigureAwait(false);
+            if (objectLock is null)
+            {
+                await store.PutAsync(LocalDirectoryRepository.DescriptorFileName, json, ifAbsent: true, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                // Versions of an earlier repository there would get in the way of a rollback.
+                var versioned = await CheckLockedBucketAsync(store, cancellationToken).ConfigureAwait(false);
+                await foreach (var version in versioned.ListVersionsAsync(string.Empty, cancellationToken).ConfigureAwait(false))
+                {
+                    throw new InvalidOperationException($"{store.Location} is not empty (it holds versions of '{version.Key}'); a new repository with Object Lock needs a prefix of its own.");
+                }
+
+                var retention = new ObjectRetention(
+                    objectLock.Mode == RepositoryObjectLock.Governance ? ObjectLockMode.Governance : ObjectLockMode.Compliance,
+                    time.GetUtcNow() + TimeSpan.FromDays(objectLock.Days) + ObjectStoreLock.Grace);
+                await versioned.PutVersionAsync(LocalDirectoryRepository.DescriptorFileName, json, ifAbsent: true, retention, cancellationToken).ConfigureAwait(false);
+            }
         }
         catch
         {
@@ -78,6 +101,10 @@ public static class ObjectStoreRepository
 
             LocalDirectoryRepository.CheckDescriptor(descriptor, store.Location);
             LocalDirectoryRepository.CipherFor(descriptor, key, store.Location)?.Dispose();
+            if (descriptor.ObjectLock is { } objectLock)
+            {
+                await backend.StartLockAsync(objectLock, cancellationToken).ConfigureAwait(false);
+            }
 
             await backend.AcquireLeaseAsync(cancellationToken).ConfigureAwait(false);
 
@@ -106,5 +133,34 @@ public static class ObjectStoreRepository
             await backend.DisposeAsync().ConfigureAwait(false);
             throw;
         }
+    }
+
+    /// <summary>The store of a bucket with versioning and S3 Object Lock (and no default retention), else why not.</summary>
+    public static async Task<IVersionedObjectStore> CheckLockedBucketAsync(IObjectStore store, CancellationToken cancellationToken)
+    {
+        if (store is not IVersionedObjectStore versioned)
+        {
+            throw new NotSupportedException($"{store.Location} offers no S3 Object Lock.");
+        }
+
+        var state = await versioned.GetLockStateAsync(cancellationToken).ConfigureAwait(false);
+        if (!state.ObjectLockEnabled)
+        {
+            throw new InvalidOperationException($"The bucket of {store.Location} has no S3 Object Lock. It can only be turned on when a bucket is made: make a new bucket with Object Lock at the provider.");
+        }
+
+        if (!state.VersioningEnabled)
+        {
+            throw new InvalidOperationException($"The bucket of {store.Location} has versioning suspended; Object Lock needs it enabled.");
+        }
+
+        if (state.DefaultRetention is { } retention)
+        {
+            throw new InvalidOperationException(
+                $"The bucket of {store.Location} locks every new object by default ({retention.Mode}, {(retention.Days is { } days ? $"{days} day(s)" : $"{retention.Years} year(s)")}). " +
+                "Remove the default retention at the provider: the repository locks what it writes itself, and its lease and indexes must stay deletable.");
+        }
+
+        return versioned;
     }
 }

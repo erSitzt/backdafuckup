@@ -81,8 +81,13 @@ public sealed record ObjectStoreArgs(
     bool TakeOver,
     int MinRepackAgeDays,
     long? QuotaBytes,
-    int RepackUnusedPercent)
+    int RepackUnusedPercent,
+    string? ObjectLockMode = null,
+    int ImmutableDays = 0)
 {
+    /// <summary>S3 Object Lock for a new repository there; null: none (one found there keeps its own).</summary>
+    public RepositoryObjectLock? LockSettings() => ObjectLockMode is { } mode ? new RepositoryObjectLock(mode, ImmutableDays) : null;
+
     /// <summary>Never the secret.</summary>
     public override string ToString() => $"s3://{Bucket}{(Prefix.Length > 0 ? "/" + Prefix : string.Empty)} at {Endpoint}";
 
@@ -104,6 +109,9 @@ public sealed record OpenedRepository(
 {
     /// <summary>The fingerprint of the key it is encrypted with; null: not encrypted (or a host from before encryption).</summary>
     public string? EncryptionFingerprint { get; init; }
+
+    /// <summary>Its S3 Object Lock; null: none (or a host from before Object Lock).</summary>
+    public RepositoryObjectLock? ObjectLock { get; init; }
 }
 
 public sealed record RepoArgs(Guid RepositoryId);

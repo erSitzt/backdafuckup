@@ -72,6 +72,9 @@ public static class ProxyAgentProtocol
     /// <summary>Creates and opens encrypted repositories with the key the server sends (spec 2026-12-09-2316).</summary>
     public const string CapabilityRepositoryEncryption = Core.Proxies.ProxyCapabilities.RepositoryEncryption;
 
+    /// <summary>Creates and opens repositories with S3 Object Lock (spec 2026-12-09-2316).</summary>
+    public const string CapabilityRepositoryObjectLock = Core.Proxies.ProxyCapabilities.RepositoryObjectLock;
+
     public const string EnrollPath = "api/agent/proxies/enroll";
 
     /// <summary>The agent's program file of the server's package, for its self-update (authenticated with the agent key).</summary>

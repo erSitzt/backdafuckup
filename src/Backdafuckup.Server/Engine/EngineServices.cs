@@ -537,6 +537,12 @@ public sealed class StartupRecovery(
                     db.RestorePoints.Remove(point);
                 }
             }
+            catch (Core.Repository.ImmutableObjectException ex)
+            {
+                // A delete of an immutable point (S3 Object Lock) that was cut off: it stays until its time.
+                point.State = RestorePointState.Available;
+                point.ImmutableUntilUtc = ex.Until;
+            }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or KeyNotFoundException)
             {
                 logger.LogWarning(ex, "Could not recover restore point {RestorePoint}.", point.Id);

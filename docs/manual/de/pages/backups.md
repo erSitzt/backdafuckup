@@ -1,7 +1,7 @@
 ---
 routes: [/backups]
 manual: restore#find-a-restore-point
-translated-from: 299078019537
+translated-from: 1dbc598e21ec
 ---
 # Backups & Restore
 
@@ -28,4 +28,5 @@ Zeile auf, um alle ihre Restore-Points zu sehen und aus jedem davon wiederherzus
 - **Verify all data** im Menü eines Restore-Points (**⋮**) liest und prüft jeden seiner Blöcke.
 
 ## Administrator {#administrator}
-- **Delete restore point** im selben Menü entfernt einen Restore-Point endgültig.
+- **Delete restore point** im selben Menü entfernt einen Restore-Point endgültig. Einen Restore-Point mit
+  **immutable until …** (S3 Object Lock) erst danach.

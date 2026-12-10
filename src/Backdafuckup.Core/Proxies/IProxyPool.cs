@@ -79,6 +79,12 @@ public static class ProxyCapabilities
     /// sends. An agent without it would create a repository unencrypted, so the server refuses to ask it.
     /// </summary>
     public const string RepositoryEncryption = "repository-encryption-v1";
+
+    /// <summary>
+    /// Holds repositories on object storage with S3 Object Lock (spec 2026-12-09-2316): it locks what it writes and keeps
+    /// what is locked. An agent without it would write such a repository unlocked, so the server refuses to ask it.
+    /// </summary>
+    public const string RepositoryObjectLock = "repository-object-lock-v1";
 }
 
 /// <summary>Where a proxy agent runs: the .NET runtime identifier of its build.</summary>

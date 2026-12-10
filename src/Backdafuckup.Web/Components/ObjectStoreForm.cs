@@ -33,6 +33,16 @@ public sealed class ObjectStoreForm
 
     public bool TakeOver { get; set; }
 
+    /// <summary>Immutable restore points with S3 Object Lock (a new repository only).</summary>
+    public bool ObjectLock { get; set; }
+
+    /// <summary>"Compliance" or "Governance".</summary>
+    public string ObjectLockMode { get; set; } = "Compliance";
+
+    public int ImmutableDays { get; set; } = 30;
+
+    public bool ConfirmCompliance { get; set; }
+
     public ObjectStoreRequestDto ToRequest() => new()
     {
         Endpoint = Endpoint.Trim(),
@@ -49,6 +59,9 @@ public sealed class ObjectStoreForm
         MinRepackAgeDays = MinRepackAgeDays,
         RepackUnusedPercent = RepackUnusedPercent,
         TakeOver = TakeOver,
+        ObjectLockMode = ObjectLock ? ObjectLockMode : null,
+        ImmutableDays = ImmutableDays,
+        ConfirmCompliance = ObjectLock && ObjectLockMode == "Compliance" && ConfirmCompliance,
     };
 
     public static ObjectStoreForm From(ObjectStoreInfoDto info) => new()
@@ -65,5 +78,8 @@ public sealed class ObjectStoreForm
         QuotaGiB = info.QuotaGiB,
         MinRepackAgeDays = info.MinRepackAgeDays,
         RepackUnusedPercent = info.RepackUnusedPercent,
+        ObjectLock = info.ObjectLockMode is not null,
+        ObjectLockMode = info.ObjectLockMode == "governance" ? "Governance" : "Compliance",
+        ImmutableDays = info.ImmutableDays,
     };
 }

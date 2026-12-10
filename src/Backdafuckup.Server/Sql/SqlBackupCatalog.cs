@@ -180,6 +180,8 @@ public static class SqlBackupCatalog
             db.SqlBackups.Add(entity);
         }
 
+        entity.ImmutableUntilUtc = manifest.ImmutableUntilUtc;
+
         var kind = manifest.Kind switch
         {
             SqlBackupKind.Log => SqlBackupSetKind.Log,

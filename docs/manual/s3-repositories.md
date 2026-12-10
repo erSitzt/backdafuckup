@@ -29,6 +29,8 @@ This chapter is for administrators. You need the Administrator role, a bucket an
   disk: about 32 bytes per MiB of every disk of every restore point. Everything in it can be rebuilt from the bucket.
 - The provider's minimum storage time, if it bills one (for example 90 days): you enter it when you add the
   repository, so that backdafuckup does not rewrite data earlier than that.
+- For [immutable restore points](#object-lock): a bucket made with S3 Object Lock. It can only be turned on when the
+  bucket is made.
 
 ## Settings for common providers
 
@@ -61,8 +63,10 @@ Services without regions accept any region; keep `us-east-1`.
     [Block size, compression and pack size](repositories.md#block-size-compression-and-pack-size)).
 12. **Encryption:** a key of the [key list](keys.md). The form chooses the first key; **None** stores the data
     unencrypted at the provider.
-13. Select **Test** and read the result (see below).
-14. Select **Add**.
+13. **Immutable restore points (S3 Object Lock):** optional, see [Immutable restore points](#object-lock). Choose
+    **Lock mode** and **Immutable for (days)**. For compliance mode, tick the confirmation.
+14. Select **Test** and read the result (see below).
+15. Select **Add**.
 
 When a proxy holds the repository, **Test** still runs from the backup server. If the server cannot reach the endpoint,
 the test fails; add the repository anyway: the proxy checks the bucket again when it creates or opens the repository.
@@ -78,11 +82,51 @@ the test fails; add the repository anyway: the proxy checks the bucket again whe
 | The folder holds other objects | It is refused. Choose another folder. |
 | The certificate is not trusted | Check the certificate the result shows, then select **Pin this key**. This turns on **Trust a pinned certificate key** and fills in **SHA-256 of the certificate's public key**. |
 | Another installation uses the repository | Tick **Take it over from …** only if that installation no longer uses it. |
+| S3 Object Lock | A line shows whether the bucket has Object Lock and versioning, its default retention, and how far the clocks of the server and the service differ. With **Immutable restore points** on, the result also says why they are not possible in this bucket. |
 | The endpoint is unreachable, or access is denied | The message names the cause: address, certificate or keys. |
 
 Each backdafuckup installation renews a lease on its S3 repositories every minute. A repository whose lease is younger
 than ten minutes is refused unless you take it over on purpose. Two installations must never write into the same
 repository.
+
+## Immutable restore points (S3 Object Lock) {#object-lock}
+
+With S3 Object Lock nobody can delete or overwrite a restore point for a number of days after it is made: not
+ransomware, not someone with the repository's access key, and in compliance mode not the provider's administrators
+either. You choose it when you add the repository; it cannot be turned on, off or changed later.
+
+**Prepare the bucket:**
+
+- Make a new bucket with **Object Lock** at the provider. Object Lock also turns on versioning.
+- Set **no default retention** on the bucket. backdafuckup locks what it writes itself; the bucket test refuses a
+  bucket with a default retention.
+- Give the access key no permission to bypass governance retention and none to change the bucket's Object Lock or
+  versioning settings. Then even the key cannot remove what is locked.
+- Keep the clock of the backup server (or proxy) right, for example with NTP. The lock times come from its clock; the
+  bucket test refuses a difference of more than five minutes.
+
+**Lock mode:**
+
+| Mode | Who can delete a restore point before its time |
+|---|---|
+| Compliance (default) | Nobody, not even the provider's administrators. The time cannot be shortened. |
+| Governance | Only a user with the permission to bypass governance retention. |
+
+**Immutable for (days):** 1 to 3650. Choose at least as many days as the job keeps restore points, plus the time you
+need to notice an attack.
+
+**What happens then:**
+
+- Each restore point and SQL Server backup is locked from its end for the days you chose. The list of restore points
+  shows **immutable until …**, and **Delete restore point** is greyed out until then.
+- Retention removes a restore point only after its time. Until then the job log says that it is kept.
+- The data a restore point uses is locked at least as long. backdafuckup extends these locks about once a week, so
+  pack files stay up to a week longer than the restore points that use them. Plan the bucket's space for that.
+- The repository list shows **immutable *n* days (*mode*)** in the **Protection** column.
+
+**When restore points disappear:** if restore points the console knows are gone from the bucket when the repository
+is opened, someone deleted them outside backdafuckup. The repository row shows an error about it, and the restore
+points stay in the console. Their locked versions are still in the bucket. Change the repository's access key at once.
 
 ## Change the settings of an S3 repository
 
@@ -94,7 +138,8 @@ the repository's data was moved to another endpoint or bucket.
 3. Select **Test**, then **Save**.
 
 Endpoint, bucket and folder must hold this very repository. It is opened again with the new settings. When a proxy holds
-the repository, the new settings are kept only if the proxy can open the repository with them.
+the repository, the new settings are kept only if the proxy can open the repository with them. Immutable restore points
+stay as they were when the repository was added.
 
 ## What to expect from object storage
 

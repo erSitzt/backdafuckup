@@ -53,7 +53,8 @@ public sealed class ObjectStoreRepositories(ServerPaths paths, CredentialProtect
         ArgumentNullException.ThrowIfNull(settings);
         return new Storage.Remote.ObjectStoreArgs(
             settings.Endpoint, settings.Region, settings.Bucket, settings.Prefix, settings.PathStyle, settings.ChecksumsWhenRequired, settings.TrustMode.ToString(),
-            settings.PinnedSpkiSha256, accessKey.Trim(), secretKey, proxyId, $"proxy {proxyName}", takeOver, settings.MinRepackAgeDays, settings.QuotaBytes, settings.RepackUnusedPercent);
+            settings.PinnedSpkiSha256, accessKey.Trim(), secretKey, proxyId, $"proxy {proxyName}", takeOver, settings.MinRepackAgeDays, settings.QuotaBytes, settings.RepackUnusedPercent,
+            settings.ObjectLockMode, settings.ImmutableDays);
     }
 
     public string Unprotect(Credential credential) => protector.Unprotect((credential ?? throw new ArgumentNullException(nameof(credential))).ProtectedSecret);
@@ -81,7 +82,8 @@ public sealed class ObjectStoreRepositories(ServerPaths paths, CredentialProtect
     }
 
     /// <summary>
-    /// Creates a repository in the empty prefix (encrypted with <paramref name="encryption"/>), or opens the one there
+    /// Creates a repository in the empty prefix (encrypted with <paramref name="encryption"/>, with the Object Lock of
+    /// <paramref name="settings"/>), or opens the one there
     /// (to import it): <c>Imported</c> says which. An encrypted one found there is opened with <paramref name="found"/>,
     /// which is asked for the key of the repository id and key fingerprint its repo.json names.
     /// </summary>
@@ -104,14 +106,16 @@ public sealed class ObjectStoreRepositories(ServerPaths paths, CredentialProtect
         }
 
         var created = await ObjectStoreRepository.CreateAsync(
-            new S3ObjectStore(s3), CacheDirectory(repositoryId), Options(settings, takeOver), cancellationToken, chunkSize, compressionLevel, time, packTargetSize, encryption)
-            .ConfigureAwait(false);
+            new S3ObjectStore(s3), CacheDirectory(repositoryId), Options(settings, takeOver), cancellationToken, chunkSize, compressionLevel, time, packTargetSize, encryption,
+            settings.LockSettings()).ConfigureAwait(false);
         return (created, false);
     }
 
     /// <summary>
     /// Looks at a bucket's prefix before a repository is added there: the endpoint's certificate (to pin it), whether
-    /// the keys work, and whether the prefix is empty, holds a repository (and who holds that now) or other objects.
+    /// the keys work, whether the prefix is empty, holds a repository (and who holds that now) or other objects, and
+    /// whether the bucket can keep restore points with S3 Object Lock (versioning, Object Lock, no default retention,
+    /// a clock close to this server's).
     /// </summary>
     public async Task<ObjectStoreProbeDto> ProbeAsync(ObjectStoreSettings settings, string accessKey, string secretKey, CancellationToken cancellationToken)
     {
@@ -162,36 +166,107 @@ public sealed class ObjectStoreRepositories(ServerPaths paths, CredentialProtect
                 break;
             }
 
+            var (lockState, skew, lockProblem) = await LockStateAsync(store, cancellationToken).ConfigureAwait(false);
+            ObjectStoreProbeDto WithLock(ObjectStoreProbeDto probe) => probe with
+            {
+                ObjectLockEnabled = lockState?.ObjectLockEnabled,
+                VersioningEnabled = lockState?.VersioningEnabled,
+                DefaultRetention = lockState?.DefaultRetention is { } retention
+                    ? $"{retention.Mode.ToString().ToLowerInvariant()}, {(retention.Days is { } days ? $"{days} day(s)" : $"{retention.Years} year(s)")}"
+                    : null,
+                ClockSkewSeconds = skew is { } s ? (int)Math.Round(s.TotalSeconds) : null,
+                ObjectLockProblem = lockProblem,
+            };
+
             if (first is null)
             {
-                // The keys may write and delete there.
+                // The keys may write and delete there (on a bucket with versions, the probe's version goes for good).
                 var key = $".bdfu-probe-{Guid.NewGuid():N}";
-                await store.PutAsync(key, "backdafuckup"u8.ToArray(), ifAbsent: false, cancellationToken).ConfigureAwait(false);
-                await store.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
-                return new ObjectStoreProbeDto("Empty", $"{s3.Location} is empty and writable: a new repository is created there.", certificate);
+                if (lockState?.VersioningEnabled == true)
+                {
+                    var version = await store.PutVersionAsync(key, "backdafuckup"u8.ToArray(), ifAbsent: false, retention: null, cancellationToken).ConfigureAwait(false);
+                    await store.DeleteVersionAsync(key, version, cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    await store.PutAsync(key, "backdafuckup"u8.ToArray(), ifAbsent: false, cancellationToken).ConfigureAwait(false);
+                    await store.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
+                }
+
+                // Versions of deleted objects keep a repository with Object Lock out (they would mix with its own in a rollback).
+                string? oldVersion = null;
+                if (lockState?.VersioningEnabled == true)
+                {
+                    await foreach (var version in store.ListVersionsAsync(string.Empty, cancellationToken).ConfigureAwait(false))
+                    {
+                        oldVersion = version.Key;
+                        break;
+                    }
+                }
+
+                return WithLock(new ObjectStoreProbeDto("Empty", $"{s3.Location} is empty and writable: a new repository is created there.", certificate)) with
+                {
+                    ObjectLockProblem = lockProblem ?? (oldVersion is null ? null : $"{s3.Location} still holds versions of deleted objects (e.g. '{oldVersion}'); a repository with Object Lock needs a prefix without any."),
+                };
             }
 
             if (await store.TryGetAsync(LocalDirectoryRepository.DescriptorFileName, cancellationToken).ConfigureAwait(false) is { } json)
             {
                 var descriptor = JsonSerializer.Deserialize(json, CoreJsonContext.Default.RepositoryDescriptor);
                 var heldBy = await HeldByAsync(store, cancellationToken).ConfigureAwait(false);
-                return new ObjectStoreProbeDto(
+                return WithLock(new ObjectStoreProbeDto(
                     "Repository",
                     $"{s3.Location} holds a repository (created {descriptor?.CreatedUtc:yyyy-MM-dd}): it is added and its restore points are imported." +
                     (descriptor?.Encryption is { } encryption ? $" It is encrypted with the key {encryption.Fingerprint}, which must be in the key list (Settings → Keys)." : string.Empty) +
+                    (descriptor?.ObjectLock is { } objectLock ? $" Its restore points are kept with S3 Object Lock ({objectLock})." : string.Empty) +
                     (heldBy is null ? string.Empty : $" It is in use by {heldBy} now; adding it here takes it over from there."),
                     certificate, descriptor?.RepositoryId, descriptor?.ChunkSize / 1024, heldBy)
                 {
                     EncryptionFingerprint = descriptor?.Encryption?.Fingerprint,
-                };
+                    RepositoryObjectLock = descriptor?.ObjectLock?.ToString(),
+                });
             }
 
-            return new ObjectStoreProbeDto("NotEmpty", $"{s3.Location} holds other objects (e.g. '{first.Key}'); a repository needs a prefix of its own.", certificate);
+            return WithLock(new ObjectStoreProbeDto("NotEmpty", $"{s3.Location} holds other objects (e.g. '{first.Key}'); a repository needs a prefix of its own.", certificate));
         }
         catch (IOException ex)
         {
             return new ObjectStoreProbeDto("Denied", ex.Message, certificate);
         }
+    }
+
+    /// <summary>
+    /// The bucket's versioning and Object Lock, how far this server's clock is off the service's, and why a repository
+    /// with Object Lock cannot be made there (null: it can). A service that does not answer about Object Lock has none.
+    /// </summary>
+    private async Task<(BucketLockState? State, TimeSpan? Skew, string? Problem)> LockStateAsync(S3ObjectStore store, CancellationToken cancellationToken)
+    {
+        BucketLockState? state;
+        try
+        {
+            state = await store.GetLockStateAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (IOException ex)
+        {
+            return (null, null, $"The service does not say whether the bucket has S3 Object Lock: {ex.Message}");
+        }
+
+        TimeSpan? skew = null;
+        try
+        {
+            skew = await store.ServerTimeAsync(cancellationToken).ConfigureAwait(false) is { } serverTime ? time.GetUtcNow() - serverTime : null;
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException)
+        {
+            // Not known: not held against it.
+        }
+
+        var problem = !state.ObjectLockEnabled ? "The bucket has no S3 Object Lock; it can only be turned on when a bucket is made (make a new bucket with Object Lock at the provider)."
+            : !state.VersioningEnabled ? "The bucket has versioning suspended; S3 Object Lock needs it enabled."
+            : state.DefaultRetention is not null ? "The bucket locks every new object by default; remove the default retention at the provider (the repository locks what it writes itself, and its lease and indexes must stay deletable)."
+            : skew is { } off && off.Duration() > ObjectStoreRepository.ObjectLockClockMargin ? $"This server's clock is {off.Duration().TotalMinutes:0} minutes off the service's; set its time (NTP) first."
+            : null;
+        return (state, skew, problem);
     }
 
     /// <summary>Another installation that holds the repository now (its lease is fresh), or null.</summary>

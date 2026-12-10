@@ -104,6 +104,9 @@ public sealed class SqlBackupEntity
 
     public Guid RepositoryId { get; set; }
 
+    /// <summary>In a repository with S3 Object Lock: it cannot be deleted before this (spec 2026-12-09-2316); null otherwise.</summary>
+    public DateTimeOffset? ImmutableUntilUtc { get; set; }
+
     public Guid? JobId { get; set; }
 
     /// <summary>The backup copy job that made this copy (<see cref="JobId"/> is then null); null for everything else.</summary>

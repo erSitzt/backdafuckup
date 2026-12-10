@@ -40,7 +40,9 @@ internal sealed class ObjectStoreBackend : IAsyncDisposable
 
     private readonly SemaphoreSlim _uploads;
     private readonly TimeProvider _time;
+    private readonly List<string> _startReport = [];
     private ITimer? _heartbeat;
+    private string? _leaseVersion;
     private int _disposed;
 
     public ObjectStoreBackend(IObjectStore store, ObjectStoreOptions options, string root, TimeProvider time)
@@ -60,6 +62,13 @@ internal sealed class ObjectStoreBackend : IAsyncDisposable
     public string Root { get; }
 
     public string Location => Store.Location;
+
+    /// <summary>S3 Object Lock of the repository; null when it has none.</summary>
+    public ObjectStoreLock? Lock { get; private set; }
+
+    /// <summary>Starts the Object Lock of a repository that has one (before its lease is taken).</summary>
+    public async Task StartLockAsync(RepositoryObjectLock settings, CancellationToken cancellationToken) =>
+        Lock = await ObjectStoreLock.StartAsync(Store, settings, _time, _startReport, cancellationToken).ConfigureAwait(false);
 
     // ---- Descriptor and lease ----
 
@@ -97,6 +106,11 @@ internal sealed class ObjectStoreBackend : IAsyncDisposable
         }
 
         _heartbeat = _time.CreateTimer(_ => _ = RenewAsync(), null, Heartbeat, Heartbeat);
+        if (Lock is { } objectLock)
+        {
+            // Versions of leases that ran out long ago (of this installation or others).
+            await objectLock.DeleteVersionsAsync(LeaseKey, except: _leaseVersion, olderThan: _time.GetUtcNow() - LeaseLifetime, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private async Task RenewAsync()
@@ -129,12 +143,30 @@ internal sealed class ObjectStoreBackend : IAsyncDisposable
         }
     }
 
-    private Task WriteLeaseAsync(CancellationToken cancellationToken) =>
-        Store.PutAsync(
-            LeaseKey,
-            JsonSerializer.SerializeToUtf8Bytes(new ObjectStoreLease(Options.OwnerId, Options.OwnerName, _time.GetUtcNow()), ObjectStoreJsonContext.Default.ObjectStoreLease),
-            ifAbsent: false,
-            cancellationToken);
+    private async Task WriteLeaseAsync(CancellationToken cancellationToken)
+    {
+        var json = JsonSerializer.SerializeToUtf8Bytes(new ObjectStoreLease(Options.OwnerId, Options.OwnerName, _time.GetUtcNow()), ObjectStoreJsonContext.Default.ObjectStoreLease);
+        if (Lock is not { } objectLock)
+        {
+            await Store.PutAsync(LeaseKey, json, ifAbsent: false, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        // With versions every renewal would stay: the previous one of this installation goes.
+        var versionId = await objectLock.Store.PutVersionAsync(LeaseKey, json, ifAbsent: false, retention: null, cancellationToken).ConfigureAwait(false);
+        var previous = Interlocked.Exchange(ref _leaseVersion, versionId);
+        if (previous is not null && previous != versionId)
+        {
+            try
+            {
+                await objectLock.Store.DeleteVersionAsync(LeaseKey, previous, cancellationToken).ConfigureAwait(false);
+            }
+            catch (ObjectLockedException)
+            {
+                // Locked by a default retention of the bucket (reported at open).
+            }
+        }
+    }
 
     // ---- Packs ----
 
@@ -153,7 +185,16 @@ internal sealed class ObjectStoreBackend : IAsyncDisposable
         await _uploads.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await Store.PutFileAsync(PackKey(id), file, cancellationToken).ConfigureAwait(false);
+            if (Lock is { } objectLock)
+            {
+                var retention = objectLock.NewPackRetention();
+                var versionId = await objectLock.Store.PutFileVersionAsync(PackKey(id), file, retention, cancellationToken).ConfigureAwait(false);
+                objectLock.Record(PackKey(id), versionId, retention.Until);
+            }
+            else
+            {
+                await Store.PutFileAsync(PackKey(id), file, cancellationToken).ConfigureAwait(false);
+            }
         }
         finally
         {
@@ -202,7 +243,46 @@ internal sealed class ObjectStoreBackend : IAsyncDisposable
         return PackFormat.ParseTrailer(trailer, footer, offset, pack.Path);
     }
 
-    public Task DeletePackAsync(PackFile pack, CancellationToken cancellationToken) => Store.DeleteAsync(PackKey(pack.Id), cancellationToken);
+    /// <summary>Deletes a pack; with Object Lock the version the repository wrote, for good, once its lock has ended.</summary>
+    public async Task DeletePackAsync(PackFile pack, CancellationToken cancellationToken)
+    {
+        var key = PackKey(pack.Id);
+        if (Lock is not { } objectLock)
+        {
+            await Store.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        if (await objectLock.VersionOfAsync(key, cancellationToken).ConfigureAwait(false) is not { } version)
+        {
+            return;
+        }
+
+        if (!objectLock.HasEnded(version.Until))
+        {
+            throw new ObjectLockedException(Location, key, $"its lock ends {version.Until:yyyy-MM-dd HH:mm:ss} UTC");
+        }
+
+        await objectLock.Store.DeleteVersionAsync(key, version.VersionId, cancellationToken).ConfigureAwait(false);
+        objectLock.Forget(key);
+    }
+
+    /// <summary>Whether a pack cannot be deleted yet because of its lock (asked for once when not known).</summary>
+    public async Task<bool> IsPackLockedAsync(PackFile pack, CancellationToken cancellationToken) =>
+        Lock is { } objectLock && await objectLock.VersionOfAsync(PackKey(pack.Id), cancellationToken).ConfigureAwait(false) is { } version
+        && !objectLock.HasEnded(version.Until);
+
+    /// <summary>
+    /// Before a commit with Object Lock (under <see cref="ObjectStoreLock.Gate"/>): every pack the new object uses, and
+    /// repo.json, are locked until <paramref name="until"/> at least. Returns how many locks were extended.
+    /// </summary>
+    public async Task<int> LockForCommitAsync(IEnumerable<Guid> packs, DateTimeOffset until, CancellationToken cancellationToken)
+    {
+        var objectLock = Lock ?? throw new InvalidOperationException($"The repository at {Location} has no Object Lock.");
+        var extended = await objectLock.EnsureAsync(packs.Select(PackKey).Append(LocalDirectoryRepository.DescriptorFileName), until, cancellationToken).ConfigureAwait(false);
+        await objectLock.SaveAsync(cancellationToken).ConfigureAwait(false);
+        return extended;
+    }
 
     /// <summary>The sealed packs in the object store.</summary>
     public async IAsyncEnumerable<(Guid Id, ObjectInfo Info)> ListPacksAsync([EnumeratorCancellation] CancellationToken cancellationToken)
@@ -232,7 +312,9 @@ internal sealed class ObjectStoreBackend : IAsyncDisposable
         Store.PutFileAsync(IndexPrefix + Path.GetFileName(path), path, cancellationToken);
 
     public Task DeleteSegmentAsync(string path, CancellationToken cancellationToken) =>
-        Store.DeleteAsync(IndexPrefix + Path.GetFileName(path), cancellationToken);
+        Lock is { } objectLock
+            ? objectLock.DeleteVersionsAsync(IndexPrefix + Path.GetFileName(path), except: null, olderThan: null, cancellationToken)
+            : Store.DeleteAsync(IndexPrefix + Path.GetFileName(path), cancellationToken);
 
     /// <summary>Downloads the index segments into an empty local index directory; returns how many.</summary>
     public async Task<int> DownloadSegmentsAsync(string indexDirectory, string tempDirectory, CancellationToken cancellationToken)
@@ -259,12 +341,14 @@ internal sealed class ObjectStoreBackend : IAsyncDisposable
     public string KeyOf(string directory) => Path.GetRelativePath(Root, directory).Replace(Path.DirectorySeparatorChar, '/');
 
     /// <summary>
-    /// Commits an object there: its files (indexes, blobs), then its manifest without overwriting. Throws when any part
-    /// fails; what arrived without a manifest is removed later (open, garbage collection).
+    /// Commits an object there: its files (indexes, blobs), then its manifest without overwriting; with Object Lock each
+    /// locked until <paramref name="until"/>. Throws when any part fails; what arrived without a manifest is removed later
+    /// (open, garbage collection).
     /// </summary>
-    public async Task PublishObjectAsync(string directory, ReadOnlyMemory<byte> manifest, CancellationToken cancellationToken)
+    public async Task PublishObjectAsync(string directory, ReadOnlyMemory<byte> manifest, DateTimeOffset? until, CancellationToken cancellationToken)
     {
         var prefix = KeyOf(directory) + "/";
+        var retention = Lock is { } objectLock && until is { } end ? objectLock.Retention(end) : null;
         foreach (var file in Directory.EnumerateFiles(directory).Order(StringComparer.Ordinal))
         {
             var name = Path.GetFileName(file);
@@ -273,16 +357,49 @@ internal sealed class ObjectStoreBackend : IAsyncDisposable
                 continue;
             }
 
-            await Store.PutFileAsync(prefix + name, file, cancellationToken).ConfigureAwait(false);
+            if (retention is null)
+            {
+                await Store.PutFileAsync(prefix + name, file, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await Lock!.Store.PutFileVersionAsync(prefix + name, file, retention, cancellationToken).ConfigureAwait(false);
+            }
         }
 
-        await Store.PutAsync(prefix + ManifestName, manifest, ifAbsent: true, cancellationToken).ConfigureAwait(false);
+        if (retention is null)
+        {
+            await Store.PutAsync(prefix + ManifestName, manifest, ifAbsent: true, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            await Lock!.Store.PutVersionAsync(prefix + ManifestName, manifest, ifAbsent: true, retention, cancellationToken).ConfigureAwait(false);
+        }
     }
 
-    /// <summary>Deletes an object there: the manifest first (from then on it is not committed), then its other files.</summary>
+    /// <summary>
+    /// Deletes an object there: the manifest first (from then on it is not committed), then its other files. With
+    /// Object Lock every version goes for good, the manifest's first; one still locked stops the delete.
+    /// </summary>
     public async Task DeleteObjectAsync(string directory, CancellationToken cancellationToken)
     {
         var prefix = KeyOf(directory) + "/";
+        if (Lock is { } objectLock)
+        {
+            var versions = new List<ObjectVersion>();
+            await foreach (var version in objectLock.Store.ListVersionsAsync(prefix, cancellationToken).ConfigureAwait(false))
+            {
+                versions.Add(version);
+            }
+
+            foreach (var version in versions.OrderBy(v => v.Key == prefix + ManifestName ? 0 : 1))
+            {
+                await objectLock.Store.DeleteVersionAsync(version.Key, version.VersionId, cancellationToken).ConfigureAwait(false);
+            }
+
+            return;
+        }
+
         await Store.DeleteAsync(prefix + ManifestName, cancellationToken).ConfigureAwait(false);
         var rest = new List<string>();
         await foreach (var item in Store.ListAsync(prefix, cancellationToken).ConfigureAwait(false))
@@ -304,8 +421,8 @@ internal sealed class ObjectStoreBackend : IAsyncDisposable
     /// </summary>
     public async Task<List<string>> SyncObjectsAsync(string tempDirectory, CancellationToken cancellationToken)
     {
-        var report = new List<string>();
-        int downloaded = 0, removedLocal = 0, removedRemote = 0;
+        var report = new List<string>(_startReport);
+        int downloaded = 0, removedLocal = 0, removedRemote = 0, keptRemote = 0;
         foreach (var area in ObjectAreas)
         {
             var remote = await ListObjectsAsync(area, cancellationToken).ConfigureAwait(false);
@@ -313,6 +430,13 @@ internal sealed class ObjectStoreBackend : IAsyncDisposable
             {
                 if (!files.ContainsKey(ManifestName))
                 {
+                    // With Object Lock nothing is removed at open: a missing manifest may be an attack, kept for a rollback.
+                    if (Lock is not null)
+                    {
+                        keptRemote++;
+                        continue;
+                    }
+
                     foreach (var file in files.Values)
                     {
                         await Store.DeleteAsync(file.Key, cancellationToken).ConfigureAwait(false);
@@ -390,6 +514,12 @@ internal sealed class ObjectStoreBackend : IAsyncDisposable
             report.Add($"Removed {removedRemote} leftover(s) of interrupted backups or deletes in {Location} (objects without a manifest).");
         }
 
+        if (keptRemote > 0)
+        {
+            report.Add($"Kept {keptRemote} object(s) without a manifest in {Location} (interrupted backups, or restore points deleted outside this server); " +
+                       "garbage collection removes them once their lock has ended and no manifest of theirs is left.");
+        }
+
         return report;
     }
 
@@ -411,6 +541,12 @@ internal sealed class ObjectStoreBackend : IAsyncDisposable
                     continue;
                 }
 
+                if (Lock is { } objectLock)
+                {
+                    removed += await RemoveLockedLeftoverAsync(objectLock, key + "/", cancellationToken).ConfigureAwait(false) ? 1 : 0;
+                    continue;
+                }
+
                 foreach (var file in files.Values)
                 {
                     await Store.DeleteAsync(file.Key, cancellationToken).ConfigureAwait(false);
@@ -422,6 +558,39 @@ internal sealed class ObjectStoreBackend : IAsyncDisposable
 
         await Store.AbortStaleUploadsAsync(_time.GetUtcNow() - TimeSpan.FromDays(1), cancellationToken).ConfigureAwait(false);
         return removed;
+    }
+
+    /// <summary>
+    /// A leftover with Object Lock: one that ever had a manifest was deleted outside this server (kept for a rollback);
+    /// else its versions go once their locks have ended. True when nothing of it is left.
+    /// </summary>
+    private async Task<bool> RemoveLockedLeftoverAsync(ObjectStoreLock objectLock, string prefix, CancellationToken cancellationToken)
+    {
+        var versions = new List<ObjectVersion>();
+        await foreach (var version in objectLock.Store.ListVersionsAsync(prefix, cancellationToken).ConfigureAwait(false))
+        {
+            if (version.Key == prefix + ManifestName && !version.IsDeleteMarker)
+            {
+                return false;
+            }
+
+            versions.Add(version);
+        }
+
+        var left = 0;
+        foreach (var version in versions)
+        {
+            try
+            {
+                await objectLock.Store.DeleteVersionAsync(version.Key, version.VersionId, cancellationToken).ConfigureAwait(false);
+            }
+            catch (ObjectLockedException)
+            {
+                left++;
+            }
+        }
+
+        return left == 0;
     }
 
     /// <summary>Quick verify of an object's files: each local one is in the object store with the same size.</summary>
@@ -470,7 +639,15 @@ internal sealed class ObjectStoreBackend : IAsyncDisposable
             try
             {
                 // Let the next installation in at once (only if the lease is still this one's).
-                if (await ReadLeaseAsync(CancellationToken.None).ConfigureAwait(false) is { } held && held.OwnerId == Options.OwnerId)
+                if (Lock is { } objectLock)
+                {
+                    await objectLock.SaveAsync(CancellationToken.None).ConfigureAwait(false);
+                    if (_leaseVersion is { } leaseVersion)
+                    {
+                        await objectLock.Store.DeleteVersionAsync(LeaseKey, leaseVersion, CancellationToken.None).ConfigureAwait(false);
+                    }
+                }
+                else if (await ReadLeaseAsync(CancellationToken.None).ConfigureAwait(false) is { } held && held.OwnerId == Options.OwnerId)
                 {
                     await Store.DeleteAsync(LeaseKey, CancellationToken.None).ConfigureAwait(false);
                 }

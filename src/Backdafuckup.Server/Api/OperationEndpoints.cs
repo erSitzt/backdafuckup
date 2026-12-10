@@ -828,6 +828,12 @@ public static class OperationEndpoints
                     $"The restore point runs the instant recovery of {use.VmName} (session {use.SessionId}); migrate or stop it first.", statusCode: StatusCodes.Status409Conflict);
             }
 
+            if (point.ImmutableUntilUtc is { } until && until > DateTimeOffset.UtcNow)
+            {
+                return Results.Problem(
+                    $"The restore point is immutable until {until:yyyy-MM-dd HH:mm} UTC (S3 Object Lock of its repository); it cannot be deleted before.", statusCode: StatusCodes.Status409Conflict);
+            }
+
             // An available point is marked first (compare-and-set), so a scale-out move cannot switch it meanwhile.
             var repositoryId = point.RepositoryId;
             if (point.State == RestorePointState.Available)
@@ -845,7 +851,7 @@ public static class OperationEndpoints
                 var repository = await repositories.GetAsync(repositoryId, ct);
                 await repository.DeleteRestorePointAsync(id, ct);
             }
-            catch (RestorePointPinnedException ex)
+            catch (Exception ex) when (ex is RestorePointPinnedException or ImmutableObjectException)
             {
                 await CatalogDeletes.UnmarkRestorePointAsync(db, id, ct);
                 return Results.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
