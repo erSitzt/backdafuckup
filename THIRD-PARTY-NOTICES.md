@@ -25,7 +25,7 @@ backdafuckup uses the following third-party components. Keep this list in sync w
 | System.IO.Hashing (Microsoft) | MIT | FileLevel (CRC-32 for ZIP downloads) |
 | SSH.NET | MIT | Ssh (file restore into Linux VMs over SSH/SFTP) |
 | Microsoft.Data.SqlClient (and its dependencies, incl. System.Security.Cryptography.Pkcs) | MIT | Guest agent, .NET 10 build (SQL Server restores; the .NET Framework build uses the built-in System.Data.SqlClient) |
-| Microsoft.AspNetCore.Authentication.OpenIdConnect with Microsoft.IdentityModel (Protocols.OpenIdConnect, Tokens, JsonWebTokens) (Microsoft) | MIT | Server (sign-in through an identity provider: Entra ID, Keycloak) |
+| Microsoft.AspNetCore.Authentication.OpenIdConnect with Microsoft.IdentityModel (Protocols.OpenIdConnect, Tokens, JsonWebTokens) and Microsoft.Bcl.Cryptography (Microsoft) | MIT | Server (sign-in through an identity provider: Entra ID, Keycloak) |
 | Scalar.AspNetCore | MIT | Server (API reference at /api-docs; telemetry and cloud features switched off) |
 | Markdig | BSD-2-Clause | Server (renders the user manual in `docs/manual` for the console's help; raw HTML switched off) |
 | OpenTelemetry, OpenTelemetry.Extensions.Hosting, OpenTelemetry.Exporter.Prometheus.AspNetCore | Apache-2.0 | Server (Prometheus metrics at /metrics; pull only, nothing is sent out) |
