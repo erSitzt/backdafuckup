@@ -114,6 +114,9 @@ point.
   host has written the disk's block map.
 - The reader is used only from a disk's second backup on, so that every run is checked against the previous restore
   point.
+- A disk's first backup, the comparison in verify mode and the disks below are read through HotAdd. Give such a job a
+  proxy that is a VM of the vCenter as well, not only a SAN proxy on a physical server: the HotAdd proxy reads these
+  disks, the SAN proxy all others.
 - These disks are refused and read through HotAdd, and the log names the reason: a disk a host still had open for writing
   (an independent disk, for example), a raw device mapping, an encrypted disk or one with another I/O filter, a datastore
   that is not VMFS6 or lies on several LUNs, a snapshot chain that leaves the datastore, or a layout the reader has not

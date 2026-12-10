@@ -133,8 +133,8 @@ measured. While the session runs, the numbers are updated every 30 seconds. Ther
 
 Backups (also from storage snapshots, of computers and of Kubernetes namespaces), backup copies, moves between extents,
 tape jobs and VM restores show their data path. When a route was refused and the session fell back to another one, only
-the route it took is shown. The **Networks** view needs the network interfaces of both ends; hops within one machine have
-none.
+the route it took is shown. The **Networks** view needs the network interfaces of both ends. A hop within one machine has
+none: a repository on a proxy's own disk stands beside that proxy, in its network.
 
 An administrator can turn the numbers off under **Administration → Settings**, tab **Sessions**: turn off **Recorded**
 under **Data path numbers**. Sessions that start after that show their path without numbers.

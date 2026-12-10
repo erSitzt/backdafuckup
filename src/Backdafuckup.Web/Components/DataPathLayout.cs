@@ -51,14 +51,42 @@ public sealed class DataPathLayout
 
     /// <summary>
     /// The network band of a node: the subnet of the interface its data leaves (or arrives) by, else that of its metadata (the
-    /// server, reached by a proxy's control connection); null: not resolved, or a hop on one machine. Subnets that lie in
-    /// another named one are that network (a server in 192.0.2.0/24 and a proxy configured with 192.0.2.128/25 are one LAN).
+    /// server, reached by a proxy's control connection), else that of the machine it shares by a hop on one machine (a
+    /// repository on a proxy's own disk sits beside that proxy); null: not resolved. Subnets that lie in another named one are
+    /// that network (a server in 192.0.2.0/24 and a proxy configured with 192.0.2.128/25 are one LAN).
     /// </summary>
-    public string? Band(string nodeId) => Network(
+    public string? Band(string nodeId)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal) { nodeId };
+        var next = new Queue<string>([nodeId]);
+        while (next.TryDequeue(out var id))
+        {
+            if (OwnSubnet(id) is { } subnet)
+            {
+                return Network(subnet);
+            }
+
+            foreach (var e in _data.Where(e => string.Equals(e.Transport, LocalTransport, StringComparison.Ordinal) && (e.From == id || e.To == id)))
+            {
+                var other = e.From == id ? e.To : e.From;
+                if (seen.Add(other))
+                {
+                    next.Enqueue(other);
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The transport of a hop between two stages on one machine.</summary>
+    private const string LocalTransport = "local";
+
+    private string? OwnSubnet(string nodeId) =>
         _data.Where(e => e.From == nodeId).Select(e => e.FromInterface?.Subnet).FirstOrDefault(s => s is not null)
         ?? _data.Where(e => e.To == nodeId).Select(e => e.ToInterface?.Subnet).FirstOrDefault(s => s is not null)
         ?? Metadata.Where(e => e.To == nodeId).Select(e => e.ToInterface?.Subnet).FirstOrDefault(s => s is not null)
-        ?? Metadata.Where(e => e.From == nodeId).Select(e => e.FromInterface?.Subnet).FirstOrDefault(s => s is not null));
+        ?? Metadata.Where(e => e.From == nodeId).Select(e => e.FromInterface?.Subnet).FirstOrDefault(s => s is not null);
 
     /// <summary>The network a subnet belongs to: the widest subnet of the path's interfaces that holds it, else itself.</summary>
     public string? Network(string? subnet) => subnet is null ? null : _networks.GetValueOrDefault(subnet, subnet);

@@ -188,6 +188,50 @@ public sealed class DataPathCardTests : BunitContext
     }
 
     [Fact]
+    public void A_repository_on_the_san_proxys_own_disk_sits_beside_it_in_its_network()
+    {
+        // The SAN proxy reads the array snapshot over iSCSI and writes into the repository on its own disk (a hop on one machine).
+        var path = new DataPathDto
+        {
+            Recording = true,
+            StartedUtc = DateTimeOffset.UtcNow.AddMinutes(-5),
+            UpdatedUtc = DateTimeOffset.UtcNow,
+            Nodes =
+            [
+                new("source:pool/sr1/array", DataPathNodeKinds.Source, "array-2", "snapshot on 10.40.4.25") { Roles = ["source"] },
+                new("proxy:p", DataPathNodeKinds.Proxy, "san-proxy") { Roles = ["read"] },
+                new("repository:r", DataPathNodeKinds.Repository, "extent-2", "on san-proxy") { Roles = ["store"] },
+                new("server", DataPathNodeKinds.Server, "Backup server") { Roles = ["metadata"] },
+            ],
+            Edges =
+            [
+                new("e1", "source:pool/sr1/array", "proxy:p", DataPathEdgeKinds.Data, "array-lvhd-direct")
+                {
+                    Bytes = 12_100_000_000, ActiveSeconds = 27, AverageBytesPerSecond = 451_000_000,
+                    FromInterface = new(string.Empty, "10.40.1.25", "10.40.1.0/24", null), ToInterface = new("iSCSI_1", "10.40.1.111", "10.40.1.0/24", 25_000_000_000),
+                },
+                new("e2", "proxy:p", "repository:r", DataPathEdgeKinds.Data, "local") { Bytes = 2_500_000_000, ActiveSeconds = 27, AverageBytesPerSecond = 93_800_000 },
+                new("m1", "proxy:p", "server", DataPathEdgeKinds.Metadata, "metadata")
+                {
+                    FromInterface = new("Frontend", "10.0.1.111", "10.0.1.0/24", 20_000_000_000), ToInterface = new("Ethernet0", "10.0.1.5", "10.0.1.0/24", 10_000_000_000),
+                },
+            ],
+        };
+        Render<MudPopoverProvider>();
+        var cut = Render<DataPathCard>(p => p.Add(c => c.Path, path));
+        cut.FindAll("button").Single(b => b.TextContent.Trim() == "Networks").Click();
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".dp-band-label")));
+
+        // No band for "one machine": the repository stands in the proxy's band, the server in the one the proxy reaches it by.
+        Assert.Equal(
+            ["10.40.1.0/24 · iSCSI_1 · 25 GbE", "10.0.1.0/24 · Frontend, Ethernet0 · 20 GbE"],
+            cut.FindAll(".dp-band-label").Select(e => e.TextContent).ToList());
+        var layout = new DataPathLayout(path);
+        Assert.Equal(layout.Band("proxy:p"), layout.Band("repository:r"));
+        Assert.Equal("10.0.1.0/24", layout.Band("server"));
+    }
+
+    [Fact]
     public void Recorded_without_numbers_it_shows_the_path_and_says_so()
     {
         Render<MudPopoverProvider>();

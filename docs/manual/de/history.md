@@ -2,7 +2,7 @@
 audience: [everyone]
 group: back-up
 order: 50
-translated-from: ba1f199a4575
+translated-from: b02707cd04de
 ---
 # History und Sessions
 
@@ -146,7 +146,8 @@ keine Werte pro Sekunde.
 Backups (auch aus Storage-Snapshots, von Computern und von Kubernetes-Namespaces), Backup-Kopien, Verschiebungen
 zwischen Extents, Tape-Jobs und VM-Restores zeigen ihren Datenpfad. Wenn ein Weg abgelehnt wurde und die Session auf
 einen anderen ausgewichen ist, wird nur der Weg gezeigt, den sie genommen hat. Die Ansicht **Networks** braucht die
-Netzwerkschnittstellen beider Enden; Strecken innerhalb einer Maschine haben keine.
+Netzwerkschnittstellen beider Enden. Eine Strecke innerhalb einer Maschine hat keine: Ein Repository auf der eigenen
+Platte eines Proxys steht neben diesem Proxy, in seinem Netz.
 
 Ein Administrator kann die Zahlen unter **Administration → Settings**, Reiter **Sessions**, ausschalten: Schalten Sie
 **Recorded** unter **Data path numbers** aus. Sessions, die danach beginnen, zeigen ihren Pfad ohne Zahlen.

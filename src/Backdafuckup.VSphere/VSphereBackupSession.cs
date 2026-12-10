@@ -509,7 +509,9 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
                 {
                     throw new InvalidOperationException(
                         $"None of the job's backup proxies can read the disks of {VmInfo.Name} by HotAdd: " +
-                        (names.Count == 0 ? "none of them is connected." : $"{string.Join(", ", names)} connected, but not usable ({string.Join("; ", refused)})."));
+                        (names.Count == 0 ? "none of them is connected." : $"{string.Join(", ", names)} connected, but not usable ({string.Join("; ", refused)}).") +
+                        " HotAdd needs a proxy that is a VM of this vCenter; a job from storage snapshots needs one as well, for a disk's first backup: " +
+                        "add one to the job's proxies.");
                 }
             }
 
