@@ -178,16 +178,27 @@ public sealed class RepositoryEncryptionTests : IDisposable
     public async Task The_provider_sees_only_opaque_names_and_sealed_bytes_and_the_bucket_with_the_key_is_enough_to_read_it_again()
     {
         const string machine = "secret-machine-name";
+        const string server = "SECRET-BACKUP-HOST";
         var disk = RandomDisk(6);
         var store = new Testing.ObjectStores.FakeObjectStore(_time);
         var kek = RandomNumberGenerator.GetBytes(32);
         var ids = new List<ChunkId>();
         Guid rpId;
+        var owner = Guid.NewGuid();
         await using (var repo = await ObjectStoreRepository.CreateAsync(
-                         store, _root, new ObjectStoreOptions { OwnerId = Guid.NewGuid(), OwnerName = "first" }, Ct, ChunkSize, 3, _time, SmallPacks, TestEncryption.NewSetup(kek)))
+                         store, _root, new ObjectStoreOptions { OwnerId = owner, OwnerName = $"backup server {server}" }, Ct, ChunkSize, 3, _time, SmallPacks, TestEncryption.NewSetup(kek)))
         {
             (rpId, _) = await BackupAsync(repo, machine, disk);
             ids.AddRange(await repo.ListRestorePointChunksAsync(rpId, Ct));
+
+            // While it is open its lease is there too: it names the installation by a part of its id, not its machine.
+            var lease = System.Text.Encoding.UTF8.GetString(store.Get("owner.json"));
+            Assert.DoesNotContain(server, lease, StringComparison.Ordinal);
+            Assert.Contains(ObjectStoreRepository.AnonymousOwner(owner), lease, StringComparison.Ordinal);
+            foreach (var key in store.Keys)
+            {
+                Assert.True(store.Get(key).AsSpan().IndexOf(System.Text.Encoding.UTF8.GetBytes(server)) < 0, $"{key} names the backup server.");
+            }
         }
 
         var needles = Needles(machine, disk, 6, ids);

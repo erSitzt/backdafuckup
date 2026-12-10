@@ -81,6 +81,9 @@ public static class ObjectStoreRepository
     /// repository) and recovers from interrupted writes. The store belongs to the repository from then on. An encrypted
     /// repository needs its <paramref name="key"/>, checked before the lease is taken.
     /// </summary>
+    /// <summary>How the lease of an encrypted repository names the installation that holds it (not by its machine's name).</summary>
+    public static string AnonymousOwner(Guid ownerId) => $"an installation of backdafuckup ({ownerId.ToString("N")[..8]})";
+
     public static async Task<LocalDirectoryRepository> OpenAsync(
         IObjectStore store, string cacheRoot, ObjectStoreOptions options, CancellationToken cancellationToken, TimeProvider? time = null, RepositoryKey? key = null)
     {
@@ -89,7 +92,9 @@ public static class ObjectStoreRepository
         ArgumentException.ThrowIfNullOrWhiteSpace(cacheRoot);
         time ??= TimeProvider.System;
         var root = Path.GetFullPath(cacheRoot);
-        var backend = new ObjectStoreBackend(store, options, root, time);
+
+        // The lease is readable at the provider: an encrypted repository's names this installation by a part of its id only.
+        var backend = new ObjectStoreBackend(store, key is null ? options : options with { OwnerName = AnonymousOwner(options.OwnerId) }, root, time);
         try
         {
             var (descriptor, json) = await backend.GetDescriptorAsync(cancellationToken).ConfigureAwait(false)
