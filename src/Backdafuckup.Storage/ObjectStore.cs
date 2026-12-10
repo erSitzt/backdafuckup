@@ -139,8 +139,8 @@ public sealed class RepositoryInUseException(string location, string owner, Date
 public sealed class RepositoryTamperedException(string location, Guid repositoryId, DateTimeOffset changedUtc, bool deleted)
     : InvalidOperationException(
         $"repo.json of {location} was {(deleted ? "deleted" : "overwritten")} at the provider at {changedUtc:yyyy-MM-dd HH:mm:ss} UTC (the service's clock), " +
-        "while its earlier version is kept there: the repository looks attacked. Roll it back to a time before that " +
-        "(Repositories, the repository's menu, Roll back), and change its access keys.")
+        "while its earlier version is kept there: the repository looks attacked, since then at the latest. Roll it back to a time before the attack " +
+        "(Repositories, the repository's menu, Roll back; its preview says how many restore points come back), and change its access keys.")
 {
     public string Location { get; } = location;
 

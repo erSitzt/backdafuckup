@@ -186,8 +186,8 @@ public sealed class ObjectStoreRepositories(ServerPaths paths, CredentialProtect
                 return WithLock(new ObjectStoreProbeDto(
                     "Attacked",
                     $"{s3.Location} holds a repository (created {hidden.Descriptor.CreatedUtc:yyyy-MM-dd}) whose repo.json was {(hidden.Deleted ? "deleted" : "overwritten")} " +
-                    $"at {hidden.ChangedUtc:yyyy-MM-dd HH:mm:ss} UTC, while its earlier version is kept: it looks attacked. Roll it back to a time before that " +
-                    "(Repositories, the repository's menu, Roll back) before it is used or added again.",
+                    $"at {hidden.ChangedUtc:yyyy-MM-dd HH:mm:ss} UTC, while its earlier version is kept: it looks attacked, since then at the latest. Roll it back to a " +
+                    "time before the attack (Repositories, the repository's menu, Roll back) before it is used or added again.",
                     certificate, hidden.Descriptor.RepositoryId, hidden.Descriptor.ChunkSize / 1024)
                 {
                     EncryptionFingerprint = hidden.Descriptor.Encryption?.Fingerprint,

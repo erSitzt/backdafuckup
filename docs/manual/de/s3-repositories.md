@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 12
-translated-from: fb61b28f98b3
+translated-from: af70d0262524
 ---
 # S3-Repositories
 
@@ -142,7 +142,9 @@ Restore-Points bleiben in der Konsole. Ihre gesperrten Versionen liegen weiter i
 Zugriffsschlüssel des Repositorys und [setzen Sie das Repository dann zurück](#roll-back).
 
 Wurde auch die `repo.json` des Repositorys gelöscht oder überschrieben, öffnet es sich nicht. Seine Zeile sagt, dass es
-angegriffen aussieht und seit wann, nach der Uhr des Dienstes. Setzen Sie es auf einen Zeitpunkt davor zurück.
+angegriffen aussieht und wann die `repo.json` geändert wurde, nach der Uhr des Dienstes. Der Angriff kann früher begonnen
+haben: Setzen Sie es auf einen Zeitpunkt davor zurück und prüfen Sie in der Vorschau, wie viele Restore-Points
+zurückkommen.
 
 ## Nach einem Angriff zurücksetzen {#roll-back}
 

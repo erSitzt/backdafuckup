@@ -131,7 +131,8 @@ points stay in the console. Their locked versions are still in the bucket. Chang
 then [roll the repository back](#roll-back).
 
 If the repository's `repo.json` was deleted or overwritten as well, the repository does not open. Its row says that it
-looks attacked and since when, on the service's clock. Roll it back to a time before that.
+looks attacked and when `repo.json` was changed, on the service's clock. The attack may have begun earlier: roll it back
+to a time before it, and check in the preview how many restore points come back.
 
 ## Roll back after an attack {#roll-back}
 

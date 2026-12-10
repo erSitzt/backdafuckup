@@ -377,3 +377,14 @@ Where the code differs from the design above, and why.
     pack, so garbage collection later deletes that one and leaves the copy as a leftover; only an attacker who locks
     their own overwrites causes it.
   - **Lab runbook rows S13–S25** (S6–S12 belong to the scale-out section).
+- **Lab (2026-12-10), S13–S23 passed; S19 waits for the lock day, S24 not run live (covered by tests), S25 needs SILO.**
+  Found and fixed on the way:
+  - **The bucket test** asked for the compliance confirmation before anything was created (`ae9f391`).
+  - **The lease** of an encrypted repository named the backup server's machine; it now names "an installation of
+    backdafuckup" with the first 8 hex digits of its id (`a362da9`).
+  - **An attack that deletes or overwrites `repo.json`** left the repository with "repo.json is missing", the test with
+    "holds other objects", and new keys could not be saved. `ObjectStoreRepository.FindHiddenAsync` finds the newest
+    readable earlier version of `repo.json`; the open throws `RepositoryTamperedException` (it crosses the proxy
+    connection with its repository id and time), which becomes the repository's alarm; the test reports "Attacked";
+    the settings can be saved for that very repository; nothing new is created over it (`2970c81`). The time it names
+    is when `repo.json` changed: the attack may have begun earlier, so the message and the manual say "at the latest".
