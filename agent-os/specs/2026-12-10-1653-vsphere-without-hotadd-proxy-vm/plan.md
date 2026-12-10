@@ -51,15 +51,26 @@ User decisions (2026-12-10; the last one after spike S1):
   - name prefix.
 - **Privilege check:** `AuthorizationManager.FetchUserPrivilegeOnEntities` checks VM create/delete/config, vApp import, datastore allocate space, network assign and resource pool assign. The settings test lists what is missing.
 - **Image (`IProxyImageSource`):**
-  - `DebianCloudImage`: the server downloads the raw image of the current stable release from cloud.debian.org (`generic`, or `genericcloud` if S2 shows its kernel has PVSCSI and VMXNET3) and checks it against the published checksums (and a signature, if Debian publishes one for cloud images; S2 finds out). An offline installation uploads the image instead.
+  - `DebianCloudImage`: the `genericcloud` image (its cloud kernel has PVSCSI and VMXNET3). Debian publishes only
+    `SHA512SUMS` over HTTPS for cloud images, no signature, and keeps dated builds for more than a year. So each product
+    release names one dated build and its SHA-512; the server downloads that `tar.xz` (about 230 MB), checks the SHA-512
+    and unpacks `disk.raw`. An offline installation uploads the same file instead.
   - `ApplianceImage`: see D.
 - **Template, without ImportVApp:**
-  - `CreateVM_Task` with a PVSCSI controller, VMXNET3 and `disk.EnableUUID=TRUE`.
-  - The raw image goes up as a flat VMDK through a datastore HTTP PUT, with the descriptor from `VSphereVmdkDescriptor` (instant recovery). The disk is then extended to the configured size; cloud-init grows the file system.
+  - `CreateVM_Task` with a PVSCSI controller, VMXNET3, `disk.EnableUUID=TRUE` and a guest ID the host supports
+    (`debian11_64Guest` on ESXi 7.0, from `EnvironmentBrowser.QueryConfigOption`). The template is never powered on.
+  - The raw image goes up as a flat VMDK through a datastore HTTP PUT to the host (a ticket with `httpPut` per file), with
+    the descriptor from `VSphereVmdkDescriptor` (instant recovery), and is attached with `ReconfigVM_Task`. A PUT writes the
+    whole 3 GiB, zeros too (S2: 220 s from the test client), so it happens once per image version and datastore.
+  - Clones are thin; the clone's disk is extended to the configured size, and cloud-init grows the file system.
   - The VM becomes a template `bdfu-proxy-template-<image version>` per cluster/datastore.
 - **Deploy:**
   - Clone the template.
-  - Set `extraConfig`: `disk.EnableUUID=TRUE`, plus `guestinfo.metadata` and `guestinfo.userdata` (base64) for cloud-init's VMware datasource. These carry the network config, the server URL and pin, and a one-time install token.
+  - The cloud image has no open-vm-tools, so cloud-init cannot read `guestinfo`. The seed goes in as a NoCloud ISO
+    instead: an ISO 9660 image with Joliet names and the label `CIDATA` (`user-data`, `meta-data`, `network-config`),
+    written by our own small writer, uploaded next to the template and attached as the clone's CD-ROM. It carries the
+    network config, NTP servers, the install command with its one-time token, and no password. After enrollment the
+    CD-ROM is disconnected and the ISO deleted.
   - cloud-init runs the existing proxy install script (`docs/manual/proxies.md` 52-64), and the agent enrolls.
   - The proxy entity is marked "managed by connection X".
   - A ledger entry is written before the clone, so a crash leaves nothing behind. This follows the `VSphereArtifactKinds` ledger pattern.
@@ -112,13 +123,17 @@ Only in the vCenter test folder and resource pool, and only after asking first.
   - Find out whether a ticket can be used more than once and how long it lives.
   - Try vCenter's `/folder` as the fallback.
   - Check that snapshot removal is not blocked while or after we read.
-- **S2, Debian cloud image:**
-  - Create the VM in the test folder, upload the raw image as a flat VMDK via datastore HTTP PUT, extend the disk.
-  - Check `generic` against `genericcloud` (PVSCSI, VMXNET3), and whether Debian signs the cloud image checksums.
-  - Clone with guestinfo cloud-init and DHCP in the VLAN the Linux test proxy uses.
-  - Install the agent with a token and let it enroll.
-  - Do one HotAdd backup with it.
-  - Remove it again.
+- **S2, Debian cloud image** (done 2026-12-10, passed):
+  - Debian 13 `genericcloud` build 20261209-2687, SHA-512 checked. Template VM created, descriptor, flat disk and seed ISO
+    uploaded by PUT (201 each; the 3 GiB flat in 220 s, 14.7 MB/s in one stream), template marked, thin clone in 2.6 s,
+    disk extended to 8 GiB.
+  - Boot 12.5 s; cloud-init found the NoCloud seed on `/dev/sr0` (7 s), grew the root file system to 7.7 GB and ran the
+    install command; the agent was online less than 30 s after power-on, with `hotadd-v1`.
+  - A job with only this proxy backed up the running lab VM by HotAdd: 10 GB full in 31 s, read at 279 MB/s.
+  - Open ports: SSH (keys only) and the local resolver. The clock was right from the host, but not synchronized by NTP
+    (no NTP server reachable), so the seed sets the NTP servers.
+  - Removed: the point, the job, the proxy entry, both VMs (`Destroy_Task`) and the directory with the ISO
+    (`DeleteDatastoreFile_Task`).
 - Record the results in the spec.
 
 ### Task 3: P1, managed proxy VMs
