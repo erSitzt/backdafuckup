@@ -37,15 +37,15 @@ public sealed partial class ApiIntegrationTests
         };
 
         // A bucket without Object Lock: the test says so, and a repository with it is refused there.
-        var plain = await Read<ObjectStoreProbeDto>(client.PostAsJsonAsync("/api/repositories/object-store/probe", Request("bdfu-plain"), Ct));
+        var plain = await Read<ObjectStoreProbeDto>(client.PostAsJsonAsync("/api/repositories/object-store/probe", Request("bdfu-plain") with { ConfirmCompliance = false }, Ct));
         Assert.Equal(("Empty", false), (plain.State, plain.ObjectLockEnabled));
         Assert.Contains("no S3 Object Lock", plain.ObjectLockProblem, StringComparison.Ordinal);
         var refused = await client.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "Not lockable", Path = "", ObjectStore = Request("bdfu-plain") }, Ct);
         Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
         Assert.Contains("no S3 Object Lock", await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
 
-        // A bucket with it: fine; compliance only when confirmed.
-        var locked = await Read<ObjectStoreProbeDto>(client.PostAsJsonAsync("/api/repositories/object-store/probe", Request("bdfu-lock"), Ct));
+        // A bucket with it: fine (tested before compliance is confirmed); compliance is added only when confirmed.
+        var locked = await Read<ObjectStoreProbeDto>(client.PostAsJsonAsync("/api/repositories/object-store/probe", Request("bdfu-lock") with { ConfirmCompliance = false }, Ct));
         Assert.Equal(("Empty", true, true, (string?)null, (string?)null), (locked.State, locked.ObjectLockEnabled, locked.VersioningEnabled, locked.DefaultRetention, locked.ObjectLockProblem));
         var unconfirmed = await client.PostAsJsonAsync(
             "/api/repositories", new CreateRepositoryDto { Name = "Unconfirmed", Path = "", ObjectStore = Request("bdfu-lock") with { ConfirmCompliance = false } }, Ct);

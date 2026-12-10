@@ -624,7 +624,8 @@ public static class InfrastructureEndpoints
         repositories.MapPost("/object-store/probe", async (ObjectStoreRequestDto request, Guid? repositoryId, AppDbContext db, ObjectStoreRepositories objectStores,
             CredentialProtector protector, CancellationToken ct) =>
         {
-            if (ObjectStoreSettingsOf(request, 0, out var problem) is not { } settings)
+            // A test creates nothing: compliance is confirmed when the repository is added, not before its bucket is tested.
+            if (ObjectStoreSettingsOf(request with { ConfirmCompliance = true }, 0, out var problem) is not { } settings)
             {
                 return Results.ValidationProblem(problem!);
             }
