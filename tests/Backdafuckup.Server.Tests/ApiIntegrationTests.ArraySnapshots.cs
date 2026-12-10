@@ -723,10 +723,10 @@ public sealed partial class ApiIntegrationTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private async Task<StorageReaderState> ReaderStateAsync(Guid systemId)
+    private async Task<StorageReaderState> ReaderStateAsync(Guid systemId, string reader = ArrayReaderStates.Lvhd)
     {
         await using var db = await _factory!.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync(Ct);
-        return ArrayReaderStates.Find(await db.StorageSystems.AsNoTracking().SingleAsync(s => s.Id == systemId, Ct), ArrayReaderStates.Lvhd);
+        return ArrayReaderStates.Find(await db.StorageSystems.AsNoTracking().SingleAsync(s => s.Id == systemId, Ct), reader);
     }
 
     [Fact]

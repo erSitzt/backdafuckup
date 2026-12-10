@@ -163,7 +163,7 @@ Built as planned, with these differences:
   backup, restore and quick rollback.
 - Tests with a fake vCenter: CreateVM, datastore PUT, CloneVM and the seed CD in `FakeVsphereLab`, and a fake enrollment.
 
-### Task 4: P2, trust anchor through a managed proxy
+### Task 4: P2, trust anchor through a managed proxy (done 2026-12-10)
 - A storage-snapshot job with only a SAN proxy and managed proxies on: the first backup comes by HotAdd through a
   managed proxy, verify mode compares against it, the second backup is array-vmfs-direct.
 - Without managed proxies: the message names both ways.

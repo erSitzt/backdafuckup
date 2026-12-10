@@ -438,14 +438,15 @@ public sealed partial class ApiIntegrationTests
     }
 
     /// <summary>The proxy enrolled and connected (its devices are the lab's hot-added disks), the vCenter added, a repository.</summary>
-    private async Task<(ConnectionDto Vcenter, RepositoryDto Repository, Task Running)> StartVsphereAsync(HttpClient client, CancellationToken stop)
+    /// <param name="smbiosUuid">The proxy's SMBIOS UUID: by default the lab's proxy VM; another makes it a physical (SAN) proxy.</param>
+    private async Task<(ConnectionDto Vcenter, RepositoryDto Repository, Task Running)> StartVsphereAsync(HttpClient client, CancellationToken stop, string? smbiosUuid = null)
     {
         var lab = Vsphere;
         var proxy = await Read<ProxyInstallDto>(client.PostAsJsonAsync("/api/proxies", new CreateProxyDto("proxy01"), Ct));
         var key = (await Read<EnrollProxyResponseDto>(client.PostAsJsonAsync("/api/agent/proxies/enroll", new EnrollProxyRequestDto(proxy.Proxy.Id, proxy.InstallToken, "proxy01"), Ct))).AgentKey;
         var agent = new ProxyAgentClient(
             new ProxyAgentSettings(_factory!.Server.BaseAddress, proxy.Proxy.Id, key),
-            new ProxyHostInfo("proxy01.corp.example", lab.ProxySmbiosUuid, null, ["10.26.16.91"], "test", null),
+            new ProxyHostInfo("proxy01.corp.example", smbiosUuid ?? lab.ProxySmbiosUuid, null, ["10.26.16.91"], "test", null),
             lab.ProxyDevices, ConnectAgentSocketAsync, _ => { });
         var running = agent.RunAsync(stop);
         await WaitAsync(async () => (await client.GetFromJsonAsync<List<ProxyDto>>("/api/proxies", Ct))!.SingleOrDefault(p => p.Online));

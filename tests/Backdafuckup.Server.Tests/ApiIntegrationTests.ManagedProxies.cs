@@ -10,6 +10,7 @@ using Backdafuckup.Proxy;
 using Backdafuckup.Server.Agents;
 using Backdafuckup.Server.Hosting;
 using Backdafuckup.Server.Proxies;
+using Backdafuckup.Testing.Vim;
 using DiscUtils.Iso9660;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -131,14 +132,104 @@ public sealed partial class ApiIntegrationTests
         await stop.CancelAsync();
     }
 
-    private static ManagedProxyPlacementDto Placement(Testing.Vim.FakeVsphereLab lab) =>
+    [Fact]
+    public async Task A_storage_snapshot_job_with_only_a_san_proxy_takes_a_managed_proxy_for_the_first_backup_and_verify_mode()
+    {
+        var client = await SignedInClientAsync();
+        var lab = Vsphere;
+        var array = Alletra;
+        array.AddVolume("vdi-ds1", DatastoreWwn, 64);
+        array.AddHost("proxy01", ProxyIqn);
+        array.AddIscsiPort("0:2:1", "10.26.101.10", "iqn.2000-05.com.3pardata:20210002ac000001");
+        lab.Vcenter.SetVmfs(lab.Datastore, 6, "naa." + DatastoreWwn.ToLowerInvariant());
+        lab.Mount(lab.Datastore, lab.Host);
+        var (vmRef, vmId, disks) = lab.AddVm("app04", 8L << 20);
+        lab.Write(disks[0], 1L << 20, RandomNumberGenerator.GetBytes(2 << 20));
+        var path = Backdafuckup.VSphere.VSphereDatastorePaths.DescriptorPath(lab.VmDisks(vmRef)[0].FileName)!;
+        SanProxies.LunBuilder = _ =>
+        {
+            var content = lab.Content(disks[0]);
+            var lun = Testing.Arrays.FakeVmfsReader.NewLun(64L << 20);
+            content.CopyTo(lun, VmfsFileOffset);
+            FakeVmfs.Files[path] = new Testing.Arrays.FakeVmfsReader.FakeFile(VmfsFileOffset, content.Length, [new Core.Extents.DiskExtent(0, content.Length)]);
+            return lun;
+        };
+
+        // proxy01 is a physical server with SAN access only: no VM of this vCenter, so it cannot hot-add.
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var agents = new ConcurrentBag<Task>();
+        await UseManagedProxyImageAsync(stop.Token, agents);
+        var (vcenter, repository, running) = await StartVsphereAsync(client, stop.Token, smbiosUuid: "4c4c4544-0042-3510-8051-b4c04f4e3232");
+        try
+        {
+            var system = await Read<StorageSystemDto>(client.PostAsJsonAsync("/api/storage-systems", new CreateStorageSystemDto
+            {
+                Name = "Alletra", Address = "array01.corp.example", UserName = array.User, Password = array.Password,
+            }, Ct));
+            await Read<StorageSystemDto>(client.PutAsJsonAsync($"/api/storage-systems/{system.Id}/options",
+                system.Options with { ExperimentalReaders = true, BatchWindowSeconds = 0, ProbationRuns = 1, MinSecondsAfterVmSnapshot = 0 }, Ct));
+            var volume = (await client.GetFromJsonAsync<List<StorageVolumeDto>>($"/api/storage-systems/{system.Id}/volumes", Ct))!.Single(v => v.VolumeName == "vdi-ds1");
+            await client.PutAsJsonAsync($"/api/storage-systems/{system.Id}/volumes/{volume.Id}", new SetStorageVolumeDto(true), Ct);
+            var job = await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", new SaveJobDto
+            {
+                Name = "vSphere from the array", ConnectionId = vcenter.Id, RepositoryId = repository.Id, RetentionPoints = 7,
+                Schedule = new ScheduleDto("None", "22:00", [], "Europe/Berlin"), Objects = [new JobObjectDto(vmId, "app04")], RetryCount = 0, FromStorageSnapshots = true,
+            }, Ct));
+
+            // Managed proxies off: the first backup cannot be read, and the message names both ways.
+            var refused = await RunVsphereJobAsync(client, job.Id, expected: "Failed");
+            Assert.Contains(refused.Log, l => l.Contains("Add a proxy VM of this vCenter, or turn on managed proxy VMs for the vCenter connection", StringComparison.Ordinal));
+            Assert.Empty(lab.Snapshots());
+
+            // On: the first backup and the comparison of the second come by HotAdd through a managed proxy VM.
+            await Read<ManagedProxiesDto>(client.PutAsJsonAsync($"/api/connections/{vcenter.Id}/managed-proxies",
+                new ManagedProxySettingsDto(true, ManagedProxyLifecycleDto.Kept, [Placement(lab)]), Ct));
+            var full = await RunVsphereJobAsync(client, job.Id);
+            Assert.Contains(full.Log, l => l.Contains("has no restore point yet", StringComparison.Ordinal));
+            Assert.Contains(full.Log, l => l.Contains("hot-added to proxy bdfu-proxy-", StringComparison.Ordinal));
+            var proxy = Assert.Single((await client.GetFromJsonAsync<ManagedProxiesDto>($"/api/connections/{vcenter.Id}/managed-proxies", Ct))!.Proxies);
+
+            lab.Write(disks[0], 6L << 20, RandomNumberGenerator.GetBytes(128 << 10));
+            var incremental = await RunVsphereJobAsync(client, job.Id);
+            Assert.Contains(incremental.Log, l => l.Contains("Verify mode (VMFS6 (vSphere datastores) reader on Alletra", StringComparison.Ordinal));
+            Assert.Contains(incremental.Log, l => l.Contains($"Managed proxy {proxy.Name} serves", StringComparison.Ordinal));
+            Assert.Contains(incremental.Log, l => l.Contains("via array-vmfs", StringComparison.Ordinal));
+            Assert.Contains(incremental.Log, l => l.Contains("unchanged region(s) read from the array snapshot match the previous restore point", StringComparison.Ordinal));
+            var latest = (await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!.OrderByDescending(p => p.CreatedUtc).First();
+            await AssertRestorePointMatchesAsync(latest, disks);
+            Assert.Single(lab.Events, e => e.StartsWith("clone bdfu-proxy-template-", StringComparison.Ordinal));
+            Assert.Empty(lab.Snapshots());
+            Assert.Equal(0, FakeVmfs.DisksOpen);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await running;
+            await Task.WhenAll(agents);
+        }
+    }
+
+    private static ManagedProxyPlacementDto Placement(FakeVsphereLab lab) =>
         new(lab.Cluster.Value, lab.Datastore.Value, lab.Network.Value, new ManagedProxyNetworkDto(true), lab.TestFolder.Value, lab.ResourcePool.Value);
 
-    /// <summary>
-    /// The server address and agent package a managed proxy needs, a small test image instead of Debian's, the vCenter and a
-    /// repository; with <paramref name="agents"/>, a VM that powers on with a seed runs the agent the seed installs.
-    /// </summary>
+    /// <summary>The vCenter and a repository, after <see cref="UseManagedProxyImageAsync"/>.</summary>
     private async Task<(ConnectionDto Vcenter, RepositoryDto Repository)> PrepareManagedProxiesAsync(HttpClient client, CancellationToken stop, ConcurrentBag<Task>? agents)
+    {
+        await UseManagedProxyImageAsync(stop, agents);
+        var lab = Vsphere;
+        var vcenter = await Read<ConnectionDto>(client.PostAsJsonAsync("/api/connections", new CreateConnectionDto
+        {
+            Kind = "VSphere", DisplayName = "Lab vCenter", Address = "vcenter.corp.example", UserName = lab.Vcenter.UserName, Password = lab.Vcenter.Password,
+        }, Ct));
+        var repository = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "Local", Path = Path.Combine(_root, "repo") }, Ct));
+        return (vcenter, repository);
+    }
+
+    /// <summary>
+    /// The server address and agent package a managed proxy needs and a small test image instead of Debian's; with
+    /// <paramref name="agents"/>, a VM that powers on with a seed runs the agent the seed installs.
+    /// </summary>
+    private async Task UseManagedProxyImageAsync(CancellationToken stop, ConcurrentBag<Task>? agents)
     {
         await _factory!.Services.GetRequiredService<AgentSettingsStore>().SetServerUrlAsync("https://localhost/", Ct);
         Directory.CreateDirectory(Path.Combine(_root, "proxy"));
@@ -178,17 +269,10 @@ public sealed partial class ApiIntegrationTests
                 agents.Add(Task.Run(() => RunSeededAgentAsync(seed, uuid, lab, stop), CancellationToken.None));
             };
         }
-
-        var vcenter = await Read<ConnectionDto>(client.PostAsJsonAsync("/api/connections", new CreateConnectionDto
-        {
-            Kind = "VSphere", DisplayName = "Lab vCenter", Address = "vcenter.corp.example", UserName = lab.Vcenter.UserName, Password = lab.Vcenter.Password,
-        }, Ct));
-        var repository = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "Local", Path = Path.Combine(_root, "repo") }, Ct));
-        return (vcenter, repository);
     }
 
     /// <summary>What cloud-init would do in the VM: run the install command from the seed (here: enroll with its token) and start the agent.</summary>
-    private async Task RunSeededAgentAsync(byte[] seed, string smbiosUuid, Testing.Vim.FakeVsphereLab lab, CancellationToken stop)
+    private async Task RunSeededAgentAsync(byte[] seed, string smbiosUuid, FakeVsphereLab lab, CancellationToken stop)
     {
         using var iso = new CDReader(new MemoryStream(seed), joliet: true);
         Assert.Equal(ManagedProxySeed.VolumeLabel, iso.VolumeLabel);

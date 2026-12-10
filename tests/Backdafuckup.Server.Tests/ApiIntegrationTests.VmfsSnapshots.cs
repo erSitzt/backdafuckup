@@ -90,6 +90,44 @@ public sealed partial class ApiIntegrationTests
     }
 
     [Fact]
+    public async Task A_verify_mismatch_of_the_vmfs_reader_keeps_the_vm_snapshot_and_switches_the_reader_off_until_it_is_turned_back_on()
+    {
+        var (service, connectionId, systemId, datastoreId, disk) = await VmfsSetupAsync(probation: 5);
+        var different = (byte[])disk.Clone();
+        different[200_000] ^= 0x5a;
+
+        // What HotAdd reads under the VM snapshot differs from the disk the reader finds on the LUN.
+        var backup = new VmfsFakeSession(datastoreId, $"[ds-test] {VmfsDescriptor}") { Normal = different, ReadEverything = true };
+        var log = new RecordingLog();
+        Assert.Null(await service.OnVmSnapshotCreatedAsync(VmfsContext(connectionId, backup), log, Ct));
+        Assert.False(backup.Released);
+        var error = Assert.Single(log.Entries, e => e.Severity == LogSeverity.Error).Message;
+        Assert.Contains("read differently from array snapshot bdfu-", error, StringComparison.Ordinal);
+        Assert.Contains("first at byte 200000", error, StringComparison.Ordinal);
+        Assert.Contains("VMFS6 (vSphere datastores) reader is switched off for Alletra", error, StringComparison.Ordinal);
+        Assert.Equal(0, FakeVmfs.DisksOpen);
+        var state = await ReaderStateAsync(systemId, ArrayReaderStates.Vmfs6);
+        Assert.True(state.Tripped);
+        Assert.Contains("Hard disk 1", state.TripReason, StringComparison.Ordinal);
+
+        // Switched off: the next VM stays on its VM snapshot, and the other reader of the system is not affected.
+        var next = new VmfsFakeSession(datastoreId, $"[ds-test] {VmfsDescriptor}") { Normal = disk };
+        Assert.Null(await service.OnVmSnapshotCreatedAsync(VmfsContext(connectionId, next), log, Ct));
+        Assert.Contains(log.Entries, e => e.Message.Contains("reader is switched off for storage system Alletra since", StringComparison.Ordinal));
+        Assert.False((await ReaderStateAsync(systemId)).Tripped);
+
+        // Turned back on in the console: verify mode starts again and passes.
+        var client = _factory!.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { HandleCookies = true, BaseAddress = new Uri("https://localhost") });
+        client.DefaultRequestHeaders.Add(ApiHeaders.Csrf, "1");
+        await Ok(client.PostAsJsonAsync("/api/auth/login", new LoginRequestDto("admin", "correct horse battery"), Ct));
+        var reset = await Read<StorageReaderDto>(client.PostAsync($"/api/storage-systems/{systemId}/readers/vmfs6/reset", null, Ct));
+        Assert.Equal((null, 0, 5), (reset.TrippedUtc, reset.VerifiedRuns, reset.ProbationRuns));
+        await using var lease = await service.OnVmSnapshotCreatedAsync(VmfsContext(connectionId, next), log, Ct);
+        Assert.NotNull(lease);
+        Assert.True(lease.GetVerification(next.Disks[0])!.Passed);
+    }
+
+    [Fact]
     public async Task A_disk_a_host_had_open_for_writing_keeps_the_vm_on_its_vm_snapshot()
     {
         var (service, connectionId, _, datastoreId, disk) = await VmfsSetupAsync();
