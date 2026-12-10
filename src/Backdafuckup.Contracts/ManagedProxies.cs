@@ -59,7 +59,21 @@ public sealed record ManagedProxyVmDto(
     string? Error);
 
 /// <summary>The pinned cloud image: where it comes from, its SHA-512, whether the server has it.</summary>
-public sealed record ManagedProxyImageDto(string Version, string FileName, string Url, string Sha512, bool Present, long? Bytes);
+/// <param name="Folder">Where the server keeps it: an installation without internet access copies the file there.</param>
+/// <param name="Problem">Why the last download started from the console failed.</param>
+/// <param name="Downloading">A download runs: <paramref name="DownloadedBytes"/> of <paramref name="DownloadTotal"/> so far.</param>
+public sealed record ManagedProxyImageDto(
+    string Version,
+    string FileName,
+    string Url,
+    string Sha512,
+    bool Present,
+    long? Bytes,
+    string? Folder = null,
+    string? Problem = null,
+    bool Downloading = false,
+    long? DownloadedBytes = null,
+    long? DownloadTotal = null);
 
 /// <summary>A vCenter connection's managed proxy settings (null: never set), its proxy VMs and the image.</summary>
 public sealed record ManagedProxiesDto(ManagedProxySettingsDto? Settings, IReadOnlyList<ManagedProxyVmDto> Proxies, ManagedProxyImageDto Image);

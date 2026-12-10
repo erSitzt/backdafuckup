@@ -2,7 +2,7 @@
 audience: [administrator]
 group: reference
 order: 30
-translated-from: ecaed0856f78
+translated-from: b88ef730b2be
 ---
 # Konten und Berechtigungen
 
@@ -61,6 +61,22 @@ Backup-Proxy-VMs eingeschlossen.
 
 Das Konto ist ein Single-Sign-on-Benutzer des vCenters, in dessen Single-Sign-on-Domain. Ein einzelner ESXi-Host kann
 nicht hinzugefügt werden.
+
+### Verwaltete Proxy-VMs {#managed-proxy-vms}
+
+Für [verwaltete Proxy-VMs](vsphere.md#managed-proxy-vms) braucht die Rolle zusätzlich diese Rechte, auf dem VM-Ordner,
+dem Ressourcenpool, dem Datastore und der Portgruppe jedes Clusters, in den die Proxy-VMs kommen. **Test** in den
+Einstellungen der verwalteten Proxys des vCenters nennt fehlende.
+
+| Bereich | Rechte |
+|---|---|
+| Datastore | Allocate space · Browse datastore · Low level file operations |
+| Network | Assign network |
+| Resource | Assign virtual machine to resource pool |
+| Virtual machine → Change Configuration | Add existing disk · Add or remove device · Modify device settings · Extend virtual disk · Advanced configuration · Change CPU count · Change Memory · Set annotation |
+| Virtual machine → Edit Inventory | Create new · Create from existing · Remove |
+| Virtual machine → Interaction | Power on · Power off · Configure CD media |
+| Virtual machine → Provisioning | Clone virtual machine · Deploy template · Mark as template |
 
 ## Kubernetes-Cluster {#kubernetes-clusters}
 

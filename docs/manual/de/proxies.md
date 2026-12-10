@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 20
-translated-from: 4788c2ee507a
+translated-from: 3746a8f1668d
 ---
 # Backup-Proxys
 
@@ -17,7 +17,7 @@ entfernen. Jeder mit einer globalen Rolle sieht sie unter **Backup Infrastructur
 
 | Aufgabe | Proxy | Mehr dazu |
 |---|---|---|
-| vSphere-VMs sichern und wiederherstellen | Eine Linux-VM im vCenter. Der Server hängt jeden Datenträger des Snapshots einer VM an sie an ([HotAdd](glossary.md#hotadd)). vSphere-Backups brauchen mindestens einen. | [VMware vSphere](vsphere.md) |
+| vSphere-VMs sichern und wiederherstellen | Eine Linux-VM im vCenter. Der Server hängt jeden Datenträger des Snapshots einer VM an sie an ([HotAdd](glossary.md#hotadd)). vSphere-Backups brauchen mindestens einen, den Sie installieren oder den der Server als [verwaltete Proxy-VM](vsphere.md#managed-proxy-vms) selbst bereitstellt. | [VMware vSphere](vsphere.md) |
 | Array-Snapshots für Backups aus Storage-Snapshots lesen | Eine Linux- oder Windows-Maschine mit iSCSI-Zugriff auf das Storage-Array | [SAN-Zugriff für Storage-Snapshots](#san-access-for-storage-snapshots) |
 | Repositories halten | Eine Linux- oder Windows-Maschine mit einem Volume für Backups | [Repositories auf einem Proxy](#repositories-on-a-proxy) |
 | Angeschlossene Tape-Laufwerke bedienen | Eine Linux- oder Windows-Maschine, an der die Library angeschlossen ist | [Tape-Laufwerke an einem Proxy](#tape-drives-on-a-proxy) |
@@ -281,6 +281,9 @@ verlorener Schlüssel) oder wenn das Token abgelaufen ist, bevor es verwendet wu
      /etc/systemd/system/backdafuckup-proxy.service /etc/systemd/system/backdafuckup-proxy.service.d
    sudo systemctl daemon-reload
    ```
+
+Eine [verwaltete Proxy-VM](vsphere.md#managed-proxy-vms) braucht nichts davon: **Remove** schaltet ihre VM im vCenter aus
+und löscht sie ebenfalls.
 
 ## Wenn ein Proxy offline ist {#when-a-proxy-is-offline}
 

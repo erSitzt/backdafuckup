@@ -55,8 +55,10 @@ else
                     {
                         <Hint Class="mb-3" Manual="vsphere#set-up-a-backup-proxy">
                             Backups and restores read and write disks through a <Term Key="backup-proxy">backup proxy</Term> VM in this vCenter, under
-                            <MudLink Href="/infrastructure/proxies">Backup Proxies</MudLink>. The ESXi hosts' certificates are used only to copy the agent into guests through VMware Tools.
+                            <MudLink Href="/infrastructure/proxies">Backup Proxies</MudLink>, or through a managed proxy VM the server deploys itself (below).
+                            The server uploads files to the ESXi hosts and copies the agent into guests through VMware Tools with the hosts' certificates.
                         </Hint>
+                        <RoleGate Min="@UserRoles.Administrator" Hide="true"><ManagedProxiesPanel Connection="pool" /></RoleGate>
                     }
                     else
                     {

@@ -130,6 +130,14 @@ restored to any second.
 Another tool's log backup, a restore over the database or a missing log backup breaks it; the next full backup starts it
 again. See [SQL Server databases](sql-server.md).
 
+## Managed proxy VM
+
+A backup proxy VM that the backup server deploys in a vCenter itself, when a run finds no proxy that can hot-add the
+disks, and removes again when it is no longer wanted.
+
+It runs the Debian cloud image with the proxy agent; nobody needs to install it or log in to it. See
+[Managed proxy VMs](vsphere.md#managed-proxy-vms).
+
 ## Media pool
 
 The tapes of one library that are used for one purpose, with rules for new sets, retention and encryption.

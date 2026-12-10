@@ -2,7 +2,7 @@
 audience: [administrator]
 group: back-up
 order: 25
-translated-from: 42f03b81d0bd
+translated-from: 7d95dfdc54d3
 ---
 # Backup aus Storage-Snapshots
 
@@ -125,7 +125,7 @@ gelesen, bis Sie **Turn back on** wählen. Der Prüfmodus beginnt dann erneut.
   Restore-Point geprüft wird.
 - Das erste Backup eines Datenträgers, der Vergleich im Prüfmodus und die unten genannten Datenträger werden über HotAdd
   gelesen. Hat der Job nur einen SAN-Proxy auf einem physischen Server, schalten Sie für die vCenter-Verbindung die
-  verwalteten Proxy-VMs ein: Der Server stellt dann eine Proxy-VM im vCenter bereit, die diese Datenträger liest, und der
+  [verwalteten Proxy-VMs](vsphere.md#managed-proxy-vms) ein: Der Server stellt dann eine Proxy-VM im vCenter bereit, die diese Datenträger liest, und der
   SAN-Proxy liest alle anderen. Oder geben Sie dem Job zusätzlich einen Proxy, der eine VM des vCenters ist.
 - Diese Datenträger werden abgelehnt und über HotAdd gelesen, und das Log nennt den Grund: ein Datenträger, den ein Host
   noch zum Schreiben geöffnet hatte (zum Beispiel ein unabhängiger Datenträger), ein Raw Device Mapping, ein

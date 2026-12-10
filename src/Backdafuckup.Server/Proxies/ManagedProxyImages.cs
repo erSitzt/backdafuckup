@@ -13,7 +13,20 @@ namespace Backdafuckup.Server.Proxies;
 public sealed record ManagedProxyImageRelease(string Version, string FileName, Uri Url, string Sha512, string DiskFile);
 
 /// <summary>What the server has of the pinned image.</summary>
-public sealed record ManagedProxyImageState(string Version, string FileName, Uri Url, string Sha512, bool Present, long? Bytes, long? DiskBytes, string? Problem);
+/// <param name="Problem">Why the last download started from the console failed.</param>
+/// <param name="Downloading">A download started from the console runs; <paramref name="DownloadedBytes"/> of <paramref name="DownloadTotal"/> so far.</param>
+public sealed record ManagedProxyImageState(
+    string Version,
+    string FileName,
+    Uri Url,
+    string Sha512,
+    bool Present,
+    long? Bytes,
+    long? DiskBytes,
+    string? Problem,
+    bool Downloading = false,
+    long? DownloadedBytes = null,
+    long? DownloadTotal = null);
 
 /// <summary>
 /// The cloud image of managed proxy VMs (spec 2026-12-10-1653): one pinned, dated Debian build per product release,
@@ -21,7 +34,7 @@ public sealed record ManagedProxyImageState(string Version, string FileName, Uri
 /// publishes no signature for cloud images, only SHA512SUMS over HTTPS). Its <c>disk.raw</c> is read straight out of the
 /// <c>tar.xz</c> for the template upload.
 /// </summary>
-public sealed class ManagedProxyImages(ServerPaths paths, IHttpClientFactory clients, ILogger<ManagedProxyImages> logger)
+public sealed class ManagedProxyImages(ServerPaths paths, IHttpClientFactory clients, IHostApplicationLifetime lifetime, ILogger<ManagedProxyImages> logger)
 {
     public const string ClientName = "managed-proxy-image";
 
@@ -34,7 +47,12 @@ public sealed class ManagedProxyImages(ServerPaths paths, IHttpClientFactory cli
         "disk.raw");
 
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly Lock _lock = new();
     private Verified? _verified;
+    private Task? _download;
+    private string? _downloadProblem;
+    private long _downloaded;
+    private long? _downloadTotal;
 
     /// <summary>The release in use (tests set their own small one).</summary>
     internal ManagedProxyImageRelease Release { get; set; } = Pinned;
@@ -47,7 +65,50 @@ public sealed class ManagedProxyImages(ServerPaths paths, IHttpClientFactory cli
     {
         var file = new FileInfo(FilePath);
         var verified = _verified is { } v && v.Release == Release ? v : null;
-        return new ManagedProxyImageState(Release.Version, Release.FileName, Release.Url, Release.Sha512, file.Exists, file.Exists ? file.Length : null, verified?.DiskBytes, null);
+        lock (_lock)
+        {
+            var downloading = _download is { IsCompleted: false };
+            return new ManagedProxyImageState(Release.Version, Release.FileName, Release.Url, Release.Sha512, file.Exists, file.Exists ? file.Length : null, verified?.DiskBytes,
+                downloading ? null : _downloadProblem, downloading, downloading ? Interlocked.Read(ref _downloaded) : null, downloading ? _downloadTotal : null);
+        }
+    }
+
+    /// <summary>
+    /// Downloads and checks the image in the background (a request from the console would time out first); the state
+    /// shows the progress, and the problem if it fails. A download that runs already is not started twice.
+    /// </summary>
+    public ManagedProxyImageState StartDownload()
+    {
+        lock (_lock)
+        {
+            if (_download is not { IsCompleted: false })
+            {
+                _downloadProblem = null;
+                Interlocked.Exchange(ref _downloaded, 0);
+                _downloadTotal = null;
+                _download = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await EnsureAsync(new ManagedProxyEndpoints.LoggerLog(logger), lifetime.ApplicationStopping).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        // Whatever it was (a damaged archive throws more than IOException): the console shows it.
+                        logger.LogWarning(ex, "The proxy image download failed: {Message}", ex.Message);
+                        lock (_lock)
+                        {
+                            _downloadProblem = ex.Message;
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                }, CancellationToken.None);
+            }
+        }
+
+        return State();
     }
 
     /// <summary>The image, downloaded first if the server does not have it; checked once per process.</summary>
@@ -95,7 +156,7 @@ public sealed class ManagedProxyImages(ServerPaths paths, IHttpClientFactory cli
             string hash;
             await using (var file = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20, useAsync: true))
             {
-                hash = await CopyHashingAsync(body, file, null, cancellationToken).ConfigureAwait(false);
+                hash = await CopyHashingAsync(body, file, null, null, cancellationToken).ConfigureAwait(false);
             }
 
             if (hash != Release.Sha512)
@@ -137,11 +198,16 @@ public sealed class ManagedProxyImages(ServerPaths paths, IHttpClientFactory cli
                 throw new IOException($"{Release.Url} answered HTTP {(int)response.StatusCode} {response.ReasonPhrase}.");
             }
 
+            lock (_lock)
+            {
+                _downloadTotal = response.Content.Headers.ContentLength;
+            }
+
             var source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
             await using (source.ConfigureAwait(false))
             await using (var file = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20, useAsync: true))
             {
-                hash = await CopyHashingAsync(source, file, response.Content.Headers.ContentLength, cancellationToken).ConfigureAwait(false);
+                hash = await CopyHashingAsync(source, file, response.Content.Headers.ContentLength, read => Interlocked.Add(ref _downloaded, read), cancellationToken).ConfigureAwait(false);
                 bytes = file.Length;
             }
         }
@@ -149,8 +215,8 @@ public sealed class ManagedProxyImages(ServerPaths paths, IHttpClientFactory cli
         {
             File.Delete(temporary);
             throw new IOException(
-                $"The proxy image could not be downloaded from {Release.Url.Host}:443 ({ex.Message}). Without internet access, upload {Release.FileName} " +
-                "in the vCenter connection's managed proxy settings.", ex);
+                $"The proxy image could not be downloaded from {Release.Url.Host}:443 ({ex.Message}). Without internet access, copy {Release.FileName} " +
+                $"into {Directory} on the backup server, or upload it with PUT /api/managed-proxies/image.", ex);
         }
         catch
         {
@@ -170,7 +236,7 @@ public sealed class ManagedProxyImages(ServerPaths paths, IHttpClientFactory cli
             $"Proxy image downloaded and checked: {bytes / 1048576.0:0} MiB in {seconds:0} s ({bytes / 1048576.0 / seconds:0.0} MiB/s), SHA-512 as pinned."));
     }
 
-    private static async Task<string> CopyHashingAsync(Stream source, Stream target, long? expected, CancellationToken cancellationToken)
+    private static async Task<string> CopyHashingAsync(Stream source, Stream target, long? expected, Action<int>? progress, CancellationToken cancellationToken)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA512);
         var buffer = new byte[1 << 20];
@@ -181,6 +247,7 @@ public sealed class ManagedProxyImages(ServerPaths paths, IHttpClientFactory cli
             hash.AppendData(buffer, 0, read);
             await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
             total += read;
+            progress?.Invoke(read);
             if (total > 8L << 30)
             {
                 throw new InvalidDataException("The proxy image is larger than 8 GiB; that is not the pinned build.");

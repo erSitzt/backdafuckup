@@ -2,7 +2,7 @@
 audience: [everyone]
 group: reference
 order: 100
-translated-from: 0aa02cf03004
+translated-from: 6507673f9e6f
 ---
 # Glossar
 
@@ -136,6 +136,14 @@ die Datenbank auf jede Sekunde wiederherstellen.
 
 Das Log-Backup eines anderen Werkzeugs, ein Restore über die Datenbank oder ein fehlendes Log-Backup unterbricht sie;
 das nächste Vollbackup beginnt sie neu. Siehe [SQL-Server-Datenbanken](sql-server.md).
+
+## Verwaltete Proxy-VM {#managed-proxy-vm}
+
+Eine Backup-Proxy-VM, die der Backup-Server selbst in einem vCenter bereitstellt, wenn ein Lauf keinen Proxy findet, der
+die Datenträger per HotAdd anhängen kann, und wieder entfernt, wenn sie nicht mehr gebraucht wird.
+
+Sie läuft mit dem Debian-Cloud-Image und dem Proxy-Agenten; niemand muss sie installieren oder sich dort anmelden. Siehe
+[Verwaltete Proxy-VMs](vsphere.md#managed-proxy-vms).
 
 ## Media-Pool {#media-pool}
 

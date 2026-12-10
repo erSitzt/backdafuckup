@@ -1,0 +1,493 @@
+@using System.Globalization
+@implements IDisposable
+@inject ApiClient Api
+@inject ISnackbar Snackbar
+@inject IDialogService Dialogs
+
+@* Managed proxy VMs of a vCenter connection (spec 2026-12-10-1653): the settings, the proxy VMs the server deployed, and
+   the cloud image they are made from. Shown in the vCenter's panel on the virtualization page. *@
+<MudText Typo="Typo.subtitle2" Class="mb-1">Managed proxy VMs</MudText>
+@if (_data is null)
+{
+    <MudProgressLinear Indeterminate="true" Class="mb-3" />
+}
+else
+{
+    var settings = _data.Settings;
+    <Hint Class="mb-2" Manual="vsphere#managed-proxy-vms">
+        @if (settings is { Enabled: true })
+        {
+            <span>
+                On: when a backup, restore or quick rollback finds no proxy that can hot-add its disks, the server deploys a
+                <Term Key="managed-proxy-vm">managed proxy VM</Term> in the VM's cluster and
+                @(settings.Lifecycle == ManagedProxyLifecycleDto.Kept ? "keeps it running" : $"removes it {Minutes(settings.GraceMinutes)} after the last run that used it")
+                (@settings.Cpus vCPUs, @settings.MemoryMb MB memory, @settings.DiskGb GB disk; @Clusters(settings)).
+            </span>
+        }
+        else
+        {
+            <span>
+                Off. When on, the server deploys a <Term Key="managed-proxy-vm">managed proxy VM</Term> based on Debian in this vCenter whenever a backup, restore or
+                quick rollback finds no proxy that can hot-add its disks, and keeps it running or removes it after the run.
+            </span>
+        }
+    </Hint>
+
+    @if (_data.Proxies.Count > 0)
+    {
+        <MudSimpleTable Dense="true" Elevation="0" Class="mb-2">
+            <thead>
+                <tr><th>Proxy VM</th><th>Cluster</th><th>State</th><th>Address</th><th>Image</th><th>Last used</th><th></th></tr>
+            </thead>
+            <tbody>
+                @foreach (var proxy in _data.Proxies)
+                {
+                    <tr>
+                        <td>@proxy.Name</td>
+                        <td>@ClusterName(proxy.ComputeResourceId)</td>
+                        <td>
+                            <span class="mini-chip @StateClass(proxy)">@StateText(proxy)</span>
+                            @if (proxy.Error is { } error)
+                            {
+                                <MudText Typo="Typo.caption" Color="Color.Error" Style="display:block">@error</MudText>
+                            }
+                        </td>
+                        <td class="mono">@(proxy.Address ?? "DHCP")</td>
+                        <td>@(proxy.ImageVersion ?? "–")</td>
+                        <td>@Fmt.Time(proxy.LastUsedUtc ?? proxy.CreatedUtc)</td>
+                        <td style="text-align:right">
+                            <RoleGate Min="@UserRoles.Administrator">
+                                <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" Disabled="@(_busy || proxy.State == "removing")"
+                                           OnClick="@(() => RemoveAsync(proxy))">Remove</MudButton>
+                            </RoleGate>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+    }
+
+    var image = _data.Image;
+    <div class="mb-2">
+        @if (image.Present)
+        {
+            <MudText Typo="Typo.body2">Image: Debian cloud image, build @image.Version, on the server (@Fmt.Bytes(image.Bytes)).</MudText>
+        }
+        else if (image.Downloading)
+        {
+            <MudText Typo="Typo.body2">Downloading the image, build @image.Version: @Fmt.Bytes(image.DownloadedBytes) of @(image.DownloadTotal is { } total ? Fmt.Bytes(total) : "?").</MudText>
+            <MudProgressLinear Value="@Progress(image)" Indeterminate="@(image.DownloadTotal is null)" Class="mt-1" Style="max-width:420px" />
+        }
+        else
+        {
+            <div class="d-flex align-center gap-2 flex-wrap">
+                <MudText Typo="Typo.body2">Image: build @image.Version is not on the server yet; the first proxy VM downloads it from cloud.debian.org (about 230 MB).</MudText>
+                <RoleGate Min="@UserRoles.Administrator">
+                    <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Download" Disabled="_busy" OnClick="DownloadAsync">Download now</MudButton>
+                </RoleGate>
+            </div>
+            @if (image.Problem is { } problem)
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="mt-1">@problem</MudAlert>
+            }
+            <MudText Typo="Typo.caption" Color="Color.Secondary" Style="display:block" Class="mt-1">
+                Without internet access: download <span class="mono">@image.FileName</span> elsewhere from <span class="mono">@image.Url</span>, and copy it into
+                <span class="mono">@image.Folder</span> on the backup server. It is used only with SHA-512 <span class="mono" title="@image.Sha512">@image.Sha512[..16]…</span>.
+            </MudText>
+        }
+    </div>
+
+    @if (_form is null)
+    {
+        <RoleGate Min="@UserRoles.Administrator">
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Settings" Class="mb-3" Disabled="_busy" OnClick="EditAsync">
+                @(settings is null ? "Set up managed proxy VMs" : "Edit managed proxy VMs")
+            </MudButton>
+        </RoleGate>
+    }
+    else
+    {
+        <MudPaper Elevation="0" Outlined="true" Class="pa-3 mb-3" Style="max-width:880px">
+            <MudSwitch T="bool" @bind-Value="_form.Enabled" Color="Color.Primary" Label="Deploy managed proxy VMs when a run needs one" />
+
+            <MudText Typo="Typo.body2" Class="mt-3 mb-1"><b>Lifecycle</b></MudText>
+            <div class="radio-stack">
+                <MudRadioGroup T="ManagedProxyLifecycleDto" @bind-Value="_form.Lifecycle">
+                    <MudRadio T="ManagedProxyLifecycleDto" Value="ManagedProxyLifecycleDto.Kept" Color="Color.Primary">Keep running: one proxy VM per cluster, ready for the next run</MudRadio>
+                    <MudRadio T="ManagedProxyLifecycleDto" Value="ManagedProxyLifecycleDto.PerRun" Color="Color.Primary">Per run: removed after the last run that uses it</MudRadio>
+                </MudRadioGroup>
+            </div>
+
+            <div class="field-grid mt-2" style="grid-template-columns: repeat(4, minmax(0, 1fr))">
+                <MudNumericField T="int" @bind-Value="_form.Cpus" Label="vCPUs" Variant="Variant.Outlined" Min="1" Max="16" />
+                <MudNumericField T="int" @bind-Value="_form.MemoryMb" Label="Memory (MB)" Variant="Variant.Outlined" Min="1024" Max="65536" Step="512" />
+                <MudNumericField T="int" @bind-Value="_form.DiskGb" Label="Disk (GB)" Variant="Variant.Outlined" Min="6" Max="256" />
+                <MudNumericField T="int" @bind-Value="_form.GraceMinutes" Label="Grace time (min)" Variant="Variant.Outlined" Min="0" Max="10080"
+                                 Disabled="@(_form.Lifecycle == ManagedProxyLifecycleDto.Kept)" HelperText="Per run: how long it waits for the next run." />
+                <MudTextField @bind-Value="_form.NamePrefix" Label="Name prefix" Variant="Variant.Outlined" HelperText="VMs are named prefix-xxxxxx." />
+                <MudTextField @bind-Value="_form.NtpServers" Label="NTP servers" Variant="Variant.Outlined" Style="grid-column: span 3"
+                              HelperText="Comma-separated. Empty: the ones DHCP or the image names." />
+            </div>
+            <MudTextField @bind-Value="_form.SshKeys" Label="SSH public keys" Variant="Variant.Outlined" Lines="2" Class="mt-2"
+                          HelperText="One per line, for the user bdfu. None: SSH is switched off in the VMs. Nobody can log in with a password." />
+
+            <MudText Typo="Typo.body2" Class="mt-4 mb-1"><b>Clusters</b>: where proxy VMs for the VMs of each cluster go</MudText>
+            @if (_inventory is null)
+            {
+                <MudProgressLinear Indeterminate="true" />
+            }
+            else
+            {
+                @foreach (var placement in _form.Placements)
+                {
+                    <MudPaper Elevation="0" Outlined="true" Class="pa-3 mb-2">
+                        <div class="field-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
+                            <MudSelect T="string" @bind-Value="placement.Cluster" Label="Cluster" Variant="Variant.Outlined" ToStringFunc="ClusterName">
+                                @foreach (var cluster in ClusterChoices())
+                                {
+                                    <MudSelectItem T="string" Value="cluster.Id">@cluster.Name</MudSelectItem>
+                                }
+                            </MudSelect>
+                            <MudSelect T="string" @bind-Value="placement.Datastore" Label="Datastore" Variant="Variant.Outlined" ToStringFunc="ItemName">
+                                @foreach (var item in Items("Storage"))
+                                {
+                                    <MudSelectItem T="string" Value="item.NativeId">@item.Name</MudSelectItem>
+                                }
+                            </MudSelect>
+                            <MudSelect T="string" @bind-Value="placement.Network" Label="Port group" Variant="Variant.Outlined" ToStringFunc="ItemName">
+                                @foreach (var item in Items("Network"))
+                                {
+                                    <MudSelectItem T="string" Value="item.NativeId">@item.Name</MudSelectItem>
+                                }
+                            </MudSelect>
+                            <MudSelect T="string" @bind-Value="placement.Folder" Label="VM folder" Variant="Variant.Outlined" Clearable="true" ToStringFunc="ItemPath"
+                                       HelperText="Empty: the datacenter's VM folder.">
+                                @foreach (var item in Items("Folder"))
+                                {
+                                    <MudSelectItem T="string" Value="item.NativeId">@Path(item)</MudSelectItem>
+                                }
+                            </MudSelect>
+                            <MudSelect T="string" @bind-Value="placement.ResourcePool" Label="Resource pool" Variant="Variant.Outlined" Clearable="true" ToStringFunc="ItemPath"
+                                       HelperText="Empty: the cluster's root pool.">
+                                @foreach (var item in Items("ResourcePool"))
+                                {
+                                    <MudSelectItem T="string" Value="item.NativeId">@Path(item)</MudSelectItem>
+                                }
+                            </MudSelect>
+                            <div class="d-flex align-center">
+                                <MudSwitch T="bool" @bind-Value="placement.Dhcp" Color="Color.Primary" Label="DHCP" />
+                                <MudSpacer />
+                                <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" OnClick="@(() => _form.Placements.Remove(placement))">Remove cluster</MudButton>
+                            </div>
+                        </div>
+                        @if (!placement.Dhcp)
+                        {
+                            <div class="field-grid mt-2" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
+                                <MudTextField @bind-Value="placement.Addresses" Label="Addresses" Variant="Variant.Outlined" Lines="2"
+                                              HelperText="One per proxy VM, with prefix: 192.0.2.50/24, one per line." />
+                                <MudTextField @bind-Value="placement.Gateway" Label="Gateway" Variant="Variant.Outlined" />
+                                <MudTextField @bind-Value="placement.Dns" Label="DNS servers" Variant="Variant.Outlined" HelperText="Comma-separated." />
+                                <MudTextField @bind-Value="placement.Search" Label="Search domains" Variant="Variant.Outlined" HelperText="Comma-separated." />
+                            </div>
+                        }
+                    </MudPaper>
+                }
+                <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Add" OnClick="@(() => _form.Placements.Add(new PlacementForm()))">Add cluster</MudButton>
+            }
+
+            <Hint Class="mt-3" Manual="permissions#managed-proxy-vms">
+                The vCenter account needs privileges to create, clone, configure and delete VMs in the folder, to use the resource pool, datastore and port group, and to
+                upload files to the datastore. The test lists what is missing.
+            </Hint>
+
+            @if (_problems is not null)
+            {
+                @if (_problems.Count == 0)
+                {
+                    <MudAlert Severity="Severity.Success" Dense="true" Class="mt-2">The test passed: the objects exist and the account has the privileges.</MudAlert>
+                }
+                else
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
+                        @foreach (var problem in _problems)
+                        {
+                            <div>@problem</div>
+                        }
+                    </MudAlert>
+                }
+            }
+            @if (_error is not null)
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2">@_error</MudAlert>
+            }
+
+            <div class="d-flex gap-2 mt-3">
+                <MudButton Variant="Variant.Text" OnClick="@(() => _form = null)">Cancel</MudButton>
+                <MudSpacer />
+                <MudButton Variant="Variant.Outlined" Disabled="_busy" OnClick="TestAsync">Test</MudButton>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="SaveAsync">Save</MudButton>
+            </div>
+            @if (_busy)
+            {
+                <MudProgressLinear Indeterminate="true" Class="mt-2" />
+            }
+        </MudPaper>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public ConnectionDto Connection { get; set; } = null!;
+
+    private readonly CancellationTokenSource _stop = new();
+    private ManagedProxiesDto? _data;
+    private List<InventoryItemDto>? _inventory;
+    private SettingsForm? _form;
+    private IReadOnlyList<string>? _problems;
+    private string? _error;
+    private bool _busy;
+    private bool _polling;
+
+    private string Url => $"api/connections/{Connection.Id}/managed-proxies";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        if (_data?.Proxies.Count > 0)
+        {
+            await LoadInventoryAsync();
+        }
+    }
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        _stop.Dispose();
+    }
+
+    private async Task LoadAsync()
+    {
+        _data = await Api.GetAsync<ManagedProxiesDto>(Url);
+        if (_data.Image.Downloading)
+        {
+            _ = PollImageAsync();
+        }
+    }
+
+    private async Task LoadInventoryAsync() => _inventory ??= await Api.GetAsync<List<InventoryItemDto>>($"api/connections/{Connection.Id}/inventory");
+
+    private async Task EditAsync()
+    {
+        var settings = _data?.Settings;
+        _problems = null;
+        _error = null;
+        _form = settings is null
+            ? new SettingsForm { Enabled = true, Placements = [new PlacementForm()] }
+            : new SettingsForm
+            {
+                Enabled = settings.Enabled, Lifecycle = settings.Lifecycle, Cpus = settings.Cpus, MemoryMb = settings.MemoryMb, DiskGb = settings.DiskGb,
+                GraceMinutes = settings.GraceMinutes, NamePrefix = settings.NamePrefix, NtpServers = string.Join(", ", settings.NtpServers ?? []),
+                SshKeys = string.Join("\n", settings.SshKeys ?? []),
+                Placements = [.. settings.Placements.Select(p => new PlacementForm
+                {
+                    Cluster = p.ComputeResourceId, Datastore = p.DatastoreId, Network = p.NetworkId, Folder = p.FolderId, ResourcePool = p.ResourcePoolId,
+                    Dhcp = p.Network.Dhcp, Addresses = string.Join("\n", p.Network.Addresses ?? []), Gateway = p.Network.Gateway,
+                    Dns = string.Join(", ", p.Network.DnsServers ?? []), Search = string.Join(", ", p.Network.SearchDomains ?? []),
+                })],
+            };
+        await LoadInventoryAsync();
+    }
+
+    private async Task TestAsync() => await RunAsync(async () => _problems = (await Api.PostAsync<ManagedProxyTestDto>($"{Url}/test", _form!.ToDto())).Problems);
+
+    private async Task SaveAsync() => await RunAsync(async () =>
+    {
+        _data = await Api.PutAsync<ManagedProxiesDto>(Url, _form!.ToDto());
+        _form = null;
+        Snackbar.Add("Managed proxy VM settings saved.", Severity.Success);
+    });
+
+    private async Task DownloadAsync() => await RunAsync(async () =>
+    {
+        var image = await Api.PostAsync<ManagedProxyImageDto>("api/managed-proxies/image/download");
+        _data = _data! with { Image = image };
+        if (image.Downloading)
+        {
+            _ = PollImageAsync();
+        }
+    });
+
+    private async Task RemoveAsync(ManagedProxyVmDto proxy)
+    {
+        if (await Dialogs.ShowMessageBoxAsync("Remove proxy VM",
+                $"Remove {proxy.Name}? Its VM is powered off and deleted in the vCenter. A run that needs a proxy later deploys a new one.",
+                yesText: "Remove", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            await Api.DeleteAsync($"{Url}/{proxy.ProxyId}");
+            _data = await Api.GetAsync<ManagedProxiesDto>(Url);
+        });
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            await action();
+        }
+        catch (Exception ex) when (ex is ApiException or HttpRequestException)
+        {
+            if (_form is null)
+            {
+                Snackbar.Add(ex.Message, Severity.Error);
+            }
+            else
+            {
+                _error = ex.Message;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>The image's state every 2 s while a download runs.</summary>
+    private async Task PollImageAsync()
+    {
+        if (_polling)
+        {
+            return;
+        }
+
+        _polling = true;
+        try
+        {
+            while (!_stop.IsCancellationRequested && _data is { Image.Downloading: true })
+            {
+                await Task.Delay(TimeSpan.FromSeconds(2), _stop.Token);
+                _data = _data with { Image = await Api.GetAsync<ManagedProxyImageDto>("api/managed-proxies/image") };
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ApiException or HttpRequestException)
+        {
+        }
+        finally
+        {
+            _polling = false;
+        }
+    }
+
+    private static string Minutes(int minutes) => minutes == 1 ? "1 minute" : $"{minutes} minutes";
+
+    private string Clusters(ManagedProxySettingsDto settings) => settings.Placements.Count switch
+    {
+        0 => "no cluster yet",
+        1 => $"cluster {ClusterName(settings.Placements[0].ComputeResourceId)}",
+        var n => $"{n} clusters",
+    };
+
+    private static double Progress(ManagedProxyImageDto image) =>
+        image.DownloadTotal is > 0 and var total ? Math.Min(100, 100.0 * (image.DownloadedBytes ?? 0) / total) : 0;
+
+    private static string StateClass(ManagedProxyVmDto proxy) => proxy.State switch
+    {
+        "ready" when proxy.Online => "success",
+        "ready" => "warning",
+        "removing" => "info",
+        _ when proxy.Error is not null => "error",
+        _ => "info",
+    };
+
+    private static string StateText(ManagedProxyVmDto proxy) => proxy.State switch
+    {
+        "ready" when proxy.Leases > 0 => proxy.Leases == 1 ? "in use by 1 run" : $"in use by {proxy.Leases} runs",
+        "ready" when proxy.Online => "ready",
+        "ready" => "offline",
+        "deploying" => "deploying",
+        "starting" => "starting",
+        "removing" => "removing",
+        var other => other,
+    };
+
+    /// <summary>The clusters (and standalone hosts' compute resources) the hosts belong to.</summary>
+    private IEnumerable<(string Id, string Name)> ClusterChoices() =>
+        (_inventory ?? []).Where(i => i.Kind == "Host" && i.Properties.ContainsKey("clusterId"))
+            .Select(i => (Id: i.Properties["clusterId"], Name: i.Properties.GetValueOrDefault("cluster") ?? i.Properties["clusterId"]))
+            .DistinctBy(c => c.Id).OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase);
+
+    private string ClusterName(string? id) =>
+        id is null ? "–" : (_inventory ?? []).FirstOrDefault(i => i.Kind == "Host" && i.Properties.GetValueOrDefault("clusterId") == id)?.Properties.GetValueOrDefault("cluster") ?? id;
+
+    private IEnumerable<InventoryItemDto> Items(string kind) =>
+        (_inventory ?? []).Where(i => i.Kind == kind).OrderBy(i => Path(i), StringComparer.OrdinalIgnoreCase);
+
+    private string ItemName(string? id) => id is null ? string.Empty : (_inventory ?? []).FirstOrDefault(i => i.NativeId == id)?.Name ?? id;
+
+    private string ItemPath(string? id) => id is null ? string.Empty : Path((_inventory ?? []).FirstOrDefault(i => i.NativeId == id)) ?? id;
+
+    private static string? Path(InventoryItemDto? item) => item is null ? null : item.Properties.GetValueOrDefault("path") ?? item.Name;
+
+    private static List<string> Split(string? text, params char[] separators) =>
+        [.. (text ?? string.Empty).Split(separators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+
+    private sealed class SettingsForm
+    {
+        public bool Enabled { get; set; }
+
+        public ManagedProxyLifecycleDto Lifecycle { get; set; } = ManagedProxyLifecycleDto.Kept;
+
+        public int Cpus { get; set; } = 2;
+
+        public int MemoryMb { get; set; } = 2048;
+
+        public int DiskGb { get; set; } = 8;
+
+        public int GraceMinutes { get; set; } = 60;
+
+        public string NamePrefix { get; set; } = "bdfu-proxy";
+
+        public string? NtpServers { get; set; }
+
+        public string? SshKeys { get; set; }
+
+        public List<PlacementForm> Placements { get; set; } = [];
+
+        public ManagedProxySettingsDto ToDto() => new(Enabled, Lifecycle,
+            [.. Placements.Select(p => p.ToDto())], Cpus, MemoryMb, DiskGb, GraceMinutes, NamePrefix.Trim(), Split(NtpServers, ',', ' ', '\n'), Split(SshKeys, '\n'));
+    }
+
+    private sealed class PlacementForm
+    {
+        public string? Cluster { get; set; }
+
+        public string? Datastore { get; set; }
+
+        public string? Network { get; set; }
+
+        public string? Folder { get; set; }
+
+        public string? ResourcePool { get; set; }
+
+        public bool Dhcp { get; set; } = true;
+
+        public string? Addresses { get; set; }
+
+        public string? Gateway { get; set; }
+
+        public string? Dns { get; set; }
+
+        public string? Search { get; set; }
+
+        public ManagedProxyPlacementDto ToDto() => new(Cluster ?? string.Empty, Datastore ?? string.Empty, Network ?? string.Empty,
+            Dhcp ? new ManagedProxyNetworkDto(true)
+                 : new ManagedProxyNetworkDto(false, Split(Addresses, '\n', ','), string.IsNullOrWhiteSpace(Gateway) ? null : Gateway.Trim(), Split(Dns, ',', ' '), Split(Search, ',', ' ')),
+            string.IsNullOrEmpty(Folder) ? null : Folder, string.IsNullOrEmpty(ResourcePool) ? null : ResourcePool);
+    }
+}

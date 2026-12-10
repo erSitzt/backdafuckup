@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Backdafuckup.Core.Hypervisor;
+using Backdafuckup.Server.Hosting;
 using Backdafuckup.Server.Proxies;
 using DiscUtils.Iso9660;
 
@@ -105,6 +106,59 @@ public sealed class ManagedProxyImageTests
         }), .. new byte[512], .. new byte[1024]]);
         error = await Assert.ThrowsAsync<InvalidDataException>(() => TarFileReader.OpenAsync(beyond, "disk.raw", Ct));
         Assert.Contains("does not fit its sizes", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_download_from_the_console_runs_in_the_background_and_keeps_only_the_pinned_build()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "bdfu-mp-image-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var content = await TarOfAsync(RandomNumberGenerator.GetBytes(1 << 20));
+            using var gate = new SemaphoreSlim(0);
+            var handler = new SlowImage(content, gate);
+            var images = new ManagedProxyImages(new ServerPaths(root, root, root), new Clients(handler), new Lifetime(),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<ManagedProxyImages>.Instance)
+            {
+                Release = new ManagedProxyImageRelease("test-1", "image.tar", new Uri("https://cloud.example/image.tar"), Convert.ToHexStringLower(SHA512.HashData(content)), "disk.raw"),
+            };
+
+            // Started: it runs while the request returns; a second start does not download twice.
+            var started = images.StartDownload();
+            Assert.True(started.Downloading);
+            Assert.False(started.Present);
+            Assert.True(images.StartDownload().Downloading);
+            gate.Release(int.MaxValue);
+            await WaitAsync(() => !images.State().Downloading);
+            var done = images.State();
+            Assert.Equal((true, (long?)content.Length, (long?)(1 << 20), (string?)null), (done.Present, done.Bytes, done.DiskBytes, done.Problem));
+            Assert.Equal(1, handler.Requests);
+
+            // Another build's checksum: not kept, and the problem is shown.
+            File.Delete(Path.Combine(images.Directory, "image.tar"));
+            images.Release = images.Release with { FileName = "other.tar", Sha512 = new string('0', 128) };
+            images.StartDownload();
+            await WaitAsync(() => !images.State().Downloading);
+            var refused = images.State();
+            Assert.False(refused.Present);
+            Assert.Contains("not the pinned", refused.Problem, StringComparison.Ordinal);
+            Assert.Empty(Directory.GetFiles(images.Directory));
+
+            // The pinned checksum, but no tar inside: shown as well.
+            var garbage = RandomNumberGenerator.GetBytes(4096);
+            var images2 = new ManagedProxyImages(new ServerPaths(root, root, root), new Clients(new SlowImage(garbage, gate)), new Lifetime(),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<ManagedProxyImages>.Instance)
+            {
+                Release = new ManagedProxyImageRelease("test-2", "garbage.tar", new Uri("https://cloud.example/garbage.tar"), Convert.ToHexStringLower(SHA512.HashData(garbage)), "disk.raw"),
+            };
+            images2.StartDownload();
+            await WaitAsync(() => !images2.State().Downloading);
+            Assert.NotNull(images2.State().Problem);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
     }
 
     [Fact]
@@ -217,6 +271,61 @@ public sealed class ManagedProxyImageTests
         Assert.Contains("The gateway 'gateway' is no IP address.", network);
         Assert.Contains("The DNS server '192.0.2.999' is no IP address.", network);
         Assert.Contains("A static network needs at least one address.", new ManagedProxyNetwork(false).Problems());
+    }
+
+    private static async Task<byte[]> TarOfAsync(byte[] disk)
+    {
+        using var tar = new MemoryStream();
+        await using (var writer = new TarWriter(tar, TarEntryFormat.Ustar, leaveOpen: true))
+        {
+            await writer.WriteEntryAsync(new UstarTarEntry(TarEntryType.RegularFile, "disk.raw") { DataStream = new MemoryStream(disk) }, Ct);
+        }
+
+        return tar.ToArray();
+    }
+
+    private static async Task WaitAsync(Func<bool> condition)
+    {
+        for (var i = 0; i < 200 && !condition(); i++)
+        {
+            await Task.Delay(25, Ct);
+        }
+
+        Assert.True(condition());
+    }
+
+    /// <summary>Serves the image in pieces, the first only after the test let it go.</summary>
+    private sealed class SlowImage(byte[] content, SemaphoreSlim gate) : HttpMessageHandler
+    {
+        private int _requests;
+
+        public int Requests => _requests;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _requests);
+            await gate.WaitAsync(cancellationToken);
+            gate.Release();
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(content) };
+        }
+    }
+
+    private sealed class Clients(HttpMessageHandler handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
+    }
+
+    private sealed class Lifetime : Microsoft.Extensions.Hosting.IHostApplicationLifetime
+    {
+        public CancellationToken ApplicationStarted => CancellationToken.None;
+
+        public CancellationToken ApplicationStopping => CancellationToken.None;
+
+        public CancellationToken ApplicationStopped => CancellationToken.None;
+
+        public void StopApplication()
+        {
+        }
     }
 
     private static JsonElement UserData(string text)

@@ -2,7 +2,7 @@
 audience: [administrator]
 group: back-up
 order: 12
-translated-from: 600f7363933f
+translated-from: 357c8095d992
 ---
 # VMware vSphere
 
@@ -16,6 +16,8 @@ Sie brauchen die Rolle Administrator und:
 - Ein vCenter-Single-Sign-on-Konto (SSO) mit den Berechtigungen, die in [Konten und Berechtigungen](permissions.md)
   aufgeführt sind.
 - Mindestens eine Linux-VM im vCenter als Backup-Proxy, siehe [Einen Backup-Proxy einrichten](#set-up-a-backup-proxy).
+  Oder lassen Sie den Server eigene Proxy-VMs bereitstellen, wenn ein Lauf eine braucht, siehe
+  [Verwaltete Proxy-VMs](#managed-proxy-vms).
 - VMs mit virtueller Hardware-Version 7 oder neuer, für die Änderungsverfolgung. VMware Tools in den VMs für die
   Gastverarbeitung ohne den Agenten, für die Installation des Agenten über die Tools und für die Adressen der Gäste.
 - Netzwerkwege vom Backup-Server zum vCenter und zu den ESXi-Hosts und vom Proxy zum Backup-Server. Die Ports stehen in
@@ -40,8 +42,8 @@ Sie brauchen die Rolle Administrator und:
 8. Geben Sie den SSO-Benutzer mit seiner Domäne ein, zum Beispiel `backup@example.local`, und sein **Password**.
 9. Wählen Sie **Connect and add**.
 
-backdafuckup übernimmt die Zertifikate der ESXi-Hosts vom vCenter. Es verwendet sie nur, um den Agenten über die VMware
-Tools in Gäste zu kopieren. Klappen Sie das vCenter unter **Sources → Virtualization** auf, um jedes vertrauenswürdige
+backdafuckup übernimmt die Zertifikate der ESXi-Hosts vom vCenter. Es verwendet sie, um den Agenten über die VMware
+Tools in Gäste zu kopieren und um Datenträger und Seed verwalteter Proxy-VMs hochzuladen. Klappen Sie das vCenter unter **Sources → Virtualization** auf, um jedes vertrauenswürdige
 Zertifikat zu sehen.
 
 **Rescan** und **Remove** funktionieren wie bei einem Pool: siehe [Einen Pool neu scannen](xcp-ng-pools.md#rescan-a-pool)
@@ -102,6 +104,56 @@ Um einen Job an bestimmte Proxys zu binden, wählen Sie sie unter **Backup proxi
 Bevorzugung. Kann es keiner von ihnen, schlägt die VM mit dem Grund fehl. Ein Proxy, der unter
 **Backup Infrastructure → Backup Proxies** als **only when named** markiert ist, bedient nur die Jobs, die ihn nennen.
 
+## Verwaltete Proxy-VMs {#managed-proxy-vms}
+
+Statt Proxy-VMs selbst zu installieren, können Sie sie vom Backup-Server bereitstellen lassen. Findet ein Backup, ein
+Restore oder ein Quick Rollback keinen Proxy, der die Datenträger der VM per HotAdd anhängen kann, stellt der Server eine
+Proxy-VM im Cluster der VM bereit, wartet, bis sich ihr Agent verbindet (etwa zwei Minuten), und verwendet sie wie jeden
+anderen Proxy. Ein Job aus Storage-Snapshots mit nur einem SAN-Proxy bekommt ebenso eine für das erste Backup eines
+Datenträgers und für den Prüfmodus.
+
+Richten Sie sie pro vCenter ein:
+
+1. Öffnen Sie **Sources → Virtualization** und klappen Sie das vCenter auf.
+2. Wählen Sie unter **Managed proxy VMs** die Schaltfläche **Set up managed proxy VMs**.
+3. Wählen Sie den **Lifecycle**:
+   - **Keep running**: Eine Proxy-VM pro Cluster bleibt bestehen, bereit für den nächsten Lauf.
+   - **Per run**: Die Proxy-VM wird entfernt, wenn sie während der **Grace time** kein Lauf mehr verwendet hat.
+4. Prüfen Sie die Größe: **vCPUs**, **Memory (MB)** und **Disk (GB)**. Die Vorgaben (2 vCPUs, 2048 MB, 8 GB) reichen
+   für einige Datenträger gleichzeitig.
+5. Wählen Sie für jeden Cluster, dessen VMs sie bedienen soll, **Add cluster** und wählen Sie den **Cluster**, einen
+   **Datastore**, den alle seine Hosts sehen, die **Port group** und optional **VM folder** und **Resource pool**.
+   Lassen Sie **DHCP** an, oder schalten Sie es aus und tragen Sie eine Adresse mit Präfix pro Proxy-VM, das **Gateway**
+   und die **DNS servers** ein. Die Proxy-VM muss den Backup-Server auf TCP 9555 erreichen.
+6. Tragen Sie optional **NTP servers** ein, und **SSH public keys** für den Benutzer `bdfu`, wenn Sie sich anmelden
+   möchten.
+7. Wählen Sie **Test**. Er prüft, ob die Objekte existieren und ob das vCenter-Konto die Rechte aus
+   [Konten und Berechtigungen](permissions.md#managed-proxy-vms) hat, und nennt, was fehlt.
+8. Wählen Sie **Save**.
+
+Was der Server tut:
+- Er verwendet das offizielle Debian-Cloud-Image, einen datierten Build pro backdafuckup-Release, und prüft vor der
+  Verwendung dessen SHA-512. Die erste Proxy-VM lädt es von `cloud.debian.org` herunter (etwa 230 MB), oder Sie wählen
+  **Download now**. Ohne Internetzugang laden Sie die Datei, die das Panel nennt, woanders herunter und kopieren sie in den
+  Ordner, den das Panel auf dem Backup-Server zeigt. backdafuckup steht in keiner Verbindung zum Debian-Projekt und wird
+  von ihm nicht unterstützt.
+- Einmal pro Image-Build und Datastore legt er eine Vorlage `bdfu-proxy-template-<build>-<datastore>` an. Eine Proxy-VM
+  ist ein Thin-Klon davon, benannt mit dem **Name prefix**, mit einer kleinen CD, die ihre Netzwerkeinstellungen und ein
+  einmaliges Installations-Token trägt. Nachdem sich der Agent verbunden hat, wird die CD entnommen und ihre Datei
+  gelöscht.
+- Niemand kann sich mit einem Passwort anmelden. Ohne SSH-Schlüssel ist SSH abgeschaltet. Die VM installiert
+  Sicherheitsupdates selbst, und ihr Agent wird wie bei jedem anderen Proxy mit dem Server aktualisiert.
+- Proxy-VMs erscheinen unter **Backup Infrastructure → Backup Proxies** als **managed**. Ein Lauf verwendet eine nur,
+  wenn keiner der Proxys, die er wählen darf, die Datenträger lesen kann.
+- Die Bereinigung entfernt eine Proxy-VM, wenn die verwalteten Proxy-VMs abgeschaltet werden, wenn ihr Cluster nicht mehr
+  aufgeführt ist oder, bei **Per run**, nach der Grace time. Sie berührt nur VMs und Vorlagen, die der Server als seine
+  eigenen markiert hat. Eine Bereitstellung, die nicht fertig wurde (der Server wurde währenddessen beendet), wird nach
+  30 Minuten entfernt.
+
+Um eine Proxy-VM selbst zu entfernen, wählen Sie **Remove** daneben, oder entfernen Sie sie unter
+**Backup Infrastructure → Backup Proxies**. Ein vCenter mit verwalteten Proxy-VMs lässt sich erst entfernen, wenn sie weg
+sind: Schalten Sie sie ab und warten Sie auf die Bereinigung, oder entfernen Sie sie vorher.
+
 ## Was ein vSphere-Backup macht {#what-a-vsphere-backup-does}
 
 - Der Job macht einen VM-Snapshot ohne Arbeitsspeicher namens `backdafuckup temporary snapshot` und löscht ihn, nachdem
@@ -134,6 +186,6 @@ VMs auf VMFS6-Datastores eines HPE Alletra MP lassen sich auch aus Array-Snapsho
 
 ## Restores in das vCenter {#restores-into-the-vcenter}
 
-Restores schreiben die Datenträger ebenfalls über einen Backup-Proxy. Wie Sie wiederherstellen:
+Restores schreiben die Datenträger ebenfalls über einen Backup-Proxy oder eine verwaltete Proxy-VM. Wie Sie wiederherstellen:
 [Eine ganze VM wiederherstellen](restore-vm.md), [Instant Recovery](instant-recovery.md) und
 [Dateien und Ordner](file-restore.md).

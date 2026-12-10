@@ -16,7 +16,7 @@ global role sees them under **Backup Infrastructure → Backup Proxies**.
 
 | Task | Proxy | Read more |
 |---|---|---|
-| Back up and restore vSphere VMs | A Linux VM in the vCenter. The server attaches each disk of a VM's snapshot to it ([HotAdd](glossary.md#hotadd)). vSphere backups need at least one. | [VMware vSphere](vsphere.md) |
+| Back up and restore vSphere VMs | A Linux VM in the vCenter. The server attaches each disk of a VM's snapshot to it ([HotAdd](glossary.md#hotadd)). vSphere backups need at least one, which you install, or which the server deploys itself as a [managed proxy VM](vsphere.md#managed-proxy-vms). | [VMware vSphere](vsphere.md) |
 | Read array snapshots for backups from storage snapshots | A Linux or Windows machine with iSCSI access to the storage array | [SAN access for storage snapshots](#san-access-for-storage-snapshots) |
 | Hold repositories | A Linux or Windows machine with a volume for backups | [Repositories on a proxy](#repositories-on-a-proxy) |
 | Serve tape drives attached to it | A Linux or Windows machine with the library attached | [Tape drives on a proxy](#tape-drives-on-a-proxy) |
@@ -260,6 +260,9 @@ it was used.
      /etc/systemd/system/backdafuckup-proxy.service /etc/systemd/system/backdafuckup-proxy.service.d
    sudo systemctl daemon-reload
    ```
+
+A [managed proxy VM](vsphere.md#managed-proxy-vms) needs none of this: **Remove** powers off and deletes its VM in the
+vCenter as well.
 
 ## When a proxy is offline
 

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using AngleSharp.Dom;
 using Backdafuckup.Contracts;
 using Backdafuckup.Web.Pages;
@@ -76,6 +77,79 @@ public sealed class PoolsPageTests : BunitContext
         cut.WaitForAssertion(() => Assert.Contains($"PUT api/connections/{PoolId}/account", _api.Requests));
     }
 
+    [Fact]
+    public void An_administrator_sees_the_managed_proxy_vms_of_a_vcenter_tests_and_saves_their_settings()
+    {
+        var vcenterId = Guid.Parse("01a1f31e-0000-7000-8000-0000000000c2");
+        _api.Answers["api/connections"] = new List<ConnectionDto>
+        {
+            new(vcenterId, "VSphere", "Lab vCenter", "vcenter.corp.example", 443, "vcenter.corp.example", null, "VMware vCenter Server", "7.0.3", "Connected", null, null, "backup@vsphere.local", false, []),
+        };
+        var placement = new ManagedProxyPlacementDto("domain-c7", "datastore-11", "network-13", new ManagedProxyNetworkDto(true), "group-v3", "resgroup-8");
+        var url = $"api/connections/{vcenterId}/managed-proxies";
+        _api.Answers[url] = new ManagedProxiesDto(
+            new ManagedProxySettingsDto(true, ManagedProxyLifecycleDto.Kept, [placement]),
+            [new ManagedProxyVmDto(Guid.NewGuid(), "bdfu-proxy-0c9a71", "ready", true, "domain-c7", "vm-501", null, "debian13-20261209-2687", DateTimeOffset.UtcNow, null, 0, null)],
+            new ManagedProxyImageDto("debian13-20261209-2687", "debian-13-genericcloud-amd64-20261209-2687.tar.xz", "https://cloud.example/image.tar.xz", new string('a', 128), false, null,
+                "/var/lib/backdafuckup/managed-proxy-images", "The proxy image could not be downloaded from cloud.example:443 (timeout)."));
+        _api.Answers[$"api/connections/{vcenterId}/inventory"] = new List<InventoryItemDto>
+        {
+            new("Host", "host-21", "esx01.corp.example", null, new Dictionary<string, string> { ["cluster"] = "Cluster-A", ["clusterId"] = "domain-c7" }),
+            new("Storage", "datastore-11", "ds-shared-01", null, new Dictionary<string, string>()),
+            new("Network", "network-13", "VM Network", null, new Dictionary<string, string>()),
+            new("Folder", "group-v3", "backdafuckup-test", null, new Dictionary<string, string> { ["path"] = "DC1/backdafuckup-test" }),
+            new("ResourcePool", "resgroup-8", "Resources", null, new Dictionary<string, string> { ["path"] = "DC1/Cluster-A/Resources" }),
+        };
+        TestAuth.SignedIn(Services, UserRoles.Administrator);
+        Render<MudPopoverProvider>();
+        var cut = Render<Pools>();
+
+        // The summary, the proxy VM with its cluster's name, and the image the server does not have yet with the last download's problem.
+        cut.WaitForAssertion(() => Assert.Contains("bdfu-proxy-0c9a71", cut.Markup, StringComparison.Ordinal));
+        Assert.Contains("keeps it running", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("cluster Cluster-A", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("is not on the server yet", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("(timeout)", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("/var/lib/backdafuckup/managed-proxy-images", cut.Markup, StringComparison.Ordinal);
+
+        _api.Answers["api/managed-proxies/image/download"] = new ManagedProxyImageDto("debian13-20261209-2687", "x.tar.xz", "https://cloud.example/x", new string('a', 128), true, 229539284);
+        Button(cut, "Download now").Click();
+        cut.WaitForAssertion(() => Assert.Contains("on the server (", cut.Markup, StringComparison.Ordinal));
+        Assert.Contains("POST api/managed-proxies/image/download", _api.Requests);
+
+        // Edit: the form shows the stored settings; the test names what is missing; saving sends them.
+        Button(cut, "Edit managed proxy VMs").Click();
+        cut.WaitForAssertion(() => Assert.Contains("Deploy managed proxy VMs when a run needs one", cut.Markup, StringComparison.Ordinal));
+        Assert.Contains("ds-shared-01", cut.Markup, StringComparison.Ordinal);
+        _api.Answers[$"{url}/test"] = new ManagedProxyTestDto(["The account lacks Datastore.AllocateSpace on datastore ds-shared-01."]);
+        Button(cut, "Test").Click();
+        cut.WaitForAssertion(() => Assert.Contains("lacks Datastore.AllocateSpace", cut.Markup, StringComparison.Ordinal));
+
+        Button(cut, "Save").Click();
+        cut.WaitForAssertion(() => Assert.Contains($"PUT {url}", _api.Requests));
+        var saved = JsonSerializer.Deserialize<ManagedProxySettingsDto>(_api.Bodies[$"PUT {url}"], Json)!;
+        Assert.Equal((true, ManagedProxyLifecycleDto.Kept, placement), (saved.Enabled, saved.Lifecycle, saved.Placements.Single()));
+        cut.WaitForAssertion(() => Assert.Contains("Edit managed proxy VMs", cut.Markup, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Managed_proxy_vms_are_left_out_for_an_operator()
+    {
+        var vcenterId = Guid.Parse("01a1f31e-0000-7000-8000-0000000000c3");
+        _api.Answers["api/connections"] = new List<ConnectionDto>
+        {
+            new(vcenterId, "VSphere", "Lab vCenter", "vcenter.corp.example", 443, "vcenter.corp.example", null, "VMware vCenter Server", "7.0.3", "Connected", null, null, "backup@vsphere.local", false, []),
+        };
+        TestAuth.SignedIn(Services, UserRoles.Operator);
+        Render<MudPopoverProvider>();
+        var cut = Render<Pools>();
+        cut.WaitForAssertion(() => Assert.Contains("Lab vCenter", cut.Markup, StringComparison.Ordinal));
+        Assert.DoesNotContain("Managed proxy VMs", cut.Markup, StringComparison.Ordinal);
+        Assert.DoesNotContain(_api.Requests, r => r.Contains("managed-proxies", StringComparison.Ordinal));
+    }
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } };
+
     private static IElement Button(IRenderedComponent<Pools> cut, string label) =>
         cut.FindAll("button").Single(b => b.TextContent.Trim() == label);
 
@@ -97,17 +171,25 @@ public sealed class PoolsPageTests : BunitContext
 
         public List<string> Requests { get; } = [];
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        /// <summary>The body of the last request per "METHOD path".</summary>
+        public Dictionary<string, string> Bodies { get; } = new(StringComparer.Ordinal);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath.TrimStart('/');
+            var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
             lock (Requests)
             {
                 Requests.Add($"{request.Method} {path}");
+                if (body is not null)
+                {
+                    Bodies[$"{request.Method} {path}"] = body;
+                }
             }
 
-            return Task.FromResult(Answers.TryGetValue(path, out var answer)
+            return Answers.TryGetValue(path, out var answer)
                 ? new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(answer, answer.GetType()) }
-                : new HttpResponseMessage(HttpStatusCode.NotFound));
+                : new HttpResponseMessage(HttpStatusCode.NotFound);
         }
     }
 }

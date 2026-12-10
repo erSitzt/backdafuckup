@@ -92,25 +92,15 @@ public static class ManagedProxyEndpoints
         }).WithDescription("Powers off and deletes a managed proxy VM in its vCenter, then its proxy record; refused while a run uses it.");
 
         var image = app.MapGroup("/api/managed-proxies/image");
-        image.MapGet("/", (ManagedProxyImages images) => Results.Ok(ToDto(images.State())))
+        image.MapGet("/", (ManagedProxyImages images) => Results.Ok(ToDto(images.State(), images.Directory)))
             .WithDescription("The cloud image of managed proxy VMs: the pinned build, its SHA-512, and whether the server has it.");
-        image.MapPost("/download", async (ManagedProxyImages images, ILogger<ManagedProxyImages> logger, CancellationToken ct) =>
-        {
-            try
-            {
-                await images.EnsureAsync(new LoggerLog(logger), ct);
-                return Results.Ok(ToDto(images.State()));
-            }
-            catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException)
-            {
-                return Results.Problem(ex.Message, statusCode: StatusCodes.Status502BadGateway);
-            }
-        }).WithDescription("Downloads and checks the cloud image now (otherwise the first proxy VM does it).");
+        image.MapPost("/download", (ManagedProxyImages images) => Results.Accepted(value: ToDto(images.StartDownload(), images.Directory)))
+            .WithDescription("Starts downloading and checking the cloud image in the background (otherwise the first proxy VM does it); GET shows the progress.");
         image.MapPut("/", async (HttpRequest request, ManagedProxyImages images, CancellationToken ct) =>
         {
             try
             {
-                return Results.Ok(ToDto(await images.UploadAsync(request.Body, ct)));
+                return Results.Ok(ToDto(await images.UploadAsync(request.Body, ct), images.Directory));
             }
             catch (InvalidDataException ex)
             {
@@ -145,8 +135,9 @@ public static class ManagedProxyEndpoints
             config.Cpus, config.MemoryMb, config.DiskGb, config.GraceMinutes, config.NamePrefix, config.NtpServers, config.SshKeys);
     }
 
-    internal static ManagedProxyImageDto ToDto(ManagedProxyImageState state) =>
-        new(state.Version, state.FileName, state.Url.AbsoluteUri, state.Sha512, state.Present, state.Bytes);
+    internal static ManagedProxyImageDto ToDto(ManagedProxyImageState state, string folder) =>
+        new(state.Version, state.FileName, state.Url.AbsoluteUri, state.Sha512, state.Present, state.Bytes, folder, state.Problem, state.Downloading, state.DownloadedBytes,
+            state.DownloadTotal);
 
     private static async Task<ManagedProxiesDto> ListAsync(
         HypervisorConnection connection, AppDbContext db, ProxyAgents agents, ManagedProxyBroker broker, ManagedProxyImages images, CancellationToken ct)
@@ -158,7 +149,7 @@ public static class ManagedProxyEndpoints
             [.. proxies.Select(p => new ManagedProxyVmDto(
                 p.Id, p.Name, p.ManagedState ?? string.Empty, online.Contains(p.Id), p.ManagedComputeResourceId, p.ManagedVmId, p.ManagedAddress, p.ManagedImageVersion,
                 p.CreatedUtc, p.ManagedLastUsedUtc, broker.Leases(p.Id), p.ManagedError))],
-            ToDto(images.State()));
+            ToDto(images.State(), images.Directory));
     }
 
     private static IResult? Refusal(HypervisorConnection? connection) => connection switch

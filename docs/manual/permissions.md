@@ -59,6 +59,22 @@ on the datacenters, folders, resource pools and datastores the backups use, incl
 The account is a vCenter single sign-on user, in the vCenter's single sign-on domain. A standalone ESXi host cannot be
 added.
 
+### Managed proxy VMs
+
+For [managed proxy VMs](vsphere.md#managed-proxy-vms), the role needs these privileges as well, on the VM folder,
+resource pool, datastore and port group of each cluster the proxy VMs go to. **Test** in the vCenter's managed proxy
+settings names any that are missing.
+
+| Area | Privileges |
+|---|---|
+| Datastore | Allocate space · Browse datastore · Low level file operations |
+| Network | Assign network |
+| Resource | Assign virtual machine to resource pool |
+| Virtual machine → Change Configuration | Add existing disk · Add or remove device · Modify device settings · Extend virtual disk · Advanced configuration · Change CPU count · Change Memory · Set annotation |
+| Virtual machine → Edit Inventory | Create new · Create from existing · Remove |
+| Virtual machine → Interaction | Power on · Power off · Configure CD media |
+| Virtual machine → Provisioning | Clone virtual machine · Deploy template · Mark as template |
+
 ## Kubernetes clusters
 
 The server works in a cluster with a ServiceAccount that the setup manifest creates. Get the manifest under

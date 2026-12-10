@@ -306,6 +306,22 @@ A vCenter (7.0 or later) with a VM folder and resource pool for the tests, a bac
 | V11 | A VM with an independent disk and a VM with a user snapshot. | The independent disk left out with a warning; the user snapshot untouched, backed up from the current state. |
 | V12 | Two proxies, one on the VM's host. | The one on the VM's host is used; with it stopped, the other one. |
 
+### X. Managed proxy VMs (vSphere)
+
+The vCenter of section V with its test folder and resource pool, a datastore and port group there with DHCP (or three free addresses), and a vCenter role with the privileges for managed proxy VMs. The installed proxy of section V stopped, so that no proxy can hot-add.
+
+| # | Do | Expect |
+|---|---|---|
+| X1 | *Virtualization*, expand the vCenter, *Set up managed proxy VMs*: Keep running, the test cluster with its datastore, port group, folder and pool; *Test*; then with a role that lacks *Allocate space* on the datastore. | First: passed. Then: the missing privilege named with the datastore. |
+| X2 | *Download now*. | Progress, then "on the server"; the server log names MiB/s and "SHA-512 as pinned". |
+| X3 | Run the Linux VM's job of V1. | Log: "deploying managed proxy bdfu-proxy-…", a template `bdfu-proxy-template-<build>-<datastore>` in the test folder (made once), a thin clone, the agent online in about 2 minutes, the disks hot-added to it. After enrollment the seed CD is disconnected and its ISO gone from the datastore. *Backup Proxies* shows it as *managed*; TCP 22 closed (no SSH key). |
+| X4 | Run the job again; restore a point as a new VM; quick rollback of the Linux VM. | The same proxy VM serves each; no new clone. |
+| X5 | Lifecycle *Per run*, grace time 0; run the job. | The proxy VM is deployed for the run and removed within a minute after it (VM and record). |
+| X6 | Static network with one free address, gateway and DNS; remove the proxy VM and run the job. | The new proxy VM has the address, gateway and DNS from the seed and reaches the server. |
+| X7 | Restart the backup server while a proxy VM is being deployed (before its agent connects). | 30 minutes later the cleanup removes the VM, its seed ISO and the record. |
+| X8 | A storage-snapshot job on VMFS whose only proxy is a physical SAN proxy (PR12), managed proxy VMs on. | First backup and verify mode by HotAdd through a managed proxy VM; the second backup from the array snapshot through the SAN proxy. |
+| X9 | Turn managed proxy VMs off; then remove the vCenter. | The cleanup removes the kept proxy VM within a minute; removing the vCenter is refused while one exists. Only VMs and templates with our marks are touched. |
+
 ### N. Backup from storage snapshots (XCP-ng on an HPE Alletra MP)
 
 A dedicated test volume on the array, used as an LVM over iSCSI SR in the pool, with a test VM on it; a WSAPI user with the role *edit* in the volume's domain; a backup proxy VM in the pool with interfaces in the storage networks, `open-iscsi`, and a host object on the array that lists its initiator name. Never production volumes.

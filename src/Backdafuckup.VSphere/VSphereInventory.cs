@@ -49,7 +49,8 @@ internal static class VSphereInventory
                 ("connectionState", host.Str("runtime.connectionState")),
                 ("maintenance", host.Str("runtime.inMaintenanceMode")),
                 ("version", host.Str("config.product.fullName")),
-                ("cluster", host["parent"]?.AsRef() is { } parent ? clusters.GetValueOrDefault(parent.Value) : null))));
+                ("cluster", host["parent"]?.AsRef() is { } parent ? clusters.GetValueOrDefault(parent.Value) : null),
+                ("clusterId", host["parent"]?.AsRef()?.Value))));
         }
 
         foreach (var datastore in await DatastoresAsync(session, cancellationToken).ConfigureAwait(false))

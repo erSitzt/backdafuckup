@@ -257,11 +257,8 @@ public sealed partial class FakeVsphereLab
                         throw new VimFault("InvalidDeviceSpec", "Disks cannot shrink.");
                     }
 
-                    using (var stream = File.OpenWrite(disk.File))
-                    {
-                        stream.SetLength(capacity);
-                    }
-
+                    // Only the capacity grows, not the file behind it: on NTFS, SetLength would allocate the whole size (no
+                    // sparse file), and the clone's disk of a managed proxy is gigabytes. Nothing reads past its data.
                     _disks[uuid] = new DiskState(uuid, disk.FileName, disk.File, capacity);
                     devices[index] = Disk(int.Parse(key, CultureInfo.InvariantCulture), int.Parse(current.Element(FakeVcenter.Ns + "controllerKey")!.Value, CultureInfo.InvariantCulture),
                         int.Parse(current.Element(FakeVcenter.Ns + "unitNumber")!.Value, CultureInfo.InvariantCulture), disk.FileName, capacity, uuid, null);

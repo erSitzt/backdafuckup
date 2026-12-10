@@ -173,7 +173,12 @@ Built as planned, with these differences:
 `IProxyImageSource.ApplianceImage` (Debian based), the `deploy/appliance` build script, the OVF writer with a test, and a
 CI artifact job. Not part of releases.
 
-### Task 6: P4, console and manual
+### Task 6: P4, console and manual (done 2026-12-10, before Task 5)
+
+Built as planned. The image download from the console runs in the background with its progress in the image state (a
+request would time out first); an installation without internet access copies the file into the folder the panel
+names. Host inventory items carry their cluster's id for the cluster choice.
+
 - **Console:** vSphere connection page (managed proxies section with test and remove), proxies list shows "managed",
   field hints and page help.
 - **Manual, EN and DE:** `vsphere.md`, `proxies.md`, `storage-snapshots.md`, glossary, and the permissions list for the

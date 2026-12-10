@@ -193,7 +193,12 @@ else if (_proxies.Count > 0)
                         @repositoryDisks.Count repository disk@(repositoryDisks.Count == 1 ? "" : "s")
                     </MudChip>
                 }
-                @if (context.ExcludeFromAutomatic)
+                @if (context.ManagedConnectionId is not null)
+                {
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="Color.Info"
+                             title="A proxy VM the server deployed in a vCenter and removes again (Sources → Virtualization); runs that find no other proxy use it">managed@(context.ManagedState is { } state and not "ready" ? $" · {state}" : null)</MudChip>
+                }
+                else if (context.ExcludeFromAutomatic)
                 {
                     <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="Color.Info"
                              title="Jobs and restores that choose their proxies automatically leave it out; jobs that name it in their proxy list use it">only when named</MudChip>
@@ -219,27 +224,31 @@ else if (_proxies.Count > 0)
                 }
             </MudTd>
             <MudTd Style="text-align:right; white-space:nowrap">
-                <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="@AutomaticAction(context)">
-                    <MudIconButton Icon="@(context.ExcludeFromAutomatic ? Icons.Material.Filled.PanToolAlt : Icons.Material.Outlined.PanToolAlt)" Size="Size.Small"
-                                   Color="@(context.ExcludeFromAutomatic ? Color.Primary : Color.Default)" OnClick="@(() => SetAutomaticAsync(context))" Disabled="_busy"
-                                   aria-label="@AutomaticAction(context)" />
-                </MudTooltip></RoleGate>
-                <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="@TapeAction(context)">
-                    <MudIconButton Icon="@AppIcons.Tape" Size="Size.Small" Color="@(context.TapeEnabled ? Color.Primary : Color.Default)" OnClick="@(() => SetTapeAsync(context))" Disabled="_busy"
-                                   aria-label="@TapeAction(context)" />
-                </MudTooltip></RoleGate>
-                @if (context.TapeEnabled && context.Capabilities.Contains("tape-iscsi-v1"))
+                @* A managed proxy VM belongs to the server: no automatic choice, tape, repository disks or install token of its own. *@
+                @if (context.ManagedConnectionId is null)
                 {
-                    <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="@IscsiAction">
-                        <MudIconButton Icon="@Icons.Material.Filled.SettingsEthernet" Size="Size.Small" OnClick="@(() => _iscsiFor = context)" Disabled="_busy" aria-label="@IscsiAction" />
+                    <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="@AutomaticAction(context)">
+                        <MudIconButton Icon="@(context.ExcludeFromAutomatic ? Icons.Material.Filled.PanToolAlt : Icons.Material.Outlined.PanToolAlt)" Size="Size.Small"
+                                       Color="@(context.ExcludeFromAutomatic ? Color.Primary : Color.Default)" OnClick="@(() => SetAutomaticAsync(context))" Disabled="_busy"
+                                       aria-label="@AutomaticAction(context)" />
                     </MudTooltip></RoleGate>
-                }
-                @if (context.Capabilities.Contains("repository-disks-v1"))
-                {
-                    <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="@DisksAction">
-                        <MudIconButton Icon="@Icons.Material.Filled.Storage" Size="Size.Small" Color="@(context.RepositoryDisksEnabled ? Color.Primary : Color.Default)"
-                                       OnClick="@(() => _disksFor = context)" Disabled="_busy" aria-label="@DisksAction" />
+                    <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="@TapeAction(context)">
+                        <MudIconButton Icon="@AppIcons.Tape" Size="Size.Small" Color="@(context.TapeEnabled ? Color.Primary : Color.Default)" OnClick="@(() => SetTapeAsync(context))" Disabled="_busy"
+                                       aria-label="@TapeAction(context)" />
                     </MudTooltip></RoleGate>
+                    @if (context.TapeEnabled && context.Capabilities.Contains("tape-iscsi-v1"))
+                    {
+                        <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="@IscsiAction">
+                            <MudIconButton Icon="@Icons.Material.Filled.SettingsEthernet" Size="Size.Small" OnClick="@(() => _iscsiFor = context)" Disabled="_busy" aria-label="@IscsiAction" />
+                        </MudTooltip></RoleGate>
+                    }
+                    @if (context.Capabilities.Contains("repository-disks-v1"))
+                    {
+                        <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="@DisksAction">
+                            <MudIconButton Icon="@Icons.Material.Filled.Storage" Size="Size.Small" Color="@(context.RepositoryDisksEnabled ? Color.Primary : Color.Default)"
+                                           OnClick="@(() => _disksFor = context)" Disabled="_busy" aria-label="@DisksAction" />
+                        </MudTooltip></RoleGate>
+                    }
                 }
                 @if (context.Online)
                 {
@@ -247,9 +256,12 @@ else if (_proxies.Count > 0)
                         <MudIconButton Icon="@Icons.Material.Filled.RestartAlt" Size="Size.Small" OnClick="@(() => RestartAsync(context))" Disabled="_busy" aria-label="Restart agent" />
                     </MudTooltip></RoleGate>
                 }
-                <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="New install token">
-                    <MudIconButton Icon="@Icons.Material.Filled.Key" Size="Size.Small" OnClick="@(() => RenewAsync(context))" Disabled="_busy" aria-label="New install token" />
-                </MudTooltip></RoleGate>
+                @if (context.ManagedConnectionId is null)
+                {
+                    <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="New install token">
+                        <MudIconButton Icon="@Icons.Material.Filled.Key" Size="Size.Small" OnClick="@(() => RenewAsync(context))" Disabled="_busy" aria-label="New install token" />
+                    </MudTooltip></RoleGate>
+                }
                 <RoleGate Min="@UserRoles.Administrator"><MudTooltip Text="Remove proxy">
                     <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" OnClick="@(() => RemoveAsync(context))" Disabled="_busy" aria-label="Remove proxy" />
                 </MudTooltip></RoleGate>
@@ -461,7 +473,9 @@ else if (_proxies.Count > 0)
 
     private async Task RemoveAsync(ProxyDto proxy)
     {
-        if (await Dialogs.ShowMessageBoxAsync("Remove proxy", $"Remove {proxy.Name}? Its agent can no longer connect; uninstall it on the proxy machine.",
+        if (await Dialogs.ShowMessageBoxAsync("Remove proxy", proxy.ManagedConnectionId is null
+                    ? $"Remove {proxy.Name}? Its agent can no longer connect; uninstall it on the proxy machine."
+                    : $"Remove {proxy.Name}? The server powers off and deletes its VM in the vCenter; a run that needs a proxy later deploys a new one.",
                 yesText: "Remove", cancelText: "Cancel") != true)
         {
             return;

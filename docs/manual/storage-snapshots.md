@@ -115,7 +115,7 @@ point.
 - The reader is used only from a disk's second backup on, so that every run is checked against the previous restore
   point.
 - A disk's first backup, the comparison in verify mode and the disks below are read through HotAdd. If the job has only
-  a SAN proxy on a physical server, turn on managed proxy VMs for the vCenter connection: the server then deploys a
+  a SAN proxy on a physical server, turn on [managed proxy VMs](vsphere.md#managed-proxy-vms) for the vCenter connection: the server then deploys a
   proxy VM in the vCenter that reads these disks, and the SAN proxy reads all others. Or give the job a proxy that is a
   VM of the vCenter as well.
 - These disks are refused and read through HotAdd, and the log names the reason: a disk a host still had open for writing
