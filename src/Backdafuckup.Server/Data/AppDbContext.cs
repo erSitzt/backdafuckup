@@ -261,6 +261,15 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
         {
             e.ToTable("proxies");
             e.Property(x => x.Name).HasMaxLength(100);
+            e.HasIndex(x => x.ManagedConnectionId);
+            e.Property(x => x.ManagedState).HasMaxLength(16);
+            e.Property(x => x.ManagedComputeResourceId).HasMaxLength(64);
+            e.Property(x => x.ManagedVmId).HasMaxLength(64);
+            e.Property(x => x.ManagedAddress).HasMaxLength(64);
+            e.Property(x => x.ManagedSeedFile).HasMaxLength(512);
+            e.Property(x => x.ManagedDatacenterId).HasMaxLength(64);
+            e.Property(x => x.ManagedImageVersion).HasMaxLength(64);
+            e.Property(x => x.ManagedError).HasMaxLength(2000);
             e.Property(x => x.HostName).HasMaxLength(255);
             e.Property(x => x.AgentVersion).HasMaxLength(64);
             e.Property(x => x.Platform).HasMaxLength(16);
@@ -364,6 +373,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.Property(x => x.UsageSource).HasColumnType("jsonb").HasConversion(
                 v => JsonSerializer.Serialize(v, JsonSerializerOptions.Default),
                 v => JsonSerializer.Deserialize<Backdafuckup.Kubernetes.KubernetesUsageConfig>(v, JsonSerializerOptions.Default));
+            e.Property(x => x.ManagedProxies).HasColumnType("jsonb").HasConversion(
+                v => JsonSerializer.Serialize(v, JsonSerializerOptions.Default),
+                v => JsonSerializer.Deserialize<Backdafuckup.Core.Hypervisor.ManagedProxyConfig>(v, JsonSerializerOptions.Default));
         });
 
         builder.Entity<ConnectionHost>(e => e.HasIndex(x => new { x.ConnectionId, x.Address }).IsUnique());

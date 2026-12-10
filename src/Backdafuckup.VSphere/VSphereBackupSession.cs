@@ -85,6 +85,7 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
     private readonly SemaphoreSlim _proxyLock = new(1, 1);
     private readonly List<HotAddReader> _readers = [];
     private ProxyVm? _proxy;
+    private IManagedProxyLease? _lease;
     private bool _finished;
     private bool _released;
 
@@ -468,6 +469,12 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
             await _ledger.UpdateAsync(_snapshotArtifact, ArtifactState.Done, null, CancellationToken.None).ConfigureAwait(false);
         }
 
+        if (_lease is { } lease)
+        {
+            _lease = null;
+            await lease.DisposeAsync().ConfigureAwait(false);
+        }
+
         _proxyLock.Dispose();
     }
 
@@ -507,11 +514,16 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
                 refused = [.. refused.Where(r => !r.EndsWith(" is not one of the job's proxies", StringComparison.Ordinal))];
                 if (usable.Count == 0)
                 {
+                    var why = names.Count == 0 ? "none of them is connected" : $"{string.Join(", ", names)} connected, but not usable ({string.Join("; ", refused)})";
+                    if (await ManagedProxyAsync(pool, $"None of the job's proxies can read the disks of {VmInfo.Name} by HotAdd ({why})", cancellationToken).ConfigureAwait(false) is { } managed)
+                    {
+                        return _proxy = managed;
+                    }
+
                     throw new InvalidOperationException(
-                        $"None of the job's backup proxies can read the disks of {VmInfo.Name} by HotAdd: " +
-                        (names.Count == 0 ? "none of them is connected." : $"{string.Join(", ", names)} connected, but not usable ({string.Join("; ", refused)}).") +
-                        " HotAdd needs a proxy that is a VM of this vCenter; a job from storage snapshots needs one as well, for a disk's first backup: " +
-                        "add one to the job's proxies.");
+                        $"None of the job's backup proxies can read the disks of {VmInfo.Name} by HotAdd: {why}. " +
+                        "HotAdd needs a proxy that is a VM of this vCenter; a job from storage snapshots needs one as well, for a disk's first backup: " +
+                        "add one to the job's proxies, or turn on managed proxy VMs for the vCenter connection.");
                 }
             }
 
@@ -529,9 +541,15 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
             if (chosen is null)
             {
                 var reasons = refused.Concat(notSeeing).ToList();
+                var why = reasons.Count == 0 ? "no proxy is connected" : string.Join("; ", reasons);
+                if (await ManagedProxyAsync(pool, $"No proxy can read the disks of {VmInfo.Name} by HotAdd ({why})", cancellationToken).ConfigureAwait(false) is { } managed)
+                {
+                    return _proxy = managed;
+                }
+
                 throw new InvalidOperationException(reasons.Count == 0
-                    ? $"No proxy is connected to read the disks of {VmInfo.Name} (Backup Infrastructure → Backup Proxies)."
-                    : $"No proxy can read the disks of {VmInfo.Name}: {string.Join("; ", reasons)}.");
+                    ? $"No proxy is connected to read the disks of {VmInfo.Name} (Backup Infrastructure → Backup Proxies), and managed proxy VMs are off for this vCenter connection."
+                    : $"No proxy can read the disks of {VmInfo.Name}: {why}. Add a proxy VM of this vCenter, or turn on managed proxy VMs for the vCenter connection.");
             }
 
             _proxy = chosen;
@@ -541,6 +559,30 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
         {
             _proxyLock.Release();
         }
+    }
+
+    /// <summary>A managed proxy VM when no proxy can hot-add the disks (<paramref name="why"/> says why); null when they are off.</summary>
+    private async Task<ProxyVm?> ManagedProxyAsync(IProxyPool pool, string why, CancellationToken cancellationToken)
+    {
+        (ProxyVm Proxy, IManagedProxyLease Lease)? leased;
+        try
+        {
+            leased = await VSphereManagedProxies.LeaseAsync(_owner, pool, VmInfo.HostId, _vmCluster, _datastores, $"the backup of {VmInfo.Name}", _log, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or TimeoutException or HttpRequestException)
+        {
+            throw new InvalidOperationException($"{why}, and no managed proxy VM could be had: {ex.Message}", ex);
+        }
+
+        if (leased is not { } found)
+        {
+            return null;
+        }
+
+        _lease = found.Lease;
+        _log.Info($"{why}: managed proxy {found.Lease.Name} (VM {found.Proxy.VmName}) reads them.");
+        return found.Proxy;
     }
 
     private Task<IReadOnlyList<DiskExtent>> QueryAsync(VSphereSnapshotDisk disk, string changeId, CancellationToken cancellationToken) =>

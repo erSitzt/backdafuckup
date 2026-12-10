@@ -49,7 +49,7 @@ User decisions (2026-12-10; the last one after spike S1):
   - network: DHCP or a static pool (addresses, prefix, gateway, DNS);
   - size (vCPU and RAM);
   - name prefix.
-- **Privilege check:** `AuthorizationManager.FetchUserPrivilegeOnEntities` checks VM create/delete/config, vApp import, datastore allocate space, network assign and resource pool assign. The settings test lists what is missing.
+- **Privilege check:** `AuthorizationManager.HasPrivilegeOnEntities` with the session's key checks, per object of the placement, the VM folder (create, clone, delete, configure, CD media, power, mark as template), the resource pool (assign VM), the datastore (allocate space, browse, file management) and the port group (assign network). The settings test lists what is missing.
 - **Image (`IProxyImageSource`):**
   - `DebianCloudImage`: the `genericcloud` image (its cloud kernel has PVSCSI and VMXNET3). Debian publishes only
     `SHA512SUMS` over HTTPS for cloud images, no signature, and keeps dated builds for more than a year. So each product
@@ -73,8 +73,12 @@ User decisions (2026-12-10; the last one after spike S1):
     CD-ROM is disconnected and the ISO deleted.
   - cloud-init runs the existing proxy install script (`docs/manual/proxies.md` 52-64), and the agent enrolls.
   - The proxy entity is marked "managed by connection X".
-  - A ledger entry is written before the clone, so a crash leaves nothing behind. This follows the `VSphereArtifactKinds` ledger pattern.
-  - The VM carries a tag or annotation as ours. Cleanup touches only those VMs.
+  - The proxy record (state `deploying`) is written before the clone and serves as the ledger: a crash leaves a record
+    the cleanup finishes after 30 minutes.
+  - The VM carries an annotation starting with `backdafuckup ` and `extraConfig` `backdafuckup.managedProxy=<proxy id>`;
+    a template carries `backdafuckup.managedProxyTemplate=<image version>`, which the clone clears. Cleanup touches only
+    VMs with these marks. The seed's file name is fixed per proxy (`bdfu-seed-<id>.iso`), so a seed left before its
+    clone is found without browsing the datastore.
 - **Use:**
   - `VSphereHotAdd.ResolveAsync` and `HotAddSlots.Choose` see managed proxies like any other.
   - When no usable proxy can see the VM's datastores, the session asks the manager for one in that cluster and waits for it to enroll, with a timeout and a message.
@@ -136,7 +140,19 @@ Only in the vCenter test folder and resource pool, and only after asking first.
     (`DeleteDatastoreFile_Task`).
 - Record the results in the spec.
 
-### Task 3: P1, managed proxy VMs
+### Task 3: P1, managed proxy VMs (done 2026-12-10)
+
+Built as planned, with these differences:
+- The tar of the cloud image holds `disk.raw` as an old GNU sparse entry, which `System.Formats.Tar` does not read: an own
+  small reader (old GNU sparse maps with extension blocks, base-256 numbers, checksums) over SharpCompress's xz stream.
+  It reads the real image bit for bit as GNU tar unpacks it (an opt-in test, `BDFU_DEBIAN_IMAGE` and `BDFU_DEBIAN_DISK`).
+- The seed ISO comes from an own writer, ported from the S2 spike: the ISO library pads the Joliet label with single
+  bytes, which blkid reads as `CIDATA††††…`, so cloud-init would not find the seed. The library only reads the seed back
+  in the tests.
+- Restores and quick rollback lease a managed proxy in `VSphereRestoreSession.ProxyAsync`, backups in
+  `VSphereBackupSession` when the job's proxies cannot read the disks or there is none.
+- Settings also carry the disk size, NTP servers and SSH keys (one line `ssh-…`/`ecdsa-…` each).
+
 - Settings per vCenter connection, migration and API, the privilege check.
 - vim25 additions: `AcquireGenericServiceTicket` (`httpPut`), `CreateVM_Task`, `CloneVM_Task` with `extraConfig`,
   `ReconfigVM_Task` (disk extend), `MarkAsTemplate`, `Destroy_Task` for our own marked VMs only.
@@ -145,7 +161,7 @@ Only in the vCenter test folder and resource pool, and only after asking first.
 - Deploy, enroll and mark; ledger and cleanup; lifecycle Kept and Per run with reference count and grace time.
 - On-demand use: `VSphereHotAdd.ResolveAsync` asks for a managed proxy when no usable one sees the VM's datastores, in
   backup, restore and quick rollback.
-- Tests with a fake vCenter: CreateVM, datastore PUT, CloneVM and guestinfo in `FakeVsphereLab`, and a fake enrollment.
+- Tests with a fake vCenter: CreateVM, datastore PUT, CloneVM and the seed CD in `FakeVsphereLab`, and a fake enrollment.
 
 ### Task 4: P2, trust anchor through a managed proxy
 - A storage-snapshot job with only a SAN proxy and managed proxies on: the first backup comes by HotAdd through a

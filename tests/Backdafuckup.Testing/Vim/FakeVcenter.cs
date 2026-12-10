@@ -21,6 +21,7 @@ public sealed class FakeVcenter
     private readonly Dictionary<string, Queue<XElement>> _pages = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Func<XElement, XElement?>> _handlers = new(StringComparer.Ordinal);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Func<Uri, byte[], HttpStatusCode>> _http = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Func<HttpRequestMessage, byte[], HttpStatusCode>> _httpPrefixes = new(StringComparer.Ordinal);
     private int _next = 100;
 
     public FakeVcenter()
@@ -147,6 +148,13 @@ public sealed class FakeVcenter
         _http[$"{method.Method} {path}"] = handler;
     }
 
+    /// <summary>Answers plain HTTP requests whose path starts with <paramref name="prefix"/> (e.g. an ESXi host's <c>/folder/</c>), with the request's headers.</summary>
+    public void OnHttpPrefix(HttpMethod method, string prefix, Func<HttpRequestMessage, byte[], HttpStatusCode> handler)
+    {
+        ArgumentNullException.ThrowIfNull(method);
+        _httpPrefixes[$"{method.Method} {prefix}"] = handler;
+    }
+
     public void On(string method, Func<XElement, XElement?> handler)
     {
         lock (_lock)
@@ -268,7 +276,9 @@ public sealed class FakeVcenter
                 break;
         }
 
-        var response = new XElement(Ns + $"{method}Response", result is null ? null : Rename(result, "returnval"));
+        // A handler answers several values (an array result) inside an element "returnvals".
+        var response = new XElement(Ns + $"{method}Response",
+            result is null ? null : result.Name == Ns + "returnvals" ? result.Elements().Select(e => Rename(e, "returnval")) : Rename(result, "returnval"));
         return (HttpStatusCode.OK, response, newCookie);
     }
 
@@ -456,6 +466,15 @@ public sealed class FakeVcenter
             {
                 var data = request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
                 return new HttpResponseMessage(plain(request.RequestUri, data));
+            }
+
+            foreach (var (key, handler) in vcenter._httpPrefixes)
+            {
+                if ($"{request.Method.Method} {path}".StartsWith(key, StringComparison.Ordinal))
+                {
+                    var data = request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+                    return new HttpResponseMessage(handler(request, data));
+                }
             }
 
             if (request.Method == HttpMethod.Get && path == "/sdk/vimServiceVersions.xml")

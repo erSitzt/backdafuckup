@@ -104,6 +104,9 @@ public sealed class HypervisorConnection
     /// <summary>The usage source's password or bearer token, protected with ASP.NET Data Protection; never returned by the API.</summary>
     public string? UsageSecret { get; set; }
 
+    /// <summary>vSphere: proxy VMs the server deploys in this vCenter when no proxy can hot-add a VM's disks; null: none.</summary>
+    public Backdafuckup.Core.Hypervisor.ManagedProxyConfig? ManagedProxies { get; set; }
+
     public Guid CredentialId { get; set; }
 
     public Credential Credential { get; set; } = null!;

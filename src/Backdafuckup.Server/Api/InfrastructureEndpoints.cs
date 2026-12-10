@@ -15,6 +15,7 @@ public static class InfrastructureEndpoints
     {
         var connections = app.MapGroup("/api/connections");
         Clusters.KubernetesUsageSources.Map(connections);
+        Proxies.ManagedProxyEndpoints.Map(connections, app);
 
         connections.MapGet("/", async (AppDbContext db, Clusters.ClusterAgents agents, string? kind, HttpContext http, CancellationToken ct) =>
         {
@@ -176,6 +177,12 @@ public static class InfrastructureEndpoints
             if (await db.Jobs.AnyAsync(j => j.ConnectionId == id, ct))
             {
                 return Results.Problem("The connection is still used by backup jobs.", statusCode: StatusCodes.Status409Conflict);
+            }
+
+            if (await db.Proxies.Where(p => p.ManagedConnectionId == id).Select(p => p.Name).ToListAsync(ct) is { Count: > 0 } managed)
+            {
+                return Results.Problem($"The connection still has the managed proxy VMs {string.Join(", ", managed)}; turn managed proxy VMs off for it, " +
+                                       "or remove them under Backup Proxies, first.", statusCode: StatusCodes.Status409Conflict);
             }
 
             var connection = await db.Connections.FindAsync([id], ct);

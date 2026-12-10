@@ -13,6 +13,7 @@
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
     <PackageReference Include="Testcontainers.PostgreSql" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <PackageReference Include="LTRData.DiscUtils.Iso9660" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Backdafuckup.Testing\Backdafuckup.Testing.csproj" />

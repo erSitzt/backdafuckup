@@ -24,6 +24,7 @@ public sealed class VSphereProvider : IHypervisorProvider
     public const int DefaultPort = 443;
 
     private readonly Func<ConnectionSettings, HttpMessageHandler>? _handlerFactory;
+    private readonly Func<IManagedProxyBroker?>? _managedProxies;
 
     public VSphereProvider(VSphereOptions options, Backdafuckup.Core.Proxies.IProxyPool? proxies = null)
         : this(options, null, proxies)
@@ -31,11 +32,18 @@ public sealed class VSphereProvider : IHypervisorProvider
     }
 
     /// <summary>Allows replacing the HTTP handler (tests use the fake vCenter).</summary>
-    public VSphereProvider(VSphereOptions options, Func<ConnectionSettings, HttpMessageHandler>? handlerFactory, Backdafuckup.Core.Proxies.IProxyPool? proxies = null)
+    /// <param name="managedProxies">
+    /// The broker of managed proxy VMs, asked when no proxy can hot-add a VM's disks; a function, because the broker opens
+    /// connections through the providers (null: none).
+    /// </param>
+    public VSphereProvider(
+        VSphereOptions options, Func<ConnectionSettings, HttpMessageHandler>? handlerFactory, Backdafuckup.Core.Proxies.IProxyPool? proxies = null,
+        Func<IManagedProxyBroker?>? managedProxies = null)
     {
         Options = options ?? throw new ArgumentNullException(nameof(options));
         _handlerFactory = handlerFactory;
         Proxies = proxies;
+        _managedProxies = managedProxies;
     }
 
     public HypervisorKind Kind => HypervisorKind.VSphere;
@@ -44,6 +52,9 @@ public sealed class VSphereProvider : IHypervisorProvider
 
     /// <summary>The backup proxies that read and write disks (HotAdd); null on a server without them (read-only use).</summary>
     public Backdafuckup.Core.Proxies.IProxyPool? Proxies { get; }
+
+    /// <summary>The broker of managed proxy VMs, or null.</summary>
+    internal IManagedProxyBroker? ManagedProxies => _managedProxies?.Invoke();
 
     /// <summary>SCSI places handed out on proxy VMs, shared by all connections of the server.</summary>
     internal HotAddSlots Slots { get; } = new();

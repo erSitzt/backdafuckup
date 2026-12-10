@@ -50,6 +50,9 @@
     <PackageVersion Include="LTRData.DiscUtils.Fat" Version="1.0.90" />
     <PackageVersion Include="LTRData.DiscUtils.Lvm" Version="1.0.90" />
     <PackageVersion Include="LTRData.DiscUtils.Registry" Version="1.0.90" />
+    <!-- Managed proxy VMs: the xz of the cloud image (server) and a reader of the seed CD (tests only); both MIT. -->
+    <PackageVersion Include="LTRData.DiscUtils.Iso9660" Version="1.0.90" />
+    <PackageVersion Include="SharpCompress" Version="0.50.12" />
     <PackageVersion Include="System.IO.Hashing" Version="10.0.16" />
     <!-- Prometheus metrics at /metrics (Apache-2.0). The exporter is still labelled beta upstream; pull only, nothing is sent out. -->
     <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.20.1" />

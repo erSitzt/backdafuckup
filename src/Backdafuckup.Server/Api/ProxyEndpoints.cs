@@ -1,6 +1,8 @@
 using System.Net.WebSockets;
 using Backdafuckup.Contracts;
+using Backdafuckup.Server.Data;
 using Backdafuckup.Server.Proxies;
+using Microsoft.EntityFrameworkCore;
 
 namespace Backdafuckup.Server.Api;
 
@@ -25,11 +27,20 @@ public static class ProxyEndpoints
             ProxyPackage.Files.Contains(name) && Path.Combine(package.Directory, name) is var path && File.Exists(path)
                 ? Results.File(path, "application/octet-stream", name)
                 : Results.NotFound()).WithDescription("Downloads a file of the proxy agent package.");
-        proxies.MapDelete("/{id:guid}", (Guid id, ProxyAgents agents, CancellationToken ct) => Run(async () =>
+        proxies.MapDelete("/{id:guid}", (Guid id, ProxyAgents agents, ManagedProxyBroker managed, AppDbContext db, ILogger<ManagedProxyBroker> logger, CancellationToken ct) => Run(async () =>
         {
-            await agents.DeleteAsync(id, ct);
+            // A managed proxy VM goes with its VM; the broker refuses while a run uses it.
+            if (await db.Proxies.AnyAsync(p => p.Id == id && p.ManagedConnectionId != null, ct))
+            {
+                await managed.RemoveAsync(id, new ManagedProxyEndpoints.LoggerLog(logger), ct);
+            }
+            else
+            {
+                await agents.DeleteAsync(id, ct);
+            }
+
             return Results.NoContent();
-        }));
+        })).WithDescription("Removes a proxy; a managed proxy VM is powered off and deleted in its vCenter first.");
 
         proxies.MapPut("/{id:guid}/tape", (Guid id, SetProxyTapeDto request, ProxyAgents agents, CancellationToken ct) =>
             Run(async () => Results.Ok(await agents.SetTapeAsync(id, request.Enabled, ct))))

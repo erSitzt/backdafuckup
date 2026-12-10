@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Backdafuckup.Core.Extents;
 using Backdafuckup.Testing.Proxy;
@@ -86,6 +87,7 @@ public sealed partial class FakeVsphereLab
 
         AddRestoreSupport();
         AddInstantRecoverySupport();
+        AddManagedProxySupport();
 
         // VMware Tools guest operations: files arrive with a PUT to the ESXi host, programs are the simulated sc.exe.
         Vcenter.Add("GuestOperationsManager", "guestOperationsManager",
@@ -457,10 +459,20 @@ public sealed partial class FakeVsphereLab
                     $"The operation cannot be allowed at the current time because the virtual machine has a question pending: '{question.Element(FakeVcenter.Ns + "text")?.Value}'");
             }
 
+            if (Vcenter.Get(vm, "config.template")?.Value == "true")
+            {
+                throw new VimFault("InvalidState", "The operation is not allowed in the current state: the VM is a template.");
+            }
+
             Vcenter.Set(vm, "runtime.powerState", Val.Str(state));
             lock (_lock)
             {
                 Events.Add($"{(state == "poweredOn" ? "power on" : "power off")} {Vcenter.Name(vm)}");
+            }
+
+            if (state == "poweredOn")
+            {
+                OnPoweredOn?.Invoke(vm);
             }
 
             return null;
@@ -520,6 +532,20 @@ public sealed partial class FakeVsphereLab
             throw new VimFault("ManagedObjectNotFound", "The object has already been deleted or has not been completely created");
         }
 
+        // "[datastore]" alone: vCenter makes the folder from the VM's name, as for a new VM in the client.
+        config = new XElement(config);
+        if (config.Element(FakeVcenter.Ns + "files")?.Element(FakeVcenter.Ns + "vmPathName") is { } path && Regex.IsMatch(path.Value, @"^\[[^\]]+\]\s*$"))
+        {
+            var name = config.Element(FakeVcenter.Ns + "name")!.Value;
+            var folderName = $"{path.Value.Trim()} {name}";
+            lock (_lock)
+            {
+                DatastoreFolders.Add(folderName);
+            }
+
+            path.Value = $"{folderName}/{name}.vmx";
+        }
+
         string Text(string name) => config.Element(FakeVcenter.Ns + name)?.Value ?? string.Empty;
         var devices = new List<XElement>();
         var keys = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -566,7 +592,7 @@ public sealed partial class FakeVsphereLab
             ("config.changeTrackingEnabled", Val.Bool(false)), ("config.guestId", Val.Str(Text("guestId"))), ("config.firmware", Val.Str(Text("firmware"))),
             ("config.guestFullName", Val.Str("Ubuntu Linux (64-bit)")), ("parent", Val.Mor(folder.Type, folder.Value)), ("resourcePool", Val.Mor(pool.Type, pool.Value)),
             ("summary.config.vmPathName", Val.Str(config.Element(FakeVcenter.Ns + "files")!.Element(FakeVcenter.Ns + "vmPathName")!.Value)),
-            ("config.extraConfig", GenerationIdConfig()));
+            ("config.extraConfig", MergeExtraConfig(GenerationIdConfig(), config.Elements(FakeVcenter.Ns + "extraConfig"))));
         lock (_lock)
         {
             _devices[vm.Value] = devices;
@@ -734,8 +760,13 @@ public sealed partial class FakeVsphereLab
                     case "add" when change.Element(FakeVcenter.Ns + "fileOperation")?.Value == "create":
                         CreateDisk(vm, device);
                         break;
+                    case "add" when AttachUploaded(vm, device):
+                        break;
                     case "add":
                         HotAdd(vm, device);
+                        break;
+                    case "edit":
+                        EditDevice(vm, device);
                         break;
                     case "remove":
                         lock (_lock)

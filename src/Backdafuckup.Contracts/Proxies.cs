@@ -10,6 +10,8 @@ namespace Backdafuckup.Contracts;
 /// <param name="SanRefusal">Why the proxy offers no SAN access (its self-check), or null.</param>
 /// <param name="TapeEnabled">The console lets the proxy serve its tape drives and changers (off by default).</param>
 /// <param name="TapeConnected">Its tape channel is connected (tape on, and the agent can do it).</param>
+/// <param name="ManagedConnectionId">A managed proxy VM: the vCenter connection that deployed it and removes it; null for one set up by hand.</param>
+/// <param name="ManagedState">A managed proxy VM's state: deploying, starting, ready or removing.</param>
 public sealed record ProxyDto(
     Guid Id,
     string Name,
@@ -32,7 +34,9 @@ public sealed record ProxyDto(
     bool TapeConnected = false,
     bool RepositoryDisksEnabled = false,
     IReadOnlyList<ProxyRepositoryDiskDto>? RepositoryDisks = null,
-    bool ExcludeFromAutomatic = false);
+    bool ExcludeFromAutomatic = false,
+    Guid? ManagedConnectionId = null,
+    string? ManagedState = null);
 
 public sealed record CreateProxyDto(string Name);
 

@@ -18,7 +18,7 @@ namespace Backdafuckup.Server.Data.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.14")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -1188,6 +1188,10 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasColumnType("text")
                         .HasColumnName("last_error");
 
+                    b.Property<string>("ManagedProxies")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("managed_proxies");
+
                     b.Property<string>("PlatformId")
                         .HasColumnType("text")
                         .HasColumnName("platform_id");
@@ -1846,6 +1850,54 @@ namespace Backdafuckup.Server.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_seen_utc");
 
+                    b.Property<string>("ManagedAddress")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("managed_address");
+
+                    b.Property<string>("ManagedComputeResourceId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("managed_compute_resource_id");
+
+                    b.Property<Guid?>("ManagedConnectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("managed_connection_id");
+
+                    b.Property<string>("ManagedDatacenterId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("managed_datacenter_id");
+
+                    b.Property<string>("ManagedError")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("managed_error");
+
+                    b.Property<string>("ManagedImageVersion")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("managed_image_version");
+
+                    b.Property<DateTimeOffset?>("ManagedLastUsedUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("managed_last_used_utc");
+
+                    b.Property<string>("ManagedSeedFile")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("managed_seed_file");
+
+                    b.Property<string>("ManagedState")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("managed_state");
+
+                    b.Property<string>("ManagedVmId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("managed_vm_id");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -1872,6 +1924,9 @@ namespace Backdafuckup.Server.Data.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_proxies");
+
+                    b.HasIndex("ManagedConnectionId")
+                        .HasDatabaseName("ix_proxies_managed_connection_id");
 
                     b.HasIndex("Name")
                         .IsUnique()

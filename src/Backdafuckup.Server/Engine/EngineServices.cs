@@ -686,7 +686,8 @@ public static class EngineServiceCollectionExtensions
         if (!HasProvider(services, HypervisorKind.VSphere))
         {
             var vsphere = configuration.GetSection("VSphere").Get<Backdafuckup.VSphere.VSphereOptions>() ?? new Backdafuckup.VSphere.VSphereOptions();
-            services.AddSingleton<IHypervisorProvider>(sp => new Backdafuckup.VSphere.VSphereProvider(vsphere, sp.GetRequiredService<Backdafuckup.Core.Proxies.IProxyPool>()));
+            services.AddSingleton<IHypervisorProvider>(sp => new Backdafuckup.VSphere.VSphereProvider(
+                vsphere, null, sp.GetRequiredService<Backdafuckup.Core.Proxies.IProxyPool>(), () => sp.GetService<Proxies.ManagedProxyBroker>()));
         }
 
         if (!HasProvider(services, HypervisorKind.Kubernetes))
@@ -767,6 +768,11 @@ public static class EngineServiceCollectionExtensions
         services.AddHostedService(sp => sp.GetRequiredService<ProxyRepositoryReconciler>());
         services.AddSingleton<Proxies.ProxyPackage>();
         services.AddSingleton<Proxies.ProxyAgents>();
+        services.TryAddSingleton<Proxies.ManagedProxyOptions>();
+        services.AddSingleton<Proxies.ManagedProxyImages>();
+        services.AddSingleton<Proxies.ManagedProxyBroker>();
+        services.AddHostedService<Proxies.ManagedProxySweeper>();
+        services.AddHttpClient(Proxies.ManagedProxyImages.ClientName, client => client.Timeout = TimeSpan.FromMinutes(30));
         services.AddSingleton<Core.Arrays.IStorageArrayProvider>(new Backdafuckup.Arrays.Alletra.AlletraProvider());
         services.AddSingleton<Arrays.StorageSystems>();
         services.AddSingleton<Arrays.ArrayGroupPlanner>();

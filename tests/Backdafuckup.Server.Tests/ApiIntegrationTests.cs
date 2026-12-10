@@ -151,7 +151,8 @@ public sealed partial class ApiIntegrationTests : IAsyncLifetime
                     sp.GetRequiredService<Backdafuckup.Server.Telemetry.BackupMetrics>(), TimeProvider.System,
                     sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Backdafuckup.Server.Arrays.ArraySnapshotService>>(), FakeVmfs));
                 services.AddSingleton<IHypervisorProvider>(sp => new Backdafuckup.VSphere.VSphereProvider(
-                    new Backdafuckup.VSphere.VSphereOptions(), _ => Vsphere.Vcenter.CreateHandler(), sp.GetRequiredService<Backdafuckup.Core.Proxies.IProxyPool>()));
+                    new Backdafuckup.VSphere.VSphereOptions(), _ => Vsphere.Vcenter.CreateHandler(), sp.GetRequiredService<Backdafuckup.Core.Proxies.IProxyPool>(),
+                    () => sp.GetService<Backdafuckup.Server.Proxies.ManagedProxyBroker>()));
                 services.AddSingleton<IHypervisorProvider>(sp => new Computers.ComputerProvider(
                     sp.GetRequiredService<IDbContextFactory<Data.AppDbContext>>(), sp.GetRequiredService<AgentService>(), sp.GetRequiredService<Computers.MachineBackups>(), sp.GetRequiredService<TimeProvider>(),
                     sp.GetService<Computers.MachineDirectPaths>()));

@@ -62,6 +62,13 @@ public static class EndpointRoles
         ["PUT /api/connections/{id:guid}/platforms"] = Security.Policies.Administer,
         ["GET /api/connections/{id:guid}/vms/{nativeId}/disks"] = Security.Policies.Administer, // for the job editor: reads the platform live
         ["POST /api/connections/{id:guid}/rescan"] = Security.Policies.Operate,
+        ["GET /api/connections/{id:guid}/managed-proxies"] = Security.Policies.Administer,
+        ["PUT /api/connections/{id:guid}/managed-proxies"] = Security.Policies.Administer,
+        ["POST /api/connections/{id:guid}/managed-proxies/test"] = Security.Policies.Administer,
+        ["DELETE /api/connections/{id:guid}/managed-proxies/{proxyId:guid}"] = Security.Policies.Administer,
+        ["GET /api/managed-proxies/image"] = Security.Policies.Administer,
+        ["POST /api/managed-proxies/image/download"] = Security.Policies.Administer,
+        ["PUT /api/managed-proxies/image"] = Security.Policies.Administer,
         ["DELETE /api/connections/{id:guid}/usage-source"] = Security.Policies.Administer,
         ["PUT /api/connections/{id:guid}/usage-source"] = Security.Policies.Administer,
         ["POST /api/connections/{id:guid}/usage-source/test"] = Security.Policies.Administer,

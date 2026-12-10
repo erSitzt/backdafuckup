@@ -23,6 +23,7 @@ backdafuckup uses the following third-party components. Keep this list in sync w
 | LTRData.DiscUtils (Core, Streams, Ntfs, Fat, Lvm, Registry) | MIT | FileLevel (reading partitions and file systems of restore points) |
 | DiscUtils.Ext and DiscUtils.Xfs, vendored with changes in `src/ThirdParty` (see their `NOTICE.md`) | MIT | FileLevel (ext2/3/4 and XFS) |
 | System.IO.Hashing (Microsoft) | MIT | FileLevel (CRC-32 for ZIP downloads) |
+| SharpCompress | MIT | Server (unpacking the xz-compressed cloud image of managed proxy VMs) |
 | SSH.NET | MIT | Ssh (file restore into Linux VMs over SSH/SFTP) |
 | Microsoft.Data.SqlClient (and its dependencies, incl. System.Security.Cryptography.Pkcs) | MIT | Guest agent, .NET 10 build (SQL Server restores; the .NET Framework build uses the built-in System.Data.SqlClient) |
 | Microsoft.AspNetCore.Authentication.OpenIdConnect with Microsoft.IdentityModel (Protocols.OpenIdConnect, Tokens, JsonWebTokens) and Microsoft.Bcl.Cryptography (Microsoft) | MIT | Server (sign-in through an identity provider: Entra ID, Keycloak) |
@@ -41,7 +42,9 @@ PostgreSQL yet; PostgreSQL is not part of a release.
 Build tools (not shipped): mingw-w64 GCC (GPL-3.0) and osslsigncode (GPL-3.0) in the Docker image of `native/bdfu-vss`; the
 Inno Setup compiler and the Windows SDK's signtool in the release workflow.
 
-Test-only dependencies (not shipped): xUnit (Apache-2.0), Testcontainers and Testcontainers.MsSql (MIT), the SQL Server container image (Developer edition, development and test use only), bUnit (MIT), BenchmarkDotNet (MIT), coverlet (MIT). Container images built only for interoperability tests, from Debian packages: nbdkit (BSD-3-Clause), the libnfs utilities (LGPL-2.1-or-later), rpcbind (BSD-3-Clause), nfs-common (the Linux NFS client utilities, GPL-2.0-or-later) and fio (GPL-2.0-only), the last two in a privileged container that mounts the instant recovery NFS server with the kernel's client. None of them is shipped or linked. The VMFS6 images in `tests/fixtures/vmfs6` come from the OpenVmfs repository (Apache-2.0); they are test data only.
+Managed proxy VMs (vSphere) run the official Debian cloud image (`genericcloud`, a pinned dated build checked by its SHA-512). It is not shipped: the backup server downloads it from cloud.debian.org at the installation's site, or the admin uploads it. Its packages keep their own licenses (mostly GPL and other free licenses, see `/usr/share/doc/*/copyright` in the image). Backdafuckup is not affiliated with or endorsed by the Debian project.
+
+Test-only dependencies (not shipped): xUnit (Apache-2.0), LTRData.DiscUtils.Iso9660 (MIT, reads the seed CD back), Testcontainers and Testcontainers.MsSql (MIT), the SQL Server container image (Developer edition, development and test use only), bUnit (MIT), BenchmarkDotNet (MIT), coverlet (MIT). Container images built only for interoperability tests, from Debian packages: nbdkit (BSD-3-Clause), the libnfs utilities (LGPL-2.1-or-later), rpcbind (BSD-3-Clause), nfs-common (the Linux NFS client utilities, GPL-2.0-or-later) and fio (GPL-2.0-only), the last two in a privileged container that mounts the instant recovery NFS server with the kernel's client. None of them is shipped or linked. The VMFS6 images in `tests/fixtures/vmfs6` come from the OpenVmfs repository (Apache-2.0); they are test data only.
 
 Specifications implemented from public documents (no code copied):
 - NBD protocol (`doc/proto.md`, public domain)
@@ -53,3 +56,5 @@ Specifications implemented from public documents (no code copied):
 - HPE Alletra Storage MP WS-APIv3 OpenAPI description (version 2.5.0), for the shapes and field names of the array client
 - Microsoft VHD image format specification (VHD stream reader and writer)
 - PKWARE APPNOTE.TXT (ZIP and ZIP64 format), for the streaming ZIP writer of file-level restore downloads
+- ECMA-119 (ISO 9660) and the Joliet specification, for the cloud-init seed CD of managed proxy VMs
+- POSIX ustar and the GNU tar format documentation (incl. old GNU sparse files), for reading the Debian cloud image

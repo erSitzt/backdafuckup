@@ -76,6 +76,46 @@ public sealed class ProxyAgents(
         return Install(proxy, url, token);
     }
 
+    /// <summary>
+    /// The record of a managed proxy VM, state deploying, left out of automatic selection (runs get it from the broker):
+    /// its id and the Linux install command for the VM's seed, the only place its one-time token goes.
+    /// </summary>
+    internal async Task<(Guid ProxyId, string Name, string InstallCommand)> CreateManagedAsync(
+        string namePrefix, Guid connectionId, string computeResourceId, string? address, string imageVersion, CancellationToken cancellationToken)
+    {
+        var url = await ServerUrlAsync(cancellationToken).ConfigureAwait(false);
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var proxy = new ProxyEntity
+        {
+            Name = string.Empty,
+            CreatedUtc = time.GetUtcNow(),
+            InstallTokenExpiresUtc = time.GetUtcNow() + InstallTokenLifetime,
+            ExcludeFromAutomatic = true,
+            ManagedConnectionId = connectionId,
+            ManagedComputeResourceId = computeResourceId,
+            ManagedState = ManagedProxyStates.Deploying,
+            ManagedAddress = address,
+            ManagedImageVersion = imageVersion,
+        };
+
+        // The name is the VM's and the guest's host name: the prefix and the id's last hex digits (unique, DNS-safe).
+        proxy.Name = $"{namePrefix}-{proxy.Id.ToString("N")[^6..]}".ToLowerInvariant().Replace('_', '-');
+        var token = NewSecret("bdfupi_");
+        proxy.InstallTokenHash = Hash(token);
+        if (Script(proxy, url, token) is null)
+        {
+            throw new ProxyRequestException("The server has no Linux proxy agent package, so a managed proxy VM cannot install its agent.", StatusCodes.Status409Conflict);
+        }
+
+        db.Proxies.Add(proxy);
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        logger.LogInformation("Managed proxy {Proxy} ({Id}) created for connection {Connection}, cluster {Cluster}.", proxy.Name, proxy.Id, connectionId, computeResourceId);
+        return (proxy.Id, proxy.Name, ProxyInstallScript.OneLiner(url, proxy.Id, token, settings.ServerPins()));
+    }
+
+    /// <summary>Disk handles a running session holds on the proxy.</summary>
+    internal int OpenHandles(Guid proxyId) => _connections.TryGetValue(proxyId, out var connection) ? connection.OpenHandles : 0;
+
     /// <summary>A new install token: the proxy enrolls again (e.g. after its machine was rebuilt); its old key stops working.</summary>
     public async Task<ProxyInstallDto> RenewInstallAsync(Guid proxyId, CancellationToken cancellationToken)
     {
@@ -1140,7 +1180,8 @@ public sealed class ProxyAgents(
             hello?.SmbiosUuid ?? proxy.SmbiosUuid, connection?.Addresses ?? [], hello?.Capabilities ?? [], hello?.Devices?.Count ?? 0,
             connection is not null ? time.GetUtcNow() : proxy.LastSeenUtc, proxy.LastAddress, proxy.CreatedUtc, proxy.InstallTokenExpiresUtc, hello?.InitiatorName, hello?.SanRefusal,
             hello is not null ? ProxyPlatforms.Of(hello.Platform) : proxy.Platform, proxy.TapeEnabled, tapeChannels.Connection(proxy.Id) is not null,
-            proxy.RepositoryDisksEnabled, (connection?.RepositoryDisks ?? hello?.RepositoryDisks)?.Select(ToDto).ToList(), proxy.ExcludeFromAutomatic);
+            proxy.RepositoryDisksEnabled, (connection?.RepositoryDisks ?? hello?.RepositoryDisks)?.Select(ToDto).ToList(), proxy.ExcludeFromAutomatic,
+            proxy.ManagedConnectionId, proxy.ManagedState);
     }
 
     /// <summary>The install answer: the enroll command, and the one-liner and script when the server has an agent package.</summary>

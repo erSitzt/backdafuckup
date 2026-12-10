@@ -29,6 +29,7 @@ internal sealed partial class VSphereRestoreSession : IVmRestoreSession
     private readonly List<CreatedDisk> _created = [];
     private readonly SemaphoreSlim _lock = new(1, 1);
     private ProxyVm? _proxy;
+    private IManagedProxyLease? _lease;
     private ManagedObjectReference? _vm;
     private string? _vmInstanceUuid;
     private Guid? _vmArtifact;
@@ -305,6 +306,22 @@ internal sealed partial class VSphereRestoreSession : IVmRestoreSession
     }
 
     public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            await DisposeSessionAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            if (_lease is { } lease)
+            {
+                _lease = null;
+                await lease.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async ValueTask DisposeSessionAsync()
     {
         if (_plan.QuickRollback)
         {
@@ -638,9 +655,28 @@ internal sealed partial class VSphereRestoreSession : IVmRestoreSession
         if (chosen is null)
         {
             var reasons = refused.Concat(notSeeing).ToList();
-            throw new InvalidOperationException(reasons.Count == 0
-                ? $"No proxy is connected to write the disks of {_plan.VmName} (Backup Infrastructure → Backup Proxies)."
-                : $"No proxy can write the disks of {_plan.VmName}: {string.Join("; ", reasons)}.");
+            var why = reasons.Count == 0 ? "no proxy is connected" : string.Join("; ", reasons);
+            (ProxyVm Proxy, IManagedProxyLease Lease)? leased;
+            try
+            {
+                leased = await VSphereManagedProxies.LeaseAsync(_owner, pool, _plan.TargetHostId, null, targets, $"the restore of {_plan.VmName}", _log, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or TimeoutException or HttpRequestException)
+            {
+                throw new InvalidOperationException($"No proxy can write the disks of {_plan.VmName} by HotAdd ({why}), and no managed proxy VM could be had: {ex.Message}", ex);
+            }
+
+            if (leased is not { } found)
+            {
+                throw new InvalidOperationException(reasons.Count == 0
+                    ? $"No proxy is connected to write the disks of {_plan.VmName} (Backup Infrastructure → Backup Proxies), and managed proxy VMs are off for this vCenter connection."
+                    : $"No proxy can write the disks of {_plan.VmName}: {why}. Add a proxy VM of this vCenter, or turn on managed proxy VMs for the vCenter connection.");
+            }
+
+            _lease = found.Lease;
+            _log.Info($"No proxy can write the disks of {_plan.VmName} by HotAdd ({why}): managed proxy {found.Lease.Name} (VM {found.Proxy.VmName}) writes them.");
+            chosen = found.Proxy;
         }
 
         return _proxy = chosen;

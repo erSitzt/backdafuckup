@@ -254,6 +254,7 @@ public sealed partial class FakeVsphereLab
         Vcenter.Set(vm, "config.files", Val.Obj("val", "VirtualMachineFileInfo", Val.F("vmPathName", vmx), Val.F("snapshotDirectory", directory),
             Val.F("suspendDirectory", directory), Val.F("logDirectory", directory)));
         Vcenter.Set(vm, "summary.config.vmPathName", Val.Str(vmx));
+        Vcenter.Set(vm, "config.files.vmPathName", Val.Str(vmx));
     }
 
     /// <summary>layoutEx.file: the .vmx, nvram and log next to it, the disks' descriptors and data files, the swap file (on the host's local datastore if asked).</summary>
