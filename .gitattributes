@@ -1,0 +1,2 @@
+# The appliance is built on Linux: its scripts and the files copied into the image keep LF on every checkout.
+deploy/appliance/** text eol=lf

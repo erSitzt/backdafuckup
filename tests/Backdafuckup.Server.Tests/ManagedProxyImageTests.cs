@@ -229,7 +229,8 @@ public sealed class ManagedProxyImageTests
     [Fact]
     public void The_appliance_build_starts_from_the_pinned_debian_build()
     {
-        var script = File.ReadAllText(Path.Combine(RepositoryRoot(), "deploy", "appliance", "build.sh"));
+        // Without carriage returns: a checkout with CRLF line ends would end every value in one.
+        var script = File.ReadAllText(Path.Combine(RepositoryRoot(), "deploy", "appliance", "build.sh")).Replace("\r", string.Empty, StringComparison.Ordinal);
         string Value(string name) => System.Text.RegularExpressions.Regex.Match(script, $"^{name}=(\\S+)$", System.Text.RegularExpressions.RegexOptions.Multiline).Groups[1].Value;
         var build = Value("debian_build");
         var file = Value("debian_file").Replace("${debian_build}", build, StringComparison.Ordinal);
