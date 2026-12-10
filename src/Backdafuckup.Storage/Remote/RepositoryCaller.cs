@@ -89,6 +89,13 @@ public enum RepoOp : ushort
     WriteTapeArchive = 90,
 
     /// <summary>
+    /// Rolls a repository on object storage with S3 Object Lock back to a point in time (spec 2026-12-09-2316, P7), on
+    /// the host that reaches its bucket: closed there first, its cache dropped after a real run. Part of
+    /// repository-object-lock-v1.
+    /// </summary>
+    RollbackObjectStore = 93,
+
+    /// <summary>
     /// Copies a restore point or SQL Server backup between two repositories of the host, on the host (backup copy jobs,
     /// moves between extents): only the chunks the target lacks, verified there; progress frames carry the bytes.
     /// </summary>

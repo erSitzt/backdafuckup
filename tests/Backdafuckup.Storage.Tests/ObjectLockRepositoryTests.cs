@@ -179,6 +179,67 @@ public sealed class ObjectLockRepositoryTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_rollback_brings_back_what_was_deleted_or_overwritten_after_a_point_in_time_and_drops_what_came_later()
+    {
+        var store = NewStore();
+        var repo = await CreateAsync(store);
+        var disk = RandomNumberGenerator.GetBytes(ChunkSize * 6);
+        var id = await BackupAsync(repo, "vm-1", disk);
+        await CloseAsync(repo);
+        _time.Advance(TimeSpan.FromMinutes(30));
+        var before = _time.GetUtcNow();
+        _time.Advance(TimeSpan.FromMinutes(30));
+
+        // The attack: the manifest deleted, one pack overwritten, another overwritten with a lock of its own, the index
+        // gone, objects of its own (one locked).
+        var attacker = store.Reopen();
+        var manifest = attacker.Keys.Single(k => k.EndsWith("/manifest.json", StringComparison.Ordinal));
+        var packs = PackKeys(attacker);
+        Assert.True(packs.Count >= 2, $"{packs.Count} pack(s)");
+        var garbage = Encoding.UTF8.GetBytes("encrypted by somebody else");
+        var theirLock = new ObjectRetention(ObjectLockMode.Compliance, _time.GetUtcNow().AddDays(365));
+        await attacker.DeleteAsync(manifest, Ct);
+        await attacker.PutAsync(packs[0], garbage, ifAbsent: false, Ct);
+        await attacker.PutVersionAsync(packs[1], garbage, ifAbsent: false, theirLock, Ct);
+        foreach (var version in await attacker.ListVersionsAsync("index/", Ct).ToListAsync(Ct))
+        {
+            await attacker.DeleteVersionAsync(version.Key, version.VersionId, Ct);
+        }
+
+        await attacker.PutAsync("ransom.txt", garbage, ifAbsent: false, Ct);
+        await attacker.PutVersionAsync("restore-points/evil.json", garbage, ifAbsent: false, theirLock, Ct);
+
+        // The preview changes nothing and says what a rollback does.
+        var preview = await ObjectStoreRollback.RunAsync(attacker, before, preview: true, Ct, _time);
+        Assert.Equal((1, 3, 1, 1, 3), (preview.RestorePoints, preview.Restored, preview.CopiedBack, preview.Hidden, preview.VersionsRemoved));
+        Assert.Equal([packs[1], "restore-points/evil.json"], preview.Locked.Order(StringComparer.Ordinal));
+        Assert.DoesNotContain(manifest, attacker.Keys);
+
+        var result = await ObjectStoreRollback.RunAsync(attacker, before, preview: false, Ct, _time);
+        Assert.Equal((false, 1, 3, 1, 1, 3), (result.Preview, result.RestorePoints, result.Restored, result.CopiedBack, result.Hidden, result.VersionsRemoved));
+        Assert.Contains(manifest, attacker.Keys);
+        Assert.DoesNotContain("ransom.txt", attacker.Keys);
+        Assert.DoesNotContain("restore-points/evil.json", attacker.Keys);
+
+        // Opened from the bucket alone (a new cache): the index is rebuilt from the packs and the restore point reads as it was.
+        var restored = await OpenAsync(attacker.Reopen(), "cache-rollback", takeOver: true);
+        Assert.Contains(await restored.ListRestorePointsAsync(Ct).ToListAsync(Ct), p => p.RestorePointId == id);
+        Assert.Equal(disk, await ReadDiskAsync(restored, id));
+        await CloseAsync(restored);
+    }
+
+    [Fact]
+    public async Task A_rollback_needs_versions_and_object_lock_and_a_time_in_the_past()
+    {
+        var plain = new FakeObjectStore(_time);
+        await plain.PutAsync("repo.json", "{}"u8.ToArray(), ifAbsent: false, Ct);
+        var refused = await Assert.ThrowsAsync<NotSupportedException>(() => ObjectStoreRollback.RunAsync(plain, _time.GetUtcNow().AddHours(-1), preview: false, Ct, _time));
+        Assert.Contains("versioning", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("repo.json", plain.Keys);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => ObjectStoreRollback.RunAsync(NewStore(), _time.GetUtcNow().AddHours(1), preview: true, Ct, _time));
+    }
+
+    [Fact]
     public async Task The_lease_the_ledger_and_deleted_index_segments_leave_no_versions_behind()
     {
         var store = NewStore();

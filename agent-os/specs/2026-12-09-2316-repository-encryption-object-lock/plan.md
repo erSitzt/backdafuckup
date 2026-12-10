@@ -360,3 +360,20 @@ Where the code differs from the design above, and why.
   - **The alarm** is computed when the repository opens (Available restore points the catalog knows that the bucket's
     listing lacks) and kept in memory; the repository list shows it as its error. It points to "Roll back" (P7).
   - **Proxies:** `repository-object-lock-v1` is checked on create and on open, like encryption.
+  - The proxy's repository connection treats any failure while it stops as the end (a test host aborts a connection
+    half-way with an exception of its own; this made a proxy test flaky).
+- **P7 (2026-12-10):**
+  - **Rollback** (`ObjectStoreRollback`) works key by key on the listing of versions: the version current at the chosen
+    time becomes current again (newer versions and delete markers deleted by id, or the old version copied back with its
+    lock over a newer locked one); keys made later are deleted, or hidden behind a delete marker when locked. The index
+    (segments and ledger) is dropped and rebuilt from the pack trailers on the next open; the lease is left alone. It
+    refuses a bucket without versioning or Object Lock (there a "version" is the object itself) and a time in the future.
+  - **A preview** runs the same walk with one HEAD per newer version to tell locked ones, and changes nothing. The
+    console enables *Roll back* only after a preview of the same time.
+  - **On a proxy** the proxy runs it (`RepoOp.RollbackObjectStore`, part of `repository-object-lock-v1`, which was not
+    released before), as only the proxy may reach the bucket. The server closes the repository for it like for
+    maintenance (refused while it is in use) and drops the local cache; the next open checks the catalog again.
+  - **Known limit:** after a copy-back over a locked version, the rebuilt ledger records the oldest version of that
+    pack, so garbage collection later deletes that one and leaves the copy as a leftover; only an attacker who locks
+    their own overwrites causes it.
+  - **Lab runbook rows S13–S25** (S6–S12 belong to the scale-out section).

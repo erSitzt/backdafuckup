@@ -167,6 +167,7 @@ public static class EndpointRoles
         ["PUT /api/repositories/{id:guid}/extent"] = Security.Policies.Administer,
         ["POST /api/repositories/{id:guid}/extents"] = Security.Policies.Administer,
         ["POST /api/repositories/{id:guid}/gc"] = Security.Policies.Administer,
+        ["POST /api/repositories/{id:guid}/object-store/rollback"] = Security.Policies.Administer, // changes the bucket
         ["POST /api/repositories/{id:guid}/moves"] = Security.Policies.Administer,
         ["POST /api/repositories/{id:guid}/packs"] = Security.Policies.Administer,
         ["POST /api/repositories/{id:guid}/rebalance/plan"] = Security.Policies.Administer,

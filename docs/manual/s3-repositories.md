@@ -126,7 +126,31 @@ need to notice an attack.
 
 **When restore points disappear:** if restore points the console knows are gone from the bucket when the repository
 is opened, someone deleted them outside backdafuckup. The repository row shows an error about it, and the restore
-points stay in the console. Their locked versions are still in the bucket. Change the repository's access key at once.
+points stay in the console. Their locked versions are still in the bucket. Change the repository's access key at once,
+then [roll the repository back](#roll-back).
+
+## Roll back after an attack {#roll-back}
+
+Someone with the repository's access key can hide objects behind delete markers, overwrite them with new versions, and
+add objects of their own. The locked versions stay. **Roll back** makes the bucket folder look as it did at a time you
+choose:
+
+- Each object's version of that time becomes the current one again. Newer versions and delete markers are deleted.
+  Where a newer version is locked, the version of that time is copied back over it.
+- Objects written after that time are deleted, or hidden where they are locked.
+- The index is rebuilt from the pack files when the repository opens next.
+
+You need the Administrator role.
+
+1. Change the repository's access key at the provider, then enter the new one under **Object storage settings…**.
+2. Open the repository's menu (**⋮**) and select **Roll back…**.
+3. **Back to (local time):** a time after the last backup you want to keep and before the deletions.
+4. Select **Preview** and read what would come back and what would be removed.
+5. Select **Roll back** and confirm.
+
+Run it when nothing uses the repository: it is refused while a job, a restore or a cleanup uses it, and the repository
+stays closed until it ends. On a proxy, the proxy runs the rollback. Backups written after the chosen time are removed
+as well, unless they are locked; choose the time with care.
 
 ## Change the settings of an S3 repository
 

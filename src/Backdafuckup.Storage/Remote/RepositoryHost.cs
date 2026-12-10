@@ -458,6 +458,37 @@ public sealed class RepositoryHost(
         return Describe(repository) with { Imported = import };
     }
 
+    /// <summary>
+    /// Rolls a repository on object storage with S3 Object Lock back to a point in time (see <see cref="ObjectStoreRollback"/>):
+    /// closed here first, its local cache dropped afterwards, so the next open rebuilds it from the bucket. A preview
+    /// changes nothing.
+    /// </summary>
+    public async Task<ObjectStoreRollbackResult> RollbackObjectStoreAsync(RollbackArgs args, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        if (!args.Preview)
+        {
+            await CloseAsync(args.RepositoryId).ConfigureAwait(false);
+        }
+
+        var (store, cache) = ObjectStore(args.RepositoryId, args.ObjectStore);
+        await using (store.ConfigureAwait(false))
+        {
+            var result = await ObjectStoreRollback.RunAsync(store, args.To, args.Preview, cancellationToken, _time).ConfigureAwait(false);
+            if (!args.Preview)
+            {
+                if (Directory.Exists(cache))
+                {
+                    Directory.Delete(cache, recursive: true);
+                }
+
+                _log($"Repository {args.ObjectStore}: {result.Summary}");
+            }
+
+            return result;
+        }
+    }
+
     private async Task CloseAsync(Guid repositoryId)
     {
         if (_repositories.TryRemove(repositoryId, out var lazy) && lazy.IsValueCreated && lazy.Value.IsCompletedSuccessfully)
@@ -1067,6 +1098,9 @@ public sealed class RepositoryHost(
 
                 case RepoOp.PackStats:
                     await ReplyAsync(lane, request, host.Repository(Args<RepoArgs>(request).RepositoryId).GetPackStats()).ConfigureAwait(false);
+                    break;
+                case RepoOp.RollbackObjectStore:
+                    await ReplyAsync(lane, request, await host.RollbackObjectStoreAsync(Args<RollbackArgs>(request), ct).ConfigureAwait(false)).ConfigureAwait(false);
                     break;
                 case RepoOp.UpgradeToPacks:
                 {

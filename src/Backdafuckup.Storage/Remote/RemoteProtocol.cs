@@ -244,6 +244,12 @@ public sealed record DeleteArgs(Guid RepositoryId, Guid Id, long WaitMillisecond
 
 public sealed record UpgradeArgs(Guid RepositoryId, long PackTargetSize);
 
+/// <summary>A rollback of a repository on object storage to <paramref name="To"/>; a preview changes nothing.</summary>
+public sealed record RollbackArgs(Guid RepositoryId, ObjectStoreArgs ObjectStore, DateTimeOffset To, bool Preview)
+{
+    public override string ToString() => $"rollback of {RepositoryId} ({ObjectStore}) to {To:yyyy-MM-dd HH:mm:ss} UTC{(Preview ? ", preview" : string.Empty)}";
+}
+
 public sealed record PackLooseArgs(Guid RepositoryId, long MaxMilliseconds);
 
 public sealed record FileListing(IReadOnlyList<FileEntry> Files);

@@ -349,6 +349,95 @@ public sealed class RepositoryManager(
         }
     }
 
+    /// <summary>
+    /// Rolls a repository on object storage with S3 Object Lock back to how its bucket was at <paramref name="to"/>
+    /// (spec 2026-12-09-2316, P7), after objects were deleted or overwritten outside this server: closed here (and on its
+    /// proxy, which runs the rollback where it reaches the bucket), its local cache dropped, so the next open rebuilds the
+    /// index from the bucket and checks the catalog again. A preview changes nothing.
+    /// </summary>
+    public async Task<ObjectStoreRollbackResult> RollbackObjectStoreAsync(Guid repositoryId, DateTimeOffset to, bool preview, CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var entity = await db.Repositories.FindAsync([repositoryId], cancellationToken).ConfigureAwait(false)
+            ?? throw new KeyNotFoundException($"Repository {repositoryId} does not exist.");
+        if (entity is not { Kind: RepositoryKind.ObjectStore, ObjectStore: { ObjectLockMode: not null } settings })
+        {
+            throw new InvalidOperationException($"{entity.Name} ({entity.Path}) is not kept with S3 Object Lock; only such a repository can be rolled back.");
+        }
+
+        var stores = objectStores ?? throw new RepositoryUnavailableException($"{entity.Name} is on object storage, which this server does not open.");
+        var credential = (entity.CredentialId is { } credentialId ? await db.Credentials.FindAsync([credentialId], cancellationToken).ConfigureAwait(false) : null)
+            ?? throw new RepositoryUnavailableException($"{entity.Name} ({entity.Path}) has no access key; enter it under Repositories.");
+
+        // On a proxy: the proxy reaches the bucket, so the rollback runs there.
+        Backdafuckup.Storage.Remote.RepositoryCaller? caller = null;
+        Backdafuckup.Storage.Remote.ObjectStoreArgs? args = null;
+        if (entity.HostProxyId is { } proxyId)
+        {
+            var proxyName = await db.Proxies.Where(p => p.Id == proxyId).Select(p => p.Name).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false) ?? proxyId.ToString();
+            caller = proxyRepositories?.Caller(proxyId)
+                ?? throw new RepositoryUnavailableException($"{entity.Name} is on proxy {proxyName}, which is not connected; the rollback runs there.");
+            if (proxyAgents?.Connected().FirstOrDefault(p => p.Id == proxyId) is { } connected
+                && !connected.Capabilities.Contains(Core.Proxies.ProxyCapabilities.RepositoryObjectLock, StringComparer.Ordinal))
+            {
+                throw new RepositoryUnavailableException($"The agent of proxy {proxyName} cannot roll back repositories with S3 Object Lock yet. Update the agent.");
+            }
+
+            args = ObjectStoreRepositories.Args(settings, credential.Username, stores.Unprotect(credential), proxyId, proxyName);
+        }
+
+        if (!preview)
+        {
+            var busy = await CloseForMaintenanceAsync(
+                repositoryId, $"{entity.Name} ({entity.Path}) is being rolled back to {to:yyyy-MM-dd HH:mm} UTC.", TimeSpan.FromSeconds(10), cancellationToken).ConfigureAwait(false);
+            if (busy is { } activity)
+            {
+                Reopen(repositoryId);
+                throw new InvalidOperationException($"{entity.Name} ({entity.Path}) is in use ({activity}); roll it back when no job, restore or cleanup uses it.");
+            }
+
+            if (entity.HostProxyId is { } holder)
+            {
+                await CloseOnProxyAsync(repositoryId, holder, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        try
+        {
+            ObjectStoreRollbackResult result;
+            if (caller is not null)
+            {
+                result = await caller.CallAsync<ObjectStoreRollbackResult>(
+                    Backdafuckup.Storage.Remote.RepoOp.RollbackObjectStore, new Backdafuckup.Storage.Remote.RollbackArgs(repositoryId, args!, to, preview), cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await using var store = new Backdafuckup.Storage.S3.S3ObjectStore(ObjectStoreRepositories.Settings(settings, credential.Username, stores.Unprotect(credential)));
+                result = await ObjectStoreRollback.RunAsync(store, to, preview, cancellationToken, time).ConfigureAwait(false);
+                var cache = stores.CacheDirectory(repositoryId);
+                if (!preview && Directory.Exists(cache))
+                {
+                    Directory.Delete(cache, recursive: true);
+                }
+            }
+
+            if (!preview)
+            {
+                _alarms.TryRemove(repositoryId, out _);
+                logger.LogWarning("Repository {Name} ({Path}): {Summary}", entity.Name, entity.Path, result.Summary);
+            }
+
+            return result;
+        }
+        finally
+        {
+            if (!preview)
+            {
+                Reopen(repositoryId);
+            }
+        }
+    }
+
     /// <summary>Whether the proxy that holds repositories has its repository connection up.</summary>
     public bool ProxyConnected(Guid proxyId) => proxyRepositories?.Caller(proxyId) is not null;
 

@@ -1,7 +1,7 @@
 ---
 routes: [/infrastructure/repositories]
 manual: repositories#add-a-directory-repository
-translated-from: 63b65b111352
+translated-from: cb4d16646e9e
 ---
 # Repositories
 
@@ -25,5 +25,8 @@ Scale-out-Repositories, mit ihrem Platz und ihren Restore-Points.
   verschlüsselt ein neues Repository mit einem Schlüssel unter **Administration → Settings**, Reiter **Keys**.
 - **Add extent (makes it a scale-out repository)…** verteilt ein Repository auf mehrere Volumes.
 - **Remove unreferenced data now** gibt den Platz gelöschter Restore-Points sofort frei.
+- **Roll back…** eines S3-Repositorys mit unveränderlichen Restore-Points bringt seinen Ordner im Bucket auf den Stand
+  eines gewählten Zeitpunkts, nachdem Objekte außerhalb von backdafuckup gelöscht oder überschrieben wurden. Zuerst
+  **Preview**.
 - **Remove from the console (data is kept)** vergisst ein Repository; fügen Sie denselben Pfad erneut hinzu, um es zu
   importieren.

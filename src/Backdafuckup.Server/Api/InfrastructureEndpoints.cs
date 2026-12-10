@@ -707,6 +707,33 @@ public static class InfrastructureEndpoints
         })
         .WithDescription("Changes a repository on object storage: endpoint, bucket and prefix (they must hold this repository), trust, keys (an empty secret keeps the stored one), quota and repacking. It is opened again with the new settings.");
 
+        repositories.MapPost("/{id:guid}/object-store/rollback", async (Guid id, ObjectStoreRollbackRequestDto request, RepositoryManager manager, CancellationToken ct) =>
+        {
+            try
+            {
+                var result = await manager.RollbackObjectStoreAsync(id, request.To, request.Preview, ct);
+                return Results.Ok(new ObjectStoreRollbackDto(
+                    result.To, result.Preview, result.Objects, result.Restored, result.CopiedBack, result.Hidden, result.VersionsRemoved, result.RestorePoints, result.Locked, result.Summary));
+            }
+            catch (KeyNotFoundException)
+            {
+                return Results.NotFound();
+            }
+            catch (ArgumentOutOfRangeException ex)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]> { [nameof(ObjectStoreRollbackRequestDto.To)] = [ex.Message.Split(" (Parameter", 2)[0]] });
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or IOException)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+            }
+        })
+        .WithDescription(
+            "Rolls a repository with S3 Object Lock back to how its bucket was at To, after objects were deleted or overwritten outside this server: for each object " +
+            "the version current then becomes current again (newer versions and delete markers deleted, or the old version copied back over a newer locked one), " +
+            "objects made later are deleted or hidden, the index is rebuilt from the packs when it opens. Preview: only says what it would do. The repository is " +
+            "closed meanwhile; on a proxy the proxy runs it.");
+
         repositories.MapPost("/{id:guid}/gc", async (Guid id, AppDbContext db, SessionQueue queue, CancellationToken ct) =>
         {
             if (await db.Repositories.FindAsync([id], ct) is not { } repository)

@@ -24,4 +24,6 @@ repositories, with their space and restore points.
   of **Administration → Settings**, tab **Keys**.
 - **Add extent (makes it a scale-out repository)…** spreads a repository over several volumes.
 - **Remove unreferenced data now** frees the space of deleted restore points at once.
+- **Roll back…** of an S3 repository with immutable restore points brings its bucket folder back to how it was at a
+  time you choose, after objects were deleted or overwritten outside backdafuckup. **Preview** first.
 - **Remove from the console (data is kept)** forgets a repository; add the same path again to import it.

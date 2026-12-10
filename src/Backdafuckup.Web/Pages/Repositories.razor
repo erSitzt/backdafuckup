@@ -102,6 +102,41 @@
     </MudPaper>
 }
 
+@if (_rollback is { } rolling)
+{
+    <MudPaper Class="pa-4 mb-4" Elevation="2" data-testid="rollback-panel">
+        <MudText Typo="Typo.h6" Class="mb-2">Roll back @rolling.Name</MudText>
+        <Hint Manual="s3-repositories#roll-back" Class="mb-3">
+            After objects of its bucket folder were deleted or overwritten outside backdafuckup: each object goes back to how it was at the time you choose,
+            and what was written later is removed (hidden where it is locked). Change the repository's access key first. <strong>Preview</strong> shows what changes.
+        </Hint>
+        <MudGrid>
+            <MudItem xs="12" md="4">
+                <MudTextField T="string" @bind-Value="_rollbackTo" InputType="InputType.DateTimeLocal" Label="Back to (local time)" Variant="Variant.Outlined" data-testid="rollback-to"
+                              HelperText="A time before the deletions, after the last backup you want to keep." />
+            </MudItem>
+        </MudGrid>
+        @if (_rollbackPreview is { } preview)
+        {
+            <MudAlert Severity="@(preview.RestorePoints > 0 || preview.Restored > 0 ? Severity.Info : Severity.Normal)" Class="mt-3" data-testid="rollback-preview">
+                <div>@preview.Summary</div>
+                @if (preview.Locked.Count > 0)
+                {
+                    <div class="cell-sub">Newer locked versions stay in the bucket: @string.Join(", ", preview.Locked.Take(5))@(preview.Locked.Count > 5 ? ", …" : string.Empty)</div>
+                }
+            </MudAlert>
+        }
+        <div class="d-flex gap-2 mt-4">
+            <MudButton OnClick="@(() => _rollback = null)">Cancel</MudButton>
+            <MudSpacer />
+            <MudButton Variant="Variant.Outlined" Disabled="_busy" OnClick="@(() => RollbackAsync(preview: true))">Preview</MudButton>
+            <RoleGate Min="@UserRoles.Administrator">
+                <MudButton Variant="Variant.Filled" Color="Color.Error" Disabled="@(_busy || _rollbackPreview is null || _rollbackPreview.To != RollbackTo())" OnClick="@(() => RollbackAsync(preview: false))">Roll back</MudButton>
+            </RoleGate>
+        </div>
+    </MudPaper>
+}
+
 @if (_extentFor is { } owner)
 {
     <MudPaper Class="pa-4 mb-4" Elevation="2">
@@ -417,6 +452,10 @@ else
             @if (context.ObjectStore is { } objectStore)
             {
                 <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Settings" OnClick="@(() => StartEditingStore(context, objectStore))">Object storage settings…</MudMenuItem>
+                @if (objectStore.ObjectLockMode is not null)
+                {
+                    <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.History" OnClick="@(() => StartRollback(context))">Roll back…</MudMenuItem>
+                }
             }
             else
             {
@@ -595,6 +634,62 @@ else
             _path = string.Empty;
             _objectStore = new ObjectStoreForm();
             await LoadAsync();
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private RepositoryDto? _rollback;
+    private string? _rollbackTo;
+    private ObjectStoreRollbackDto? _rollbackPreview;
+
+    private void StartRollback(RepositoryDto repository)
+    {
+        _rollback = repository;
+        _rollbackPreview = null;
+        _rollbackTo = DateTime.Now.AddHours(-1).ToString("yyyy-MM-ddTHH:mm", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>The time typed (local, to the minute), or null.</summary>
+    private DateTimeOffset? RollbackTo() =>
+        DateTime.TryParse(_rollbackTo, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out var local) ? new DateTimeOffset(local) : null;
+
+    private async Task RollbackAsync(bool preview)
+    {
+        if (_rollback is not { } repository || RollbackTo() is not { } to)
+        {
+            Snackbar.Add("Enter the date and time to roll back to.", Severity.Warning);
+            return;
+        }
+
+        if (!preview && await Dialogs.ShowMessageBoxAsync(
+                "Roll back", $"Roll {repository.Name} back to {to.LocalDateTime:g}? What was written into its bucket folder later is removed or hidden. This cannot be undone.",
+                yesText: "Roll back", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var result = await Api.PostAsync<ObjectStoreRollbackDto>($"api/repositories/{repository.Id}/object-store/rollback", new ObjectStoreRollbackRequestDto(to, preview));
+            if (preview)
+            {
+                _rollbackPreview = result;
+            }
+            else
+            {
+                Snackbar.Add(result.Summary, Severity.Success);
+                _rollback = null;
+                _rollbackPreview = null;
+                await LoadAsync();
+            }
         }
         catch (ApiException ex)
         {

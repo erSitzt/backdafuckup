@@ -56,7 +56,8 @@ public sealed partial class ApiIntegrationTests
         Assert.Equal((3, "compliance", 1), (created.Format, created.ObjectStore!.ObjectLockMode, created.ObjectStore.ImmutableDays));
 
         var before = DateTimeOffset.UtcNow;
-        var point = await BackUpImageAsync(client, "immutable-vm", System.Security.Cryptography.RandomNumberGenerator.GetBytes(2 << 20), configureJob: j => j with { Name = "Into immutable S3", RepositoryId = created.Id, RetentionPoints = 1 });
+        var image = System.Security.Cryptography.RandomNumberGenerator.GetBytes(2 << 20);
+        var point = await BackUpImageAsync(client, "immutable-vm", image, configureJob: j => j with { Name = "Into immutable S3", RepositoryId = created.Id, RetentionPoints = 1 });
         var stored = (await client.GetFromJsonAsync<RestorePointDto>($"/api/restore-points/{point.Id}", Ct))!;
         Assert.InRange(stored.ImmutableUntilUtc!.Value, before.AddDays(1), DateTimeOffset.UtcNow.AddDays(1).AddMinutes(1));
 
@@ -89,6 +90,8 @@ public sealed partial class ApiIntegrationTests
 
         // A plain delete there hides it (a delete marker): when the repository opens next, the alarm says so, the
         // restore point stays in the catalog, and its locked version is still there.
+        var beforeTheAttack = DateTimeOffset.UtcNow;
+        await Task.Delay(1500, Ct);
         await outside.DeleteAsync(manifest.Key, Ct);
         var manager = _factory!.Services.GetRequiredService<RepositoryManager>();
         await manager.CloseAsync(created.Id);
@@ -98,6 +101,20 @@ public sealed partial class ApiIntegrationTests
         Assert.Contains("Roll back", listed.LastError, StringComparison.Ordinal);
         Assert.Equal("Available", (await client.GetFromJsonAsync<RestorePointDto>($"/api/restore-points/{point.Id}", Ct))!.State);
         Assert.NotNull(await outside.TryGetVersionAsync(manifest.Key, version.VersionId, Ct));
+
+        // Rolled back to before the deletion: the preview says what comes back, the rollback brings it, the alarm is gone.
+        var future = await client.PostAsJsonAsync($"/api/repositories/{created.Id}/object-store/rollback", new ObjectStoreRollbackRequestDto(DateTimeOffset.UtcNow.AddHours(1), Preview: true), Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, future.StatusCode);
+        var preview = await Read<ObjectStoreRollbackDto>(client.PostAsJsonAsync($"/api/repositories/{created.Id}/object-store/rollback", new ObjectStoreRollbackRequestDto(beforeTheAttack, Preview: true), Ct));
+        Assert.Equal((true, 1, 1), (preview.Preview, preview.RestorePoints, preview.VersionsRemoved));
+        Assert.Null(await outside.HeadAsync(manifest.Key, Ct));
+        var rolled = await Read<ObjectStoreRollbackDto>(client.PostAsJsonAsync($"/api/repositories/{created.Id}/object-store/rollback", new ObjectStoreRollbackRequestDto(beforeTheAttack, Preview: false), Ct));
+        Assert.Equal((false, 1), (rolled.Preview, rolled.RestorePoints));
+        Assert.NotNull(await outside.HeadAsync(manifest.Key, Ct));
+        Assert.Null(manager.TryGetOpen(created.Id));
+        Assert.Equal(image, await ReadDiskAsync(point.Id));
+        listed = Assert.Single((await client.GetFromJsonAsync<List<RepositoryDto>>("/api/repositories", Ct))!, r => r.Id == created.Id);
+        Assert.DoesNotContain("are gone", listed.LastError ?? string.Empty, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -167,10 +184,27 @@ public sealed partial class ApiIntegrationTests
         var current = await StartAsync(old: false);
         var repository = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "Locked on the proxy", Path = "", HostProxyId = proxyId, ObjectStore = request }, Ct));
         Assert.Equal((3, "governance", 2), (repository.Format, repository.ObjectStore!.ObjectLockMode, repository.ObjectStore.ImmutableDays));
-        var point = await BackUpImageAsync(client, "lock-proxy-vm", System.Security.Cryptography.RandomNumberGenerator.GetBytes(1 << 20), configureJob: j => j with { Name = "Into the proxy's lock", RepositoryId = repository.Id });
+        var image = System.Security.Cryptography.RandomNumberGenerator.GetBytes(1 << 20);
+        var point = await BackUpImageAsync(client, "lock-proxy-vm", image, configureJob: j => j with { Name = "Into the proxy's lock", RepositoryId = repository.Id });
         var stored = (await client.GetFromJsonAsync<RestorePointDto>($"/api/restore-points/{point.Id}", Ct))!;
         Assert.InRange(stored.ImmutableUntilUtc!.Value, DateTimeOffset.UtcNow.AddDays(2).AddMinutes(-10), DateTimeOffset.UtcNow.AddDays(2).AddMinutes(1));
         Assert.Equal(HttpStatusCode.Conflict, (await client.DeleteAsync($"/api/restore-points/{point.Id}", Ct)).StatusCode);
+
+        // Deleted outside, rolled back by the proxy (which reaches the bucket): the restore point reads again through it.
+        var beforeTheAttack = DateTimeOffset.UtcNow;
+        await Task.Delay(1500, Ct);
+        await using (var outside = new S3ObjectStore(s3.Settings("bdfu-lock-proxy", "dmz")))
+        {
+            foreach (var manifest in await outside.ListAsync("restore-points/", Ct).Where(o => o.Key.EndsWith("/manifest.json", StringComparison.Ordinal)).ToListAsync(Ct))
+            {
+                await outside.DeleteAsync(manifest.Key, Ct);
+            }
+        }
+
+        var rolled = await Read<ObjectStoreRollbackDto>(client.PostAsJsonAsync($"/api/repositories/{repository.Id}/object-store/rollback", new ObjectStoreRollbackRequestDto(beforeTheAttack, Preview: false), Ct));
+        Assert.Equal((1, 1), (rolled.RestorePoints, rolled.VersionsRemoved));
+        Assert.Contains(log, l => l.Contains("Rolled back to", StringComparison.Ordinal));
+        Assert.Equal(image, await ReadDiskAsync(point.Id));
         await StopAsync(current);
 
         // Opened again through an agent from before S3 Object Lock: refused with the reason.

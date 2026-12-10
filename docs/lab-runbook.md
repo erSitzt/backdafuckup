@@ -452,6 +452,25 @@ Against an S3-compatible service of the lab (RustFS on a lab VM, its own certifi
 | S4 | Delete restore points there, run garbage collection after the safety window. | Packs nothing refers to are deleted in the bucket at once; partly used ones are repacked only from the set share and age on. |
 | S5 | An S3 repository held by the Linux test proxy (another prefix of the same bucket); a copy job of a lab job in the NAS repository on that proxy into it. | The proxy talks to S3; the copies run on the proxy; the server's connection to it carries no chunk data. |
 
+Encryption and S3 Object Lock (spec 2026-12-09-2316). S6 to S12 are taken by the scale-out section, so these go on from
+S13. A key of the key list for the encrypted ones; the lab RustFS gets a second bucket, made with Object Lock.
+
+| Check | Steps | Expected |
+|---|---|---|
+| S13 | Make a RustFS bucket with Object Lock, no default retention, and an access key whose policy lacks `s3:BypassGovernanceRetention`, `s3:PutBucketObjectLockConfiguration` and `s3:PutBucketVersioning`. Test it in the S3 form with *Immutable restore points* on; test the S1 bucket too. | The lock bucket: "S3 Object Lock on · versioning on · default retention none · clock n s off"; the S1 bucket: "not possible here: … no S3 Object Lock". Compliance cannot be added without the confirmation. |
+| S14 | An encrypted S3 repository with Object Lock (compliance, 1 day) on the server; a backup job of a lab VM into it, then an incremental. | Chips "encrypted (…)" and "immutable 1 days (compliance)"; the restore points show "immutable until" about a day ahead; *Delete restore point* is greyed out; the API answers 409. |
+| S15 | The same with governance, held by the Linux test proxy. | The proxy probes and creates it; its lease names the proxy; the restore points are locked as in S14. |
+| S16 | Look at the bucket with the service's client (`rc ls --versions` or `mc ls --versions`) and read objects. | Only `repo.json` is readable (the key's fingerprint, the lock); every other name is opaque, no VM name or plaintext in any object; `owner.json` and the index segments have one version each. |
+| S17 | Attack with the repository's access key: delete every object, overwrite some, delete versions by id, put a locked object of your own. | Deleting locked versions is refused (WORM); the next open raises the alarm on the repository row ("… restore point(s) the catalog knows are gone …, Roll back"); the restore points stay in the console. |
+| S18 | Change the access key; *Roll back…* to a time before S17: *Preview*, then *Roll back*. | The preview names how many restore points come back and the locked objects that stay; after it the repository opens (index rebuilt from the packs), the alarm is gone, a full verify passes, a file restore works. |
+| S19 | Retention with the 1-day lock: a job keeping 1 restore point, run twice within the day, and once after it. | The second run keeps the older point ("immutable until …, removed after that"); after the day it is removed; garbage collection deletes its packs only once their lock (a week longer) has ended. |
+| S20 | An encrypted repository on the server's disk and one on a proxy disk of each test proxy (Linux, Windows); a backup into each; look at the directories. | Opaque names, no plaintext; restores and the file browser work, on the Windows proxy as well. |
+| S21 | A copy job from a plain repository into an encrypted one (the way to encrypt old backups), and one from an encrypted into a plain one. | The copies arrive; the second warns that its copies are not encrypted. |
+| S22 | A tape job from an encrypted repository into a media pool without encryption. | The job warns; restoring from the tape works. |
+| S23 | A throwaway server (empty database): add the encrypted S3 repository with the key file, the encrypted local one with the passphrase only; full verify. | Each is refused with the key's fingerprint until its key is added; then its restore points are imported and the verify passes. |
+| S24 | An agent of the previous version on a test proxy: create an encrypted and a locked repository there, and open ones made by the current agent. | Refused on create and on open: "cannot … yet; update the agent". |
+| S25 | S13 and S14 against SILO (Object Lock only when a bucket is made). | As with RustFS. |
+
 ### E. Data path view
 
 The data path of running and finished sessions (session page: collapsed, *Stages*, *Networks*; the sessions list). Compare

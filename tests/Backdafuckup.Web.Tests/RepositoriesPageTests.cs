@@ -118,6 +118,47 @@ public sealed class RepositoriesPageTests : BunitContext
     }
 
     [Fact]
+    public void A_repository_with_object_lock_is_rolled_back_only_after_a_preview_of_the_same_time()
+    {
+        var id = Guid.NewGuid();
+        _api.Answers["api/repositories"] = new List<RepositoryDto>
+        {
+            new(id, "Locked", "ObjectStore", "s3://locked/site1", Guid.NewGuid(), 1 << 20, 3, 4, "Online", 0, null, 12, 48L << 30, null, 3, 64L << 20,
+                ObjectStore: new ObjectStoreInfoDto("https://s3.example.test", "eu-central-1", "locked", "site1", true, true, "SystemCa", [], "AKIDEXAMPLE", null, 0, 50)
+                {
+                    ObjectLockMode = "compliance", ImmutableDays = 30,
+                }),
+        };
+        var to = new DateTimeOffset(new DateTime(2026, 12, 1, 10, 30, 0, DateTimeKind.Local));
+        _api.Answers[$"api/repositories/{id}/object-store/rollback"] = new ObjectStoreRollbackDto(
+            to, true, 120, 4, 0, 1, 3, 2, ["restore-points/evil.json"], "Rolling back to 2026-12-01 09:30:00 UTC would bring back 2 restore point(s).");
+        TestAuth.SignedIn(Services, UserRoles.Administrator);
+        var menus = Render<MudPopoverProvider>();
+        var cut = Render<Repositories>();
+        cut.WaitForAssertion(() => Assert.Contains("Locked", cut.Markup, StringComparison.Ordinal));
+
+        cut.Find("button[aria-label='Actions for Locked']").Click();
+        menus.WaitForAssertion(() => Assert.Contains("Roll back…", menus.Markup, StringComparison.Ordinal));
+        menus.FindAll(".mud-menu-item").Single(i => i.TextContent.Trim() == "Roll back…").Click();
+        cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-testid=rollback-panel]")));
+        Assert.True(Button("Roll back", exact: true).HasAttribute("disabled"));
+
+        cut.Find("input[type=datetime-local]").Change("2026-12-01T10:30");
+        Button("Preview").Click();
+        cut.WaitForAssertion(() => Assert.Contains("would bring back 2 restore point(s)", cut.Find("[data-testid=rollback-preview]").TextContent, StringComparison.Ordinal));
+        Assert.Contains("restore-points/evil.json", cut.Find("[data-testid=rollback-preview]").TextContent, StringComparison.Ordinal);
+        Assert.Equal((to, true), (Assert.Single(_api.Rollbacks).To, _api.Rollbacks[0].Preview));
+        Assert.False(Button("Roll back", exact: true).HasAttribute("disabled"));
+
+        // Another time: preview again first.
+        cut.Find("input[type=datetime-local]").Change("2026-12-01T09:00");
+        cut.WaitForAssertion(() => Assert.True(Button("Roll back", exact: true).HasAttribute("disabled")));
+
+        AngleSharp.Dom.IElement Button(string text, bool exact = false) =>
+            cut.Find("[data-testid=rollback-panel]").QuerySelectorAll("button").Single(b => exact ? b.TextContent.Trim() == text : b.TextContent.Contains(text, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Each_kind_has_its_section_and_columns_and_the_filter_shows_a_kind_or_what_needs_a_look()
     {
         TestAuth.SignedIn(Services, UserRoles.Administrator);
@@ -179,12 +220,18 @@ public sealed class RepositoriesPageTests : BunitContext
 
         public List<ObjectStoreRequestDto> Probes { get; } = [];
 
+        public List<ObjectStoreRollbackRequestDto> Rollbacks { get; } = [];
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath.TrimStart('/');
             if (path == "api/repositories/object-store/probe")
             {
                 Probes.Add((await request.Content!.ReadFromJsonAsync<ObjectStoreRequestDto>(cancellationToken))!);
+            }
+            else if (path.EndsWith("/object-store/rollback", StringComparison.Ordinal))
+            {
+                Rollbacks.Add((await request.Content!.ReadFromJsonAsync<ObjectStoreRollbackRequestDto>(cancellationToken))!);
             }
 
             return Answers.TryGetValue(path, out var answer)

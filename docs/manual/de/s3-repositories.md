@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 12
-translated-from: 07c3cdae72ab
+translated-from: 84c02529255d
 ---
 # S3-Repositories
 
@@ -138,7 +138,32 @@ die Zeit, die Sie brauchen, um einen Angriff zu bemerken.
 **Wenn Restore-Points verschwinden:** Fehlen beim Öffnen des Repositorys Restore-Points im Bucket, die die Konsole
 kennt, hat sie jemand außerhalb von backdafuckup gelöscht. Die Zeile des Repositorys zeigt dazu einen Fehler, und die
 Restore-Points bleiben in der Konsole. Ihre gesperrten Versionen liegen weiter im Bucket. Ändern Sie sofort den
-Zugriffsschlüssel des Repositorys.
+Zugriffsschlüssel des Repositorys und [setzen Sie das Repository dann zurück](#roll-back).
+
+## Nach einem Angriff zurücksetzen {#roll-back}
+
+Wer den Zugriffsschlüssel des Repositorys hat, kann Objekte hinter Löschmarkern verstecken, sie mit neuen Versionen
+überschreiben und eigene Objekte hinzufügen. Die gesperrten Versionen bleiben. **Roll back** bringt den Ordner im Bucket
+auf den Stand eines Zeitpunkts, den Sie wählen:
+
+- Die Version jedes Objekts von diesem Zeitpunkt wird wieder die aktuelle. Neuere Versionen und Löschmarker werden
+  gelöscht. Wo eine neuere Version gesperrt ist, wird die Version von damals über sie zurückkopiert.
+- Objekte, die nach diesem Zeitpunkt geschrieben wurden, werden gelöscht oder, wo sie gesperrt sind, versteckt.
+- Der Index wird beim nächsten Öffnen des Repositorys aus den Pack-Dateien neu aufgebaut.
+
+Sie brauchen die Rolle Administrator.
+
+1. Ändern Sie den Zugriffsschlüssel des Repositorys beim Anbieter und tragen Sie den neuen unter
+   **Object storage settings…** ein.
+2. Öffnen Sie das Menü des Repositorys (**⋮**) und wählen Sie **Roll back…**.
+3. **Back to (local time):** ein Zeitpunkt nach dem letzten Backup, das Sie behalten wollen, und vor den Löschungen.
+4. Wählen Sie **Preview** und lesen Sie, was zurückkäme und was entfernt würde.
+5. Wählen Sie **Roll back** und bestätigen Sie.
+
+Setzen Sie zurück, wenn nichts das Repository nutzt: Solange ein Job, ein Restore oder ein Aufräumlauf es nutzt, wird
+das Zurücksetzen abgelehnt, und bis es endet, bleibt das Repository geschlossen. Auf einem Proxy setzt der Proxy zurück.
+Backups, die nach dem gewählten Zeitpunkt geschrieben wurden, werden ebenfalls entfernt, sofern sie nicht gesperrt sind;
+wählen Sie den Zeitpunkt sorgfältig.
 
 ## Die Einstellungen eines S3-Repositorys ändern {#change-the-settings-of-an-s3-repository}
 

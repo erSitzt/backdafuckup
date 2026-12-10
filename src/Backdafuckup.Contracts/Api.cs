@@ -310,6 +310,13 @@ public sealed record ObjectStoreRequestDto
 /// "Unreachable" or "Denied" (see the message).
 /// </summary>
 /// <param name="HeldBy">The installation that holds the repository there now (its lease is fresh), if another.</param>
+/// <summary>A rollback of a repository with S3 Object Lock to how its bucket was at <paramref name="To"/>; a preview changes nothing.</summary>
+public sealed record ObjectStoreRollbackRequestDto(DateTimeOffset To, bool Preview);
+
+/// <summary>What a rollback did, or (a preview) would do: objects back as they were, newer versions deleted, newer locked objects hidden.</summary>
+public sealed record ObjectStoreRollbackDto(
+    DateTimeOffset To, bool Preview, int Objects, int Restored, int CopiedBack, int Hidden, int VersionsRemoved, int RestorePoints, IReadOnlyList<string> Locked, string Summary);
+
 public sealed record ObjectStoreProbeDto(string State, string Message, CertificateDto? Certificate, Guid? RepositoryId = null, int? ChunkSizeKiB = null, string? HeldBy = null)
 {
     /// <summary>For "Repository": the fingerprint of the key it is encrypted with; null: not encrypted.</summary>
