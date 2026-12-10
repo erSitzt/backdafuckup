@@ -96,6 +96,7 @@
   - Spec `2026-11-18-1713-vsphere-provider`: snapshots and CBT through the vim25 Web Services API; disk data read and written through a Linux HotAdd proxy VM (`ReconfigVM_Task`); guest processing with our agent or VMware Tools quiescing; agent install through guest operations; restore and quick rollback (only the changed blocks written back)
   - Spec `2026-11-18-1713-vsphere-instant-recovery`: run a VM directly from a restore point over an NFS datastore served by the backup server, then Storage vMotion or discard
   - ExportSnapshot / ImportVApp: not planned for now (user decision 2026-11-18)
+  - Spec `2026-12-10-1653-vsphere-without-hotadd-proxy-vm` (user request 2026-12-10, in progress): a reader over the public datastore HTTP interface (`/folder` with Range requests), so that VMs are backed up without storage access and without a proxy VM and the VMFS reader gets an anchor that is not HotAdd; and proxy VMs the server deploys, updates and removes itself (kept or per run, Debian based), for HotAdd speed and restores
   - Requires a paid vSphere licence on the customer side, since free ESXi blocks backup APIs
 - **Hyper-V support:** back up and restore Hyper-V VMs
 - **Storage snapshots for vSphere and Hyper-V:**
