@@ -35,6 +35,11 @@ proxy VMs that the server deploys, updates and removes in the vCenter itself.
   and not the default yet.
 - **No ImportVApp:** the template VM is created with `CreateVM_Task` and its disk uploaded by datastore HTTP PUT, the
   same interface the reader uses.
+- **Spike S1 (2026-12-10):** the ESXi host does not serve the disk of a running VM over `/folder`, not even the base frozen
+  under a snapshot (HTTP 500); powered-off VMs read at up to 111 MB/s with 8 connections; service tickets are single-use.
+  **User decision after S1:** managed proxy VMs are the main path; datastore HTTP stays for the template upload and, as an
+  optional last task, for powered-off VMs. The VMFS reader's anchor stays HotAdd, through a managed proxy when the job has
+  no HotAdd proxy of its own.
 - **Restores** are not done over datastore HTTP (whole-disk PUT only); they use HotAdd through a managed proxy.
 - **Spikes first** in the vCenter test folder: whether `/folder` serves the frozen disk of a running VM, whether one
   service ticket serves many Range requests (that decides whether a proxy can read it itself), throughput, and the

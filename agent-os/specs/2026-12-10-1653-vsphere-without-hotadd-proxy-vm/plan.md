@@ -1,4 +1,4 @@
-# Plan: vSphere without a HotAdd proxy VM — datastore HTTP reader and managed proxy VMs
+# Plan: vSphere without a HotAdd proxy VM — managed proxy VMs (datastore HTTP only where it works)
 
 ## Context
 
@@ -8,52 +8,38 @@ Every vSphere disk read goes through HotAdd today. That needs a Linux proxy VM i
 
 A commercial product solves this with VDDK's network mode (NFC over TCP 902). Our integration policy rules that out, because VDDK is gated and NFC is undocumented.
 
-User decisions (2026-12-10):
+User decisions (2026-12-10; the last one after spike S1):
 - Build **both** in one spec.
   - A **datastore HTTP reader**: the public `/folder` interface with Range requests. It needs no VM.
   - **Managed proxy VMs** that the server deploys in the vCenter itself.
 - The lifecycle of a managed proxy is **selectable per vCenter connection**: kept and managed, or deployed and removed per run.
 - Image: **Debian for both phases** (decided after looking at Canonical's IP policy: a redistributed modified Ubuntu needs Canonical's approval or removed marks and rebuilt binaries; Debian only forbids its name in product names). First the **official Debian cloud image**, downloaded and set up at the customer's site. An **own appliance on Debian is prepared** but not used yet. Alpine was considered: smaller, but musl and OpenRC would need a second agent build and init integration.
 
+- **After S1: managed proxy VMs are the main path** (user, 2026-12-10). The ESXi host does not serve the disk of a running VM over `/folder`, not even the base frozen under a snapshot, so a backup of running VMs without any VM is not possible on public interfaces. Datastore HTTP stays for the template upload and, later, for powered-off VMs.
+
 ## Design
 
-### A. Datastore HTTP reader (transport `datastore-http`)
-- **What it reads:** the file frozen under the backup snapshot, which is `VSphereSnapshotDisk.FileName` (`VSphereBackupSession.cs:679-700`).
-  - Its descriptor (VMDK text, a public format) gives the extent, the `-flat.vmdk`.
-  - Range GETs read only the CBT extents. `FullAllocated` `"*"` already limits a first backup to the allocated areas (`VSphereBackupSession.cs:346-375`).
-- **Refused for now, with the reason in the log:**
-  - a frozen file that is a delta, i.e. the VM has snapshots of its own;
-  - vSAN and vVols datastores;
-  - encrypted disks;
-  - RDM disks.
+### A. Datastore HTTP (`/folder`): what spike S1 found
+- **Running VMs: no.** The host answers HTTP 500 for the flat file of a running VM, with or without a snapshot: it sends the
+  `Content-Range` header, then fails, with an empty body. The running VM holds the frozen base open; vCenter's own
+  `/folder` fails the same way. Small files of the same VM (descriptor, `vmware.log`) read fine.
+- **Powered-off VMs: yes.** 206 with Range and the GPT header where it belongs. One connection 36 MB/s, 4 connections
+  95 MB/s, 8 connections 111 MB/s (8 MiB requests; the test client's 1 GbE link was the limit).
+- **Tickets are single-use.** `AcquireGenericServiceTicket` (fields in the order `method`, `url`) gives a ticket for one
+  request; a second request with it gets 401, and the host sets no session cookie. A new ticket costs about 28 ms against
+  vCenter, and a kept-alive connection takes the next request with a new ticket. On the host, `dcPath` is
+  `ha-datacenter`; the ticket's `sslThumbprint` (SHA-1) pins the host.
+- **Consequences:** no transport for running VMs over `/folder`, and no reading of `/folder` by a proxy (stage 4). What
+  stays: the template upload in C (a PUT of a new, unlocked disk, a ticket with `httpPut`), and, as the last and optional
+  task, a `datastore-http` reader for powered-off VMs on the server (a ticket per request, Range reads of CBT extents).
 
-  These disks are read by HotAdd, through an existing proxy or a managed one.
-- **Endpoint:** the ESXi host directly, at `https://<host>/folder/<path>?dcPath=<dc>&dsName=<ds>`.
-  - The ticket comes from `SessionManager.AcquireGenericServiceTicket`, a public vim25 call.
-  - The host pin comes from `HostSystem.config.certificate`. Reuse `VSphereProvider.CreateHostHandler` and `VSphereInventory.GetHostPinsAsync`, the precedent in `VSphereGuestOperations.UploadFileAsync`.
-  - Fallback: vCenter's own `/folder` with the session cookie, which needs a new send on `VimTransport`.
-  - The datacenter of the datastore comes from `VSphereRestoreSession.DatastoreAsync` (564-583), moved to a shared helper.
-- **Reader:** `DatastoreHttpReader : IDiskReader` with N connections (job setting, default 4, at most 8) and bounded in-flight requests.
-  - It backs off on 503/429, because ESXi throttles heavy clients.
-  - It checks that the size matches the disk capacity.
-- **Choice in `VSphereBackupSession.OpenReaderAsync`:** it evaluates `options.Transport`, which vSphere ignores today.
-  - New `DiskTransportMode` values `HotAddOnly` and `DatastoreHttpOnly`.
-  - `Automatic` means HotAdd when a usable proxy exists or can be deployed (C), otherwise datastore HTTP.
-  - The job editor shows a transport choice for vSphere: Automatic, HotAdd, Network (datastore HTTP).
-- **Release:** `ReleaseSnapshotAsync` → `CloseReadersAsync` must close datastore HTTP readers too. Removing the snapshot consolidates into the frozen file.
-- **Data path:** a network transport. The name must not start with `hotadd` (`DataPathInterfaces.OverNetwork`). Endpoints are the host's management IP and the reader's card.
-- **Read by the proxy itself (stage 4):** only if spike S1 shows that one ticket serves many Range requests.
-  - New `DirectSourceKinds.DatastoreHttp` with URL, ticket and host pin, but never the session cookie.
-  - Capability `datastore-http-v1`.
-  - `ProxyDirectDiskBackup.OpenDatastoreHttpAsync` follows `OpenNbdAsync` (131-172).
-  - On failure the proxy throws `DirectSourceUnavailableException`, and the server reads instead.
-  - If tickets are single-use, the server reads.
-- **Restore:** not over this path, because `/folder` PUT writes only whole disks of powered-off VMs. Restores use HotAdd, with managed proxies from C.
-
-### B. Trust anchor of the VMFS reader without HotAdd
-- **No change to the VMFS code.** Verify mode (`ArraySnapshotService.cs:221`) and the refused first backup (`BackupSessionRunner.cs:1379-1383`) both call `backup.OpenReaderAsync`. With A, that call picks datastore HTTP when no HotAdd proxy is there.
-- **The anchor stays independent.** Datastore HTTP reads through the ESXi host's own file layer, not through our VMFS parser.
-- **Texts change back.** Remove "needs a HotAdd proxy as well" from today's error text (`VSphereBackupSession.cs:511-514`) and from `storage-snapshots.md`. Instead, say which path read the first backup.
+### B. Trust anchor of the VMFS reader: HotAdd through a managed proxy
+- **No change to the VMFS code.** Verify mode (`ArraySnapshotService.cs:221`) and the refused first backup
+  (`BackupSessionRunner.cs:1379-1383`) call `backup.OpenReaderAsync`, which reads by HotAdd.
+- **A storage-snapshot job without a HotAdd proxy** gets a managed proxy for the disk's first backup and for verify mode,
+  when managed proxies are on for its vCenter connection. The later runs read through the SAN proxy as before.
+- **Texts:** the error text (`VSphereBackupSession.cs:511-514`) and `storage-snapshots.md` name both ways: add a HotAdd
+  proxy to the job, or turn on managed proxies for the vCenter connection.
 
 ### C. Managed proxy VMs
 - **Settings per vCenter connection** (new entity fields plus migration, API, and the connection's console page):
@@ -82,6 +68,7 @@ User decisions (2026-12-10):
   - `VSphereHotAdd.ResolveAsync` and `HotAddSlots.Choose` see managed proxies like any other.
   - When no usable proxy can see the VM's datastores, the session asks the manager for one in that cluster and waits for it to enroll, with a timeout and a message.
   - The managed proxy sends to the repository holder directly (stage 5) or to the server.
+  - A storage-snapshot job's first backup and verify mode get one the same way (B).
   - Restores and quick rollback get one the same way.
 - **Hardening:**
   - no password login;
@@ -117,7 +104,8 @@ Add a roadmap entry "in progress". Commit.
 
 ### Task 2: P0 spikes in the lab
 Only in the vCenter test folder and resource pool, and only after asking first.
-- **S1, datastore HTTP on the running lab vSphere VM:**
+- **S1, datastore HTTP on the running lab vSphere VM** (done 2026-12-10; results in A: running VMs are refused, so the
+  reader and the HotAdd comparison were dropped):
   - Take a snapshot.
   - Read Range regions of the frozen flat file from the ESXi host with a generic service ticket. Compare them with the same regions read by HotAdd on the Linux test proxy.
   - Measure 1/4/8 connections.
@@ -131,50 +119,50 @@ Only in the vCenter test folder and resource pool, and only after asking first.
   - Install the agent with a token and let it enroll.
   - Do one HotAdd backup with it.
   - Remove it again.
-- Record the results in the spec. They decide whether the proxy can read datastore HTTP itself, in A.
+- Record the results in the spec.
 
-### Task 3: P1, datastore HTTP reader on the server
-- **vim25 additions:** `AcquireGenericServiceTicket` and a send for vCenter `/folder`.
-- **Reader code:** the shared datacenter helper, the descriptor parser (flat extent only) and `DatastoreHttpReader`.
-- **Session selection:** the transport choice in `OpenReaderAsync`, the refusals, closing the reader on release, the data path, telemetry and the job transport select for vSphere.
-- **Tests:**
-  - a fake ESXi `/folder` in `FakeVsphereLab` with Range, tickets and 503;
-  - a full and a CBT incremental backup without any HotAdd proxy;
-  - a delta disk refused to HotAdd;
-  - vSAN refused;
-  - a throttle retry.
+### Task 3: P1, managed proxy VMs
+- Settings per vCenter connection, migration and API, the privilege check.
+- vim25 additions: `AcquireGenericServiceTicket` (`httpPut`), `CreateVM_Task`, `CloneVM_Task` with `extraConfig`,
+  `ReconfigVM_Task` (disk extend), `MarkAsTemplate`, `Destroy_Task` for our own marked VMs only.
+- The image store: Debian cloud image download with checksum (and signature, per S2) check, or upload; the template
+  upload by datastore HTTP PUT with the host pin.
+- Deploy, enroll and mark; ledger and cleanup; lifecycle Kept and Per run with reference count and grace time.
+- On-demand use: `VSphereHotAdd.ResolveAsync` asks for a managed proxy when no usable one sees the VM's datastores, in
+  backup, restore and quick rollback.
+- Tests with a fake vCenter: CreateVM, datastore PUT, CloneVM and guestinfo in `FakeVsphereLab`, and a fake enrollment.
 
-### Task 4: P2, trust anchor without HotAdd
-- A storage-snapshot job with only a SAN proxy:
-  - the first backup comes over datastore HTTP;
-  - verify mode compares against datastore HTTP;
-  - the second backup is array-vmfs-direct.
-- Add the missing VMFS verify-mismatch test (trip, then reset).
-- Update the texts and the manual.
+### Task 4: P2, trust anchor through a managed proxy
+- A storage-snapshot job with only a SAN proxy and managed proxies on: the first backup comes by HotAdd through a
+  managed proxy, verify mode compares against it, the second backup is array-vmfs-direct.
+- Without managed proxies: the message names both ways.
+- Add the missing VMFS verify-mismatch test (trip, then reset). Update the texts and the manual.
 
-### Task 5: P3, the proxy reads datastore HTTP itself
-Only if S1 allows it. `DirectSourceKinds.DatastoreHttp`, capability `datastore-http-v1`, the agent branch, fallback to the server; tests in `ProxyDirectDiskBackupTests` and `ApiIntegrationTests.DirectSources`.
+### Task 5: P3, own appliance prepared
+`IProxyImageSource.ApplianceImage` (Debian based), the `deploy/appliance` build script, the OVF writer with a test, and a
+CI artifact job. Not part of releases.
 
-### Task 6: P4, managed proxy VMs
-- Settings, migration and API, the privilege check.
-- The image store with download, signature check and upload; template import.
-- Deploy, enroll and mark; ledger and cleanup; lifecycle Kept and Per run with reference count; on-demand use in backup, restore and rollback.
-- Tests use a fake vCenter: CreateVM, datastore PUT, CloneVM and guestinfo in `FakeVsphereLab`, and a fake enrollment.
+### Task 6: P4, console and manual
+- **Console:** vSphere connection page (managed proxies section with test and remove), proxies list shows "managed",
+  field hints and page help.
+- **Manual, EN and DE:** `vsphere.md`, `proxies.md`, `storage-snapshots.md`, glossary, and the permissions list for the
+  vCenter role.
 
-### Task 7: P5, own appliance prepared
-`IProxyImageSource.ApplianceImage` (Debian based), the `deploy/appliance` build script, the OVF writer with a test, and a CI artifact job. Not part of releases.
-
-### Task 8: P6, console and manual
-- **Console:** vSphere connection page (managed proxies section with test and remove), job editor transport choice, proxies list shows "managed", field hints and page help.
-- **Manual, EN and DE:** `vsphere.md`, `proxies.md`, `storage-snapshots.md`, glossary, and the permissions list for the vCenter role.
-
-### Task 9: P7, lab and wrap-up
-- New lab runbook rows: datastore HTTP full and incremental; delta refused; trust anchor with only a SAN proxy (the PR12 jobs, without the Linux test proxy); managed proxy Kept and Per run; restore through a managed proxy; crash cleanup.
+### Task 7: P5, lab and wrap-up
+- New lab runbook rows: managed proxy Kept and Per run; backup and restore through a managed proxy; trust anchor with
+  only a SAN proxy (the PR12 jobs, without the Linux test proxy); crash cleanup.
 - Full suite, scan, commit, push, CI, deploy when idle, memory, roadmap "done".
 
+### Task 8: P6, optional: datastore HTTP reader for powered-off VMs
+Only after the rest, if still wanted: `DatastoreHttpReader` on the server (ticket per request, Range reads of CBT
+extents, descriptor parser for the flat extent, refusal of running VMs, deltas, vSAN/vVols, encrypted and RDM disks),
+transport `datastore-http`, a fake ESXi `/folder` in `FakeVsphereLab`, and a lab row.
+
 ## Verification
-- **Unit and integration tests** per phase, with the fake vCenter and ESXi `/folder`, the fake VMFS reader and fake enrollment.
+- **Unit and integration tests** per phase, with the fake vCenter (CreateVM, CloneVM, datastore PUT), the fake VMFS reader
+  and fake enrollment.
 - **Full suite** via `scripts/test.sh`; CI green on Linux, Windows and integration.
 - **Live, in the vCenter test folder only:**
-  - The PR12 vSphere job runs with only the production SAN proxy. Its first backup comes over datastore HTTP, and verify mode compares against it.
-  - A managed proxy is deployed, backs up, restores and is removed again.
+  - A managed proxy is deployed, backs up, restores and is removed again; Kept and Per run.
+  - The PR12 vSphere job runs with only the production SAN proxy and managed proxies on: its first backup comes through
+    a managed proxy, and verify mode compares against it.
