@@ -32,6 +32,10 @@ public static class RemoteJson
             {
                 Id = required.RepositoryId, Location = required.Location, Encryption = required.Encryption,
             },
+            RepositoryTamperedException tampered => new RemoteError(nameof(RepositoryTamperedException), exception.Message)
+            {
+                Id = tampered.RepositoryId, Location = tampered.Location, Until = tampered.ChangedUtc, What = tampered.Deleted ? "deleted" : "overwritten",
+            },
             RepositoryKeyMismatchException mismatch => new RemoteError(nameof(RepositoryKeyMismatchException), exception.Message)
             {
                 Id = mismatch.RepositoryId, Location = mismatch.Location,
@@ -58,6 +62,7 @@ public static class RemoteJson
             nameof(ChunkMissingException) when error.Chunk is { } chunk => new ChunkMissingException(ChunkIds.FromHex(chunk), detail: error.Message),
             nameof(RepositoryKeyRequiredException) when error is { Id: { } id, Encryption: { } encryption } => new RepositoryKeyRequiredException(id, error.Location ?? "?", encryption),
             nameof(RepositoryKeyMismatchException) when error is { Id: { } id, Encryption: { } encryption } => new RepositoryKeyMismatchException(id, error.Location ?? "?", encryption.Fingerprint),
+            nameof(RepositoryTamperedException) when error is { Id: { } id, Until: { } changed } => new RepositoryTamperedException(error.Location ?? "?", id, changed, error.What == "deleted"),
             nameof(InvalidOperationException) => new InvalidOperationException(error.Message),
             nameof(ArgumentException) => new ArgumentException(error.Message),
             nameof(InvalidDataException) => new InvalidDataException(error.Message),

@@ -677,6 +677,10 @@ public static class InfrastructureEndpoints
                 {
                     await manager.GetAsync(id, ct);
                 }
+                catch (RepositoryUnavailableException ex) when (ex.InnerException is RepositoryTamperedException tampered && tampered.RepositoryId == entity.RepositoryUuid)
+                {
+                    // Found there, attacked: the new keys stay (changing them is the first thing to do), the rollback follows.
+                }
                 catch (Exception ex) when (ex is IOException or InvalidOperationException or KeyNotFoundException)
                 {
                     await manager.CloseOnProxyAsync(id, holder, ct);
@@ -688,9 +692,10 @@ public static class InfrastructureEndpoints
                 return Results.Ok(entity.ToDto(0, 0, RepositoryDescriptor.PackFormatVersion, settings.PackTargetSize));
             }
 
-            // Another place must hold this very repository (moved with the data, a new endpoint name, new keys).
+            // Another place must hold this very repository (moved with the data, a new endpoint name, new keys); attacked
+            // there, its keys can be changed before it is rolled back.
             var probe = await objectStores.ProbeAsync(settings, request.AccessKey, secret, ct);
-            if (probe.State != "Repository" || probe.RepositoryId != entity.RepositoryUuid)
+            if (probe.State is not ("Repository" or "Attacked") || probe.RepositoryId != entity.RepositoryUuid)
             {
                 return Results.Problem(
                     probe.State == "Repository" ? $"{settings.Bucket}/{settings.Prefix} holds another repository ({probe.RepositoryId}), not {entity.Name}." : probe.Message,

@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 12
-translated-from: 84c02529255d
+translated-from: fb61b28f98b3
 ---
 # S3-Repositories
 
@@ -88,6 +88,7 @@ Repository anlegt oder öffnet.
 | Der Ordner ist leer | Dort wird ein neues Repository angelegt. |
 | Der Ordner enthält ein Repository | Es wird hinzugefügt, und seine Restore-Points werden importiert. |
 | Der Ordner enthält andere Objekte | Er wird abgelehnt. Wählen Sie einen anderen Ordner. |
+| Der Ordner enthält ein angegriffenes Repository | Seine `repo.json` wurde gelöscht oder überschrieben, während eine frühere Version erhalten ist. Dort wird nichts angelegt oder hinzugefügt: [setzen Sie das Repository zurück](#roll-back). |
 | Das Zertifikat ist nicht vertrauenswürdig | Prüfen Sie das Zertifikat, das das Ergebnis zeigt, und wählen Sie dann **Pin this key**. Das schaltet **Trust a pinned certificate key** ein und füllt **SHA-256 of the certificate's public key** aus. |
 | Eine andere Installation verwendet das Repository | Haken Sie **Take it over from …** nur an, wenn diese Installation es nicht mehr verwendet. |
 | S3 Object Lock | Eine Zeile zeigt, ob der Bucket Object Lock und Versionierung hat, seine Standard-Aufbewahrung und wie weit die Uhren von Server und Dienst auseinanderliegen. Mit **Immutable restore points** sagt das Ergebnis außerdem, warum sie in diesem Bucket nicht möglich sind. |
@@ -140,6 +141,9 @@ kennt, hat sie jemand außerhalb von backdafuckup gelöscht. Die Zeile des Repos
 Restore-Points bleiben in der Konsole. Ihre gesperrten Versionen liegen weiter im Bucket. Ändern Sie sofort den
 Zugriffsschlüssel des Repositorys und [setzen Sie das Repository dann zurück](#roll-back).
 
+Wurde auch die `repo.json` des Repositorys gelöscht oder überschrieben, öffnet es sich nicht. Seine Zeile sagt, dass es
+angegriffen aussieht und seit wann, nach der Uhr des Dienstes. Setzen Sie es auf einen Zeitpunkt davor zurück.
+
 ## Nach einem Angriff zurücksetzen {#roll-back}
 
 Wer den Zugriffsschlüssel des Repositorys hat, kann Objekte hinter Löschmarkern verstecken, sie mit neuen Versionen
@@ -154,7 +158,7 @@ auf den Stand eines Zeitpunkts, den Sie wählen:
 Sie brauchen die Rolle Administrator.
 
 1. Ändern Sie den Zugriffsschlüssel des Repositorys beim Anbieter und tragen Sie den neuen unter
-   **Object storage settings…** ein.
+   **Object storage settings…** ein. Das geht auch, solange das Repository angegriffen ist.
 2. Öffnen Sie das Menü des Repositorys (**⋮**) und wählen Sie **Roll back…**.
 3. **Back to (local time):** ein Zeitpunkt nach dem letzten Backup, das Sie behalten wollen, und vor den Löschungen.
 4. Wählen Sie **Preview** und lesen Sie, was zurückkäme und was entfernt würde.

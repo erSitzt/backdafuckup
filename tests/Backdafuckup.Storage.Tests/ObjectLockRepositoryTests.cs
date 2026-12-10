@@ -229,6 +229,55 @@ public sealed class ObjectLockRepositoryTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task An_open_after_repo_json_was_overwritten_or_deleted_names_the_attack_and_when_it_began()
+    {
+        var store = NewStore();
+        var repo = await CreateAsync(store);
+        var id = await BackupAsync(repo, "vm-1", RandomNumberGenerator.GetBytes(ChunkSize * 3));
+        await CloseAsync(repo);
+        var repositoryId = System.Text.Json.JsonSerializer.Deserialize(store.Get(LocalDirectoryRepository.DescriptorFileName), CoreJsonContext.Default.RepositoryDescriptor)!.RepositoryId;
+        Assert.Null(await ObjectStoreRepository.FindHiddenAsync(store.Reopen(), Ct));
+        _time.Advance(TimeSpan.FromMinutes(30));
+        var before = _time.GetUtcNow();
+        _time.Advance(TimeSpan.FromMinutes(30));
+
+        // Overwritten: the open names the attack, the repository its kept version belongs to, and when it began.
+        var attacker = store.Reopen();
+        var overwritten = _time.GetUtcNow();
+        await attacker.PutAsync(LocalDirectoryRepository.DescriptorFileName, Encoding.UTF8.GetBytes("encrypted by somebody else"), ifAbsent: false, Ct);
+        var tampered = await Assert.ThrowsAsync<RepositoryTamperedException>(() => OpenAsync(attacker.Reopen(), "cache-1", takeOver: true));
+        Assert.Equal((repositoryId, overwritten, false), (tampered.RepositoryId, tampered.ChangedUtc, tampered.Deleted));
+        Assert.Contains("overwritten at the provider", tampered.Message, StringComparison.Ordinal);
+        Assert.Contains("Roll back", tampered.Message, StringComparison.Ordinal);
+
+        // Then deleted as well: still since the first change; and the same across a proxy connection.
+        _time.Advance(TimeSpan.FromMinutes(1));
+        await attacker.DeleteAsync(LocalDirectoryRepository.DescriptorFileName, Ct);
+        tampered = await Assert.ThrowsAsync<RepositoryTamperedException>(() => OpenAsync(attacker.Reopen(), "cache-2", takeOver: true));
+        Assert.Equal((repositoryId, overwritten, true), (tampered.RepositoryId, tampered.ChangedUtc, tampered.Deleted));
+        var across = Assert.IsType<RepositoryTamperedException>(Remote.RemoteJson.ToException(Remote.RemoteJson.FromException(tampered)));
+        Assert.Equal((tampered.Message, repositoryId, overwritten, true), (across.Message, across.RepositoryId, across.ChangedUtc, across.Deleted));
+
+        // Nothing new is created over it.
+        var replaced = await Assert.ThrowsAsync<InvalidOperationException>(() => ObjectStoreRepository.CreateAsync(
+            attacker.Reopen(), Path.Combine(_root, "cache-new"), new ObjectStoreOptions { OwnerId = Guid.NewGuid(), OwnerName = "test" }, Ct, ChunkSize, 3, _time));
+        Assert.Contains("roll that repository back", replaced.Message, StringComparison.Ordinal);
+
+        // Rolled back, it opens again.
+        await ObjectStoreRollback.RunAsync(attacker, before, preview: false, Ct, _time);
+        var restored = await OpenAsync(attacker.Reopen(), "cache-3", takeOver: true);
+        Assert.Contains(await restored.ListRestorePointsAsync(Ct).ToListAsync(Ct), p => p.RestorePointId == id);
+        await CloseAsync(restored);
+
+        // Without versions a missing repo.json is just that.
+        var plain = new FakeObjectStore(_time);
+        var missing = await Assert.ThrowsAsync<InvalidOperationException>(() => ObjectStoreRepository.OpenAsync(
+            plain, Path.Combine(_root, "cache-plain"), new ObjectStoreOptions { OwnerId = Guid.NewGuid(), OwnerName = "test" }, Ct, _time));
+        Assert.IsNotType<RepositoryTamperedException>(missing);
+        Assert.Contains("is not a backup repository", missing.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_rollback_needs_versions_and_object_lock_and_a_time_in_the_past()
     {
         var plain = new FakeObjectStore(_time);

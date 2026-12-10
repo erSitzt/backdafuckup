@@ -1,3 +1,5 @@
+using Backdafuckup.Core.Repository;
+
 namespace Backdafuckup.Storage;
 
 /// <summary>An object of an object store; its key is relative to the store's prefix.</summary>
@@ -128,6 +130,32 @@ public sealed class RepositoryInUseException(string location, string owner, Date
 
     public DateTimeOffset HeartbeatUtc { get; } = heartbeatUtc;
 }
+
+/// <summary>
+/// The repository's repo.json was deleted or overwritten at the provider while an earlier version of it is kept there
+/// (a bucket with versions, as with S3 Object Lock): it looks attacked, and a rollback to before <see cref="ChangedUtc"/>
+/// brings it back.
+/// </summary>
+public sealed class RepositoryTamperedException(string location, Guid repositoryId, DateTimeOffset changedUtc, bool deleted)
+    : InvalidOperationException(
+        $"repo.json of {location} was {(deleted ? "deleted" : "overwritten")} at the provider at {changedUtc:yyyy-MM-dd HH:mm:ss} UTC (the service's clock), " +
+        "while its earlier version is kept there: the repository looks attacked. Roll it back to a time before that " +
+        "(Repositories, the repository's menu, Roll back), and change its access keys.")
+{
+    public string Location { get; } = location;
+
+    /// <summary>The repository the kept version of repo.json names.</summary>
+    public Guid RepositoryId { get; } = repositoryId;
+
+    /// <summary>When repo.json was first changed after its kept version (on the service's clock).</summary>
+    public DateTimeOffset ChangedUtc { get; } = changedUtc;
+
+    /// <summary>Deleted (a delete marker on top); otherwise overwritten.</summary>
+    public bool Deleted { get; } = deleted;
+}
+
+/// <summary>A repository whose repo.json is hidden or overwritten: its last good descriptor, and when that was changed.</summary>
+public sealed record HiddenRepository(RepositoryDescriptor Descriptor, DateTimeOffset ChangedUtc, bool Deleted);
 
 /// <summary>How this installation holds a repository on object storage.</summary>
 public sealed record ObjectStoreOptions

@@ -521,6 +521,13 @@ public sealed class RepositoryManager(
         {
             throw new RepositoryUnavailableException($"{what}: {ex.Message}");
         }
+        catch (RepositoryTamperedException ex)
+        {
+            // Its repo.json deleted or overwritten at the provider: the alarm, as for restore points gone from there.
+            _alarms[entity.Id] = ex.Message;
+            logger.LogError("Repository {Name}: {Alarm}", entity.Name, ex.Message);
+            throw new RepositoryUnavailableException($"{what}: {ex.Message}", ex);
+        }
     }
 
     /// <summary>
@@ -598,7 +605,8 @@ public sealed class RepositoryManager(
             {
                 await remote.EnsureOpenAsync(CancellationToken.None).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException or KeyNotFoundException && ex is not (RepositoryKeyRequiredException or RepositoryKeyMismatchException))
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or KeyNotFoundException
+                && ex is not (RepositoryKeyRequiredException or RepositoryKeyMismatchException or RepositoryTamperedException))
             {
                 throw new RepositoryUnavailableException($"{entity.Name} on proxy {proxyName} ({entity.Path}) cannot be reached: {ex.Message}");
             }
@@ -628,7 +636,7 @@ public sealed class RepositoryManager(
                 repository = await stores.OpenAsync(entity, credential, CancellationToken.None, key: key).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or NotSupportedException or System.Security.Cryptography.CryptographicException
-                && ex is not (RepositoryKeyRequiredException or RepositoryKeyMismatchException))
+                && ex is not (RepositoryKeyRequiredException or RepositoryKeyMismatchException or RepositoryTamperedException))
             {
                 throw new RepositoryUnavailableException($"{entity.Name} ({entity.Path}) cannot be opened: {ex.Message}");
             }
@@ -667,7 +675,7 @@ public sealed class RepositoryManager(
 }
 
 /// <summary>A repository (an extent) that cannot be used now: in maintenance or offline. The message names it and why.</summary>
-public sealed class RepositoryUnavailableException(string message) : IOException(message);
+public sealed class RepositoryUnavailableException(string message, Exception? inner = null) : IOException(message, inner);
 
 /// <summary>Running sessions of this process and their cancellation sources (Stop button).</summary>
 public sealed class RunningSessions

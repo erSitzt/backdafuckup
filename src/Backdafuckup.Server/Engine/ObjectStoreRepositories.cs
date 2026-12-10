@@ -178,6 +178,23 @@ public sealed class ObjectStoreRepositories(ServerPaths paths, CredentialProtect
                 ObjectLockProblem = lockProblem,
             };
 
+            // A repository whose repo.json was deleted or overwritten while its earlier version is kept (an attack on one
+            // with S3 Object Lock): it comes back with a rollback, not by adding or creating anything here.
+            if (lockState?.VersioningEnabled == true && !await DescriptorReadableAsync(store, cancellationToken).ConfigureAwait(false)
+                && await ObjectStoreRepository.FindHiddenAsync(store, cancellationToken).ConfigureAwait(false) is { } hidden)
+            {
+                return WithLock(new ObjectStoreProbeDto(
+                    "Attacked",
+                    $"{s3.Location} holds a repository (created {hidden.Descriptor.CreatedUtc:yyyy-MM-dd}) whose repo.json was {(hidden.Deleted ? "deleted" : "overwritten")} " +
+                    $"at {hidden.ChangedUtc:yyyy-MM-dd HH:mm:ss} UTC, while its earlier version is kept: it looks attacked. Roll it back to a time before that " +
+                    "(Repositories, the repository's menu, Roll back) before it is used or added again.",
+                    certificate, hidden.Descriptor.RepositoryId, hidden.Descriptor.ChunkSize / 1024)
+                {
+                    EncryptionFingerprint = hidden.Descriptor.Encryption?.Fingerprint,
+                    RepositoryObjectLock = hidden.Descriptor.ObjectLock?.ToString(),
+                });
+            }
+
             if (first is null)
             {
                 // The keys may write and delete there (on a bucket with versions, the probe's version goes for good).
@@ -212,7 +229,16 @@ public sealed class ObjectStoreRepositories(ServerPaths paths, CredentialProtect
 
             if (await store.TryGetAsync(LocalDirectoryRepository.DescriptorFileName, cancellationToken).ConfigureAwait(false) is { } json)
             {
-                var descriptor = JsonSerializer.Deserialize(json, CoreJsonContext.Default.RepositoryDescriptor);
+                RepositoryDescriptor? descriptor;
+                try
+                {
+                    descriptor = JsonSerializer.Deserialize(json, CoreJsonContext.Default.RepositoryDescriptor);
+                }
+                catch (JsonException ex)
+                {
+                    return WithLock(new ObjectStoreProbeDto("NotEmpty", $"{s3.Location} holds a repo.json that cannot be read ({ex.Message}).", certificate));
+                }
+
                 var heldBy = await HeldByAsync(store, cancellationToken).ConfigureAwait(false);
                 return WithLock(new ObjectStoreProbeDto(
                     "Repository",
@@ -232,6 +258,23 @@ public sealed class ObjectStoreRepositories(ServerPaths paths, CredentialProtect
         catch (IOException ex)
         {
             return new ObjectStoreProbeDto("Denied", ex.Message, certificate);
+        }
+    }
+
+    private static async Task<bool> DescriptorReadableAsync(S3ObjectStore store, CancellationToken cancellationToken)
+    {
+        if (await store.TryGetAsync(LocalDirectoryRepository.DescriptorFileName, cancellationToken).ConfigureAwait(false) is not { } json)
+        {
+            return false;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize(json, CoreJsonContext.Default.RepositoryDescriptor) is not null;
+        }
+        catch (JsonException)
+        {
+            return false;
         }
     }
 

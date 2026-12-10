@@ -39,6 +39,15 @@ public static class ObjectStoreRepository
         try
         {
             var descriptor = LocalDirectoryRepository.NewDescriptor(chunkSize, compressionLevel, packTargetSize, time, allowLoose: false, encryption, objectLock);
+
+            // An attacked repository there (its repo.json deleted, its earlier version kept) is rolled back, not replaced.
+            if (await FindHiddenAsync(store, cancellationToken).ConfigureAwait(false) is { } hidden)
+            {
+                throw new InvalidOperationException(
+                    $"{store.Location} holds a repository whose repo.json was {(hidden.Deleted ? "deleted" : "overwritten")} at {hidden.ChangedUtc:yyyy-MM-dd HH:mm:ss} UTC " +
+                    "while its earlier version is kept: roll that repository back instead of creating a new one there.");
+            }
+
             await foreach (var item in store.ListAsync(string.Empty, cancellationToken).ConfigureAwait(false))
             {
                 throw new InvalidOperationException(item.Key == LocalDirectoryRepository.DescriptorFileName
@@ -81,6 +90,66 @@ public static class ObjectStoreRepository
     /// repository) and recovers from interrupted writes. The store belongs to the repository from then on. An encrypted
     /// repository needs its <paramref name="key"/>, checked before the lease is taken.
     /// </summary>
+    /// <summary>
+    /// A repository whose repo.json is gone (a delete marker) or unreadable (overwritten) while an earlier version of it is
+    /// kept, as on a bucket with S3 Object Lock after an attack: that version's descriptor, and when the first change after
+    /// it was made (on the service's clock). Null when no such version is there, or the service keeps no versions.
+    /// </summary>
+    public static async Task<HiddenRepository?> FindHiddenAsync(IObjectStore store, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        if (store is not IVersionedObjectStore versioned)
+        {
+            return null;
+        }
+
+        var versions = new List<ObjectVersion>();
+        try
+        {
+            await foreach (var version in versioned.ListVersionsAsync(LocalDirectoryRepository.DescriptorFileName, cancellationToken).ConfigureAwait(false))
+            {
+                if (version.Key == LocalDirectoryRepository.DescriptorFileName)
+                {
+                    versions.Add(version);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or NotSupportedException)
+        {
+            return null; // A service that does not list versions.
+        }
+
+        // Newest first: the current one (a delete marker, or what overwrote it) is the first; the newest readable one
+        // below it is what the repository wrote last.
+        if (versions.Count == 0 || (!versions[0].IsDeleteMarker && Readable(await versioned.TryGetVersionAsync(versions[0].Key, versions[0].VersionId, cancellationToken).ConfigureAwait(false)) is not null))
+        {
+            return null;
+        }
+
+        for (var i = 1; i < versions.Count; i++)
+        {
+            if (!versions[i].IsDeleteMarker
+                && Readable(await versioned.TryGetVersionAsync(versions[i].Key, versions[i].VersionId, cancellationToken).ConfigureAwait(false)) is { } descriptor)
+            {
+                return new HiddenRepository(descriptor, versions[i - 1].LastModified, versions[0].IsDeleteMarker);
+            }
+        }
+
+        return null;
+
+        static RepositoryDescriptor? Readable(byte[]? json)
+        {
+            try
+            {
+                return json is null ? null : JsonSerializer.Deserialize(json, CoreJsonContext.Default.RepositoryDescriptor) is { RepositoryId: var id } d && id != Guid.Empty ? d : null;
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+    }
+
     /// <summary>How the lease of an encrypted repository names the installation that holds it (not by its machine's name).</summary>
     public static string AnonymousOwner(Guid ownerId) => $"an installation of backdafuckup ({ownerId.ToString("N")[..8]})";
 
@@ -97,8 +166,29 @@ public static class ObjectStoreRepository
         var backend = new ObjectStoreBackend(store, key is null ? options : options with { OwnerName = AnonymousOwner(options.OwnerId) }, root, time);
         try
         {
-            var (descriptor, json) = await backend.GetDescriptorAsync(cancellationToken).ConfigureAwait(false)
-                ?? throw new InvalidOperationException($"{store.Location} is not a backup repository ({LocalDirectoryRepository.DescriptorFileName} is missing).");
+            (RepositoryDescriptor Descriptor, byte[] Json)? read = null;
+            Exception? damaged = null;
+            try
+            {
+                read = await backend.GetDescriptorAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidDataException)
+            {
+                damaged = ex;
+            }
+
+            if (read is not var (descriptor, json))
+            {
+                // Deleted or overwritten while its earlier version is kept (S3 Object Lock): an attack, for a rollback.
+                if (await FindHiddenAsync(store, cancellationToken).ConfigureAwait(false) is { } hidden)
+                {
+                    throw new RepositoryTamperedException(store.Location, hidden.Descriptor.RepositoryId, hidden.ChangedUtc, hidden.Deleted);
+                }
+
+                throw damaged is not null
+                    ? new InvalidDataException($"{LocalDirectoryRepository.DescriptorFileName} of {store.Location} cannot be read: {damaged.Message}", damaged)
+                    : new InvalidOperationException($"{store.Location} is not a backup repository ({LocalDirectoryRepository.DescriptorFileName} is missing).");
+            }
             if (!descriptor.IsPacked || descriptor.Packs is null)
             {
                 throw new NotSupportedException($"The repository at {store.Location} has format version {descriptor.FormatVersion}; object storage holds pack repositories (version 2 and later) only.");

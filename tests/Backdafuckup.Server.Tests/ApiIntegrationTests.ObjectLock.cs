@@ -102,11 +102,24 @@ public sealed partial class ApiIntegrationTests
         Assert.Equal("Available", (await client.GetFromJsonAsync<RestorePointDto>($"/api/restore-points/{point.Id}", Ct))!.State);
         Assert.NotNull(await outside.TryGetVersionAsync(manifest.Key, version.VersionId, Ct));
 
+        // Its repo.json deleted there too: the test says the repository looks attacked, its access keys can still be
+        // changed (the first thing to do), and the next open names the attack on its row.
+        await outside.DeleteAsync(LocalDirectoryRepository.DescriptorFileName, Ct);
+        var attacked = await Read<ObjectStoreProbeDto>(client.PostAsJsonAsync("/api/repositories/object-store/probe", Request("bdfu-lock"), Ct));
+        Assert.Equal("Attacked", attacked.State);
+        Assert.Contains("whose repo.json was deleted at", attacked.Message, StringComparison.Ordinal);
+        var rekeyed = await client.PutAsJsonAsync($"/api/repositories/{created.Id}/object-store", Request("bdfu-lock") with { ObjectLockMode = null }, Ct);
+        Assert.True(rekeyed.IsSuccessStatusCode, await rekeyed.Content.ReadAsStringAsync(Ct));
+        Assert.IsType<RepositoryTamperedException>((await Assert.ThrowsAsync<RepositoryUnavailableException>(() => manager.GetAsync(created.Id, Ct))).InnerException);
+        listed = Assert.Single((await client.GetFromJsonAsync<List<RepositoryDto>>("/api/repositories", Ct))!, r => r.Id == created.Id);
+        Assert.Contains("repo.json of", listed.LastError, StringComparison.Ordinal);
+        Assert.Contains("looks attacked", listed.LastError, StringComparison.Ordinal);
+
         // Rolled back to before the deletion: the preview says what comes back, the rollback brings it, the alarm is gone.
         var future = await client.PostAsJsonAsync($"/api/repositories/{created.Id}/object-store/rollback", new ObjectStoreRollbackRequestDto(DateTimeOffset.UtcNow.AddHours(1), Preview: true), Ct);
         Assert.Equal(HttpStatusCode.BadRequest, future.StatusCode);
         var preview = await Read<ObjectStoreRollbackDto>(client.PostAsJsonAsync($"/api/repositories/{created.Id}/object-store/rollback", new ObjectStoreRollbackRequestDto(beforeTheAttack, Preview: true), Ct));
-        Assert.Equal((true, 1, 1), (preview.Preview, preview.RestorePoints, preview.VersionsRemoved));
+        Assert.Equal((true, 1, 2), (preview.Preview, preview.RestorePoints, preview.VersionsRemoved));
         Assert.Null(await outside.HeadAsync(manifest.Key, Ct));
         var rolled = await Read<ObjectStoreRollbackDto>(client.PostAsJsonAsync($"/api/repositories/{created.Id}/object-store/rollback", new ObjectStoreRollbackRequestDto(beforeTheAttack, Preview: false), Ct));
         Assert.Equal((false, 1), (rolled.Preview, rolled.RestorePoints));
@@ -115,6 +128,7 @@ public sealed partial class ApiIntegrationTests
         Assert.Equal(image, await ReadDiskAsync(point.Id));
         listed = Assert.Single((await client.GetFromJsonAsync<List<RepositoryDto>>("/api/repositories", Ct))!, r => r.Id == created.Id);
         Assert.DoesNotContain("are gone", listed.LastError ?? string.Empty, StringComparison.Ordinal);
+        Assert.DoesNotContain("looks attacked", listed.LastError ?? string.Empty, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -199,10 +213,18 @@ public sealed partial class ApiIntegrationTests
             {
                 await outside.DeleteAsync(manifest.Key, Ct);
             }
+
+            await outside.DeleteAsync(LocalDirectoryRepository.DescriptorFileName, Ct);
         }
 
+        // Its access keys can be changed there all the same: the proxy finds it attacked, the row says so.
+        var rekeyed = await client.PutAsJsonAsync($"/api/repositories/{repository.Id}/object-store", request with { ObjectLockMode = null }, Ct);
+        Assert.True(rekeyed.IsSuccessStatusCode, await rekeyed.Content.ReadAsStringAsync(Ct));
+        var row = Assert.Single((await client.GetFromJsonAsync<List<RepositoryDto>>("/api/repositories", Ct))!, r => r.Id == repository.Id);
+        Assert.Contains("looks attacked", row.LastError, StringComparison.Ordinal);
+
         var rolled = await Read<ObjectStoreRollbackDto>(client.PostAsJsonAsync($"/api/repositories/{repository.Id}/object-store/rollback", new ObjectStoreRollbackRequestDto(beforeTheAttack, Preview: false), Ct));
-        Assert.Equal((1, 1), (rolled.RestorePoints, rolled.VersionsRemoved));
+        Assert.Equal((1, 2), (rolled.RestorePoints, rolled.VersionsRemoved));
         Assert.Contains(log, l => l.Contains("Rolled back to", StringComparison.Ordinal));
         Assert.Equal(image, await ReadDiskAsync(point.Id));
         await StopAsync(current);

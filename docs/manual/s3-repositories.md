@@ -80,6 +80,7 @@ the test fails; add the repository anyway: the proxy checks the bucket again whe
 | The folder is empty | A new repository is created there. |
 | The folder holds a repository | It is added, and its restore points are imported. |
 | The folder holds other objects | It is refused. Choose another folder. |
+| The folder holds an attacked repository | Its `repo.json` was deleted or overwritten while an earlier version is kept. Nothing is created or added there: [roll the repository back](#roll-back). |
 | The certificate is not trusted | Check the certificate the result shows, then select **Pin this key**. This turns on **Trust a pinned certificate key** and fills in **SHA-256 of the certificate's public key**. |
 | Another installation uses the repository | Tick **Take it over from …** only if that installation no longer uses it. |
 | S3 Object Lock | A line shows whether the bucket has Object Lock and versioning, its default retention, and how far the clocks of the server and the service differ. With **Immutable restore points** on, the result also says why they are not possible in this bucket. |
@@ -129,6 +130,9 @@ is opened, someone deleted them outside backdafuckup. The repository row shows a
 points stay in the console. Their locked versions are still in the bucket. Change the repository's access key at once,
 then [roll the repository back](#roll-back).
 
+If the repository's `repo.json` was deleted or overwritten as well, the repository does not open. Its row says that it
+looks attacked and since when, on the service's clock. Roll it back to a time before that.
+
 ## Roll back after an attack {#roll-back}
 
 Someone with the repository's access key can hide objects behind delete markers, overwrite them with new versions, and
@@ -142,7 +146,8 @@ choose:
 
 You need the Administrator role.
 
-1. Change the repository's access key at the provider, then enter the new one under **Object storage settings…**.
+1. Change the repository's access key at the provider, then enter the new one under **Object storage settings…**. This
+   works while the repository is attacked as well.
 2. Open the repository's menu (**⋮**) and select **Roll back…**.
 3. **Back to (local time):** a time after the last backup you want to keep and before the deletions.
 4. Select **Preview** and read what would come back and what would be removed.

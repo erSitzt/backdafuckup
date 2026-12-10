@@ -306,7 +306,8 @@ public sealed record ObjectStoreRequestDto
 
 /// <summary>
 /// What a look at a bucket's prefix found. <paramref name="State"/>: "Empty" (a repository can be created), "Repository"
-/// (one is there: it is added and imported), "NotEmpty" (other objects), "Untrusted" (pin the certificate's key),
+/// (one is there: it is added and imported), "NotEmpty" (other objects), "Attacked" (a repository whose repo.json was
+/// deleted or overwritten while its earlier version is kept: roll it back), "Untrusted" (pin the certificate's key),
 /// "Unreachable" or "Denied" (see the message).
 /// </summary>
 /// <param name="HeldBy">The installation that holds the repository there now (its lease is fresh), if another.</param>
