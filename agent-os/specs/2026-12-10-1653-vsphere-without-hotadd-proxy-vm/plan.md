@@ -200,10 +200,27 @@ names. Host inventory items carry their cluster's id for the cluster choice.
 - **Manual, EN and DE:** `vsphere.md`, `proxies.md`, `storage-snapshots.md`, glossary, and the permissions list for the
   vCenter role.
 
-### Task 7: P5, lab and wrap-up
-- New lab runbook rows: managed proxy Kept and Per run; backup and restore through a managed proxy; trust anchor with
-  only a SAN proxy (the PR12 jobs, without the Linux test proxy); crash cleanup.
-- Full suite, scan, commit, push, CI, deploy when idle, memory, roadmap "done".
+### Task 7: P5, lab and wrap-up (done 2026-12-11)
+
+Runbook section X, run on the production-like instance in the vCenter test folder (results in the runbook):
+- **Passed:** X1, X2, X3–X5 and X9. Kept and Per run both work; backup, restore as a new VM and quick rollback all ran
+  through the same proxy VM.
+- **Found and fixed in `d8090d2`:**
+  - Debian's udev locks the CD-ROM door while the seed is in. Taking the CD out then waits on a vCenter question until
+    vCenter gives up, and the deployment failed. The server now answers the question with Yes. A CD that still stays
+    in only gives a warning, as the token on it is used up.
+  - Templates of a datastore no placement lists, and all templates while managed proxy VMs are off, are now removed
+    by the hourly cleanup.
+  - The panel reads the inventory again when its hosts carry no cluster yet (read before this version).
+- **Found and fixed in `cc865e8`:** the reasons why no proxy could read named the managed proxy VM itself as left out of
+  automatic selection.
+- **Not run:**
+  - X6 needs a static address in a production network.
+  - X7 would interrupt the instance with a restart.
+  - X8 needs the production SAN proxy.
+  - Removing the vCenter (X9) was not tried on an instance whose other jobs use it.
+
+  The integration tests cover all of these.
 
 ### Task 8: P6, optional: datastore HTTP reader for powered-off VMs
 Only after the rest, if still wanted: `DatastoreHttpReader` on the server (ticket per request, Range reads of CBT
