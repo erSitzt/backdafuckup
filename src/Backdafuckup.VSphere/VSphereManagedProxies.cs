@@ -295,17 +295,18 @@ internal sealed class VSphereManagedProxies(VSphereHypervisorSession session)
     {
         ArgumentNullException.ThrowIfNull(log);
         var vm = new ManagedObjectReference("VirtualMachine", vmId);
-        var row = (await Vim.RetrievePropertiesAsync([vm], ["name", "config.template", "config.extraConfig", "config.hardware.device"], cancellationToken).ConfigureAwait(false))
-            .FirstOrDefault();
+        var row = (await Vim.RetrievePropertiesAsync([vm], ["name", "config.template", "config.extraConfig", "config.hardware.device", "runtime.powerState"], cancellationToken)
+            .ConfigureAwait(false)).FirstOrDefault();
         if (row is null)
         {
             return;
         }
 
-        // vSphere copies extraConfig into clones: a template is a template with our template mark and no proxy mark.
+        // vSphere copies extraConfig into clones: a template is a template with our template mark and no proxy mark. One whose
+        // making stopped half-way is still a VM, never powered on.
         var name = row.Str("name") ?? vmId;
         var ours = proxyId == Guid.Empty
-            ? Extra(row, TemplateKey) is not null && Extra(row, ProxyKey) is null && row.Str("config.template") == "true"
+            ? Extra(row, TemplateKey) is not null && Extra(row, ProxyKey) is null && (row.Str("config.template") == "true" || row.Str("runtime.powerState") == "poweredOff")
             : string.Equals(Extra(row, ProxyKey), proxyId.ToString("N"), StringComparison.OrdinalIgnoreCase);
         if (!ours)
         {

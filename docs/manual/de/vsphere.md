@@ -2,7 +2,7 @@
 audience: [administrator]
 group: back-up
 order: 12
-translated-from: d07abe10cb41
+translated-from: f6d493f1e2b8
 ---
 # VMware vSphere
 
@@ -151,8 +151,9 @@ Was der Server tut:
   aufgeführt ist oder, bei **Per run**, nach der Grace time. Sie berührt nur VMs und Vorlagen, die der Server als seine
   eigenen markiert hat. Eine Bereitstellung, die nicht fertig wurde (der Server wurde währenddessen beendet), wird nach
   30 Minuten entfernt. Einmal pro Stunde entfernt sie außerdem Vorlagen, aus denen keine neue Proxy-VM mehr geklont
-  würde: die eines älteren Image-Builds, die auf einem Datastore, den kein aufgeführter Cluster mehr verwendet, und alle,
-  solange die verwalteten Proxy-VMs abgeschaltet sind.
+  würde: die eines älteren Image-Builds, die auf einem Datastore, den kein aufgeführter Cluster mehr verwendet, alle,
+  solange die verwalteten Proxy-VMs abgeschaltet sind, und eine, deren Erstellung mittendrin abbrach (der Server wurde
+  während des Uploads beendet).
 
 Um eine Proxy-VM selbst zu entfernen, wählen Sie **Remove** daneben, oder entfernen Sie sie unter
 **Backup Infrastructure → Backup Proxies**. Ein vCenter mit verwalteten Proxy-VMs lässt sich erst entfernen, wenn sie weg

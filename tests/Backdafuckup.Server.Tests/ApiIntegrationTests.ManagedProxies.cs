@@ -154,6 +154,44 @@ public sealed partial class ApiIntegrationTests
     }
 
     [Fact]
+    public async Task A_template_whose_making_stopped_half_way_is_removed_by_the_hourly_cleanup()
+    {
+        var client = await SignedInClientAsync();
+        var lab = Vsphere;
+        var (_, vmId, _) = lab.AddVm("app04", 16L << 20);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var agents = new ConcurrentBag<Task>();
+        var (vcenter, repository) = await PrepareManagedProxiesAsync(client, stop.Token, agents);
+        try
+        {
+            await Read<ManagedProxiesDto>(client.PutAsJsonAsync($"/api/connections/{vcenter.Id}/managed-proxies",
+                new ManagedProxySettingsDto(true, ManagedProxyLifecycleDto.Kept, [Placement(lab)]), Ct));
+            var job = await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", new SaveJobDto
+            {
+                Name = "vSphere", ConnectionId = vcenter.Id, RepositoryId = repository.Id, RetentionPoints = 7, Schedule = new ScheduleDto("None", "22:00", [], "Europe/Berlin"),
+                Objects = [new JobObjectDto(vmId, "app04")], RetryCount = 0,
+            }, Ct));
+
+            // The upload of the disk fails: the template's VM stays without its disk, not yet a template (as after a crash during the upload).
+            lab.FlatUploadFails = true;
+            await RunVsphereJobAsync(client, job.Id, "Failed");
+            lab.FlatUploadFails = false;
+            bool HalfMade((string Type, string Value) vm) =>
+                lab.Vcenter.Name(vm)?.StartsWith("bdfu-proxy-template-", StringComparison.Ordinal) == true && lab.Vcenter.Get(vm, "config.template")?.Value != "true";
+            var left = Assert.Single(lab.Vcenter.Objects("VirtualMachine"), HalfMade);
+
+            await _factory!.Services.GetRequiredService<ManagedProxyBroker>().SweepAsync(orphans: true, Ct);
+            Assert.False(lab.Vcenter.Exists(left));
+            Assert.Contains(lab.Events, e => e.StartsWith("destroy bdfu-proxy-template-", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await Task.WhenAll(agents);
+        }
+    }
+
+    [Fact]
     public async Task A_managed_proxy_vm_that_never_enrolls_fails_the_run_and_is_removed_again()
     {
         var client = await SignedInClientAsync();

@@ -39,6 +39,9 @@ public sealed partial class FakeVsphereLab
     /// <summary>Editing a CD-ROM fails (GenericVmConfigFault, as when vCenter gave up waiting for the answer).</summary>
     public bool CdromEditFails { get; set; }
 
+    /// <summary>Uploading a template's flat disk fails (the host answers 500), so its making stops half-way.</summary>
+    public bool FlatUploadFails { get; set; }
+
     /// <summary>vCenter's question when a locked CD-ROM is disconnected: Yes overrides the lock, No keeps the CD.</summary>
     private void AskCdromLocked((string Type, string Value) vm)
     {
@@ -210,6 +213,11 @@ public sealed partial class FakeVsphereLab
             Events.Add($"put {name} ({data.Length} bytes)");
             if (path.EndsWith("-flat.vmdk", StringComparison.Ordinal))
             {
+                if (FlatUploadFails)
+                {
+                    return HttpStatusCode.InternalServerError;
+                }
+
                 // The flat file of a descriptor uploaded before it: a disk the template can attach.
                 var flat = path[(path.LastIndexOf('/') + 1)..];
                 var descriptor = UploadedFiles.FirstOrDefault(f => f.Key.EndsWith(".vmdk", StringComparison.Ordinal) && System.Text.Encoding.ASCII.GetString(f.Value).Contains($"\"{flat}\"", StringComparison.Ordinal));

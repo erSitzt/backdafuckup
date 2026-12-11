@@ -42,7 +42,8 @@ public sealed class ManagedProxyBroker(
 {
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _gates = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<Guid, int> _leases = new();
-    private readonly ConcurrentDictionary<Guid, byte> _busy = new();
+    /// <summary>Proxies being deployed or removed, with their vCenter connection.</summary>
+    private readonly ConcurrentDictionary<Guid, Guid> _busy = new();
 
     /// <summary>Runs using the proxy now.</summary>
     public int Leases(Guid proxyId) => _leases.GetValueOrDefault(proxyId);
@@ -260,7 +261,7 @@ public sealed class ManagedProxyBroker(
 
         var (proxyId, name, command) = await proxies.CreateManagedAsync(config.NamePrefix, connectionId, placement.ComputeResourceId, address, image.Version, cancellationToken)
             .ConfigureAwait(false);
-        _busy[proxyId] = 0;
+        _busy[proxyId] = connectionId;
         log.Info($"No proxy VM of this vCenter can serve {need.Purpose}: deploying managed proxy {name} in cluster {placement.ComputeResourceId} " +
                  $"({(address is null ? "DHCP" : address)}).");
         ManagedProxyVm? vm = null;
@@ -343,7 +344,7 @@ public sealed class ManagedProxyBroker(
     /// <summary>Removes the VM (found by its id or, after a crash, by its mark) and then the record.</summary>
     private async Task RemoveCoreAsync(Guid connectionId, ProxyEntity proxy, IOperationLog log, CancellationToken cancellationToken, string? knownVmId = null)
     {
-        _busy[proxy.Id] = 0;
+        _busy[proxy.Id] = connectionId;
         try
         {
             await UpdateAsync(proxy.Id, p => p.ManagedState = ManagedProxyStates.Removing, cancellationToken).ConfigureAwait(false);
@@ -405,7 +406,8 @@ public sealed class ManagedProxyBroker(
     /// <summary>
     /// Marked VMs of the connection's vCenter that have no record (a crash, or records removed by hand), and templates no
     /// deployment will clone: of an older image, of a datastore no placement lists, or all of them once managed proxy VMs
-    /// are turned off. While a proxy VM of the connection is being deployed, its template stays.
+    /// are turned off. While a proxy VM of the connection is being deployed, its template stays. A template whose making
+    /// stopped half-way (the server stopped during the upload) goes when no deployment of the connection runs.
     /// </summary>
     private async Task RemoveOrphansAsync(Guid connectionId, ManagedProxyConfig config, IOperationLog log, CancellationToken cancellationToken)
     {
@@ -413,10 +415,10 @@ public sealed class ManagedProxyBroker(
         bool deploying;
         await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
         {
-            var records = await db.Proxies.AsNoTracking().Where(p => p.ManagedConnectionId != null).Select(p => new { p.Id, p.ManagedConnectionId })
+            var records = await db.Proxies.AsNoTracking().Where(p => p.ManagedConnectionId != null).Select(p => p.Id)
                 .ToListAsync(cancellationToken).ConfigureAwait(false);
-            known = [.. records.Select(r => r.Id)];
-            deploying = records.Any(r => r.ManagedConnectionId == connectionId && _busy.ContainsKey(r.Id));
+            known = [.. records];
+            deploying = _busy.Values.Contains(connectionId);
         }
 
         var session = await connections.OpenAsync(connectionId, cancellationToken).ConfigureAwait(false);
@@ -433,6 +435,12 @@ public sealed class ManagedProxyBroker(
                 else if (vm.ProxyId == Guid.Empty && vm.IsTemplate && TemplateUnwanted(vm, config, deploying) is { } reason)
                 {
                     logger.LogInformation("Removing proxy template {Vm} ({VmId}): {Reason}.", vm.Name, vm.VmId, reason);
+                    await platform.RemoveManagedProxyAsync(vm.VmId, Guid.Empty, log, cancellationToken).ConfigureAwait(false);
+                }
+                else if (vm.ProxyId == Guid.Empty && !vm.IsTemplate && !_busy.Values.Contains(connectionId))
+                {
+                    // Checked now, not when the sweep began: a deployment marks itself busy before it creates its template's VM.
+                    logger.LogInformation("Removing proxy template {Vm} ({VmId}): its making stopped half-way.", vm.Name, vm.VmId);
                     await platform.RemoveManagedProxyAsync(vm.VmId, Guid.Empty, log, cancellationToken).ConfigureAwait(false);
                 }
             }
