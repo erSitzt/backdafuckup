@@ -161,6 +161,12 @@ public sealed partial class FakeVsphereLab
                         throw new VimFault("FileNotFound", $"File {name} was not found");
                     }
 
+                    // A folder goes with everything in it.
+                    foreach (var inside in UploadedFiles.Keys.Where(f => f.StartsWith(name + "/", StringComparison.Ordinal)).ToList())
+                    {
+                        UploadedFiles.Remove(inside);
+                    }
+
                     DeletedDatastoreFiles.Add(name);
                     Events.Add($"delete {name}");
                 }

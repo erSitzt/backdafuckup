@@ -35,7 +35,8 @@ public sealed class BackupSessionRunner(
     Core.Proxies.IProxyPool proxies,
     DirectSourceMemory directSources,
     Proxies.ProxyMovers movers,
-    DataPaths dataPaths)
+    DataPaths dataPaths,
+    Microsoft.Extensions.Hosting.IHostApplicationLifetime? lifetime = null)
 {
     public async Task<(SessionState State, string Summary)> RunAsync(SessionEntity session, CancellationToken cancellationToken)
     {
@@ -162,7 +163,8 @@ public sealed class BackupSessionRunner(
                     : new WholeVmPhases(gate, position);
                 var task = new VmBackupTask(dbFactory, events, tracker, guestProcessing, metrics, engineOptions.Value.CheckpointWithVss, time, logger, job, session, item.Vm, item.Task.Id, attempt + 1,
                     new ChainTargets(scope, placement, chainLocks, repositories), hypervisor, job.FromStorageSnapshots ? arraySnapshots : null,
-                    Math.Max(1, Math.Min(job.MaxParallelVms, pending.Count)), pending.Count, phases, proxies, directSources, movers, dataPaths.Get(session.Id));
+                    Math.Max(1, Math.Min(job.MaxParallelVms, pending.Count)), pending.Count, phases, proxies, directSources, movers, dataPaths.Get(session.Id),
+                    lifetime?.ApplicationStopping ?? default);
                 return (item, State: await task.RunAsync(cancellationToken).ConfigureAwait(false));
             })).ConfigureAwait(false);
 
@@ -182,9 +184,10 @@ public sealed class BackupSessionRunner(
 
         var failed = outcomes.Values.Count(s => s == SessionState.Failed);
         var warnings = outcomes.Values.Count(s => s == SessionState.Warning);
-        var succeeded = outcomes.Count - failed - warnings;
+        var stopped = outcomes.Values.Count(s => s == SessionState.Stopped);
+        var succeeded = outcomes.Count - failed - warnings - stopped;
         var state = failed > 0 ? SessionState.Failed : warnings > 0 ? SessionState.Warning : SessionState.Succeeded;
-        return (state, $"{succeeded} succeeded, {warnings} warning(s), {failed} failed.");
+        return (state, $"{succeeded} succeeded, {warnings} warning(s), {failed} failed{(stopped > 0 ? $", {stopped} stopped" : string.Empty)}.");
     }
 
     /// <summary>The run's groups for backup from storage snapshots, and the VMs read from their VM snapshots (with why).</summary>
@@ -328,7 +331,8 @@ internal sealed class VmBackupTask(
     Core.Proxies.IProxyPool? proxies = null,
     DirectSourceMemory? directSources = null,
     Proxies.ProxyMovers? movers = null,
-    DataPathRecorder? dataPath = null)
+    DataPathRecorder? dataPath = null,
+    CancellationToken serverStopping = default)
 {
     /// <summary>The session's data path (spec 2026-11-27-1346): each disk's route is a flow, fed by its progress.</summary>
     private readonly DataPathRecorder _dataPath = dataPath ?? DataPathRecorder.None;
@@ -757,7 +761,9 @@ internal sealed class VmBackupTask(
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             MarkRunningDisks("Failed");
-            _log.Warning("Stopped by user.");
+            _log.Warning(serverStopping.IsCancellationRequested
+                ? "Stopped: the backup server is shutting down. What this backup made so far is removed; the next run backs the VM up again."
+                : "Stopped by user.");
             await RemoveRestorePointAsync(restorePointId, restorePointCreated).ConfigureAwait(false);
             await FinishTaskAsync(SessionState.Stopped, "Stopped", null).ConfigureAwait(false);
             return SessionState.Stopped;

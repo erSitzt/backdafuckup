@@ -179,10 +179,16 @@ public sealed partial class ApiIntegrationTests
             bool HalfMade((string Type, string Value) vm) =>
                 lab.Vcenter.Name(vm)?.StartsWith("bdfu-proxy-template-", StringComparison.Ordinal) == true && lab.Vcenter.Get(vm, "config.template")?.Value != "true";
             var left = Assert.Single(lab.Vcenter.Objects("VirtualMachine"), HalfMade);
+            var folder = Assert.Single(lab.DatastoreFolders, f => f.Contains("] bdfu-proxy-template-", StringComparison.Ordinal));
+            Assert.Contains(lab.UploadedFiles.Keys, f => f.StartsWith(folder + "/", StringComparison.Ordinal));
 
+            // The VM goes, and its folder with the descriptor that was uploaded but never attached.
             await _factory!.Services.GetRequiredService<ManagedProxyBroker>().SweepAsync(orphans: true, Ct);
             Assert.False(lab.Vcenter.Exists(left));
             Assert.Contains(lab.Events, e => e.StartsWith("destroy bdfu-proxy-template-", StringComparison.Ordinal));
+            Assert.Contains(folder, lab.DeletedDatastoreFiles);
+            Assert.DoesNotContain(lab.DatastoreFolders, f => f.Contains("] bdfu-proxy-template-", StringComparison.Ordinal));
+            Assert.DoesNotContain(lab.UploadedFiles.Keys, f => f.StartsWith(folder + "/", StringComparison.Ordinal));
         }
         finally
         {
@@ -216,6 +222,46 @@ public sealed partial class ApiIntegrationTests
         Assert.Empty((await client.GetFromJsonAsync<ManagedProxiesDto>($"/api/connections/{vcenter.Id}/managed-proxies", Ct))!.Proxies);
         Assert.Empty((await client.GetFromJsonAsync<List<ProxyDto>>("/api/proxies", Ct))!);
         await stop.CancelAsync();
+    }
+
+    [Fact]
+    public async Task Stopping_a_run_while_its_managed_proxy_is_deployed_removes_the_vm_and_counts_the_vm_as_stopped()
+    {
+        var client = await SignedInClientAsync();
+        var lab = Vsphere;
+        var (_, vmId, _) = lab.AddVm("app05", 16L << 20);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var (vcenter, repository) = await PrepareManagedProxiesAsync(client, stop.Token, agents: null);
+        var options = _factory!.Services.GetRequiredService<ManagedProxyOptions>();
+        var enroll = options.EnrollTimeout;
+        options.EnrollTimeout = TimeSpan.FromMinutes(5);
+        try
+        {
+            await Read<ManagedProxiesDto>(client.PutAsJsonAsync($"/api/connections/{vcenter.Id}/managed-proxies",
+                new ManagedProxySettingsDto(true, ManagedProxyLifecycleDto.Kept, [Placement(lab)]), Ct));
+            var job = await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", new SaveJobDto
+            {
+                Name = "vSphere", ConnectionId = vcenter.Id, RepositoryId = repository.Id, RetentionPoints = 7, Schedule = new ScheduleDto("None", "22:00", [], "Europe/Berlin"),
+                Objects = [new JobObjectDto(vmId, "app05")], RetryCount = 0,
+            }, Ct));
+
+            // No agent ever connects: the run waits for the proxy VM's enrollment, and is stopped there.
+            var started = await Read<StartedDto>(client.PostAsJsonAsync($"/api/jobs/{job.Id}/run", new RunJobDto(), Ct));
+            await WaitAsync(async () => lab.Events.Any(e => e.StartsWith("clone bdfu-proxy-template-", StringComparison.Ordinal)) ? "cloned" : null);
+            await Ok(client.PostAsync($"/api/sessions/{started.SessionId}/stop", null, Ct));
+            var detail = await WaitForSessionAsync(client, started.SessionId);
+            var log = (await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{started.SessionId}/log", Ct))!.Select(l => l.Message).ToList();
+            Assert.Equal("Stopped", detail.Session.State);
+            Assert.Equal("0 succeeded, 0 warning(s), 0 failed, 1 stopped.", detail.Session.Summary);
+            Assert.Contains("app05: Stopped by user.", log);
+            Assert.Contains(lab.Events, e => e.StartsWith("destroy bdfu-proxy-", StringComparison.Ordinal) && !e.Contains("template", StringComparison.Ordinal));
+            Assert.Empty((await client.GetFromJsonAsync<ManagedProxiesDto>($"/api/connections/{vcenter.Id}/managed-proxies", Ct))!.Proxies);
+        }
+        finally
+        {
+            options.EnrollTimeout = enroll;
+            await stop.CancelAsync();
+        }
     }
 
     [Fact]

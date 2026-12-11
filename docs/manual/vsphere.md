@@ -138,10 +138,10 @@ What the server does:
   proxies it may choose can read the disks.
 - The cleanup removes a proxy VM when managed proxy VMs are turned off, when its cluster is no longer listed, or, per run,
   after the grace time. It touches only VMs and templates the server marked as its own. A deployment that did not finish
-  (the server stopped during it) is removed after 30 minutes. Once an hour it also removes templates no new proxy VM
-  would be cloned from: those of an older image build, those on a datastore no listed cluster uses any more, all of
-  them while managed proxy VMs are turned off, and one whose making stopped half-way (the server stopped during the
-  upload).
+  (the server stopped during it) is removed after 30 minutes. When the server starts and once an hour after that, it also
+  removes templates no new proxy VM would be cloned from: those of an older image build, those on a datastore no listed
+  cluster uses any more, all of them while managed proxy VMs are turned off, and one whose making stopped half-way (the
+  server stopped during the upload), together with its folder and the disk uploaded into it.
 
 To remove a proxy VM yourself, select **Remove** beside it, or remove it under **Backup Infrastructure → Backup Proxies**.
 A vCenter with managed proxy VMs cannot be removed until they are gone: turn them off and wait for the cleanup, or remove

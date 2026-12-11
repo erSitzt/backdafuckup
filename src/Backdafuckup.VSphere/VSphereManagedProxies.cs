@@ -295,7 +295,7 @@ internal sealed class VSphereManagedProxies(VSphereHypervisorSession session)
     {
         ArgumentNullException.ThrowIfNull(log);
         var vm = new ManagedObjectReference("VirtualMachine", vmId);
-        var row = (await Vim.RetrievePropertiesAsync([vm], ["name", "config.template", "config.extraConfig", "config.hardware.device", "runtime.powerState"], cancellationToken)
+        var row = (await Vim.RetrievePropertiesAsync([vm], ["name", "config.template", "config.extraConfig", "config.hardware.device", "config.files.vmPathName", "runtime.powerState"], cancellationToken)
             .ConfigureAwait(false)).FirstOrDefault();
         if (row is null)
         {
@@ -319,6 +319,7 @@ internal sealed class VSphereManagedProxies(VSphereHypervisorSession session)
             .Where(d => d.Type == "VirtualCdrom" && d.Child("backing")?.Type == "VirtualCdromIsoBackingInfo")
             .Select(d => (File: d.Child("backing")?.Str("fileName"), Datastore: d.Child("backing")?.Ref("datastore")))
             .FirstOrDefault(s => s.File?.Contains("/bdfu-seed-", StringComparison.Ordinal) == true);
+        var upload = proxyId == Guid.Empty ? UnattachedUploadFolder(row) : null;
         await VSphereRestoreSession.DestroyAsync(Vim, vm, cancellationToken).ConfigureAwait(false);
         if (seed is { File: { } file } && await DatacenterAsync(seed.Value.Datastore?.Value ?? await DatastoreIdAsync(file, cancellationToken).ConfigureAwait(false), cancellationToken)
                 .ConfigureAwait(false) is { } datacenter)
@@ -326,7 +327,42 @@ internal sealed class VSphereManagedProxies(VSphereHypervisorSession session)
             await DeleteFileAsync(file, datacenter, cancellationToken).ConfigureAwait(false);
         }
 
-        log.Info($"Removed {(proxyId == Guid.Empty ? "proxy template" : "proxy VM")} {name} ({vmId}).");
+        var folderGone = upload is not null && await RemoveUploadFolderAsync(upload, name, log, cancellationToken).ConfigureAwait(false);
+        log.Info($"Removed {(proxyId == Guid.Empty ? "proxy template" : "proxy VM")} {name} ({vmId})" +
+                 (folderGone ? $" and its folder {upload}, which held the disk upload that was never attached." : "."));
+    }
+
+    /// <summary>
+    /// The folder of a template VM whose making stopped before its disk was attached ("[ds] folder"), or null. vCenter made the folder
+    /// for this VM alone; removing the VM leaves the uploaded disk files in it, because they are no file of the VM yet.
+    /// </summary>
+    private static string? UnattachedUploadFolder(VimObjectContent row)
+    {
+        if (row["config.hardware.device"]?.Items.Any(d => d.Type == "VirtualDisk") == true
+            || row.Str("config.files.vmPathName") is not { } vmx || !vmx.StartsWith('[') || vmx.IndexOf(']', StringComparison.Ordinal) is not (> 1 and var end))
+        {
+            return null;
+        }
+
+        var datastore = vmx[1..end];
+        var path = vmx[(end + 1)..].TrimStart();
+        return path.Contains('/', StringComparison.Ordinal) ? $"[{datastore}] {Directory(vmx, datastore)}" : null;
+    }
+
+    /// <summary>Removes the folder of a half-made template; a failure is a warning, as the VM itself is gone.</summary>
+    private async Task<bool> RemoveUploadFolderAsync(string folder, string template, IOperationLog log, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await DatacenterAsync(await DatastoreIdAsync(folder, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false) is { } datacenter
+                   && await DeleteFileAsync(folder, datacenter, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is VimFaultException or VimTaskException)
+        {
+            log.Warning($"The folder {folder} of proxy template {template} in vCenter {Vim.Endpoint} could not be removed: {ex.Message}. " +
+                        "It holds only the disk upload of a template whose making stopped; remove it in the datastore browser.");
+            return false;
+        }
     }
 
     /// <summary>The seed ISO's file name: fixed per proxy, so a cleanup finds one a deployment left behind.</summary>
@@ -490,7 +526,12 @@ internal sealed class VSphereManagedProxies(VSphereHypervisorSession session)
 
                 // A template whose making stopped half-way (a crash): it is ours and incomplete, so it is made again.
                 log.Warning($"Template {name} ({vm.Value}) was left incomplete; it is removed and made again.");
+                var upload = UnattachedUploadFolder(row);
                 await VSphereRestoreSession.DestroyAsync(Vim, vm, cancellationToken).ConfigureAwait(false);
+                if (upload is not null)
+                {
+                    await RemoveUploadFolderAsync(upload, name, log, cancellationToken).ConfigureAwait(false);
+                }
             }
 
             log.Info($"Making template {name} for proxy VM {forVm}: uploading image {image.Version} ({VSphereDatastoreHttp.Size(image.Length)}) to datastore {target.DatastoreName} " +
