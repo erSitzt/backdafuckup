@@ -11,10 +11,11 @@ namespace Backdafuckup.Core.Proxies;
 /// <param name="Addresses">Its addresses as its agent reported them.</param>
 /// <param name="RemoteAddress">Its address as this server sees its control connection.</param>
 /// <param name="ServerAddress">This server's address the proxy's control connection came in on.</param>
+/// <param name="Managed">A managed proxy VM, which the server deployed: it is never chosen automatically, only handed out by its broker.</param>
 public sealed record ProxyInfo(
     Guid Id, string Name, string? HostName, string? SmbiosUuid, string? BiosSerial, IReadOnlyList<string> Capabilities, string? InitiatorName = null, string? SanRefusal = null,
     string? Platform = null, bool Automatic = true, IReadOnlyList<HostInterface>? Interfaces = null, IReadOnlyList<string>? Addresses = null, string? RemoteAddress = null,
-    string? ServerAddress = null)
+    string? ServerAddress = null, bool Managed = false)
 {
     /// <summary>Whether a job or restore may use it: one with its own list when the list names it, one without when it is automatic.</summary>
     public bool UsableFor(IReadOnlyCollection<Guid>? allowed) => allowed is { Count: > 0 } ? allowed.Contains(Id) : Automatic;

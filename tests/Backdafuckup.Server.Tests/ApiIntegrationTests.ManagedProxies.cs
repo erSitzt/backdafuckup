@@ -66,6 +66,7 @@ public sealed partial class ApiIntegrationTests
             // Second run: the same proxy VM serves it; kept, so the cleanup leaves it.
             var second = await RunVsphereJobAsync(client, job.Id);
             Assert.Contains(second.Log, l => l.Contains($"Managed proxy {proxy.Name} serves the backup of app01", StringComparison.Ordinal));
+            Assert.DoesNotContain(second.Log, l => l.Contains($"proxy {proxy.Name} is left out of automatic proxy selection", StringComparison.Ordinal));
             Assert.Single(lab.Events, e => e.StartsWith("clone bdfu-proxy-template-", StringComparison.Ordinal));
             var broker = _factory!.Services.GetRequiredService<ManagedProxyBroker>();
             await broker.SweepAsync(orphans: true, Ct);

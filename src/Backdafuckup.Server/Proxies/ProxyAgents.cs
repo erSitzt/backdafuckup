@@ -235,7 +235,7 @@ public sealed class ProxyAgents(
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var connection = new ProxyConnection(proxy.Id, proxy.Name, socket, hello, stop)
         {
-            Automatic = !proxy.ExcludeFromAutomatic, RemoteAddress = addresses.Proxy, ServerAddress = addresses.Server,
+            Automatic = !proxy.ExcludeFromAutomatic, Managed = proxy.ManagedConnectionId is not null, RemoteAddress = addresses.Proxy, ServerAddress = addresses.Server,
         };
         if (_connections.TryGetValue(proxy.Id, out var older))
         {
@@ -1032,7 +1032,7 @@ public sealed class ProxyAgents(
 
     public IReadOnlyList<ProxyInfo> Connected() =>
         [.. _connections.Values.Select(c => new ProxyInfo(c.ProxyId, c.Name, c.Hello.HostName, c.Hello.SmbiosUuid, c.Hello.BiosSerial, c.Hello.Capabilities ?? [], c.Hello.InitiatorName, c.Hello.SanRefusal,
-            ProxyPlatforms.Of(c.Hello.Platform), c.Automatic, c.Interfaces, c.Addresses, c.RemoteAddress, c.ServerAddress))];
+            ProxyPlatforms.Of(c.Hello.Platform), c.Automatic, c.Interfaces, c.Addresses, c.RemoteAddress, c.ServerAddress, c.Managed))];
 
     public async Task LoginIscsiAsync(Guid proxyId, IReadOnlyList<string> portals, string targetIqn, CancellationToken cancellationToken)
     {
@@ -1359,6 +1359,9 @@ internal sealed class ProxyConnection(Guid proxyId, string name, WebSocket socke
 
     /// <summary>Whether automatic proxy selection may pick it (the proxy's setting, kept current while it is connected).</summary>
     public bool Automatic { get; set; } = true;
+
+    /// <summary>A managed proxy VM: no automatic selection, only its broker hands it out.</summary>
+    public bool Managed { get; init; }
 
     /// <summary>The proxy's address as this server sees the control connection.</summary>
     public string? RemoteAddress { get; init; }

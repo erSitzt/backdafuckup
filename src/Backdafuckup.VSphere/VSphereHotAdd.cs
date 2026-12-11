@@ -119,6 +119,12 @@ internal static class VSphereHotAdd
         {
             if (!proxy.UsableFor(allowed))
             {
+                if (proxy.Managed && allowed is not { Count: > 0 })
+                {
+                    // Managed proxy VMs come through their broker; naming them as left out would only confuse.
+                    continue;
+                }
+
                 refused.Add(allowed is { Count: > 0 } ? $"proxy {proxy.Name} is not one of the job's proxies" : $"proxy {proxy.Name} is left out of automatic proxy selection");
                 continue;
             }
