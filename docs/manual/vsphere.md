@@ -129,14 +129,18 @@ What the server does:
   backdafuckup is not affiliated with or endorsed by the Debian project.
 - Once per image build and datastore, it makes a template `bdfu-proxy-template-<build>-<datastore>`. A proxy VM is a thin
   clone of it, named with the **Name prefix**, with a small CD that carries its network settings and a one-time install
-  token. After the agent has connected, the CD is taken out and its file deleted.
+  token. After the agent has connected, the CD is taken out and its file deleted. Linux locks the CD drive while a CD is
+  in, so vCenter asks whether to disconnect it anyway; the server answers Yes. If the CD still stays in, the run warns and
+  uses the proxy VM all the same (the token is used up), and the CD's file goes with the VM.
 - Nobody can log in with a password. Without an SSH key, SSH is switched off. The VM installs security updates itself,
   and its agent updates with the server like any other proxy.
 - Proxy VMs show under **Backup Infrastructure → Backup Proxies** as **managed**. A run uses one only when none of the
   proxies it may choose can read the disks.
 - The cleanup removes a proxy VM when managed proxy VMs are turned off, when its cluster is no longer listed, or, per run,
   after the grace time. It touches only VMs and templates the server marked as its own. A deployment that did not finish
-  (the server stopped during it) is removed after 30 minutes.
+  (the server stopped during it) is removed after 30 minutes. Once an hour it also removes templates no new proxy VM
+  would be cloned from: those of an older image build, those on a datastore no listed cluster uses any more, and all of
+  them while managed proxy VMs are turned off.
 
 To remove a proxy VM yourself, select **Remove** beside it, or remove it under **Backup Infrastructure → Backup Proxies**.
 A vCenter with managed proxy VMs cannot be removed until they are gone: turn them off and wait for the cleanup, or remove

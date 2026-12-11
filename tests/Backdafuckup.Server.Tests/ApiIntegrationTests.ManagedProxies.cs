@@ -106,6 +106,53 @@ public sealed partial class ApiIntegrationTests
     }
 
     [Fact]
+    public async Task A_setup_cd_that_will_not_come_out_keeps_the_proxy_and_turning_managed_proxies_off_removes_the_template_as_well()
+    {
+        var client = await SignedInClientAsync();
+        var lab = Vsphere;
+        var (_, vmId, _) = lab.AddVm("app03", 16L << 20);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var agents = new ConcurrentBag<Task>();
+        var (vcenter, repository) = await PrepareManagedProxiesAsync(client, stop.Token, agents);
+        try
+        {
+            var url = $"/api/connections/{vcenter.Id}/managed-proxies";
+            var settings = new ManagedProxySettingsDto(true, ManagedProxyLifecycleDto.Kept, [Placement(lab)]);
+            await Read<ManagedProxiesDto>(client.PutAsJsonAsync(url, settings, Ct));
+            var job = await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", new SaveJobDto
+            {
+                Name = "vSphere", ConnectionId = vcenter.Id, RepositoryId = repository.Id, RetentionPoints = 7, Schedule = new ScheduleDto("None", "22:00", [], "Europe/Berlin"),
+                Objects = [new JobObjectDto(vmId, "app03")], RetryCount = 0,
+            }, Ct));
+
+            // vCenter gave up taking the CD out (the guest kept its door locked): the proxy works, so it is used and kept.
+            lab.CdromEditFails = true;
+            var run = await RunVsphereJobAsync(client, job.Id);
+            Assert.Contains(run.Log, l => l.Contains("could not be taken out (", StringComparison.Ordinal) && l.Contains("Connection control operation failed", StringComparison.Ordinal));
+            Assert.Contains(run.Log, l => l.Contains("is ready after", StringComparison.Ordinal));
+            var proxy = Assert.Single((await client.GetFromJsonAsync<ManagedProxiesDto>(url, Ct))!.Proxies);
+            Assert.Equal("ready", proxy.State);
+            lab.CdromEditFails = false;
+            bool Template((string Type, string Value) vm) => lab.Vcenter.Name(vm)?.StartsWith("bdfu-proxy-template-", StringComparison.Ordinal) == true;
+
+            // While turned on, the hourly cleanup keeps the template; turned off, the proxy VM goes with its CD's file, and the template too.
+            var broker = _factory!.Services.GetRequiredService<ManagedProxyBroker>();
+            await broker.SweepAsync(orphans: true, Ct);
+            Assert.Single(lab.Vcenter.Objects("VirtualMachine"), Template);
+            await Read<ManagedProxiesDto>(client.PutAsJsonAsync(url, settings with { Enabled = false }, Ct));
+            await broker.SweepAsync(orphans: true, Ct);
+            Assert.False(lab.Vcenter.Exists(("VirtualMachine", proxy.VmId!)));
+            Assert.Contains(lab.DeletedDatastoreFiles, f => f.Contains("bdfu-seed-", StringComparison.Ordinal));
+            Assert.DoesNotContain(lab.Vcenter.Objects("VirtualMachine"), Template);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await Task.WhenAll(agents);
+        }
+    }
+
+    [Fact]
     public async Task A_managed_proxy_vm_that_never_enrolls_fails_the_run_and_is_removed_again()
     {
         var client = await SignedInClientAsync();

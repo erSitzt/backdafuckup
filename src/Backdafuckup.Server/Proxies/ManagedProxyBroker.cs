@@ -202,7 +202,7 @@ public sealed class ManagedProxyBroker(
             {
                 try
                 {
-                    await RemoveOrphansAsync(connectionId, log, cancellationToken).ConfigureAwait(false);
+                    await RemoveOrphansAsync(connectionId, config!, log, cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -264,6 +264,7 @@ public sealed class ManagedProxyBroker(
         log.Info($"No proxy VM of this vCenter can serve {need.Purpose}: deploying managed proxy {name} in cluster {placement.ComputeResourceId} " +
                  $"({(address is null ? "DHCP" : address)}).");
         ManagedProxyVm? vm = null;
+        string? seedLeft = null;
         try
         {
             var seed = ManagedProxySeed.Build(proxyId, name, command, config, placement.Network, address);
@@ -280,6 +281,7 @@ public sealed class ManagedProxyBroker(
                     p.ManagedDatacenterId = vm.DatacenterId;
                     p.ManagedState = ManagedProxyStates.Starting;
                 }, cancellationToken).ConfigureAwait(false);
+                seedLeft = vm.SeedFile;
 
                 if (!await WaitOnlineAsync(proxyId, options.EnrollTimeout, cancellationToken).ConfigureAwait(false))
                 {
@@ -288,13 +290,23 @@ public sealed class ManagedProxyBroker(
                         $"({(address is null ? "by DHCP" : $"from {address}")} in network {placement.NetworkId}); the VM's console shows what cloud-init did.");
                 }
 
-                await platform.FinishManagedProxyAsync(vm, log, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await platform.FinishManagedProxyAsync(vm, log, cancellationToken).ConfigureAwait(false);
+                    seedLeft = null;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // The proxy works; only its setup CD is still in, and the token on it is used up. Removing the VM deletes the file.
+                    log.Warning($"The setup CD of managed proxy {name} could not be taken out ({ex.Message}); the proxy is used anyway, as its install token " +
+                                "is used up. Removing the proxy VM deletes the CD's file.");
+                }
             }
 
             var now = time.GetUtcNow();
             await UpdateAsync(proxyId, p =>
             {
-                p.ManagedSeedFile = null;
+                p.ManagedSeedFile = seedLeft;
                 p.ManagedState = ManagedProxyStates.Ready;
                 p.ManagedLastUsedUtc = now;
                 p.ManagedError = null;
@@ -390,13 +402,21 @@ public sealed class ManagedProxyBroker(
         }
     }
 
-    /// <summary>Marked VMs of the connection's vCenter that have no record (a crash, or records removed by hand), and templates of older images.</summary>
-    private async Task RemoveOrphansAsync(Guid connectionId, IOperationLog log, CancellationToken cancellationToken)
+    /// <summary>
+    /// Marked VMs of the connection's vCenter that have no record (a crash, or records removed by hand), and templates no
+    /// deployment will clone: of an older image, of a datastore no placement lists, or all of them once managed proxy VMs
+    /// are turned off. While a proxy VM of the connection is being deployed, its template stays.
+    /// </summary>
+    private async Task RemoveOrphansAsync(Guid connectionId, ManagedProxyConfig config, IOperationLog log, CancellationToken cancellationToken)
     {
         HashSet<Guid> known;
+        bool deploying;
         await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
         {
-            known = [.. await db.Proxies.AsNoTracking().Where(p => p.ManagedConnectionId != null).Select(p => p.Id).ToListAsync(cancellationToken).ConfigureAwait(false)];
+            var records = await db.Proxies.AsNoTracking().Where(p => p.ManagedConnectionId != null).Select(p => new { p.Id, p.ManagedConnectionId })
+                .ToListAsync(cancellationToken).ConfigureAwait(false);
+            known = [.. records.Select(r => r.Id)];
+            deploying = records.Any(r => r.ManagedConnectionId == connectionId && _busy.ContainsKey(r.Id));
         }
 
         var session = await connections.OpenAsync(connectionId, cancellationToken).ConfigureAwait(false);
@@ -410,13 +430,36 @@ public sealed class ManagedProxyBroker(
                     logger.LogInformation("Removing proxy VM {Vm} ({VmId}): it carries the mark of managed proxy {Proxy}, which has no record.", vm.Name, vm.VmId, vm.ProxyId);
                     await platform.RemoveManagedProxyAsync(vm.VmId, vm.ProxyId, log, cancellationToken).ConfigureAwait(false);
                 }
-                else if (vm.ProxyId == Guid.Empty && vm.IsTemplate && vm.ImageVersion is { } version && version != images.Release.Version)
+                else if (vm.ProxyId == Guid.Empty && vm.IsTemplate && TemplateUnwanted(vm, config, deploying) is { } reason)
                 {
-                    logger.LogInformation("Removing proxy template {Vm} ({VmId}) of image {Version}; proxy VMs now use {Current}.", vm.Name, vm.VmId, version, images.Release.Version);
+                    logger.LogInformation("Removing proxy template {Vm} ({VmId}): {Reason}.", vm.Name, vm.VmId, reason);
                     await platform.RemoveManagedProxyAsync(vm.VmId, Guid.Empty, log, cancellationToken).ConfigureAwait(false);
                 }
             }
         }
+    }
+
+    /// <summary>Why a template should go now, or null: only the current image's templates on listed datastores stay, and only while turned on.</summary>
+    internal string? TemplateUnwanted(ManagedProxyVmInfo template, ManagedProxyConfig config, bool deploying)
+    {
+        if (template.ImageVersion is { } version && version != images.Release.Version)
+        {
+            return $"it holds image {version}, proxy VMs now use {images.Release.Version}";
+        }
+
+        if (deploying)
+        {
+            return null;
+        }
+
+        if (!config.Enabled)
+        {
+            return "managed proxy VMs are turned off";
+        }
+
+        return template.DatastoreId is { } datastore && config.Placements.All(p => p.DatastoreId != datastore)
+            ? $"no placement uses datastore {datastore} any more"
+            : null;
     }
 
     private async Task<IManagedProxyLease> LeaseAsync(Guid proxyId, string name, CancellationToken cancellationToken)

@@ -81,6 +81,23 @@ public sealed class VSphereManagedProxyTests : IDisposable
     }
 
     [Fact]
+    public async Task A_locked_cdrom_door_is_answered_with_yes_so_the_seed_still_comes_out()
+    {
+        // Linux locks the door while a medium is in; vCenter then asks before disconnecting, and the reconfiguration waits.
+        _lab.CdromDoorLocked = true;
+        await using var session = await OpenAsync();
+        var vm = await session.DeployManagedProxyAsync(Deployment(Guid.NewGuid(), "bdfu-proxy-eeeeee"), _image, _log, Ct);
+
+        await session.FinishManagedProxyAsync(vm, _log, Ct);
+
+        Assert.Contains("cdrom-locked bdfu-proxy-eeeeee", _lab.Events);
+        Assert.Contains("answer bdfu-proxy-eeeeee Yes", _lab.Events);
+        Assert.Null(_lab.CdromImage(("VirtualMachine", vm.VmId)));
+        Assert.Contains(vm.SeedFile, _lab.DeletedDatastoreFiles);
+        Assert.Contains(_log.Lines, l => l.Contains("had locked its CD-ROM door; answered vCenter's question with Yes", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Removal_touches_only_vms_with_our_mark_and_takes_an_attached_seed_along()
     {
         await using var session = await OpenAsync();
@@ -96,7 +113,7 @@ public sealed class VSphereManagedProxyTests : IDisposable
         var found = await session.FindManagedProxiesAsync(Ct);
         Assert.Contains(found, f => f.VmId == vm.VmId && f.ProxyId == proxyId && !f.IsTemplate);
         var template = Assert.Single(found, f => f.IsTemplate);
-        Assert.Equal((Guid.Empty, _image.Version), (template.ProxyId, template.ImageVersion));
+        Assert.Equal((Guid.Empty, _image.Version, _lab.Datastore.Value), (template.ProxyId, template.ImageVersion, template.DatastoreId));
 
         await session.RemoveManagedProxyAsync(vm.VmId, proxyId, _log, Ct);
         Assert.False(_lab.Vcenter.Exists(("VirtualMachine", vm.VmId)));

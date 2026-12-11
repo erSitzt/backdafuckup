@@ -283,7 +283,29 @@ else
         }
     }
 
-    private async Task LoadInventoryAsync() => _inventory ??= await Api.GetAsync<List<InventoryItemDto>>($"api/connections/{Connection.Id}/inventory");
+    private async Task LoadInventoryAsync()
+    {
+        if (_inventory is not null)
+        {
+            return;
+        }
+
+        var url = $"api/connections/{Connection.Id}/inventory";
+        _inventory = await Api.GetAsync<List<InventoryItemDto>>(url);
+        if (_inventory.Any(i => i.Kind == "Host") && !_inventory.Any(i => i.Kind == "Host" && i.Properties.ContainsKey("clusterId")))
+        {
+            // Read before hosts carried their cluster: reading the vCenter's inventory again adds it.
+            try
+            {
+                await Api.PostAsync($"api/connections/{Connection.Id}/rescan");
+                _inventory = await Api.GetAsync<List<InventoryItemDto>>(url);
+            }
+            catch (Exception ex) when (ex is ApiException or HttpRequestException)
+            {
+                // Without the right to rescan, the clusters stay unknown; the placement's cluster list stays empty.
+            }
+        }
+    }
 
     private async Task EditAsync()
     {

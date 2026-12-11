@@ -257,7 +257,15 @@ public sealed partial class ApiIntegrationTests
     {
         var sockets = _factory!.Server.CreateWebSocketClient();
         sockets.ConfigureRequest = request => request.Headers.Authorization = "Bearer " + token;
-        return await sockets.ConnectAsync(new UriBuilder(uri) { Scheme = "ws" }.Uri, cancellationToken);
+        try
+        {
+            return await sockets.ConnectAsync(new UriBuilder(uri) { Scheme = "ws" }.Uri, cancellationToken);
+        }
+        catch (InvalidOperationException ex) when (ex.Message.StartsWith("Incomplete handshake", StringComparison.Ordinal))
+        {
+            // The test host's client throws this where a real one throws WebSocketException (a removed proxy's agent gets 401).
+            throw new WebSocketException(WebSocketError.NotAWebSocket, ex.Message, ex);
+        }
     }
 
     private static async Task<T> WaitAsync<T>(Func<Task<T?>> probe, TimeSpan? limit = null)

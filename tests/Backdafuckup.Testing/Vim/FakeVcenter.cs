@@ -172,6 +172,7 @@ public sealed class FakeVcenter
         var task = Add("Task", NewId("task"), ("info.descriptionId", Val.Str(descriptionId)), ("info.entityName", Val.Str(Name(entity) ?? entity.Value)),
             ("info.state", Val.Str("running")), ("info.progress", Val.Int(0)));
         Set(task, "polls", Val.Int(TaskPolls));
+        t_holdOn = null;
         try
         {
             var result = work();
@@ -190,13 +191,29 @@ public sealed class FakeVcenter
             Set(task, "done", Val.Str("error"));
         }
 
-        if (TaskPolls == 0)
+        var held = t_holdOn is { } vm;
+        if (held)
+        {
+            Set(task, "waitsOn", Val.Str(t_holdOn!.Value.Value));
+            t_holdOn = null;
+        }
+
+        if (TaskPolls == 0 && !held)
         {
             Finish(task);
         }
 
         return Val.Mor("returnval", task);
     }
+
+    [ThreadStatic]
+    private static (string Type, string Value)? t_holdOn;
+
+    /// <summary>
+    /// From a task's work: the task stays running while <paramref name="vm"/> has a question pending, as a reconfiguration
+    /// waits for the answer to "The guest operating system has locked the CD-ROM door".
+    /// </summary>
+    public static void HoldTaskOnQuestion((string Type, string Value) vm) => t_holdOn = vm;
 
     public string? Name((string Type, string Value) obj) => Get(obj, "name")?.Value;
 
@@ -394,7 +411,16 @@ public sealed class FakeVcenter
                     continue;
                 }
 
-                if (target.Type == "Task" && props.TryGetValue("polls", out var polls))
+                if (target.Type == "Task" && props.TryGetValue("waitsOn", out var waitsOn))
+                {
+                    if (!(_objects.TryGetValue(("VirtualMachine", waitsOn.Value), out var vmProps) && vmProps.ContainsKey("runtime.question")))
+                    {
+                        props.Remove("waitsOn");
+                        props["info.state"] = props["done"];
+                        props["info.progress"] = Val.Int(100);
+                    }
+                }
+                else if (target.Type == "Task" && props.TryGetValue("polls", out var polls))
                 {
                     var left = int.Parse(polls.Value, CultureInfo.InvariantCulture);
                     if (left <= 0)

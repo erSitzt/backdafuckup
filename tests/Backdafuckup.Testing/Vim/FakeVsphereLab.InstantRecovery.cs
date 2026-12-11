@@ -147,8 +147,9 @@ public sealed partial class FakeVsphereLab
                 throw new VimFault("InvalidArgument", $"A specified parameter was not correct: questionId {id}");
             }
 
+            var cdrom = Vcenter.Get(vm, "runtime.question")!.Element(FakeVcenter.Ns + "message")?.Element(FakeVcenter.Ns + "id")?.Value == "msg.cdromdisconnect.locked";
             Vcenter.Set(vm, "runtime.question", null);
-            if (choice == "1")
+            if (choice == "1" && !cdrom)
             {
                 // Cancel ends the VM's session.
                 Vcenter.Set(vm, "runtime.powerState", Val.Str("poweredOff"));
@@ -156,7 +157,7 @@ public sealed partial class FakeVsphereLab
 
             lock (_lock)
             {
-                Events.Add($"answer {Vcenter.Name(vm)} {(choice == "1" ? "Cancel" : "Retry")}");
+                Events.Add($"answer {Vcenter.Name(vm)} {(cdrom ? (choice == "0" ? "Yes" : "No") : choice == "1" ? "Cancel" : "Retry")}");
             }
 
             return null;

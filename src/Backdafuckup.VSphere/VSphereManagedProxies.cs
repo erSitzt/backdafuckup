@@ -221,7 +221,23 @@ internal sealed class VSphereManagedProxies(VSphereHypervisorSession session)
                         VimXml.E("connectable", VimXml.E("startConnected", "false"), VimXml.E("allowGuestControl", "false"), VimXml.E("connected", "false")),
                         VimXml.E("controllerKey", cdrom.Int("controllerKey")),
                         VimXml.E("unitNumber", cdrom.Int("unitNumber")))))).ConfigureAwait(false);
-            await Vim.WaitForTaskAsync(task, cancellationToken).ConfigureAwait(false);
+            using var watch = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var answering = AnswerCdromLockAsync(vm, proxyVm.Name, log, watch.Token);
+            try
+            {
+                await Vim.WaitForTaskAsync(task, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                await watch.CancelAsync().ConfigureAwait(false);
+                try
+                {
+                    await answering.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }
         }
 
         if (proxyVm.DatacenterId is { } datacenter)
@@ -231,6 +247,49 @@ internal sealed class VSphereManagedProxies(VSphereHypervisorSession session)
 
         log.Info($"Removed the setup CD of proxy VM {proxyVm.Name} ({seed}); it held the install token.");
     }
+
+    /// <summary>
+    /// Linux locks the CD-ROM door while a medium is in (udev's <c>cdrom_id --lock-media</c>), so taking the seed out
+    /// raises the VM question "The guest operating system has locked the CD-ROM door …", and the reconfiguration waits
+    /// for its answer (vCenter gives up after some minutes). It is answered with Yes: cloud-init read the seed long ago.
+    /// </summary>
+    private async Task AnswerCdromLockAsync(ManagedObjectReference vm, string name, IOperationLog log, CancellationToken cancellationToken)
+    {
+        var answered = new HashSet<string>(StringComparer.Ordinal);
+        while (true)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false);
+            var question = (await Vim.RetrievePropertiesAsync([vm], ["runtime.question"], cancellationToken).ConfigureAwait(false)).FirstOrDefault()?["runtime.question"];
+            if (question?.Str("id") is not { } id || answered.Contains(id))
+            {
+                continue;
+            }
+
+            var cdrom = question.Children("message").Any(m => m.Str("id") == CdromLockedMessage)
+                        || question.Str("text")?.Contains(CdromLockedMessage, StringComparison.Ordinal) == true
+                        || question.Str("text")?.Contains("locked the CD-ROM door", StringComparison.OrdinalIgnoreCase) == true;
+            var yes = question.Child("choice")?.Children("choiceInfo")
+                .FirstOrDefault(c => new[] { c.Str("label"), c.Str("summary") }.Any(t => t is not null && (t.Equals("Yes", StringComparison.OrdinalIgnoreCase) || t.EndsWith(".yes", StringComparison.OrdinalIgnoreCase))));
+            if (!cdrom || yes?.Str("key") is not { } key)
+            {
+                continue;
+            }
+
+            answered.Add(id);
+            try
+            {
+                await Vim.InvokeAsync("AnswerVM", vm, cancellationToken, VimXml.E("questionId", id), VimXml.E("answerChoice", key)).ConfigureAwait(false);
+                log.Info($"Proxy VM {name} ({vm.Value}) had locked its CD-ROM door; answered vCenter's question with Yes to take the setup CD out.");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                log.Warning($"Proxy VM {name} ({vm.Value}) asks whether to override its locked CD-ROM door; answering in vCenter failed: {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>The id of vCenter's message when the guest locked the CD-ROM door that is being disconnected.</summary>
+    internal const string CdromLockedMessage = "msg.cdromdisconnect.locked";
 
     public async Task RemoveAsync(string vmId, Guid proxyId, IOperationLog log, CancellationToken cancellationToken)
     {
@@ -309,7 +368,7 @@ internal sealed class VSphereManagedProxies(VSphereHypervisorSession session)
         }
 
         var found = new List<ManagedProxyVmInfo>();
-        foreach (var row in await Vim.RetrievePropertiesAsync([.. marked.Select(m => m.Obj)], ["name", "runtime.powerState", "config.template", "config.extraConfig"], cancellationToken)
+        foreach (var row in await Vim.RetrievePropertiesAsync([.. marked.Select(m => m.Obj)], ["name", "runtime.powerState", "config.template", "config.extraConfig", "datastore"], cancellationToken)
                      .ConfigureAwait(false))
         {
             var isTemplate = row.Str("config.template") == "true";
@@ -319,7 +378,8 @@ internal sealed class VSphereManagedProxies(VSphereHypervisorSession session)
             }
             else if (Extra(row, TemplateKey) is not null)
             {
-                found.Add(new ManagedProxyVmInfo(row.Obj.Value, row.Str("name") ?? row.Obj.Value, Guid.Empty, row.Str("runtime.powerState") ?? "unknown", isTemplate, Extra(row, TemplateKey)));
+                found.Add(new ManagedProxyVmInfo(row.Obj.Value, row.Str("name") ?? row.Obj.Value, Guid.Empty, row.Str("runtime.powerState") ?? "unknown", isTemplate, Extra(row, TemplateKey),
+                    row["datastore"]?.Items.Select(d => d.AsRef().Value).FirstOrDefault()));
             }
         }
 

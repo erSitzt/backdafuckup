@@ -2,7 +2,7 @@
 audience: [administrator]
 group: back-up
 order: 12
-translated-from: 357c8095d992
+translated-from: d07abe10cb41
 ---
 # VMware vSphere
 
@@ -140,7 +140,9 @@ Was der Server tut:
 - Einmal pro Image-Build und Datastore legt er eine Vorlage `bdfu-proxy-template-<build>-<datastore>` an. Eine Proxy-VM
   ist ein Thin-Klon davon, benannt mit dem **Name prefix**, mit einer kleinen CD, die ihre Netzwerkeinstellungen und ein
   einmaliges Installations-Token trägt. Nachdem sich der Agent verbunden hat, wird die CD entnommen und ihre Datei
-  gelöscht.
+  gelöscht. Linux sperrt das CD-Laufwerk, solange eine CD eingelegt ist, daher fragt vCenter, ob es sie trotzdem trennen
+  soll; der Server antwortet mit Ja. Bleibt die CD dennoch eingelegt, warnt der Lauf und verwendet die Proxy-VM trotzdem
+  (das Token ist verbraucht), und die Datei der CD wird mit der VM entfernt.
 - Niemand kann sich mit einem Passwort anmelden. Ohne SSH-Schlüssel ist SSH abgeschaltet. Die VM installiert
   Sicherheitsupdates selbst, und ihr Agent wird wie bei jedem anderen Proxy mit dem Server aktualisiert.
 - Proxy-VMs erscheinen unter **Backup Infrastructure → Backup Proxies** als **managed**. Ein Lauf verwendet eine nur,
@@ -148,7 +150,9 @@ Was der Server tut:
 - Die Bereinigung entfernt eine Proxy-VM, wenn die verwalteten Proxy-VMs abgeschaltet werden, wenn ihr Cluster nicht mehr
   aufgeführt ist oder, bei **Per run**, nach der Grace time. Sie berührt nur VMs und Vorlagen, die der Server als seine
   eigenen markiert hat. Eine Bereitstellung, die nicht fertig wurde (der Server wurde währenddessen beendet), wird nach
-  30 Minuten entfernt.
+  30 Minuten entfernt. Einmal pro Stunde entfernt sie außerdem Vorlagen, aus denen keine neue Proxy-VM mehr geklont
+  würde: die eines älteren Image-Builds, die auf einem Datastore, den kein aufgeführter Cluster mehr verwendet, und alle,
+  solange die verwalteten Proxy-VMs abgeschaltet sind.
 
 Um eine Proxy-VM selbst zu entfernen, wählen Sie **Remove** daneben, oder entfernen Sie sie unter
 **Backup Infrastructure → Backup Proxies**. Ein vCenter mit verwalteten Proxy-VMs lässt sich erst entfernen, wenn sie weg

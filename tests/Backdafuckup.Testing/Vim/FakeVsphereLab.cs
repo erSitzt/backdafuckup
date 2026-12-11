@@ -593,6 +593,13 @@ public sealed partial class FakeVsphereLab
             ("config.guestFullName", Val.Str("Ubuntu Linux (64-bit)")), ("parent", Val.Mor(folder.Type, folder.Value)), ("resourcePool", Val.Mor(pool.Type, pool.Value)),
             ("summary.config.vmPathName", Val.Str(config.Element(FakeVcenter.Ns + "files")!.Element(FakeVcenter.Ns + "vmPathName")!.Value)),
             ("config.extraConfig", MergeExtraConfig(GenerationIdConfig(), config.Elements(FakeVcenter.Ns + "extraConfig"))));
+        var vmx = config.Element(FakeVcenter.Ns + "files")!.Element(FakeVcenter.Ns + "vmPathName")!.Value;
+        var store = Vcenter.Objects("Datastore").FirstOrDefault(d => vmx.StartsWith($"[{Vcenter.Get(d, "summary.name")?.Value}]", StringComparison.Ordinal));
+        if (store.Value is not null)
+        {
+            Vcenter.Set(vm, "datastore", Val.Array("ArrayOfManagedObjectReference", [Val.Mor("ManagedObjectReference", store)]));
+        }
+
         lock (_lock)
         {
             _devices[vm.Value] = devices;

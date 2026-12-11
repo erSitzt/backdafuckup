@@ -30,6 +30,31 @@ public sealed partial class FakeVsphereLab
     /// <summary>CloneVM_Task fails (no space).</summary>
     public bool CloneFails { get; set; }
 
+    /// <summary>
+    /// The guest locked its CD-ROM door (udev does while a medium is in): disconnecting the CD of a running VM raises the
+    /// question and the reconfiguration waits for the answer.
+    /// </summary>
+    public bool CdromDoorLocked { get; set; }
+
+    /// <summary>Editing a CD-ROM fails (GenericVmConfigFault, as when vCenter gave up waiting for the answer).</summary>
+    public bool CdromEditFails { get; set; }
+
+    /// <summary>vCenter's question when a locked CD-ROM is disconnected: Yes overrides the lock, No keeps the CD.</summary>
+    private void AskCdromLocked((string Type, string Value) vm)
+    {
+        const string Text = "The guest operating system has locked the CD-ROM door and is probably using the CD-ROM, which can prevent the guest from recognizing " +
+                            "media changes. If possible, eject the CD-ROM from inside the guest before disconnecting.\nDisconnect anyway and override the lock?";
+        Vcenter.Set(vm, "runtime.question", Val.Obj("val", "VirtualMachineQuestionInfo",
+            Val.F("id", "_vmx2"),
+            Val.F("text", Text),
+            Val.Obj("choice", "ChoiceOption", Choice("0", "button.yes", "Yes"), Choice("1", "button.no", "No"), Val.F("defaultIndex", "0")),
+            Val.Obj("message", "VirtualMachineMessage", Val.F("id", "msg.cdromdisconnect.locked"), Val.F("text", Text))));
+        Events.Add($"cdrom-locked {Vcenter.Name(vm)}");
+
+        static XElement Choice(string key, string label, string summary) =>
+            Val.Obj("choiceInfo", "ElementDescription", Val.F("label", label), Val.F("summary", summary), Val.F("key", key));
+    }
+
     /// <summary>Uploads to the hosts' <c>/folder</c> answered so far.</summary>
     public int FolderPuts { get; private set; }
 
@@ -265,6 +290,18 @@ public sealed partial class FakeVsphereLab
                     Events.Add($"extend {disk.FileName} to {capacity}");
                     break;
                 case "VirtualCdrom":
+                    if (CdromEditFails)
+                    {
+                        throw new VimFault("GenericVmConfigFault", "Connection control operation failed for disk 'ide0:0'.");
+                    }
+
+                    if (CdromDoorLocked && Vcenter.Get(vm, "runtime.powerState")?.Value == "poweredOn"
+                        && device.Element(FakeVcenter.Ns + "connectable")?.Element(FakeVcenter.Ns + "connected")?.Value == "false")
+                    {
+                        AskCdromLocked(vm);
+                        FakeVcenter.HoldTaskOnQuestion(vm);
+                    }
+
                     devices[index] = Val.Obj("VirtualDevice", "VirtualCdrom", Val.F("key", key), new XElement(device.Element(FakeVcenter.Ns + "backing")!),
                         new XElement(device.Element(FakeVcenter.Ns + "connectable")!), Val.F("controllerKey", current.Element(FakeVcenter.Ns + "controllerKey")!.Value),
                         Val.F("unitNumber", current.Element(FakeVcenter.Ns + "unitNumber")!.Value));
@@ -357,6 +394,7 @@ public sealed partial class FakeVsphereLab
             ("config.firmware", Val.Str(Vcenter.Get(source, "config.firmware")?.Value ?? "bios")), ("parent", Val.Mor(folder.Type, folder.Value)),
             ("resourcePool", Val.Mor(pool.Type, pool.Value)), ("config.extraConfig", extra),
             ("config.annotation", Val.Str(Text("annotation") ?? Vcenter.Get(source, "config.annotation")?.Value ?? string.Empty)));
+        Vcenter.Set(vm, "datastore", Val.Array("ArrayOfManagedObjectReference", [Val.Mor("ManagedObjectReference", datastore)]));
         lock (_lock)
         {
             _devices[vm.Value] = devices;

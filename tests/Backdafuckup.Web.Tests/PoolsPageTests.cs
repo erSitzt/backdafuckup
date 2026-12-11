@@ -187,6 +187,31 @@ public sealed class PoolsPageTests : BunitContext
         return gate?.GetAttribute("title");
     }
 
+    [Fact]
+    public void An_inventory_read_before_hosts_carried_their_cluster_is_read_again()
+    {
+        var vcenterId = Guid.Parse("01a1f31e-0000-7000-8000-0000000000c3");
+        _api.Answers["api/connections"] = new List<ConnectionDto>
+        {
+            new(vcenterId, "VSphere", "Lab vCenter", "vcenter.corp.example", 443, "vcenter.corp.example", null, "VMware vCenter Server", "7.0.3", "Connected", null, null, "backup@vsphere.local", false, []),
+        };
+        _api.Answers[$"api/connections/{vcenterId}/managed-proxies"] = new ManagedProxiesDto(
+            new ManagedProxySettingsDto(true, ManagedProxyLifecycleDto.Kept, []),
+            [new ManagedProxyVmDto(Guid.NewGuid(), "bdfu-proxy-0c9a72", "ready", true, "domain-c7", "vm-502", null, "debian13-20261209-2687", DateTimeOffset.UtcNow, null, 0, null)],
+            new ManagedProxyImageDto("debian13-20261209-2687", "x.tar.xz", "https://cloud.example/x", new string('a', 128), true, 229539284));
+        _api.Answers[$"api/connections/{vcenterId}/inventory"] = new List<InventoryItemDto>
+        {
+            new("Host", "host-21", "esx01.corp.example", null, new Dictionary<string, string> { ["cluster"] = "Cluster-A" }),
+        };
+        _api.Answers[$"api/connections/{vcenterId}/rescan"] = new Dictionary<string, string>();
+        TestAuth.SignedIn(Services, UserRoles.Administrator);
+        Render<MudPopoverProvider>();
+        var cut = Render<Pools>();
+
+        cut.WaitForAssertion(() => Assert.Contains($"POST api/connections/{vcenterId}/rescan", _api.Requests));
+        cut.WaitForAssertion(() => Assert.Equal(2, _api.Requests.Count(r => r == $"GET api/connections/{vcenterId}/inventory")));
+    }
+
     private sealed class FakeApi : HttpMessageHandler
     {
         public Dictionary<string, object> Answers { get; } = new(StringComparer.Ordinal);

@@ -214,7 +214,7 @@ public sealed record ManagedProxyVm(string VmId, string Name, string? SeedFile, 
 
 /// <summary>A VM marked as a managed proxy of this server (<see cref="Guid.Empty"/> for a template), or a template.</summary>
 /// <param name="ImageVersion">A template: the image build it was made from.</param>
-public sealed record ManagedProxyVmInfo(string VmId, string Name, Guid ProxyId, string PowerState, bool IsTemplate, string? ImageVersion = null);
+public sealed record ManagedProxyVmInfo(string VmId, string Name, Guid ProxyId, string PowerState, bool IsTemplate, string? ImageVersion = null, string? DatastoreId = null);
 
 /// <summary>The disk image proxy VMs are made from (the raw disk of a cloud image).</summary>
 public interface IManagedProxyImage
