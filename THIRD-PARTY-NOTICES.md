@@ -55,6 +55,7 @@ Specifications implemented from public documents (no code copied):
 - VMware vSphere Web Services API reference (vim25 WSDL and XSD as vCenter serves them), for our own vim25 client
 - HPE Alletra Storage MP WS-APIv3 OpenAPI description (version 2.5.0), for the shapes and field names of the array client
 - Microsoft VHD image format specification (VHD stream reader and writer)
+- [MS-VHDX]: Virtual Hard Disk v2 (VHDX) File Format (Microsoft Open Specifications), for the VHDX reader and writer of Hyper-V support
 - PKWARE APPNOTE.TXT (ZIP and ZIP64 format), for the streaming ZIP writer of file-level restore downloads
 - ECMA-119 (ISO 9660) and the Joliet specification, for the cloud-init seed CD of managed proxy VMs
 - POSIX ustar and the GNU tar format documentation (incl. old GNU sparse files), for reading the Debian cloud image

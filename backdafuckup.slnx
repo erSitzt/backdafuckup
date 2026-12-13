@@ -25,6 +25,7 @@
     <Project Path="src/Backdafuckup.VSphere/Backdafuckup.VSphere.csproj" />
     <Project Path="src/Backdafuckup.Arrays.Alletra/Backdafuckup.Arrays.Alletra.csproj" />
     <Project Path="src/Backdafuckup.Lvhd/Backdafuckup.Lvhd.csproj" />
+    <Project Path="src/Backdafuckup.Vhdx/Backdafuckup.Vhdx.csproj" />
     <Project Path="src/Backdafuckup.Vmfs/Backdafuckup.Vmfs.csproj" />
     <Project Path="src/Backdafuckup.Web/Backdafuckup.Web.csproj" />
     <Project Path="src/Backdafuckup.Xen/Backdafuckup.Xen.csproj" />
@@ -39,6 +40,7 @@
     <Project Path="tests/Backdafuckup.FileLevel.Tests/Backdafuckup.FileLevel.Tests.csproj" />
     <Project Path="tests/Backdafuckup.Kubernetes.Tests/Backdafuckup.Kubernetes.Tests.csproj" />
     <Project Path="tests/Backdafuckup.Ssh.Tests/Backdafuckup.Ssh.Tests.csproj" />
+    <Project Path="tests/Backdafuckup.Vhdx.Tests/Backdafuckup.Vhdx.Tests.csproj" />
     <Project Path="tests/Backdafuckup.Web.Tests/Backdafuckup.Web.Tests.csproj" />
     <Project Path="tests/Backdafuckup.Sql.Tests/Backdafuckup.Sql.Tests.csproj" />
     <Project Path="tests/Backdafuckup.Lab.Tests/Backdafuckup.Lab.Tests.csproj" />
