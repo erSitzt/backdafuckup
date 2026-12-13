@@ -68,6 +68,8 @@ The pictures show a demo instance with made-up data; `scripts/screenshots.sh` ma
   scale-out repository over several volumes.
 - **Copy jobs** keep a second copy in another repository. **Tape:** LTO libraries and standalone drives, with
   encryption, media pools and operator requests.
+- **Encryption and immutability:** any repository can be encrypted (AES-256-GCM, keys from the server's key list). In
+  S3 object storage, Object Lock keeps restore points from being deleted or overwritten for a chosen number of days.
 
 **Restore**
 - **Entire VMs:** to the original or a new location. **Instant recovery** runs a VM straight from the backup within
@@ -87,7 +89,7 @@ The pictures show a demo instance with made-up data; `scripts/screenshots.sh` ma
 - **Monitoring:** Prometheus metrics, with alert rules and a Grafana dashboard in `deploy/monitoring/`.
 - **Help:** the manual in the console, help on every page, and a guided tour.
 
-Planned: Hyper-V, Linux computers, mail and webhook notifications, and encryption and immutability of repositories.
+Planned: Hyper-V, Linux computers, and mail and webhook notifications.
 
 ## Requirements
 
