@@ -2,10 +2,11 @@
 @inject ApiClient Api
 @inject ISnackbar Snackbar
 @inject IDialogService Dialogs
+@inject NavigationManager Navigation
 
 <PageTitle>Virtualization – backdafuckup</PageTitle>
-<PageHeader Title="Virtualization" Description="The XCP-ng / XenServer pools and VMware vCenters whose VMs are backed up.">
-    <Actions><RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="@(() => _adding = true)" Disabled="_adding">Add pool or vCenter</MudButton></RoleGate></Actions>
+<PageHeader Title="Virtualization" Description="The XCP-ng / XenServer pools, VMware vCenters and Hyper-V hosts and clusters whose VMs are backed up.">
+    <Actions><RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="@(() => _adding = true)" Disabled="_adding">Add pool, vCenter or Hyper-V</MudButton></RoleGate></Actions>
 </PageHeader>
 
 @if (_adding)
@@ -19,8 +20,8 @@
 }
 else if (_pools.Count == 0 && !_adding)
 {
-    <EmptyState Title="No pool or vCenter yet." Text="Connect an XCP-ng or XenServer pool or a VMware vCenter; its VMs can then be backed up." Icon="@AppIcons.Pool" Manual="xcp-ng-pools#add-an-xcp-ng-pool">
-        <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" OnClick="@(() => _adding = true)">Add pool or vCenter</MudButton></RoleGate>
+    <EmptyState Title="No pool or vCenter yet." Text="Connect an XCP-ng or XenServer pool, a VMware vCenter or a Hyper-V host or cluster; its VMs can then be backed up." Icon="@AppIcons.Pool" Manual="xcp-ng-pools#add-an-xcp-ng-pool">
+        <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" OnClick="@(() => _adding = true)">Add pool, vCenter or Hyper-V</MudButton></RoleGate>
     </EmptyState>
 }
 else
@@ -34,7 +35,7 @@ else
                         <MudIcon Icon="@AppIcons.Pool" />
                         <MudText Typo="Typo.h6">@pool.DisplayName</MudText>
                         <StateChip State="@pool.Status" />
-                        <MudText Typo="Typo.body2" Color="Color.Secondary">@pool.ProductName @pool.ProductVersion · @(IsVcenter(pool) ? "vCenter" : "master") @pool.MasterAddress</MudText>
+                        <MudText Typo="Typo.body2" Color="Color.Secondary">@pool.ProductName @pool.ProductVersion · @(IsVcenter(pool) ? "vCenter " : IsHyperV(pool) ? null : "master ")@pool.MasterAddress</MudText>
                     </div>
                 </TitleContent>
                 <ChildContent>
@@ -42,16 +43,44 @@ else
                     {
                         <MudAlert Severity="Severity.Error" Dense="true" Class="mb-2">@pool.LastError</MudAlert>
                     }
-                    <MudText Typo="Typo.subtitle2">@(IsVcenter(pool) ? "Trusted certificates: the vCenter and its ESXi hosts as vCenter reports them (public key SHA-256)" : "Trusted host certificates (public key SHA-256)")</MudText>
-                    <MudSimpleTable Dense="true" Elevation="0" Class="mb-3">
-                        <tbody>
-                            @foreach (var host in pool.Hosts)
-                            {
-                                <tr><td>@host.Address</td><td class="mono">@host.SpkiSha256</td><td>@Fmt.Time(host.TrustedUtc)</td></tr>
-                            }
-                        </tbody>
-                    </MudSimpleTable>
-                    @if (IsVcenter(pool))
+                    @if (!IsHyperV(pool))
+                    {
+                        <MudText Typo="Typo.subtitle2">@(IsVcenter(pool) ? "Trusted certificates: the vCenter and its ESXi hosts as vCenter reports them (public key SHA-256)" : "Trusted host certificates (public key SHA-256)")</MudText>
+                        <MudSimpleTable Dense="true" Elevation="0" Class="mb-3">
+                            <tbody>
+                                @foreach (var host in pool.Hosts)
+                                {
+                                    <tr><td>@host.Address</td><td class="mono">@host.SpkiSha256</td><td>@Fmt.Time(host.TrustedUtc)</td></tr>
+                                }
+                            </tbody>
+                        </MudSimpleTable>
+                    }
+                    @if (IsHyperV(pool))
+                    {
+                        <Hint Class="mb-3" Manual="hyper-v#host-agents">
+                            Backups and restores run through the host agent on each Hyper-V host (the Windows proxy agent, listed under
+                            <MudLink Href="/infrastructure/proxies">Backup Proxies</MudLink>). A cluster needs it on every node: after adding a node, install it there with
+                            <b>Install host agents</b>; nodes that have it are left alone.
+                        </Hint>
+                        @if (_installFor == pool.Id)
+                        {
+                            <MudPaper Elevation="0" Outlined="true" Class="pa-3 mb-3" Style="max-width:640px">
+                                <MudText Typo="Typo.subtitle2" Class="mb-2">Install host agents on @pool.Address</MudText>
+                                <MudSelect T="Guid?" @bind-Value="_installCredential" Label="Windows administrator of the hosts" Variant="Variant.Outlined"
+                                           ToStringFunc="@(id => _credentials.FirstOrDefault(c => c.Id == id)?.UserName ?? string.Empty)">
+                                    @foreach (var credential in _credentials)
+                                    {
+                                        <MudSelectItem T="Guid?" Value="credential.Id">@credential.UserName</MudSelectItem>
+                                    }
+                                </MudSelect>
+                                <div class="d-flex gap-2 mt-3">
+                                    <MudButton Variant="Variant.Text" OnClick="@(() => _installFor = null)">Cancel</MudButton>
+                                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _installCredential is null)" OnClick="@(() => InstallHostAgentsAsync(pool))">Install</MudButton>
+                                </div>
+                            </MudPaper>
+                        }
+                    }
+                    else if (IsVcenter(pool))
                     {
                         <Hint Class="mb-3" Manual="vsphere#set-up-a-backup-proxy">
                             Backups and restores read and write disks through a <Term Key="backup-proxy">backup proxy</Term> VM in this vCenter, under
@@ -86,7 +115,14 @@ else
                         </MudPaper>
                     }
                     <RoleGate Min="@UserRoles.Operator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" OnClick="@(() => RescanAsync(pool))" Class="mr-2">Rescan</MudButton></RoleGate>
-                    <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Key" OnClick="@(() => StartAccount(pool))" Class="mr-2" Disabled="@(_account == pool.Id)">Change account</MudButton></RoleGate>
+                    @if (IsHyperV(pool))
+                    {
+                        <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.InstallDesktop" OnClick="@(() => StartInstallAsync(pool))" Class="mr-2" Disabled="@(_installFor == pool.Id)">Install host agents</MudButton></RoleGate>
+                    }
+                    else
+                    {
+                        <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Key" OnClick="@(() => StartAccount(pool))" Class="mr-2" Disabled="@(_account == pool.Id)">Change account</MudButton></RoleGate>
+                    }
                     <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" OnClick="@(() => RemoveAsync(pool))">Remove</MudButton></RoleGate>
                 </ChildContent>
             </MudExpansionPanel>
@@ -108,7 +144,39 @@ else
 
     private static bool IsVcenter(ConnectionDto connection) => connection.Kind == "VSphere";
 
-    private async Task LoadAsync() => _pools = await Api.GetAsync<List<ConnectionDto>>("api/connections?kind=XenServer,VSphere");
+    private static bool IsHyperV(ConnectionDto connection) => connection.Kind == "HyperV";
+
+    /// <summary>The Hyper-V connection whose host agents are being installed.</summary>
+    private Guid? _installFor;
+    private Guid? _installCredential;
+    private List<WindowsCredentialDto> _credentials = [];
+
+    private async Task LoadAsync() => _pools = await Api.GetAsync<List<ConnectionDto>>("api/connections?kind=XenServer,VSphere,HyperV");
+
+    private async Task StartInstallAsync(ConnectionDto pool)
+    {
+        _credentials = await Api.GetAsync<List<WindowsCredentialDto>>("api/credentials");
+        _installCredential ??= _credentials.Count == 1 ? _credentials[0].Id : null;
+        _installFor = pool.Id;
+    }
+
+    private async Task InstallHostAgentsAsync(ConnectionDto pool)
+    {
+        _busy = true;
+        try
+        {
+            var started = await Api.PostAsync<StartedDto>("api/agents/install", new InstallAgentsDto(Guid.Empty, [], _installCredential!.Value, HyperVHosts: [pool.Address]));
+            Navigation.NavigateTo($"/sessions/{started.SessionId}");
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
 
     private async Task OnPoolAddedAsync()
     {
@@ -154,7 +222,7 @@ else
 
     private async Task RemoveAsync(ConnectionDto pool)
     {
-        if (await Dialogs.ShowMessageBoxAsync(IsVcenter(pool) ? "Remove vCenter" : "Remove pool", $"Remove {pool.DisplayName}? Restore points are kept.", yesText: "Remove", cancelText: "Cancel") != true)
+        if (await Dialogs.ShowMessageBoxAsync(IsVcenter(pool) ? "Remove vCenter" : IsHyperV(pool) ? "Remove Hyper-V connection" : "Remove pool", $"Remove {pool.DisplayName}? Restore points are kept.", yesText: "Remove", cancelText: "Cancel") != true)
         {
             return;
         }

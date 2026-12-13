@@ -184,14 +184,16 @@ public static class AgentEndpoints
             return Results.File(file, "application/zip", "backdafuckup-agent-setup.zip");
         });
 
-        console.MapPost("/install", async (InstallAgentsDto request, AppDbContext db, AgentSettingsStore settings, AgentPackages packages, SessionQueue queue, HttpContext http, CancellationToken ct) =>
+        console.MapPost("/install", async (InstallAgentsDto request, AppDbContext db, AgentSettingsStore settings, AgentPackages packages, Proxies.ProxyPackage proxyPackage, SessionQueue queue,
+            HttpContext http, CancellationToken ct) =>
         {
-            if (request.Vms is not { Count: > 0 } && request.Hosts?.Any(h => !string.IsNullOrWhiteSpace(h)) != true)
+            var hyperV = request.HyperVHosts?.Any(h => !string.IsNullOrWhiteSpace(h)) == true;
+            if (request.Vms is not { Count: > 0 } && request.Hosts?.Any(h => !string.IsNullOrWhiteSpace(h)) != true && !hyperV)
             {
                 return Results.Problem("Select at least one VM, or name a computer.", statusCode: StatusCodes.Status400BadRequest);
             }
 
-            if (request.Hosts?.FirstOrDefault(h => h.Trim().Length is 0 or > 253 || h.Trim().Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or ':'))) is { } invalid)
+            if ((request.Hosts ?? []).Concat(request.HyperVHosts ?? []).FirstOrDefault(h => h.Trim().Length is 0 or > 253 || h.Trim().Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or ':'))) is { } invalid)
             {
                 return Results.Problem($"'{invalid}' is not a host name or address.", statusCode: StatusCodes.Status400BadRequest);
             }
@@ -206,7 +208,12 @@ public static class AgentEndpoints
                 return Results.Problem("Set the address under which the guests reach this server first (Guest agents → Settings).", statusCode: StatusCodes.Status409Conflict);
             }
 
-            if (packages.Get(AgentProtocol.BuildNet10) is null && packages.Get(AgentProtocol.BuildNet48) is null)
+            if (hyperV && proxyPackage.Program(Core.Proxies.ProxyPlatforms.Windows) is null)
+            {
+                return Results.Problem($"This server has no Windows proxy agent (backdafuckup-proxy.exe) in {proxyPackage.Directory} (scripts/build-proxy.sh).", statusCode: StatusCodes.Status409Conflict);
+            }
+
+            if ((request.Vms.Count > 0 || request.Hosts is { Count: > 0 }) && packages.Get(AgentProtocol.BuildNet10) is null && packages.Get(AgentProtocol.BuildNet48) is null)
             {
                 return Results.Problem($"No agent build found in {packages.Root} (scripts/build-agent.sh).", statusCode: StatusCodes.Status409Conflict);
             }

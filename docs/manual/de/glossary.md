@@ -2,7 +2,7 @@
 audience: [everyone]
 group: reference
 order: 100
-translated-from: 6507673f9e6f
+translated-from: 7384598fb1dc
 ---
 # Glossar
 
@@ -99,6 +99,13 @@ gehängt, solange er gelesen oder geschrieben wird.
 
 Vom Datenträger wird nichts auf den Proxy kopiert, aber der Proxy muss den Datastore des Datenträgers sehen. Siehe
 [VMware vSphere](vsphere.md).
+
+## Host-Agent {#host-agent}
+
+Der backdafuckup-Agent auf einem Hyper-V-Host: Er erstellt dort die Checkpoints und liest und schreibt die Datenträger
+der VMs für den Backup-Server.
+
+Es ist der Proxy-Agent für Windows; der Server installiert ihn über SMB. Siehe [Microsoft Hyper-V](hyper-v.md#host-agents).
 
 ## Host-Objekt {#host-object}
 
@@ -202,6 +209,28 @@ Daten zusammen mit den Objekten des Namespaces.
 
 Die Daten werden über einen CSI-Snapshot gelesen, Datei für Datei, oder gar nicht („objects only“). Siehe
 [Kubernetes-Cluster](kubernetes.md).
+
+## RCT {#rct}
+
+Resilient Change Tracking: Hyper-V merkt sich, welche Blöcke einer VHDX-Datei sich seit einem
+[Referenzpunkt](#reference-point) geändert haben.
+
+Damit liest ein inkrementelles Backup einer Hyper-V-VM nur die geänderten Blöcke. Siehe
+[Microsoft Hyper-V](hyper-v.md#what-a-hyper-v-backup-does).
+
+## Recovery-Checkpoint {#recovery-checkpoint}
+
+Ein Hyper-V-Checkpoint für Backups: Die Datenträger der VM werden zu einem Zeitpunkt eingefroren, während die VM
+weiterläuft.
+
+backdafuckup liest die eingefrorenen Datenträger und macht den Checkpoint danach zu einem [Referenzpunkt](#reference-point).
+
+## Referenzpunkt {#reference-point}
+
+Was von einem Recovery-Checkpoint bleibt, nachdem Hyper-V seine Dateien zurückgeführt hat: die Marke, ab der
+[RCT](#rct) die Änderungen meldet.
+
+Er belegt keinen eigenen Speicherplatz. backdafuckup behält pro VM den des neuesten Backups.
 
 ## Repository {#repository}
 

@@ -243,7 +243,7 @@ public sealed class SessionQueue(IDbContextFactory<AppDbContext> dbFactory, Runn
         var session = new SessionEntity
         {
             Kind = SessionKind.AgentDeployment,
-            Name = (request.Vms.Count, request.Hosts?.Count ?? 0) switch
+            Name = request.HyperVHosts is { Count: > 0 } hyperV ? $"Install host agent {string.Join(", ", hyperV.Select(h => h.Trim()))}" : (request.Vms.Count, request.Hosts?.Count ?? 0) switch
             {
                 (1, 0) => $"Install agent {request.Vms[0].Name}",
                 (0, 1) => $"Install agent {request.Hosts![0].Trim()}",

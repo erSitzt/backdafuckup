@@ -69,6 +69,7 @@ public sealed class HyperVHypervisorSession : IHypervisorSession, IVmDiskSource
             var host = result.Host ?? agent.Host;
             items.Add(new InventoryItem(InventoryKind.Host, host.ComputerName, host.ComputerName, null, Properties(
                 ("fqdn", host.Fqdn),
+                ("address", host.Fqdn),
                 ("osVersion", host.OsVersion),
                 ("cluster", host.Cluster?.Name),
                 ("agent", agent.ProxyName))));
@@ -86,6 +87,8 @@ public sealed class HyperVHypervisorSession : IHypervisorSession, IVmDiskSource
                     ("memoryBytes", vm.MemoryBytes.ToString(CultureInfo.InvariantCulture)),
                     ("diskCount", vm.Disks.Count(d => d.Kind is "vhdx" or "vhd" or "passthrough").ToString(CultureInfo.InvariantCulture)),
                     ("diskBytes", vm.Disks.Sum(d => d.VirtualSize).ToString(CultureInfo.InvariantCulture)),
+                    // Resilient change tracking: for VHDX files (Windows Server 2016 or later); a VHD or pass-through disk is read fully each time.
+                    ("cbtEnabled", vm.Disks.Where(d => d.Kind is "vhdx" or "vhd" or "passthrough").All(d => d.Kind == "vhdx").ToString()),
                     ("generation", vm.Generation.ToString(CultureInfo.InvariantCulture)),
                     ("configurationVersion", vm.ConfigurationVersion),
                     ("secureBoot", vm.SecureBoot.ToString()),
@@ -107,7 +110,9 @@ public sealed class HyperVHypervisorSession : IHypervisorSession, IVmDiskSource
                     ("path", volume.Path),
                     ("shared", "True"),
                     ("sizeBytes", volume.SizeBytes.ToString(CultureInfo.InvariantCulture)),
-                    ("freeBytes", volume.FreeBytes.ToString(CultureInfo.InvariantCulture)))));
+                    ("freeBytes", volume.FreeBytes.ToString(CultureInfo.InvariantCulture)),
+                    ("physicalSize", volume.SizeBytes.ToString(CultureInfo.InvariantCulture)),
+                    ("physicalUtilisation", (volume.SizeBytes - volume.FreeBytes).ToString(CultureInfo.InvariantCulture)))));
             }
         }
 
@@ -124,7 +129,9 @@ public sealed class HyperVHypervisorSession : IHypervisorSession, IVmDiskSource
                     ("host", host.ComputerName),
                     ("shared", "False"),
                     ("sizeBytes", volume.SizeBytes.ToString(CultureInfo.InvariantCulture)),
-                    ("freeBytes", volume.FreeBytes.ToString(CultureInfo.InvariantCulture)))));
+                    ("freeBytes", volume.FreeBytes.ToString(CultureInfo.InvariantCulture)),
+                    ("physicalSize", volume.SizeBytes.ToString(CultureInfo.InvariantCulture)),
+                    ("physicalUtilisation", (volume.SizeBytes - volume.FreeBytes).ToString(CultureInfo.InvariantCulture)))));
             }
 
             foreach (var name in host.Switches ?? [])

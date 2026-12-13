@@ -147,7 +147,10 @@ Status 2026-12-13:
   `hyperv-v1` capability, VHDX files under handles (read-only chain or new file, completed on release),
   `WindowsHyperVHost` (PowerShell 5.1 scripts, checked live on both lab nodes; see `spikes.md`), `VirtualDiskApi`,
   `FakeHyperVHost` with cluster, and the tests.
-- **Open:** the push install over SMB/SCM, which comes with the connection (Task 3).
+- **Done 2026-12-14:** the push install. `HostAgentDeployer` connects over SMB with a saved Windows credential, creates
+  or renews the host's proxy, copies `backdafuckup-proxy.exe` and `enroll.json` (install token, `PrepareSan: false`) and
+  starts the service; the agent enrolls from that file at its start. A cluster's other nodes follow as tasks of the same
+  agent deployment session (`InstallAgentsDto.HyperVHosts`). Integration test with the SMB fake.
 
 ### Task 5: Backup
 - Backup session (C) with both data routes, guest processing, the metadata blob, token release and epoch handling.
@@ -201,12 +204,25 @@ Status 2026-12-13:
 - Kind lists in `Jobs`, `Agents` and `ObjectGroupsPanel`.
 - Field hints and page help per `console/help-and-hints`. bUnit tests.
 
+Status 2026-12-14:
+- **Done:** the wizard (address, Windows administrator, host agent install before the connection is added), the
+  Virtualization page (no certificates or account; **Install host agents**), Inventory (RCT column, host and switch
+  columns), JobEditor (host agent section, no memory, consistency text), RestoreWizard (Hyper-V targets, volumes,
+  NIC connection choice), Jobs and ObjectGroupsPanel kind lists, Proxies label. bUnit tests for the wizard and the page.
+- **Open:** InstantRecovery and quick rollback in the wizard, which wait for Tasks 6 and 8.
+
 ### Task 10: Manual, README, demo
 - `docs/manual/hyper-v.md` plus `de/` (front matter group back-up).
 - The Hyper-V sections in `requirements.md` (ports), `permissions.md#hyper-v-account`, `restore-vm.md` (quick rollback on Hyper-V), `instant-recovery.md`, `backup-jobs.md`, `proxies.md` and `inventory.md`.
 - Glossary: RCT, recovery checkpoint, reference point. Page help.
 - README (Back up bullet, Planned line), roadmap, `THIRD-PARTY-NOTICES` (MS-VHDX, WMI v2 and RCT as specifications implemented from public documents).
 - Demo: a Hyper-V cluster in `DemoCompany`/`DemoSources`/`DemoSetup`, and screenshots through `scripts/screenshots.sh`.
+
+Status 2026-12-14:
+- **Done:** `hyper-v.md` and its German file, requirements and ports, the glossary (host agent, RCT, recovery checkpoint,
+  reference point) and the Virtualization page help.
+- **Open:** permissions, restore-vm, instant-recovery, backup-jobs, proxies and inventory sections; README, roadmap,
+  third-party notices; demo and screenshots.
 
 ### Task 11: Lab run and wrap-up
 - Runbook section "Y. Hyper-V", with rows:

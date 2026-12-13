@@ -1,0 +1,92 @@
+---
+audience: [administrator]
+group: back-up
+order: 13
+---
+# Microsoft Hyper-V
+
+backdafuckup backs up the VMs of standalone Hyper-V hosts and of failover clusters, and restores VMs into them. On each
+host a [host agent](glossary.md#host-agent) takes the checkpoints and reads and writes the virtual disks there. The
+backup server needs no Microsoft software.
+
+You need the Administrator role, and:
+- Hyper-V hosts with Windows Server 2016 or later. A failover cluster counts as one connection; its VMs are backed up on
+  the node that owns them.
+- A Windows account that is an administrator on every host, local or in the domain, saved under
+  **Administration → Credentials**. The server installs the host agents with it over SMB: port 445 and the share C$ of
+  each host must be open to the backup server. Without it, install the host agents yourself, see
+  [Host agents](#host-agents).
+- A network path from each host to the backup server. The ports are listed in
+  [Requirements and network ports](requirements.md).
+- For application-consistent backups without the backdafuckup agent: the Hyper-V integration service **Backup (volume
+  shadow copy)** in the guests.
+
+## Add a Hyper-V host or cluster
+
+1. Open **Sources → Virtualization** and select **Add pool, vCenter or Hyper-V**.
+2. Select **Microsoft Hyper-V**.
+3. Enter the DNS name of the host, or of the failover cluster, for example `hv-cluster01.example.com`.
+4. Select **Next**.
+5. Check the **Display name**; the name is suggested.
+6. Select the **Windows administrator of the hosts**.
+7. Select **Connect and add**.
+
+The server installs the host agent on the host, or on the node that answers for the cluster name and then on every
+other node, and waits until each agent is connected. Then it adds the connection. Hosts whose agent is connected are
+left alone. While it installs, the dialog shows the host it works on and links to the session with the details.
+
+Without an account, the dialog adds the host or cluster only when its host agents are already connected. A cluster is
+added only when every node has one; the message names the nodes without.
+
+**Rescan** and **Remove** work as for a pool: see [Rescan a pool](xcp-ng-pools.md#rescan-a-pool) and
+[Remove a pool](xcp-ng-pools.md#remove-a-pool).
+
+## Host agents
+
+The host agent is the backdafuckup proxy agent for Windows, running on the host as the service `backdafuckup-proxy`.
+It connects to the backup server itself and is listed under **Backup Infrastructure → Backup Proxies**, named after the
+host. It takes and removes the checkpoints, reads the disks for backups and writes them for restores. It updates itself
+from the server and changes no setting of the host.
+
+When a node joins the cluster, install the agent there:
+
+1. Open **Sources → Virtualization** and expand the Hyper-V connection.
+2. Select **Install host agents**, select the **Windows administrator of the hosts**, and select **Install**.
+
+The session shows each host it installs on. To install the agent by hand instead, add a Windows proxy on the host as
+described in [Add a Windows proxy](proxies.md#add-a-windows-proxy).
+
+## What a Hyper-V backup does
+
+- The job takes a [recovery checkpoint](glossary.md#recovery-checkpoint) of the VM, named `backdafuckup` and the restore
+  point's id. Checkpoints you made yourself are never touched. The VM's memory is not saved.
+- With guest processing on, the checkpoint is application-consistent: the backdafuckup agent in the VM runs VSS, with
+  SQL Server and Active Directory as for the other platforms (see [Guest agents](guest-agents.md)), or without the agent
+  the Hyper-V backup integration service runs VSS in the guest. If Hyper-V cannot quiesce the guest, the checkpoint is
+  taken crash-consistent, with a warning. With guest processing off, it is crash-consistent.
+- After the disks are read, the checkpoint becomes a [reference point](glossary.md#reference-point): Hyper-V merges its
+  files back, and the next backup asks resilient change tracking ([RCT](glossary.md#rct)) which blocks changed since
+  then. The first backup reads only the allocated areas of each disk, later ones only the changed blocks. A VM keeps
+  only the reference point of its newest backup.
+- When a disk grew or its reference point is gone, the next backup reads the allocated areas again, with a warning that
+  names the reason.
+- Pass-through disks are left out, with a warning: Hyper-V does not take them into a checkpoint.
+- A clustered VM is backed up on the node that owns it at that moment. After a live migration, the backup continues with
+  the changed blocks.
+- After a crash of the backup server, the cleanup removes leftover checkpoints.
+
+The settings of a job are described in [Backup jobs](backup-jobs.md).
+
+## Restores into Hyper-V
+
+A whole VM is restored to its original location or as a new VM on a host of your choice, onto a cluster shared volume
+or one of the host's own volumes; each network adapter is connected to a virtual switch you choose. The disks become
+dynamic VHDX files in a folder named after the VM. A VM whose disks are all on cluster shared volumes becomes a highly
+available role of the cluster.
+
+At the original location, the existing VM is shut down and renamed with `(replaced` and the date, or deleted with its
+files when you choose so. The restored VM keeps the original's BIOS GUID and MAC addresses. A failed restore removes
+what it created and gives the original its name back.
+
+How to restore: [Restore an entire VM](restore-vm.md) and [Files and folders](file-restore.md). Quick rollback and
+instant recovery are not available for Hyper-V VMs.

@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using System.Text.Json;
 using Backdafuckup.Contracts;
 using Backdafuckup.Core.HyperV;
 using Backdafuckup.DataMover;
@@ -293,6 +295,103 @@ public sealed partial class ApiIntegrationTests
     }
 
     /// <summary>Host agents for the given fake hosts, the Hyper-V connection to <paramref name="address"/>, and a repository.</summary>
+    [Fact]
+    public async Task Host_agents_are_pushed_over_smb_to_the_named_node_then_to_the_other_cluster_nodes_and_the_cluster_can_then_be_added()
+    {
+        var client = await SignedInClientAsync();
+        await _factory!.Services.GetRequiredService<AgentSettingsStore>().SetServerUrlAsync("https://localhost/", Ct);
+        var program = RandomNumberGenerator.GetBytes(64 << 10);
+        Directory.CreateDirectory(Path.Combine(_root, "proxy"));
+        await File.WriteAllBytesAsync(Path.Combine(_root, "proxy", ProxySelfUpdate.WindowsProgramName), program, Ct);
+        var cluster = new FakeHyperVCluster("hvc", Path.Combine(_root, "hyperv-push"));
+        var hosts = new Dictionary<string, FakeHyperVHost>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["hv-node1.lab.example"] = new("HV-NODE1", Path.Combine(_root, "hyperv-push", "node1"), cluster),
+            ["HV-NODE2.lab.example"] = new("HV-NODE2", Path.Combine(_root, "hyperv-push", "node2"), cluster),
+        };
+        _remote.Reachable.UnionWith(hosts.Keys);
+        _remote.Password = "right";
+
+        // Each started service plays the agent: it spends the install token the server left in enroll.json and connects.
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var running = new ConcurrentBag<Task>();
+        var pushed = new ConcurrentBag<PushedEnrollment>();
+        _remote.OnServiceStarted = (address, service) =>
+        {
+            Assert.Equal(Backdafuckup.Proxy.Windows.WindowsSetup.ServiceName, service);
+            var enrollment = JsonSerializer.Deserialize<PushedEnrollment>(_remote.Files[@"C$\ProgramData\backdafuckup-proxy\enroll.json"], ProxyAgentProtocol.Json)!;
+            pushed.Add(enrollment);
+            running.Add(RunPushedHostAgentAsync(hosts[address], enrollment, stop.Token));
+        };
+        try
+        {
+            // Without a host agent the cluster cannot be added; the refusal names the address.
+            using (var refused = await client.PostAsJsonAsync("/api/connections", HyperVConnection("hvc.lab.example"), Ct))
+            {
+                Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+                Assert.Contains("No host agent answers for hvc.lab.example", await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+            }
+
+            // A wrong password: nothing is created on the server either.
+            var wrong = await Read<WindowsCredentialDto>(client.PostAsJsonAsync("/api/credentials", new SaveWindowsCredentialDto(@"LAB\backup", "wrong", null), Ct));
+            var failed = await InstallHostAgentsAsync(client, wrong.Id, "hv-node1.lab.example");
+            Assert.Equal("Failed", failed.State);
+            Assert.Contains(failed.Log, l => l.StartsWith("Error: hv-node1.lab.example: Host agent installation failed: Logon as LAB\\backup at hv-node1.lab.example:445 failed", StringComparison.Ordinal));
+            Assert.DoesNotContain((await client.GetFromJsonAsync<List<ProxyDto>>("/api/proxies", Ct))!, p => p.Name.StartsWith("hv-node", StringComparison.Ordinal));
+
+            var credential = await Read<WindowsCredentialDto>(client.PostAsJsonAsync("/api/credentials", new SaveWindowsCredentialDto(@"LAB\backup", "right", "Hyper-V hosts"), Ct));
+            var installed = await InstallHostAgentsAsync(client, credential.Id, "hv-node1.lab.example");
+            Assert.True(installed.State == "Succeeded", string.Join(Environment.NewLine, installed.Log));
+            Assert.Contains(installed.Log, l => l.Contains("The other nodes of hvc without a host agent follow: HV-NODE2.lab.example.", StringComparison.Ordinal));
+            Assert.Contains(installed.Log, l => l.Contains("The host agent on HV-NODE2 is connected: Windows 10.0.26100, node of the failover cluster hvc (hvc.lab.example).", StringComparison.Ordinal));
+            Assert.Equal(2, _remote.Calls.Count(c => c == @"write C$\Program Files\backdafuckup Proxy\backdafuckup-proxy.exe"));
+            Assert.Equal(2, _remote.Calls.Count(c => c == @"write C$\ProgramData\backdafuckup-proxy\enroll.json"));
+            Assert.Contains("create backdafuckup-proxy: \"C:\\Program Files\\backdafuckup Proxy\\backdafuckup-proxy.exe\" run", _remote.Calls);
+            Assert.Equal(program, _remote.Files[@"C$\Program Files\backdafuckup Proxy\backdafuckup-proxy.exe"]);
+            Assert.All(pushed, e => Assert.False(e.PrepareSan));
+            var proxies = (await client.GetFromJsonAsync<List<ProxyDto>>("/api/proxies", Ct))!;
+            Assert.Equal(["hv-node1", "hv-node2"], proxies.Where(p => p.Name.StartsWith("hv-node", StringComparison.Ordinal) && p.Online).Select(p => p.Name).Order());
+
+            // Now the cluster is added; asked again, the installation leaves the connected agents alone.
+            var connection = await Read<ConnectionDto>(client.PostAsJsonAsync("/api/connections", HyperVConnection("hvc.lab.example"), Ct));
+            Assert.Equal("Hyper-V failover cluster", connection.ProductName);
+            var connects = _remote.Calls.Count(c => c.StartsWith("connect ", StringComparison.Ordinal));
+            var again = await InstallHostAgentsAsync(client, credential.Id, "hvc.lab.example");
+            Assert.Equal("Succeeded", again.State);
+            Assert.Contains(again.Log, l => l.Contains("(hvc.lab.example) has its host agent connected already", StringComparison.Ordinal));
+            Assert.Equal(connects, _remote.Calls.Count(c => c.StartsWith("connect ", StringComparison.Ordinal)));
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await Task.WhenAll(running);
+        }
+    }
+
+    private static CreateConnectionDto HyperVConnection(string address) =>
+        new() { Kind = "HyperV", DisplayName = "Lab Hyper-V", Address = address, UserName = "LAB\\backup", Password = "secret" };
+
+    private static async Task<(string State, List<string> Log)> InstallHostAgentsAsync(HttpClient client, Guid credentialId, string host)
+    {
+        var started = await Read<StartedDto>(client.PostAsJsonAsync("/api/agents/install", new InstallAgentsDto(Guid.Empty, [], credentialId, HyperVHosts: [host]), Ct));
+        var detail = await WaitForSessionAsync(client, started.SessionId);
+        var log = (await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{started.SessionId}/log", Ct))!.Select(l => $"{l.Severity}: {l.Message}").ToList();
+        return (detail.Session.State, log);
+    }
+
+    /// <summary>What the pushed agent does at its start: enroll with the token from enroll.json, then run with the Hyper-V module.</summary>
+    private async Task RunPushedHostAgentAsync(FakeHyperVHost host, PushedEnrollment enrollment, CancellationToken stop)
+    {
+        using var http = _factory!.CreateClient();
+        var name = host.ComputerName.ToLowerInvariant();
+        var key = (await Read<EnrollProxyResponseDto>(http.PostAsJsonAsync("/api/agent/proxies/enroll", new EnrollProxyRequestDto(enrollment.ProxyId, enrollment.Token, name), Ct))).AgentKey;
+        var agent = new ProxyAgentClient(
+            new ProxyAgentSettings(_factory.Server.BaseAddress, enrollment.ProxyId, key),
+            new ProxyHostInfo($"{name}.lab.example", null, null, ["10.26.16.98"], "test", null),
+            new FileBlockDevices(), ConnectAgentSocketAsync, _ => { }, hyperV: host);
+        await agent.RunAsync(stop);
+    }
+
     private async Task<(ConnectionDto Connection, RepositoryDto Repository, Task Running)> StartHyperVAsync(HttpClient client, IReadOnlyList<FakeHyperVHost> hosts, string address, CancellationToken stop)
     {
         await _factory!.Services.GetRequiredService<AgentSettingsStore>().SetServerUrlAsync("https://localhost/", Ct);

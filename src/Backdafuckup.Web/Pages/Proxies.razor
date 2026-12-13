@@ -171,7 +171,7 @@ else if (_proxies.Count > 0)
                 @context.Name
                 @if (context.HostName is { } hostName)
                 {
-                    <span class="cell-sub" title="@(context.SmbiosUuid is { } uuid ? $"SMBIOS UUID {uuid}: finds the proxy's VM in the vCenter" : null)">@hostName@(context.Platform == "win-x64" ? " · Windows" : context.Platform == "linux-x64" ? " · Linux" : null)</span>
+                    <span class="cell-sub" title="@(context.SmbiosUuid is { } uuid ? $"SMBIOS UUID {uuid}: finds the proxy's VM in the vCenter" : null)">@hostName@(context.Platform == "win-x64" ? " · Windows" : context.Platform == "linux-x64" ? " · Linux" : null)@(context.Capabilities.Contains("hyperv-v1") ? " · Hyper-V host agent" : null)</span>
                 }
             </MudTd>
             <MudTd><StateChip State="@(context.Online ? "Online" : context.Enrolled ? "Offline" : "Not enrolled")" /></MudTd>

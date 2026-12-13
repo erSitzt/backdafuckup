@@ -111,7 +111,7 @@ else
                     {
                         <span>
                             The VM comes back as <b>@_point.VmName</b> in @SourceName, where it was backed up:
-                            @(SourceIsVsphere ? "in its original folder and resource pool, " : string.Empty)its disks on their original @(SourceIsVsphere ? "datastores" : "storage repositories")
+                            @(SourceIsVsphere ? "in its original folder and resource pool, " : string.Empty)its disks on their original @(SourceIsVsphere ? "datastores" : SourceIsHyperV ? "volumes" : "storage repositories")
                             (@string.Join(", ", _point.Disks.Select(d => d.StorageName ?? d.StorageId ?? "unknown").Distinct())).
                         </span>
                         @if (QuickRollback)
@@ -131,7 +131,7 @@ else
                     else
                     {
                         <span>
-                            A new VM, by default named <b>@($"{_point.VmName}_restored")</b>, on the @(SourceIsVsphere ? "vCenter, host, folder and datastores" : "pool, host and storage") you choose next,
+                            A new VM, by default named <b>@($"{_point.VmName}_restored")</b>, on the @(SourceIsVsphere ? "vCenter, host, folder and datastores" : SourceIsHyperV ? "Hyper-V host and volumes" : "pool, host and storage") you choose next,
                             with new MAC addresses unless you keep them. The original VM is not touched.
                         </span>
                     }
@@ -202,14 +202,14 @@ else
                     @if (_pools.Count == 0)
                     {
                         <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
-                            No @(SourceIsVsphere ? "vCenter" : SourceKind is null ? "pool or vCenter" : "XCP-ng pool") is connected to restore this VM to. Add one under Sources → Virtualization.
+                            No @(SourceIsVsphere ? "vCenter" : SourceIsHyperV ? "Hyper-V host or cluster" : SourceKind is null ? "pool or vCenter" : "XCP-ng pool") is connected to restore this VM to. Add one under Sources → Virtualization.
                         </MudAlert>
                     }
-                    <MudSelect T="Guid" Value="_targetPool" ValueChanged="OnPoolChangedAsync" Label="@(SourceIsVsphere ? "Target vCenter" : IsComputer ? "Target pool or vCenter" : "Target pool")" Variant="Variant.Outlined" Class="mb-3" Disabled="_resume"
+                    <MudSelect T="Guid" Value="_targetPool" ValueChanged="OnPoolChangedAsync" Label="@(SourceIsVsphere ? "Target vCenter" : SourceIsHyperV ? "Target Hyper-V host or cluster" : IsComputer ? "Target pool or vCenter" : "Target pool")" Variant="Variant.Outlined" Class="mb-3" Disabled="_resume"
                                ToStringFunc="@(id => _pools.FirstOrDefault(p => p.Id == id)?.DisplayName ?? string.Empty)"
                                HelperText="@(_resume ? "A VM with memory resumes only in the pool it was backed up in."
-                                            : OwnConnectionOnly ? $"With a role on an object group, a VM goes back into the {(SourceIsVsphere ? "vCenter" : "pool")} it was backed up from (as a new VM, or over itself)."
-                                            : SourceKind is null ? null : $"Only {(SourceIsVsphere ? "vCenters" : "XCP-ng pools")}: a VM goes back to the kind of platform it was backed up from.")">
+                                            : OwnConnectionOnly ? $"With a role on an object group, a VM goes back into the {(SourceIsVsphere ? "vCenter" : SourceIsHyperV ? "Hyper-V host or cluster" : "pool")} it was backed up from (as a new VM, or over itself)."
+                                            : SourceKind is null ? null : $"Only {(SourceIsVsphere ? "vCenters" : SourceIsHyperV ? "Hyper-V hosts and clusters" : "XCP-ng pools")}: a VM goes back to the kind of platform it was backed up from.")">
                         @foreach (var pool in _pools)
                         {
                             <MudSelectItem T="Guid" Value="pool.Id">@pool.DisplayName</MudSelectItem>
@@ -217,7 +217,7 @@ else
                     </MudSelect>
                     <MudTextField @bind-Value="_vmName" Label="VM name" Variant="Variant.Outlined" Class="mb-3" HelperText="The name of the new VM in the target." />
                     <MudSelect T="string" @bind-Value="_host" Label="Host" Variant="Variant.Outlined" Clearable="true" Class="mb-3" ToStringFunc="InventoryName"
-                               HelperText="Empty: the pool or vCenter chooses.">
+                               HelperText="@(TargetIsHyperV ? "Empty: the host the VM ran on, or the host of the volume chosen below." : "Empty: the pool or vCenter chooses.")">
                         @foreach (var host in _inventory.Where(i => i.Kind == "Host"))
                         {
                             <MudSelectItem T="string" Value="host.NativeId">@host.Name</MudSelectItem>
@@ -244,7 +244,7 @@ else
                 {
                     <MudText Class="mb-3">The rollback writes into the VM's own disks, where they are.</MudText>
                 }
-                <MudText Typo="Typo.subtitle1" Class="mb-2">@(TargetIsVsphere ? "Datastore per disk (new disks are thin)" : "Storage per disk")</MudText>
+                <MudText Typo="Typo.subtitle1" Class="mb-2">@(TargetIsVsphere ? "Datastore per disk (new disks are thin)" : TargetIsHyperV ? "Volume per disk (new disks are dynamic VHDX files)" : "Storage per disk")</MudText>
                 @foreach (var disk in _point.Disks)
                 {
                     <MudSelect T="string" Value="@_storage.GetValueOrDefault(disk.Key)" ValueChanged="@(v => _storage[disk.Key] = v)" Label="@disk.Name" Variant="Variant.Outlined" Class="mb-3" Disabled="@(_mode == RestoreModeDto.OriginalLocation)"
@@ -308,13 +308,13 @@ else
                     <MudCheckBox @bind-Value="_regenerateMacs" Label="Generate new MAC addresses" />
                     <FieldNote>Recommended while the original VM still exists.</FieldNote>
                     }
-                    @if (TargetIsVsphere && !IsComputer)
+                    @if ((TargetIsVsphere || TargetIsHyperV) && !IsComputer)
                     {
                         <MudSelect T="string" @bind-Value="_connectNics" Label="Network connection at the first start" Variant="Variant.Outlined" Class="mt-3"
                                    HelperText="A copy comes up with the original's network settings inside the guest (addresses, host name): keep it off the network while the original runs.">
                             <MudSelectItem T="string" Value="@("auto")">Automatic: disconnected while the original VM exists, else connected</MudSelectItem>
                             <MudSelectItem T="string" Value="@("on")">Connected</MudSelectItem>
-                            <MudSelectItem T="string" Value="@("off")">Disconnected (connect the NICs in vCenter later)</MudSelectItem>
+                            <MudSelectItem T="string" Value="@("off")">@(TargetIsHyperV ? "Disconnected (connect the NICs to a virtual switch in Hyper-V later)" : "Disconnected (connect the NICs in vCenter later)")</MudSelectItem>
                         </MudSelect>
                     }
                 }
@@ -463,10 +463,16 @@ else
 
     private bool SourceIsVsphere => SourceKind == "VSphere";
 
+    private bool SourceIsHyperV => SourceKind == "HyperV";
+
     /// <summary>A role on an object group restores a VM into the pool or vCenter it was backed up from only; the global role anywhere.</summary>
     private bool OwnConnectionOnly => !Auth.Can(UserRoles.RestoreOperator) && !IsComputer;
 
-    private bool TargetIsVsphere => _allPools?.FirstOrDefault(p => p.Id == (_mode == RestoreModeDto.AlternateLocation ? _targetPool : _point?.ConnectionId))?.Kind == "VSphere";
+    private bool TargetIsVsphere => TargetKind == "VSphere";
+
+    private bool TargetIsHyperV => TargetKind == "HyperV";
+
+    private string? TargetKind => _allPools?.FirstOrDefault(p => p.Id == (_mode == RestoreModeDto.AlternateLocation ? _targetPool : _point?.ConnectionId))?.Kind;
 
     /// <summary>The backed-up VM still exists where it was (the inventory shown is the source's while restoring to the original location).</summary>
     private bool OriginalExists => _point is not null && _targetPool == _point.ConnectionId && _inventory.Any(i => i.Kind == "Vm" && i.NativeId == _point.VmNativeId);
@@ -506,7 +512,7 @@ else
             var noStorage = _point.Disks.Where(d => !_storage.ContainsKey(d.Key)).Select(d => d.Name).ToList();
             if (alternate && noStorage.Count > 0)
             {
-                yield return (1, $"Choose {(TargetIsVsphere ? "a datastore" : "a storage repository")} for {string.Join(", ", noStorage)}.");
+                yield return (1, $"Choose {(TargetIsVsphere ? "a datastore" : TargetIsHyperV ? "a volume" : "a storage repository")} for {string.Join(", ", noStorage)}.");
             }
 
             var noNetwork = _point.Nics.Where(n => !_networks.ContainsKey(n.Device)).Select(n => $"NIC {n.Device} (was {n.NetworkName})").ToList();
@@ -544,12 +550,14 @@ else
     protected override async Task OnInitializedAsync()
     {
         _point = await Api.GetAsync<RestorePointDto>(FromTape ? $"api/tape/copies/{Id}/restore-point" : $"api/restore-points/{Id}");
-        _allPools = await Api.GetAsync<List<ConnectionDto>>("api/connections?kind=XenServer,VSphere");
+        _allPools = await Api.GetAsync<List<ConnectionDto>>("api/connections?kind=XenServer,VSphere,HyperV");
 
         // A VM goes back to the kind of platform it came from (a vSphere VM into a vCenter, an XCP-ng VM into a pool); with a
-        // role on an object group only into the pool or vCenter it came from (the server refuses any other).
+        // role on an object group only into the pool or vCenter it came from (the server refuses any other). A computer
+        // becomes a VM in a pool or vCenter only.
         _pools = OwnConnectionOnly ? [.. _allPools.Where(p => p.Id == _point.ConnectionId)]
-            : SourceKind is { } kind ? [.. _allPools.Where(p => p.Kind == kind)] : _allPools;
+            : SourceKind is { } kind ? [.. _allPools.Where(p => p.Kind == kind)]
+            : IsComputer ? [.. _allPools.Where(p => p.Kind != "HyperV")] : _allPools;
         if (SourceKind is null)
         {
             _mode = RestoreModeDto.AlternateLocation;
@@ -681,7 +689,7 @@ else
                 KeepSafetySnapshot = QuickRollback && _keepSafetySnapshot,
                 TargetFolderId = alternate && TargetIsVsphere ? _folder : null,
                 TargetResourcePoolId = alternate && TargetIsVsphere ? _resourcePool : null,
-                ConnectNics = IsComputer ? _connectComputer : !alternate || !TargetIsVsphere ? null : _connectNics switch { "on" => true, "off" => false, _ => null },
+                ConnectNics = IsComputer ? _connectComputer : !alternate || !(TargetIsVsphere || TargetIsHyperV) ? null : _connectNics switch { "on" => true, "off" => false, _ => null },
                 Machine = IsComputer
                     ? new MachineRestoreDto { Cpus = _cpus, MemoryBytes = (long)_memoryGiB << 30, Controller = _controller, NicModel = _nicModel, ApplyBootFixups = _bootFixups }
                     : null,

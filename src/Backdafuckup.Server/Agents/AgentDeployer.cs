@@ -333,70 +333,11 @@ public sealed class AgentDeployer(
         throw new SmbUnreachableException($"None of the guest's addresses ({string.Join(", ", addresses)}) accepted an SMB connection on port 445: {string.Join(" ", errors)}");
     }
 
-    /// <summary>Starts the service and watches it: true if it keeps running for <see cref="StableTime"/>.</summary>
-    private (bool Running, string Status) StartAndWatch(IRemoteServices services, CancellationToken cancellationToken)
-    {
-        try
-        {
-            services.Start(AgentProtocol.ServiceName);
-        }
-        catch (ScmException ex)
-        {
-            return (false, ex.Message);
-        }
+    private (bool Running, string Status) StartAndWatch(IRemoteServices services, CancellationToken cancellationToken) =>
+        RemoteServiceControl.StartAndWatch(services, AgentProtocol.ServiceName, StableTime, PollInterval, cancellationToken);
 
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        var runningSince = TimeSpan.MinValue;
-        while (watch.Elapsed < StableTime + TimeSpan.FromSeconds(20))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var status = services.Query(AgentProtocol.ServiceName);
-            if (status is null || status.CurrentState == ServiceStatus.Stopped)
-            {
-                return (false, status is null ? "the service disappeared" : $"stopped with exit code {status.Win32ExitCode}/{status.ServiceSpecificExitCode}");
-            }
-
-            if (status.CurrentState == ServiceStatus.Running)
-            {
-                if (runningSince == TimeSpan.MinValue)
-                {
-                    runningSince = watch.Elapsed;
-                }
-                else if (watch.Elapsed - runningSince >= StableTime)
-                {
-                    return (true, status.StateName);
-                }
-            }
-
-            Thread.Sleep(PollInterval);
-        }
-
-        return (false, "did not reach a stable running state");
-    }
-
-    private void Remove(IRemoteServices services, CancellationToken cancellationToken)
-    {
-        if (services.Query(AgentProtocol.ServiceName) is { CurrentState: not ServiceStatus.Stopped })
-        {
-            services.Stop(AgentProtocol.ServiceName);
-            WaitUntil(() => services.Query(AgentProtocol.ServiceName) is null or { CurrentState: ServiceStatus.Stopped }, cancellationToken);
-        }
-
-        if (services.Query(AgentProtocol.ServiceName) is not null)
-        {
-            services.Delete(AgentProtocol.ServiceName);
-            WaitUntil(() => services.Query(AgentProtocol.ServiceName) is null, cancellationToken);
-        }
-    }
-
-    private void WaitUntil(Func<bool> condition, CancellationToken cancellationToken)
-    {
-        for (var i = 0; i < 30 && !condition(); i++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            Thread.Sleep(PollInterval);
-        }
-    }
+    private void Remove(IRemoteServices services, CancellationToken cancellationToken) =>
+        RemoteServiceControl.Remove(services, AgentProtocol.ServiceName, PollInterval, cancellationToken);
 }
 
 /// <summary>Installs the agent into the VMs of a deployment session (one task per VM) and waits for each to report.</summary>
@@ -405,7 +346,8 @@ public sealed class AgentDeploymentRunner(
     AgentService agents,
     SessionTracker tracker,
     SessionEventWriter events,
-    TimeProvider time)
+    TimeProvider time,
+    Proxies.HostAgentDeployer hostAgents)
 {
     public async Task<(SessionState State, string Summary)> RunAsync(SessionEntity session, CancellationToken cancellationToken)
     {
@@ -413,6 +355,48 @@ public sealed class AgentDeploymentRunner(
             ?? throw new InvalidOperationException("The deployment session has no parameters.");
         var failed = 0;
         var warnings = 0;
+        var hostAgentTasks = 0;
+
+        // Hyper-V hosts: the proxy agent as host agent; a cluster's other nodes follow, each as a task of its own.
+        var hyperV = new Queue<string>((request.HyperVHosts ?? []).Select(h => h.Trim()).Where(h => h.Length > 0));
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (hyperV.TryDequeue(out var host))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!seen.Add(host))
+            {
+                continue;
+            }
+
+            hostAgentTasks++;
+            var task = await tracker.AddTaskAsync(session.Id, host, host, cancellationToken).ConfigureAwait(false);
+            var log = events.CreateLog(session.Id, task.Id, host);
+            await tracker.UpdateTaskAsync(task.Id, t => { t.State = SessionState.Running; t.StartedUtc = time.GetUtcNow(); t.Attempt = 1; }, CancellationToken.None).ConfigureAwait(false);
+            var state = SessionState.Succeeded;
+            string? error = null;
+            try
+            {
+                var agent = await hostAgents.InstallAsync(host, request.CredentialId, log, cancellationToken).ConfigureAwait(false);
+                if (hostAgents.NodesWithoutAgent(agent) is { Count: > 0 } nodes)
+                {
+                    log.Info($"The other nodes of {agent.Host.Cluster!.Name} without a host agent follow: {string.Join(", ", nodes)}.");
+                    foreach (var node in nodes)
+                    {
+                        hyperV.Enqueue(node);
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                state = SessionState.Failed;
+                error = ex.Message;
+                log.Error($"Host agent installation failed: {ex.Message}");
+            }
+
+            failed += state == SessionState.Failed ? 1 : 0;
+            await tracker.UpdateTaskAsync(task.Id, t => { t.State = state; t.Error = error; t.EndedUtc = time.GetUtcNow(); t.Progress = 100; }, CancellationToken.None).ConfigureAwait(false);
+        }
+
         var hosts = request.Hosts ?? [];
         foreach (var host in hosts)
         {
@@ -489,7 +473,7 @@ public sealed class AgentDeploymentRunner(
             await tracker.UpdateTaskAsync(task.Id, t => { t.State = state; t.Error = error; t.EndedUtc = time.GetUtcNow(); t.Progress = 100; }, CancellationToken.None).ConfigureAwait(false);
         }
 
-        var total = request.Vms.Count + hosts.Count;
+        var total = request.Vms.Count + hosts.Count + hostAgentTasks;
         var summary = $"{total - failed} of {total} agent(s) installed" + (warnings > 0 ? $", {warnings} not reporting yet." : ".");
         var result = failed == total ? SessionState.Failed : failed + warnings > 0 ? SessionState.Warning : SessionState.Succeeded;
         return (result, summary);

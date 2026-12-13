@@ -47,7 +47,7 @@ public sealed class PoolsPageTests : BunitContext
 
         Assert.Equal(canRescan ? null : "Needs the Operator role", NeedsRole(Button(cut, "Rescan")));
         Assert.Equal(canRemove ? null : "Needs the Administrator role", NeedsRole(Button(cut, "Remove")));
-        Assert.Equal(canRemove ? null : "Needs the Administrator role", NeedsRole(Button(cut, "Add pool or vCenter")));
+        Assert.Equal(canRemove ? null : "Needs the Administrator role", NeedsRole(Button(cut, "Add pool, vCenter or Hyper-V")));
 
         if (canRescan)
         {
@@ -210,6 +210,70 @@ public sealed class PoolsPageTests : BunitContext
 
         cut.WaitForAssertion(() => Assert.Contains($"POST api/connections/{vcenterId}/rescan", _api.Requests));
         cut.WaitForAssertion(() => Assert.Equal(2, _api.Requests.Count(r => r == $"GET api/connections/{vcenterId}/inventory")));
+    }
+
+    [Fact]
+    public void An_administrator_adds_a_hyperv_cluster_and_the_server_installs_its_host_agents_before_it_connects()
+    {
+        var credentialId = Guid.Parse("01a1f31e-0000-7000-8000-0000000000c5");
+        var sessionId = Guid.Parse("01a1f31e-0000-7000-8000-0000000000c6");
+        _api.Answers["api/credentials"] = new List<WindowsCredentialDto> { new(credentialId, @"CORP\hv-admin", null, DateTimeOffset.UtcNow) };
+        _api.Answers["api/agents/install"] = new StartedDto(sessionId);
+        _api.Answers[$"api/sessions/{sessionId}"] = new { Session = new { State = "Succeeded" }, Tasks = Array.Empty<object>() };
+        TestAuth.SignedIn(Services, UserRoles.Administrator);
+        Render<MudPopoverProvider>();
+        var cut = Render<Pools>();
+        cut.WaitForAssertion(() => Assert.Contains("Lab pool", cut.Markup, StringComparison.Ordinal));
+
+        Button(cut, "Add pool, vCenter or Hyper-V").Click();
+        cut.WaitForAssertion(() => Button(cut, "Microsoft Hyper-V").Click());
+        cut.WaitForAssertion(() => Assert.Contains("Add Hyper-V host or cluster", cut.Markup, StringComparison.Ordinal));
+        Assert.DoesNotContain(cut.FindAll("label"), l => l.TextContent.Trim() == "Port");
+        var address = cut.FindAll("label").Single(l => l.TextContent.Trim() == "Host or cluster name").GetAttribute("for");
+        cut.Find($"input[id='{address}']").Change("hv-cluster01.corp.example");
+        Button(cut, "Next").Click();
+
+        // No certificate step: the only Windows account is chosen for installing the host agents.
+        cut.WaitForAssertion(() => Assert.Contains("Windows administrator of the hosts", cut.Markup, StringComparison.Ordinal));
+        Assert.DoesNotContain("Trust certificate", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains(cut.FindAll("input"), i => i.GetAttribute("value") == @"CORP\hv-admin");
+        Button(cut, "Connect and add").Click();
+
+        cut.WaitForAssertion(() => Assert.Contains("POST api/connections", _api.Requests));
+        Assert.True(_api.Requests.IndexOf("POST api/agents/install") < _api.Requests.IndexOf($"GET api/sessions/{sessionId}"));
+        Assert.True(_api.Requests.IndexOf($"GET api/sessions/{sessionId}") < _api.Requests.IndexOf("POST api/connections"));
+        var install = JsonSerializer.Deserialize<InstallAgentsDto>(_api.Bodies["POST api/agents/install"], Json)!;
+        Assert.Equal(credentialId, install.CredentialId);
+        Assert.Equal(["hv-cluster01.corp.example"], install.HyperVHosts);
+        var created = JsonSerializer.Deserialize<CreateConnectionDto>(_api.Bodies["POST api/connections"], Json)!;
+        Assert.Equal(("HyperV", "hv-cluster01.corp.example", @"CORP\hv-admin", ""), (created.Kind, created.Address, created.UserName, created.Password));
+    }
+
+    [Fact]
+    public void A_hyperv_connection_offers_installing_host_agents_instead_of_certificates_and_an_account()
+    {
+        var hyperVId = Guid.Parse("01a1f31e-0000-7000-8000-0000000000c7");
+        var credentialId = Guid.Parse("01a1f31e-0000-7000-8000-0000000000c8");
+        var sessionId = Guid.Parse("01a1f31e-0000-7000-8000-0000000000c9");
+        _api.Answers["api/connections"] = new List<ConnectionDto>
+        {
+            new(hyperVId, "HyperV", "Lab Hyper-V", "hv-cluster01.corp.example", 443, "hv-cluster01.corp.example", null, "Hyper-V failover cluster", null, "Connected", null, null, @"CORP\hv-admin", false, []),
+        };
+        _api.Answers["api/credentials"] = new List<WindowsCredentialDto> { new(credentialId, @"CORP\hv-admin", null, DateTimeOffset.UtcNow) };
+        _api.Answers["api/agents/install"] = new StartedDto(sessionId);
+        TestAuth.SignedIn(Services, UserRoles.Administrator);
+        Render<MudPopoverProvider>();
+        var cut = Render<Pools>();
+        cut.WaitForAssertion(() => Assert.Contains("Lab Hyper-V", cut.Markup, StringComparison.Ordinal));
+        Assert.DoesNotContain(cut.FindAll("button"), b => b.TextContent.Trim() == "Change account");
+        Assert.DoesNotContain("Trusted host certificates", cut.Markup, StringComparison.Ordinal);
+
+        Button(cut, "Install host agents").Click();
+        cut.WaitForAssertion(() => Assert.Contains("Install host agents on hv-cluster01.corp.example", cut.Markup, StringComparison.Ordinal));
+        Button(cut, "Install").Click();
+        cut.WaitForAssertion(() => Assert.Contains("POST api/agents/install", _api.Requests));
+        Assert.Equal(["hv-cluster01.corp.example"], JsonSerializer.Deserialize<InstallAgentsDto>(_api.Bodies["POST api/agents/install"], Json)!.HyperVHosts);
+        cut.WaitForAssertion(() => Assert.EndsWith($"/sessions/{sessionId}", Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().Uri, StringComparison.Ordinal));
     }
 
     private sealed class FakeApi : HttpMessageHandler

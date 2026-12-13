@@ -1,0 +1,96 @@
+---
+audience: [administrator]
+group: back-up
+order: 13
+translated-from: 7490627d69c0
+---
+# Microsoft Hyper-V
+
+backdafuckup sichert die VMs einzelner Hyper-V-Hosts und von Failover-Clustern und stellt VMs dort wieder her. Auf jedem
+Host erstellt ein [Host-Agent](glossary.md#host-agent) die Checkpoints und liest und schreibt dort die virtuellen
+Datenträger. Der Backup-Server braucht keine Microsoft-Software.
+
+Sie brauchen die Rolle Administrator und:
+- Hyper-V-Hosts mit Windows Server 2016 oder neuer. Ein Failover-Cluster zählt als eine Verbindung; seine VMs werden auf
+  dem Knoten gesichert, dem sie gerade gehören.
+- Ein Windows-Konto, das auf jedem Host Administrator ist, lokal oder in der Domäne, gespeichert unter
+  **Administration → Credentials**. Der Server installiert damit die Host-Agenten über SMB: Port 445 und die Freigabe C$
+  jedes Hosts müssen für den Backup-Server offen sein. Ohne Konto installieren Sie die Host-Agenten selbst, siehe
+  [Host-Agenten](#host-agents).
+- Einen Netzwerkweg von jedem Host zum Backup-Server. Die Ports stehen unter
+  [Voraussetzungen und Netzwerk-Ports](requirements.md).
+- Für anwendungskonsistente Backups ohne den backdafuckup-Agent: den Hyper-V-Integrationsdienst **Backup (volume
+  shadow copy)** in den Gästen.
+
+## Einen Hyper-V-Host oder -Cluster hinzufügen {#add-a-hyper-v-host-or-cluster}
+
+1. Öffnen Sie **Sources → Virtualization** und wählen Sie **Add pool, vCenter or Hyper-V**.
+2. Wählen Sie **Microsoft Hyper-V**.
+3. Geben Sie den DNS-Namen des Hosts oder des Failover-Clusters ein, zum Beispiel `hv-cluster01.example.com`.
+4. Wählen Sie **Next**.
+5. Prüfen Sie den **Display name**; der Name ist vorgeschlagen.
+6. Wählen Sie den **Windows administrator of the hosts**.
+7. Wählen Sie **Connect and add**.
+
+Der Server installiert den Host-Agent auf dem Host, oder auf dem Knoten, der für den Clusternamen antwortet, und danach
+auf jedem anderen Knoten, und wartet, bis jeder Agent verbunden ist. Dann fügt er die Verbindung hinzu. Hosts, deren
+Agent verbunden ist, bleiben unverändert. Während der Installation zeigt der Dialog den Host, an dem er arbeitet, und
+verweist auf die Session mit den Einzelheiten.
+
+Ohne Konto fügt der Dialog den Host oder Cluster nur hinzu, wenn seine Host-Agenten schon verbunden sind. Ein Cluster wird
+nur hinzugefügt, wenn jeder Knoten einen hat; die Meldung nennt die Knoten ohne.
+
+**Rescan** und **Remove** funktionieren wie bei einem Pool: siehe [Einen Pool neu scannen](xcp-ng-pools.md#rescan-a-pool)
+und [Einen Pool entfernen](xcp-ng-pools.md#remove-a-pool).
+
+## Host-Agenten {#host-agents}
+
+Der Host-Agent ist der backdafuckup-Proxy-Agent für Windows und läuft auf dem Host als Dienst `backdafuckup-proxy`. Er
+verbindet sich selbst mit dem Backup-Server und steht unter **Backup Infrastructure → Backup Proxies**, benannt nach dem
+Host. Er erstellt und entfernt die Checkpoints, liest die Datenträger für Backups und schreibt sie für Restores. Er
+aktualisiert sich selbst vom Server und ändert keine Einstellung des Hosts.
+
+Wenn ein Knoten dem Cluster beitritt, installieren Sie den Agent dort:
+
+1. Öffnen Sie **Sources → Virtualization** und klappen Sie die Hyper-V-Verbindung auf.
+2. Wählen Sie **Install host agents**, wählen Sie den **Windows administrator of the hosts** und wählen Sie **Install**.
+
+Die Session zeigt jeden Host, auf dem sie installiert. Um den Agent stattdessen von Hand zu installieren, fügen Sie auf
+dem Host einen Windows-Proxy hinzu, wie in [Einen Windows-Proxy hinzufügen](proxies.md#add-a-windows-proxy) beschrieben.
+
+## Was ein Hyper-V-Backup tut {#what-a-hyper-v-backup-does}
+
+- Der Job erstellt einen [Recovery-Checkpoint](glossary.md#recovery-checkpoint) der VM, benannt mit `backdafuckup` und
+  der Id des Restore-Points. Checkpoints, die Sie selbst gemacht haben, werden nie angefasst. Der Arbeitsspeicher der VM
+  wird nicht gesichert.
+- Mit eingeschalteter Gastverarbeitung ist der Checkpoint anwendungskonsistent: Der backdafuckup-Agent in der VM führt
+  VSS aus, mit SQL Server und Active Directory wie bei den anderen Plattformen (siehe [Gast-Agenten](guest-agents.md)),
+  oder ohne den Agent führt der Hyper-V-Backup-Integrationsdienst VSS im Gast aus. Kann Hyper-V den Gast nicht
+  stilllegen, wird der Checkpoint absturzkonsistent erstellt, mit einer Warnung. Ohne Gastverarbeitung ist er
+  absturzkonsistent.
+- Nachdem die Datenträger gelesen sind, wird der Checkpoint zu einem [Referenzpunkt](glossary.md#reference-point):
+  Hyper-V führt seine Dateien zurück, und das nächste Backup fragt Resilient Change Tracking ([RCT](glossary.md#rct)),
+  welche Blöcke sich seitdem geändert haben. Das erste Backup liest nur die belegten Bereiche jedes Datenträgers, die
+  folgenden nur die geänderten Blöcke. Eine VM behält nur den Referenzpunkt ihres neuesten Backups.
+- Wenn ein Datenträger gewachsen ist oder sein Referenzpunkt fehlt, liest das nächste Backup die belegten Bereiche
+  erneut, mit einer Warnung, die den Grund nennt.
+- Pass-through-Datenträger bleiben außen vor, mit einer Warnung: Hyper-V nimmt sie nicht in einen Checkpoint auf.
+- Eine VM im Cluster wird auf dem Knoten gesichert, dem sie in dem Moment gehört. Nach einer Livemigration setzt das
+  Backup mit den geänderten Blöcken fort.
+- Nach einem Absturz des Backup-Servers entfernt das Aufräumen übrig gebliebene Checkpoints.
+
+Die Einstellungen eines Jobs stehen unter [Backup-Jobs](backup-jobs.md).
+
+## Restores nach Hyper-V {#restores-into-hyper-v}
+
+Eine ganze VM wird an ihrem ursprünglichen Ort oder als neue VM auf einem Host Ihrer Wahl wiederhergestellt, auf ein
+Cluster Shared Volume oder eines der eigenen Volumes des Hosts; jeder Netzwerkadapter wird mit einem virtuellen Switch
+Ihrer Wahl verbunden. Die Datenträger werden dynamische VHDX-Dateien in einem Ordner mit dem Namen der VM. Eine VM,
+deren Datenträger alle auf Cluster Shared Volumes liegen, wird eine hochverfügbare Rolle des Clusters.
+
+Am ursprünglichen Ort wird die vorhandene VM heruntergefahren und mit `(replaced` und dem Datum umbenannt, oder mit
+ihren Dateien gelöscht, wenn Sie das wählen. Die wiederhergestellte VM behält die BIOS-GUID und die MAC-Adressen des
+Originals. Ein fehlgeschlagener Restore entfernt, was er angelegt hat, und gibt dem Original seinen Namen zurück.
+
+Wie Sie wiederherstellen: [Eine ganze VM wiederherstellen](restore-vm.md) und [Dateien und Ordner](file-restore.md).
+Quick Rollback und Instant Recovery gibt es für Hyper-V-VMs nicht.

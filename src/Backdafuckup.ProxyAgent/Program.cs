@@ -174,7 +174,40 @@ internal static class Program
     }
 
     /// <summary>The arguments of enroll and install.</summary>
-    private sealed record Enrollment(Uri Server, Guid ProxyId, string Token, string[] Pins);
+    /// <param name="PrepareSan">False: written into the settings, so the agent leaves the SAN policy alone (Hyper-V host agents).</param>
+    private sealed record Enrollment(Uri Server, Guid ProxyId, string Token, string[] Pins, bool? PrepareSan = null);
+
+    /// <summary>
+    /// Enrolls with the enroll.json next to agent.json, if there is one: what the server copied there when it installed
+    /// the agent itself (over SMB, on a Hyper-V host). The folder is protected first; the file is deleted after.
+    /// </summary>
+    private static async Task EnrollPushedAsync(string configPath, CancellationToken cancellationToken)
+    {
+        var directory = Path.GetDirectoryName(Path.GetFullPath(configPath))!;
+        var pending = Path.Combine(directory, ProxyAgentProtocol.PushedEnrollmentFile);
+        if (!File.Exists(pending))
+        {
+            return;
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            WindowsAgent.ProtectDirectory(directory);
+        }
+
+        var pushed = JsonSerializer.Deserialize<PushedEnrollment>(await File.ReadAllTextAsync(pending, cancellationToken).ConfigureAwait(false), ProxyAgentProtocol.Json)
+                     ?? throw new ArgumentException($"{pending} is empty.");
+        var refusal = string.Empty;
+        var code = await EnrollAsync(new Enrollment(ServerUri(pushed.Server), pushed.ProxyId, pushed.Token, [.. pushed.Pins], pushed.PrepareSan), configPath, cancellationToken,
+            message => refusal = message).ConfigureAwait(false);
+        File.Delete(pending);
+        if (code != 0)
+        {
+            throw new InvalidOperationException($"The enrollment the server left in {pending} was refused: {refusal} Install the agent again from the server.");
+        }
+
+        AgentLog.Write($"Enrolled with the install token the server left in {pending} (removed).");
+    }
 
     private static Enrollment EnrollArguments(string[] args)
     {
@@ -190,9 +223,10 @@ internal static class Program
         return new Enrollment(server, proxyId, token, pins);
     }
 
-    private static async Task<int> EnrollAsync(Enrollment enrollment, string configPath, CancellationToken cancellationToken)
+    private static async Task<int> EnrollAsync(Enrollment enrollment, string configPath, CancellationToken cancellationToken, Action<string>? error = null)
     {
-        var (server, proxyId, token, pins) = enrollment;
+        error ??= Console.Error.WriteLine;
+        var (server, proxyId, token, pins, prepareSan) = enrollment;
 
         using var handler = new SocketsHttpHandler();
         if (pins.Length > 0)
@@ -204,13 +238,13 @@ internal static class Program
         using var response = await http.PostAsJsonAsync(ProxyAgentProtocol.EnrollPath, new EnrollProxyRequestDto(proxyId, token, Environment.MachineName), cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            Console.Error.WriteLine($"{server} refused the enrollment: HTTP {(int)response.StatusCode} {await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false)}");
+            error($"{server} refused the enrollment: HTTP {(int)response.StatusCode} {await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false)}");
             return 1;
         }
 
         var enrolled = await response.Content.ReadFromJsonAsync<EnrollProxyResponseDto>(cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidDataException("The server answered the enrollment without a key.");
-        var config = new AgentConfig(server.ToString(), proxyId, enrolled.AgentKey, pins);
+        var config = new AgentConfig(server.ToString(), proxyId, enrolled.AgentKey, pins, prepareSan);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(configPath))!);
         var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
         if (!OperatingSystem.IsWindows())
@@ -306,6 +340,7 @@ internal static class Program
     /// <summary>The agent's loop; <paramref name="restart"/> ends the process for the service manager to start the updated program.</summary>
     private static async Task<int> RunAsync(string configPath, string version, Action<int> restart, CancellationToken cancellationToken)
     {
+        await EnrollPushedAsync(configPath, cancellationToken).ConfigureAwait(false);
         if (!File.Exists(configPath))
         {
             throw new ArgumentException($"{configPath} does not exist: enroll the proxy first (backdafuckup-proxy enroll …, the command the console shows).");

@@ -32,7 +32,7 @@ else
             <MudExpansionPanel Expanded="true" Class="mb-3">
                 <TitleContent>
                     <div class="d-flex flex-wrap align-center gap-2">
-                        <MudIcon Icon="@(pool.Kind == "VSphere" ? Icons.Material.Filled.Cloud : Icons.Material.Filled.Dns)" Size="Size.Small" Color="Color.Secondary" />
+                        <MudIcon Icon="@(pool.Kind is "VSphere" or "HyperV" ? Icons.Material.Filled.Cloud : Icons.Material.Filled.Dns)" Size="Size.Small" Color="Color.Secondary" />
                         <MudText Typo="Typo.h6">@pool.DisplayName</MudText>
                         <MudText Typo="Typo.body2" Color="Color.Secondary">@pool.ProductName @pool.ProductVersion</MudText>
                         <MudSpacer />
@@ -53,7 +53,7 @@ else
                                     <MudTh Class="c-760 num"><MudTableSortLabel T="InventoryItemDto" SortBy="ByCpus">vCPU</MudTableSortLabel></MudTh>
                                     <MudTh Class="c-760 num"><MudTableSortLabel T="InventoryItemDto" SortBy="ByMemory">Memory</MudTableSortLabel></MudTh>
                                     <MudTh Class="c-560 num"><MudTableSortLabel T="InventoryItemDto" SortBy="ByDisks">Disks</MudTableSortLabel></MudTh>
-                                    <MudTh Class="c-950"><Term Key="cbt">CBT</Term></MudTh>
+                                    <MudTh Class="c-950">@if (pool.Kind == "HyperV") { <Term Key="rct">RCT</Term> } else { <Term Key="cbt">CBT</Term> }</MudTh>
                                     <MudTh><MudTableSortLabel T="InventoryItemDto" SortBy="ByBackup">Newest backup</MudTableSortLabel></MudTh>
                                 </HeaderContent>
                                 <RowTemplate>
@@ -78,7 +78,11 @@ else
                                     <MudTd Class="c-950">
                                         @if (context.Properties.GetValueOrDefault("cbtEnabled") is "True" or "true")
                                         {
-                                            <MudTooltip Text="Changed block tracking is on: incremental backups read only what changed."><MudIcon Icon="@Icons.Material.Filled.Check" Size="Size.Small" Color="Color.Success" /></MudTooltip>
+                                            <MudTooltip Text="@(pool.Kind == "HyperV" ? "All disks are VHDX files with resilient change tracking: incremental backups read only what changed." : "Changed block tracking is on: incremental backups read only what changed.")"><MudIcon Icon="@Icons.Material.Filled.Check" Size="Size.Small" Color="Color.Success" /></MudTooltip>
+                                        }
+                                        else if (pool.Kind == "HyperV")
+                                        {
+                                            <MudTooltip Text="A VHD or pass-through disk has no resilient change tracking: each backup reads it fully."><MudIcon Icon="@Icons.Material.Filled.Remove" Size="Size.Small" Color="Color.Default" /></MudTooltip>
                                         }
                                         else
                                         {
@@ -130,7 +134,7 @@ else
                             <MudTable Items="@items.Where(i => i.Kind == "Network" && NameMatches(i))" Dense="true" Hover="true" Elevation="0">
                                 <HeaderContent>
                                     <MudTh>Name</MudTh>
-                                    @if (pool.Kind == "VSphere")
+                                    @if (pool.Kind is "VSphere" or "HyperV")
                                     {
                                         <MudTh>Type</MudTh>
                                     }
@@ -142,7 +146,11 @@ else
                                 </HeaderContent>
                                 <RowTemplate>
                                     <MudTd>@context.Name</MudTd>
-                                    @if (pool.Kind == "VSphere")
+                                    @if (pool.Kind == "HyperV")
+                                    {
+                                        <MudTd>virtual switch</MudTd>
+                                    }
+                                    else if (pool.Kind == "VSphere")
                                     {
                                         <MudTd>@(context.Properties.GetValueOrDefault("type") switch { "DistributedVirtualPortgroup" => "distributed port group", "OpaqueNetwork" => "NSX network", _ => "standard network" })</MudTd>
                                     }
@@ -170,6 +178,10 @@ else
                                     {
                                         <MudTh>Cluster</MudTh><MudTh>Version</MudTh><MudTh>State</MudTh>
                                     }
+                                    else if (pool.Kind == "HyperV")
+                                    {
+                                        <MudTh>Cluster</MudTh><MudTh>Windows</MudTh><MudTh>Host agent</MudTh>
+                                    }
                                     <MudTh Class="num">VMs</MudTh>
                                 </HeaderContent>
                                 <RowTemplate>
@@ -181,6 +193,12 @@ else
                                         <MudTd>@context.Properties.GetValueOrDefault("cluster")</MudTd>
                                         <MudTd>@context.Properties.GetValueOrDefault("version")</MudTd>
                                         <MudTd><StateChip State="@(state == "connected" ? "Connected" : state)" Label="@state" /></MudTd>
+                                    }
+                                    else if (pool.Kind == "HyperV")
+                                    {
+                                        <MudTd>@context.Properties.GetValueOrDefault("cluster")</MudTd>
+                                        <MudTd>@context.Properties.GetValueOrDefault("osVersion")</MudTd>
+                                        <MudTd>@context.Properties.GetValueOrDefault("agent")</MudTd>
                                     }
                                     <MudTd Class="num">@vms.Count(v => v.ParentNativeId == context.NativeId)</MudTd>
                                 </RowTemplate>

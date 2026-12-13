@@ -200,7 +200,7 @@
         try
         {
             _candidates = await Api.GetAsync<List<GroupObjectDto>>("api/object-groups/candidates");
-            _connections = [.. (await Api.GetAsync<List<ConnectionDto>>("api/connections")).Where(c => c.Kind is "XenServer" or "VSphere")];
+            _connections = [.. (await Api.GetAsync<List<ConnectionDto>>("api/connections")).Where(c => c.Kind is "XenServer" or "VSphere" or "HyperV")];
         }
         catch (ApiException ex)
         {

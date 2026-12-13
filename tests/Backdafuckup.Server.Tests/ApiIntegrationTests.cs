@@ -54,6 +54,7 @@ public sealed partial class ApiIntegrationTests : IAsyncLifetime
     private volatile bool _clusterOverNetwork;
     private WebApplicationFactory<Program>? _factory;
     private FakeShareConnector? _shares;
+    private readonly FakeRemoteWindowsConnector _remote = new();
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -121,6 +122,8 @@ public sealed partial class ApiIntegrationTests : IAsyncLifetime
                 services.AddSingleton<Backdafuckup.Tape.Devices.ITapeHost>(_tapeHost);
                 services.RemoveAll<Backdafuckup.Smb.ISmbShareConnector>();
                 services.AddSingleton<Backdafuckup.Smb.ISmbShareConnector>(_shares);
+                services.RemoveAll<Backdafuckup.Smb.IRemoteWindowsConnector>();
+                services.AddSingleton<Backdafuckup.Smb.IRemoteWindowsConnector>(_remote);
                 services.RemoveAll<Backdafuckup.Server.Movers.RegistryTransport>();
                 services.AddSingleton(new Backdafuckup.Server.Movers.RegistryTransport(() => _registry));
                 services.RemoveAll<IHypervisorProvider>();

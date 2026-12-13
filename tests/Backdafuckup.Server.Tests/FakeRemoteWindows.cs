@@ -27,6 +27,9 @@ internal sealed class FakeRemoteWindowsConnector : IRemoteWindowsConnector
     /// <summary>Called when a service reaches the running state.</summary>
     public Action? OnStarted { get; set; }
 
+    /// <summary>Called with the address and the service's name when a service starts running.</summary>
+    public Action<string, string>? OnServiceStarted { get; set; }
+
     /// <summary>Writes to paths it matches fail as Windows reports them (e.g. a file in use).</summary>
     public Func<string, bool> FailWrite { get; set; } = _ => false;
 
@@ -89,13 +92,16 @@ internal sealed class FakeRemoteWindowsConnector : IRemoteWindowsConnector
 
         public void Start(string name)
         {
-            var exe = owner.Files.First(f => f.Key.EndsWith("backdafuckup-agent.exe", StringComparison.OrdinalIgnoreCase)).Value;
+            // The program the service runs: the quoted path at the start of its binary path.
+            var program = owner.Services[name].BinaryPath.Split('"', StringSplitOptions.RemoveEmptyEntries)[0].Split('\\')[^1];
+            var exe = owner.Files.First(f => f.Key.EndsWith(program, StringComparison.OrdinalIgnoreCase)).Value;
             var runs = owner.Runs(exe);
             owner.Services[name] = (owner.Services[name].BinaryPath, runs ? ServiceStatus.Running : ServiceStatus.Stopped);
             owner.Calls.Add($"start {name}: {(runs ? "running" : "stopped")}");
             if (runs)
             {
                 owner.OnStarted?.Invoke();
+                owner.OnServiceStarted?.Invoke(address, name);
             }
         }
 

@@ -28,6 +28,9 @@ public static class ProxyAgentProtocol
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
+    /// <summary>enroll.json: what the server leaves next to the agent's settings when it installs the agent itself (<see cref="PushedEnrollment"/>).</summary>
+    public const string PushedEnrollmentFile = "enroll.json";
+
     public static string ControlPath(Guid proxyId) => $"api/agent/proxies/{proxyId:D}/control";
 
     public static string TunnelPath(Guid proxyId, Guid streamId) => $"api/agent/proxies/{proxyId:D}/tunnel/{streamId:D}";
@@ -327,3 +330,10 @@ public sealed record ProxyAgentMessage
 
 /// <summary>Whether a TCP connection to an iSCSI portal ("address:port") opened; <see cref="Error"/> says why not.</summary>
 public sealed record ProxyPortalReach(string Portal, bool Reachable, string? Error);
+
+/// <summary>
+/// The enrollment the server copies to a Windows host when it installs the agent there itself (over SMB, on Hyper-V
+/// hosts): the service spends the install token at its start, writes its settings and deletes the file.
+/// </summary>
+/// <param name="PrepareSan">False: the agent leaves the machine's SAN policy alone (a host agent reads no SAN LUNs).</param>
+public sealed record PushedEnrollment(string Server, Guid ProxyId, string Token, IReadOnlyList<string> Pins, bool? PrepareSan);

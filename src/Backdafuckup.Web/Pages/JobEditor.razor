@@ -241,7 +241,7 @@ else
                     }
                     <div class="table-box">
                         <MudSimpleTable Dense="true" Hover="true" Elevation="0" FixedHeader="true">
-                            <thead><tr><th style="width:48px"></th><th>VM</th><th>Power</th><th>Disks</th>@if (!IsVsphere)
+                            <thead><tr><th style="width:48px"></th><th>VM</th><th>Power</th><th>Disks</th>@if (WithMemoryOffered)
                                 {
                                     <th title="Snapshot with memory: the VM can be resumed on restore">With memory</th>
                                 }</tr></thead>
@@ -253,7 +253,7 @@ else
                                         <td>@vm.Name</td>
                                         <td>@vm.Properties.GetValueOrDefault("powerState")</td>
                                         <td class="nowrap">@vm.Properties.GetValueOrDefault("diskCount") (@Fmt.Bytes(long.TryParse(vm.Properties.GetValueOrDefault("diskBytes"), out var b) ? b : null))</td>
-                                        @if (!IsVsphere)
+                                        @if (WithMemoryOffered)
                                         {
                                         <td>
                                             <MudSwitch T="bool" Value="@_withMemory.Contains(vm.NativeId)" ValueChanged="@(on => ToggleMemory(vm.NativeId, on))" Size="Size.Small" Color="Color.Primary"
@@ -266,7 +266,7 @@ else
                             </tbody>
                         </MudSimpleTable>
                     </div>
-                    @if (!IsVsphere)
+                    @if (WithMemoryOffered)
                     {
                         <Hint Class="mt-3" Manual="xcp-ng-pools#snapshots-with-memory">
                             <b>With memory</b> takes the snapshot with RAM: the VM pauses while its RAM and disks are captured, and a restore can resume it where it was.
@@ -418,6 +418,18 @@ else
                                             </Hint>
                                         }
                                     }
+                                    else if (IsHyperV)
+                                    {
+                                        <Hint Class="mb-3" Manual="hyper-v#what-a-hyper-v-backup-does">
+                                            Disks are read by the <Term Key="host-agent">host agent</Term> on the VM's host, from its <Term Key="recovery-checkpoint">recovery checkpoint</Term>.
+                                            With <Term Key="rct">RCT</Term>, only the blocks changed since the previous backup are read.
+                                        </Hint>
+                                        <div class="field-grid cols-4">
+                                            <MudNumericField @bind-Value="_parallelVms" Label="VMs in parallel" Min="1" Max="16" Variant="Variant.Outlined" />
+                                            <MudNumericField @bind-Value="_parallelDisks" Label="Disks per VM in parallel" Min="1" Max="8" Variant="Variant.Outlined" />
+                                            <MudNumericField @bind-Value="_retries" Label="Retries for failed VMs" Min="0" Max="10" Variant="Variant.Outlined" />
+                                        </div>
+                                    }
                                     else
                                     {
                                     <MudSelect T="string" @bind-Value="_transport" Label="Disk transport" Variant="Variant.Outlined" Class="form-narrow"
@@ -475,6 +487,10 @@ else
                                         @if (IsVsphere)
                                         {
                                             <text>In vSphere VMs without the agent, VMware Tools quiesce the snapshot instead.</text>
+                                        }
+                                        else if (IsHyperV)
+                                        {
+                                            <text>In Hyper-V VMs without the agent, the Hyper-V backup integration service quiesces the checkpoint instead.</text>
                                         }
                                     </Hint>
                                     @if (VmsDiffering(VmSettingsText.IsGuest) is { Count: > 0 } ownGuest)
@@ -796,6 +812,12 @@ else
                             <Term Key="cbt">Changed block tracking</Term> is turned on for the VMs with the first backup.
                         </Hint>
                     }
+                    else if (IsHyperV)
+                    {
+                        <Hint Class="mt-2" Manual="hyper-v#what-a-hyper-v-backup-does">
+                            After each backup the checkpoint becomes a <Term Key="reference-point">reference point</Term>, from which the next backup reads only the changed blocks.
+                        </Hint>
+                    }
                     else if (!IsComputers)
                     {
                         <Hint Class="mt-2" Manual="xcp-ng-pools#changed-block-tracking-cbt">
@@ -956,7 +978,7 @@ else
 
     private string TransportSummary() => IsCluster
         ? $"{_parallelVms} namespace(s) and {_parallelDisks} volume(s) per namespace in parallel · {_retries} retries"
-        : $"{(IsVsphere ? "HotAdd through a backup proxy" : _transport switch { TransportModes.NbdOnly => "NBD only", TransportModes.HttpExportOnly => "HTTP export only", _ => "Automatic transport" })} · " +
+        : $"{(IsVsphere ? "HotAdd through a backup proxy" : IsHyperV ? "Read by the host agents" : _transport switch { TransportModes.NbdOnly => "NBD only", TransportModes.HttpExportOnly => "HTTP export only", _ => "Automatic transport" })} · " +
         $"{_parallelVms} VM(s) and {_parallelDisks} disk(s) per VM in parallel · {_retries} retries";
 
     /// <summary>The settings a computer job applies on the computers, for the summary.</summary>
@@ -972,7 +994,7 @@ else
 
     private string GuestSummary() => !_guest
         ? "Off: backups are crash-consistent, like after a power failure"
-        : $"{(_guestMode == GuestProcessingModes.SqlSnapshot ? "SQL Server snapshot, VSS for the other VMs" : "VSS for every VM")}{(IsVsphere ? ", VMware Tools without the agent" : null)} · " +
+        : $"{(_guestMode == GuestProcessingModes.SqlSnapshot ? "SQL Server snapshot, VSS for the other VMs" : "VSS for every VM")}{(IsVsphere ? ", VMware Tools without the agent" : IsHyperV ? ", Hyper-V integration services without the agent" : null)} · " +
           $"if the guest cannot be frozen: {(_guestPolicy == GuestFailurePolicies.FailVm ? "fail the VM" : "crash-consistent with a warning")}";
 
     private string SqlSummary() => !_sqlBackup
@@ -1025,6 +1047,11 @@ else
 
     /// <summary>The job's VMs are in a vCenter: read through proxies, no snapshots with memory, no transport choice.</summary>
     private bool IsVsphere => _pools?.FirstOrDefault(p => p.Id == _connectionId)?.Kind == "VSphere";
+
+    private bool IsHyperV => _pools?.FirstOrDefault(p => p.Id == _connectionId)?.Kind == "HyperV";
+
+    /// <summary>Snapshots with memory: XCP-ng only (vSphere and Hyper-V backups take no memory).</summary>
+    private bool WithMemoryOffered => !IsVsphere && !IsHyperV;
 
     /// <summary>The namespaces of the inventory a whole-cluster run would back up now.</summary>
     private List<string> WholeClusterNamespaces()

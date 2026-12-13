@@ -2,7 +2,7 @@
 audience: [administrator]
 group: reference
 order: 10
-translated-from: 707e055537ee
+translated-from: 97d7a4c8dd06
 ---
 # Voraussetzungen und Netzwerk-Ports
 
@@ -38,6 +38,14 @@ Installation selbst steht in [Installation](installation.md).
 | Konto | Ein Single-Sign-on-Benutzer des vCenters mit den Rechten in [vCenter-Konto](permissions.md#vcenter-account). |
 | Backup-Proxy | Mindestens eine Linux-VM (x64, jede Distribution mit systemd) im vCenter. Siehe [Backup-Proxys](#backup-proxies). |
 | VMs | Hardwareversion 7 oder neuer, für Changed Block Tracking. VMware Tools für die Gastverarbeitung ohne den Agenten, für die Installation des Agenten über die Tools und für die Adressen der Gäste. |
+
+### Microsoft Hyper-V {#microsoft-hyper-v}
+
+| Punkt | Voraussetzung |
+|---|---|
+| Hyper-V-Hosts | Windows Server 2016 oder neuer, einzeln oder als Knoten eines Failover-Clusters. |
+| Host-Agent | Der Proxy-Agent für Windows auf jedem Host. Der Server installiert ihn über SMB mit einem Windows-Konto, das auf den Hosts Administrator ist. Siehe [Microsoft Hyper-V](hyper-v.md#host-agents). |
+| VMs | Datenträger als VHDX-Dateien, für Resilient Change Tracking; VHD-Dateien werden jedes Mal ganz gelesen, Pass-through-Datenträger bleiben außen vor. Der Integrationsdienst **Backup (volume shadow copy)** für anwendungskonsistente Backups ohne den Agenten. |
 
 ### Kubernetes-Cluster {#kubernetes-clusters}
 
@@ -124,6 +132,13 @@ keinen offenen Port braucht.
 | Backup-Server → vCenter | TCP 443 (HTTPS) | Die vSphere-API. |
 | Backup-Server → ESXi-Hosts | TCP 443 (HTTPS) | Nur für die Installation des Agenten über VMware Tools. |
 | Backup-Proxy → Backup-Server | TCP 9555 (HTTPS, WebSockets) | Die Datenträgerdaten. Nur ausgehend. |
+
+### Hyper-V-Hosts {#hyper-v-hosts}
+
+| Von → nach | Port | Wofür |
+|---|---|---|
+| Backup-Server → Hyper-V-Hosts | TCP 445 (SMB) | Nur für die Installation des Host-Agenten. |
+| Host-Agent → Backup-Server | TCP 9555 (HTTPS, WebSockets) | Die Steuerverbindung des Host-Agenten und die Datenträgerdaten. Nur ausgehend. |
 
 ### Instant Recovery {#instant-recovery}
 

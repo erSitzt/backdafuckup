@@ -95,6 +95,13 @@ written.
 Nothing of the disk is copied onto the proxy, but the proxy must see the disk's datastore. See
 [VMware vSphere](vsphere.md).
 
+## Host agent
+
+The backdafuckup agent on a Hyper-V host: it takes the checkpoints there and reads and writes the VMs' disks for the
+backup server.
+
+It is the proxy agent for Windows; the server installs it over SMB. See [Microsoft Hyper-V](hyper-v.md#host-agents).
+
 ## Host object
 
 The entry on a storage array that names a machine's iSCSI initiators. The array presents volumes and snapshots only to
@@ -193,6 +200,27 @@ namespace's objects.
 
 The data is read through a CSI snapshot, file by file, or not at all ("objects only"). See
 [Kubernetes clusters](kubernetes.md).
+
+## RCT
+
+Resilient change tracking: Hyper-V notes which blocks of a VHDX file changed since a
+[reference point](#reference-point).
+
+With it, an incremental backup of a Hyper-V VM reads only the changed blocks. See
+[Microsoft Hyper-V](hyper-v.md#what-a-hyper-v-backup-does).
+
+## Recovery checkpoint
+
+A Hyper-V checkpoint made for backups: the VM's disks are frozen at one moment while the VM keeps running.
+
+backdafuckup reads the frozen disks, then turns the checkpoint into a [reference point](#reference-point).
+
+## Reference point
+
+What a recovery checkpoint leaves behind once Hyper-V merged its files back: the mark from which [RCT](#rct) reports
+the changes.
+
+It takes no disk space of its own. backdafuckup keeps the one of the newest backup of each VM.
 
 ## Repository
 

@@ -4,22 +4,28 @@
 @inject ISnackbar Snackbar
 
 <MudPaper Class="pa-4 mb-4" Elevation="2">
-    <MudText Typo="Typo.h6" Class="mb-3">@(Vcenter ? "Add VMware vCenter" : "Add XCP-ng / XenServer pool")</MudText>
+    <MudText Typo="Typo.h6" Class="mb-3">@(Vcenter ? "Add VMware vCenter" : HyperV ? "Add Hyper-V host or cluster" : "Add XCP-ng / XenServer pool")</MudText>
 
     @if (_step == Step.Address)
     {
         <MudToggleGroup T="string" Value="_kind" ValueChanged="OnKindChanged" SelectionMode="SelectionMode.SingleSelection" Color="Color.Primary" Class="mb-3">
             <MudToggleItem T="string" Value="@("XenServer")">XCP-ng / XenServer pool</MudToggleItem>
             <MudToggleItem T="string" Value="@("VSphere")">VMware vCenter</MudToggleItem>
+            <MudToggleItem T="string" Value="@("HyperV")">Microsoft Hyper-V</MudToggleItem>
         </MudToggleGroup>
         <MudText Typo="Typo.body2" Class="mb-3">
             @(Vcenter
                 ? "Enter the address of the vCenter Server. A standalone ESXi host is not enough: backups need vCenter for snapshots, change tracking and HotAdd. The certificate is shown for confirmation next."
-                : "Enter the address of any host of the pool. The certificate is shown for confirmation next.")
+                : HyperV
+                    ? "Enter the DNS name of a standalone Hyper-V host (Windows Server 2016 or later), or of a failover cluster: then all its nodes are backed up through it."
+                    : "Enter the address of any host of the pool. The certificate is shown for confirmation next.")
         </MudText>
         <MudStack Row="true" AlignItems="AlignItems.Start">
-            <MudTextField @bind-Value="_address" Label="Host name or IP address" Variant="Variant.Outlined" AutoFocus="true" />
-            <MudNumericField @bind-Value="_port" Label="Port" Variant="Variant.Outlined" Style="max-width:120px" />
+            <MudTextField @bind-Value="_address" Label="@(HyperV ? "Host or cluster name" : "Host name or IP address")" Placeholder="@(HyperV ? "hv-cluster01.corp.example" : null)" Variant="Variant.Outlined" AutoFocus="true" />
+            @if (!HyperV)
+            {
+                <MudNumericField @bind-Value="_port" Label="Port" Variant="Variant.Outlined" Style="max-width:120px" />
+            }
         </MudStack>
     }
     else if (_step == Step.Trust)
@@ -52,6 +58,32 @@
                 </tbody>
             </MudSimpleTable>
         }
+    }
+    else if (_step == Step.Credentials && HyperV)
+    {
+        <MudStack>
+            <MudTextField @bind-Value="_displayName" Label="Display name" Variant="Variant.Outlined" />
+            <MudSelect T="Guid?" @bind-Value="_credentialId" Label="Windows administrator of the hosts" Variant="Variant.Outlined" Clearable="true"
+                       ToStringFunc="@(id => _credentials.FirstOrDefault(c => c.Id == id)?.UserName ?? string.Empty)"
+                       HelperText="Installs the host agent over SMB on every host or node that has none. Without an account, the host agents must be installed already.">
+                @foreach (var credential in _credentials)
+                {
+                    <MudSelectItem T="Guid?" Value="credential.Id">@credential.UserName</MudSelectItem>
+                }
+            </MudSelect>
+            <Hint Manual="hyper-v#host-agents">
+                Each Hyper-V host runs the host agent (the Windows proxy agent): it takes the checkpoints and reads and writes the disks there. The server installs it
+                over SMB (port 445 and the share C$ open to this server) with a local or domain administrator; the agent then connects to this server itself. Add
+                accounts under <MudLink Href="/infrastructure/credentials">Administration → Credentials</MudLink>.
+            </Hint>
+            @if (_installSession is { } installing)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true">
+                    Installing the host agents: @(_installStatus ?? "starting")
+                    <MudLink Href="@($"/sessions/{installing}")" Class="ml-2">Session</MudLink>
+                </MudAlert>
+            }
+        </MudStack>
     }
     else if (_step == Step.Credentials)
     {
@@ -111,11 +143,18 @@
 
     private bool Vcenter => _kind == "VSphere";
 
+    private bool HyperV => _kind == "HyperV";
+
     private void OnKindChanged(string kind)
     {
         _kind = kind;
-        _userName = Vcenter ? string.Empty : "root";
+        _userName = Vcenter || HyperV ? string.Empty : "root";
     }
+
+    private List<WindowsCredentialDto> _credentials = [];
+    private Guid? _credentialId;
+    private Guid? _installSession;
+    private string? _installStatus;
     private string _address = string.Empty;
     private int _port = 443;
     private string _displayName = string.Empty;
@@ -132,6 +171,16 @@
     {
         await RunAsync(async () =>
         {
+            if (HyperV)
+            {
+                // No certificate: the host agents connect to this server, pinned to its key.
+                _credentials = await Api.GetAsync<List<WindowsCredentialDto>>("api/credentials");
+                _credentialId ??= _credentials.Count == 1 ? _credentials[0].Id : null;
+                _displayName = string.IsNullOrEmpty(_displayName) ? _address.Trim() : _displayName;
+                _step = Step.Credentials;
+                return;
+            }
+
             var cert = await Api.PostAsync<CertificateDto>("api/connections/probe", new ProbeRequestDto(_address.Trim(), _port, _kind));
             _pending = [cert];
             _displayName = string.IsNullOrEmpty(_displayName) ? _address.Trim() : _displayName;
@@ -154,14 +203,19 @@
     {
         await RunAsync(async () =>
         {
+            if (HyperV && _credentialId is { } credentialId && !await InstallHostAgentsAsync(credentialId))
+            {
+                return;
+            }
+
             var request = new CreateConnectionDto
             {
                 Kind = _kind,
                 DisplayName = _displayName.Trim(),
                 Address = _address.Trim(),
                 Port = _port,
-                UserName = _userName.Trim(),
-                Password = _password,
+                UserName = HyperV ? _credentials.FirstOrDefault(c => c.Id == _credentialId)?.UserName ?? string.Empty : _userName.Trim(),
+                Password = HyperV ? string.Empty : _password,
                 TrustedCertificates = _trusted,
                 AllowInsecureNbd = !Vcenter && _allowInsecureNbd,
             };
@@ -181,9 +235,46 @@
                 throw new ApiException(await ApiClient.ReadProblemAsync(response), response.StatusCode, null);
             }
 
-            Snackbar.Add($"{(Vcenter ? "vCenter" : "Pool")} {_displayName} added.", Severity.Success);
+            Snackbar.Add($"{(Vcenter ? "vCenter" : HyperV ? "Hyper-V" : "Pool")} {_displayName} added.", Severity.Success);
             await OnDone.InvokeAsync();
         });
+    }
+
+    /// <summary>
+    /// Installs the host agent where it is missing (a session; the cluster's other nodes follow) and waits for it; false
+    /// with the reason shown when an installation failed.
+    /// </summary>
+    private async Task<bool> InstallHostAgentsAsync(Guid credentialId)
+    {
+        var started = await Api.PostAsync<StartedDto>("api/agents/install", new InstallAgentsDto(Guid.Empty, [], credentialId, HyperVHosts: [_address.Trim()]));
+        _installSession = started.SessionId;
+        try
+        {
+            while (true)
+            {
+                var detail = await Api.GetAsync<SessionDetailDto>($"api/sessions/{started.SessionId}");
+                var running = detail.Tasks.FirstOrDefault(t => t.State == "Running");
+                _installStatus = running is null ? detail.Session.State : $"{running.ObjectName}…";
+                StateHasChanged();
+                if (detail.Session.State is not ("Queued" or "Running" or "Stopping"))
+                {
+                    if (detail.Tasks.Where(t => t.State == "Failed").Select(t => $"{t.ObjectName}: {t.Error}").ToList() is { Count: > 0 } failures)
+                    {
+                        _error = "The host agent could not be installed. " + string.Join(" ", failures);
+                        return false;
+                    }
+
+                    return true;
+                }
+
+                await Task.Delay(1000);
+            }
+        }
+        finally
+        {
+            _installSession = null;
+            _installStatus = null;
+        }
     }
 
     private static async Task<UntrustedCertificatesDto?> TryReadUntrustedAsync(HttpResponseMessage response)

@@ -38,6 +38,14 @@ connections must be open. It is for administrators who plan an installation. The
 | Backup proxy | At least one Linux VM (x64, any distribution with systemd) in the vCenter. See [Backup proxies](#backup-proxies). |
 | VMs | Hardware version 7 or later, for changed block tracking. VMware Tools for guest processing without the agent, for installing the agent through the Tools, and for the guests' addresses. |
 
+### Microsoft Hyper-V
+
+| Item | Requirement |
+|---|---|
+| Hyper-V hosts | Windows Server 2016 or later, standalone or as nodes of a failover cluster. |
+| Host agent | The proxy agent for Windows on every host. The server installs it over SMB with a Windows account that is an administrator on the hosts. See [Microsoft Hyper-V](hyper-v.md#host-agents). |
+| VMs | Disks as VHDX files, for resilient change tracking; VHD files are read fully each time, pass-through disks are left out. The integration service **Backup (volume shadow copy)** for application-consistent backups without the agent. |
+
 ### Kubernetes clusters
 
 | Item | Requirement |
@@ -122,6 +130,13 @@ The tables list each connection from the side that opens it. "Outbound only" mea
 | Backup server → vCenter | TCP 443 (HTTPS) | The vSphere API. |
 | Backup server → ESXi hosts | TCP 443 (HTTPS) | Only for installing the agent through VMware Tools. |
 | Backup proxy → backup server | TCP 9555 (HTTPS, WebSockets) | The disk data. Outbound only. |
+
+### Hyper-V hosts
+
+| From → to | Port | Used for |
+|---|---|---|
+| Backup server → Hyper-V hosts | TCP 445 (SMB) | Only for installing the host agent. |
+| Host agent → backup server | TCP 9555 (HTTPS, WebSockets) | The host agent's control connection and the disk data. Outbound only. |
 
 ### Instant recovery
 

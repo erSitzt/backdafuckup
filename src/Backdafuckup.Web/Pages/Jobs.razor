@@ -32,7 +32,7 @@ else
                 @if (!context.Enabled) { <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Icon="@Icons.Material.Filled.PauseCircle">disabled</MudChip> }
                 <span class="cell-sub n-560">@Describe(context.Schedule) · next @Fmt.Time(context.NextRunUtc)@(SqlLine(context) is { } sql ? $" · {sql}" : "")</span>
             </MudTd>
-            <MudTd Class="c-760">@BacksUp(context)@if (!IsComputers(context)) {<span class="cell-sub">@(IsCluster(context) ? "cluster" : _vcenters.Contains(context.ConnectionId) ? "vCenter" : "pool") @context.ConnectionName</span>}@if (context.HiddenObjects > 0) {<span class="cell-sub" title="The job backs up VMs of other teams too, which your roles on object groups do not show.">and @context.HiddenObjects more of other teams</span>}</MudTd>
+            <MudTd Class="c-760">@BacksUp(context)@if (!IsComputers(context)) {<span class="cell-sub">@(IsCluster(context) ? "cluster" : _vcenters.Contains(context.ConnectionId) ? "vCenter" : _hyperV.Contains(context.ConnectionId) ? "Hyper-V" : "pool") @context.ConnectionName</span>}@if (context.HiddenObjects > 0) {<span class="cell-sub" title="The job backs up VMs of other teams too, which your roles on object groups do not show.">and @context.HiddenObjects more of other teams</span>}</MudTd>
             <MudTd Class="c-950 nowrap">@context.RepositoryName</MudTd>
             <MudTd Class="c-560 nowrap">
                 @Describe(context.Schedule)
@@ -284,6 +284,7 @@ else
     private List<SqlScheduleDto>? _sqlSchedules;
 
     private HashSet<Guid> _vcenters = [];
+    private HashSet<Guid> _hyperV = [];
 
     private async Task LoadAsync()
     {
@@ -293,9 +294,10 @@ else
         _copyJobs = global ? await Api.GetAsync<List<CopyJobDto>>("api/copy-jobs") : [];
         _jobs = await Api.GetAsync<List<JobDto>>("api/jobs");
         _sqlSchedules = global ? await Api.GetAsync<List<SqlScheduleDto>>("api/sql/schedules") : [];
-        var connections = await Api.GetAsync<List<ConnectionDto>>("api/connections?kind=Kubernetes,VSphere,Computers");
+        var connections = await Api.GetAsync<List<ConnectionDto>>("api/connections?kind=Kubernetes,VSphere,HyperV,Computers");
         _clusters = [.. connections.Where(c => c.Kind == "Kubernetes").Select(c => c.Id)];
         _vcenters = [.. connections.Where(c => c.Kind == "VSphere").Select(c => c.Id)];
+        _hyperV = [.. connections.Where(c => c.Kind == "HyperV").Select(c => c.Id)];
         _computers = [.. connections.Where(c => c.Kind == "Computers").Select(c => c.Id)];
     }
 
