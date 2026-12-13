@@ -98,7 +98,9 @@
   - ExportSnapshot / ImportVApp: not planned for now (user decision 2026-11-18)
   - Spec `2026-12-10-1653-vsphere-without-hotadd-proxy-vm` (user request 2026-12-10, done 2026-12-11): proxy VMs the server deploys, updates and removes itself (kept or per run, Debian based), so that no proxy VM has to be set up by hand and a storage-snapshot job gets one for its first backup and verify mode. A reader over the public datastore HTTP interface (`/folder`) does not work for running VMs (spike S1: the host refuses their disks, even under a snapshot); it stays for the template upload and, optionally, powered-off VMs
   - Requires a paid vSphere licence on the customer side, since free ESXi blocks backup APIs
-- **Hyper-V support:** back up and restore Hyper-V VMs
+- **Hyper-V support (in progress since 2026-12-13, user request):** back up and restore Hyper-V VMs on standalone hosts and failover clusters, using only public Microsoft APIs (WMI v2, RCT through virtdisk.dll, VSS) and the open VHDX specification
+  - Spec `2026-12-13-2014-hyper-v-support`: recovery checkpoints turned into reference points, incrementals from RCT, whole-VM restore and quick rollback, instant recovery over the host agent's loopback iSCSI target, Cluster Shared Volumes; the Windows proxy agent runs on each host and the server installs it itself
+  - Windows Server 2016 or later
 - **Storage snapshots for vSphere and Hyper-V:**
   - vSphere (in progress, spec `2026-11-18-1713-storage-snapshot-backup`): the snapshot LUN is mounted on an ESXi host as a resignatured datastore and read through the HotAdd proxy; opt-in, our own VMFS6 reader reads it directly on the proxy
   - Hyper-V: the array's VSS hardware provider plus transportable shadow copies

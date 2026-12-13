@@ -1,0 +1,181 @@
+# Plan: Hyper-V support with the standard features
+
+## Context
+
+The roadmap lists Hyper-V as planned, but only Windows guests on Hyper-V can be backed up today, as "computers" by the agent inside the guest. On 2026-12-13 the user asked for Hyper-V with our standard features, in **one spec**: backup with incrementals, restore of whole VMs, quick rollback, instant recovery, and failover clusters with CSV. Everything platform-independent should work as with the other platforms: files, SQL, AD, copy jobs, tape, S3, encryption, scale-out and roles.
+
+Constraints:
+- **Public, documented Microsoft APIs only:**
+  - WMI `root\virtualization\v2`;
+  - RCT through virtdisk.dll (`QueryChangesVirtualDisk`);
+  - the open VHDX specification [MS-VHDX];
+  - VSS.
+
+  No vendor libraries, nothing undocumented.
+- **Windows Server 2016 or later**, because RCT starts there.
+- **Lab:** two nested Hyper-V hosts on Windows Server 2025 Evaluation, in the vCenter test folder (allowed by the user).
+- **Console:** the Hyper-V pages follow the vSphere pages.
+- **Templates for the code:** the vSphere provider, the Windows agent and the Windows proxy.
+
+## Design
+
+### A. Host agent = the Windows proxy agent with a Hyper-V capability (user decision 2026-12-13)
+- **What runs on each Hyper-V host:** the Windows proxy agent (`src/Backdafuckup.ProxyAgent`, `src/Backdafuckup.Proxy/Windows/`). It already has a WebSocket control channel, capabilities, the data port 9556, direct sources, proxy-to-proxy movers and repository disks.
+- **New capability `hyperv-v1`:** a Hyper-V module inside the agent.
+  - It drives WMI v2 through `System.Management`, behind an interface `IHyperVHost` so that the logic can be tested on Linux with a fake.
+  - It calls virtdisk.dll through P/Invoke.
+- **Out of the box (user rule: nothing run by hand on proxy nodes):**
+  - The server installs the agent on every host or cluster node over SMB/SCM with the connection's Windows account. This reuses `AgentDeployer`, `Backdafuckup.Smb/RemoteWindows.cs` and `ScmClient.cs`, with the proxy package instead of the guest agent.
+  - The install script stays available as the alternative.
+  - The agent reports what it cannot do itself.
+
+### B. Connection kind `HyperV`
+- `HypervisorKind.HyperV`, appended at the end. Kinds are stored as strings, so this needs no migration.
+- Address: a standalone host or a failover cluster name, plus a Windows account.
+- `ConnectionKinds.Noun`/`Platform`, `EngineServices` registration and `ConnectionManager.KindOptions`.
+- The "Xen or vSphere" checks get centralised through `ConnectionKinds.VmPlatforms`. They are listed in the references: `InfrastructureEndpoints` :402, `OperationEndpoints` :97/:1087, `RestoreSessionRunner` :187/:365/:381, `InstantRecoveryEndpoints` :146, `DataPaths` :828, `StateMetrics` :509, `ObjectGroups` :41/:64, `HomeService` :240, `StorageSystems` :339.
+- Probe and test: the agent is online on every node, Hyper-V is present, and the account has the rights. Missing parts are listed with host names.
+- New project `src/Backdafuckup.HyperV`, split like `Backdafuckup.VSphere`: provider, partial session files, backup session, restore session plus `.Rollback`, instant recovery and inventory. It talks to the hosts only through the host agents.
+
+### C. Backup
+- **Checkpoint:** a recovery checkpoint (`Msvm_VirtualSystemSnapshotService.CreateSnapshot`, type 32768, as in Microsoft's MIT sample "xHyper-VBackup"; spike H1 confirms the value).
+  - It is application-consistent through the Hyper-V VSS integration service, the counterpart of the VMware Tools quiesce (`PlatformQuiesce`).
+  - Without integration services it is crash-consistent, with a warning.
+  - Our guest agent works as today (`IGuestQuiescer`, SQL log backups, AD). Guest and VM are matched through the BIOSGUID (`AgentService.VmIdCandidates`).
+- **Changes:**
+  - `CommitAsync` turns the checkpoint into a reference point (`ConvertToReferencePoint`).
+  - The token kind is `hyperv-rct`; its value holds the reference point id and the disk's RCT id (`ResilientChangeTrackingIdentifiers`).
+  - The next run asks `QueryChangesVirtualDisk` for the ranges since that RCT id.
+  - `ReleaseChangeTokensAsync` destroys superseded reference points (`DestroyReferencePoint`), as Xen does.
+  - A missing reference point or a changed disk size starts a new epoch: the allocated areas are read in full, with a reason in the log (`FullReadReasons`).
+- **Reading** (decided by spike H2): the frozen parent VHDX of the checkpoint, read by our own VHDX reader (MS-VHDX: region table, BAT, sector bitmap and differencing chains). Fallback: virtdisk attach read-only.
+  - **Server repository:** the host serves the disk as a `Location`, the way HotAdd does.
+  - **Repository on a proxy:** the host reads it itself as the new direct-source kind `hyperv-vhdx` (`DirectSourceKinds`, `ProxyDirectDiskBackup`, `ProxyMovers`).
+  - Several VMs at once, limited per host.
+- **Metadata blob:** generation, secure boot template, CPU, memory, disks with controller and slot, NICs with vSwitch and VLAN, and the cluster role.
+- **Disk keys:** stable from controller and slot. The `SourceDiskId` is the VHDX's virtual disk id, which stays the same across checkpoints.
+
+### D. Restore and quick rollback
+- **Own VHDX writer** (dynamic, 2 MiB blocks), so the agent writes blocks into a file without attaching a disk. Unchanged chunks that are zeros stay unallocated.
+- **Restore session:**
+  - disks are written through the host agent (`IDiskWriter`/`IDiskBlockWriter`, as the HotAdd restore does);
+  - the VM is created through WMI (`DefineSystem`, `AddResourceSettings`);
+  - target: host or cluster node, folder or CSV path, vSwitch per NIC, NICs disconnected optional;
+  - new VM or in place, with rollback on failure as in `VSphereRestoreSession`.
+- **Quick rollback:** the VM is shut down and a safety checkpoint taken. If the restore point's RCT id is still valid (spike H1), only the RCT ranges since then are written back. Otherwise the host reads the current disk and writes only chunks whose hash differs. The next backup then starts a new epoch.
+- **Computers as Hyper-V VMs (P2V):** the "computers to Xen/vSphere only" guards also allow Hyper-V.
+
+### E. Failover clusters
+- **Nodes and owner:** read through WMI `root\MSCluster`, which gives the nodes, the VM roles and the owner node. Each node has its host agent.
+- **Backup:** runs on the node that owns the VM at snapshot time. RCT continues after a live migration, because the .rct file lives next to the VHDX on the CSV.
+- **Restore into the cluster:** storage on a CSV, then the VM is registered as a highly available role.
+- **Inventory:** shows cluster, nodes, CSVs and VM ownership.
+
+### F. Instant recovery
+- **Platform interface:** `IInstantRecoveryPlatform` is NFS-shaped today. It is generalised from a "datastore" to "presented disks", with vSphere and Xen unchanged behind it.
+- **Presenting the disks:** the host agent presents the restore point's disks through its loopback iSCSI target, reusing `PublishTarget`, `CowDisk`, `PublishBlockSource` and `WindowsPublishHost`.
+  - The overlay becomes persistent, with its block map in a journal, so that it survives an agent restart.
+  - Blocks are read straight from the repository's proxy where possible.
+  - More than one command at a time where the library allows it.
+- **The VM** starts from these disks attached as pass-through disks, within minutes.
+- **Move to production:** the agent copies into VHDX files in the background. It serves every write, so it knows the dirty blocks. A short switch then brings the VM onto the VHDX; spike H4 decides how (pause or a clean restart). After that comes stop or discard.
+
+### Out of scope
+- Storage snapshots for Hyper-V (a separate roadmap item).
+- SCVMM.
+- Windows Server 2012 R2.
+- Guest operations through PowerShell Direct, because the SMB push install covers reachable guests. Noted for later.
+
+## Tasks
+
+### Task 1: Save spec documentation
+Create `agent-os/specs/2026-12-13-2014-hyper-v-support/` with:
+- `plan.md`;
+- `shape.md` (scope, user decisions of 2026-12-13, API facts from Microsoft Learn);
+- `standards.md`: `console/help-and-hints`, `docs/manual-style`, and the integration policy from `tech-stack.md`;
+- `references.md`: the vSphere provider, the Windows agent and proxy, publishing, direct sources, `research_notes/…/hyperv_comparison.md` and Microsoft's xHyper-VBackup sample (MIT, documentation only).
+
+Add a roadmap entry "in progress". Commit.
+
+### Task 2: Lab and spikes (vCenter test folder only)
+- **H0, lab:**
+  - Two VMs `bdfu-hv01`/`bdfu-hv02` with Windows Server 2025 Evaluation: 4 vCPU, 12 GB, 150 GB thin each, on a shared datastore, in the lab folder and resource pool of the test vCenter, with nested virtualisation and an address from DHCP.
+  - The ISO is uploaded through the datastore. Installation is unattended, then the Hyper-V role and a NAT vSwitch for the guests, so the port group needs no promiscuous mode.
+  - Guests: one small Windows Server Core Gen2 and one Debian Gen2 (cloud image converted to VHDX).
+  - Credentials go into `~/.config/backdafuckup/hv-lab.env`.
+- **H1, checkpoint and RCT:**
+  - Type 32768 and application consistency.
+  - `ConvertToReferencePoint` and the RCT ids per disk.
+  - `QueryChangesVirtualDisk` on which file.
+  - Whether an older RCT id still works after `DestroyReferencePoint`, after a live migration, with the VM's own checkpoints, and after a disk resize.
+- **H2, reading:** the parent VHDX while the VM runs, our VHDX reader against virtdisk attach. Throughput.
+- **H3, restore:** a VHDX from our writer, a VM through `DefineSystem`, and boot.
+- **H4, instant recovery:** a loopback iSCSI disk as a pass-through disk, boot from it; which switch to a VHDX is possible while the VM runs.
+- **H5, cluster:**
+  - A 2-node cluster: the lab AD if reachable, otherwise a WS2025 workgroup cluster.
+  - A CSV through the iSCSI Target Server role on hv01.
+  - `root\MSCluster` owner lookup.
+  - A backup after a live migration.
+
+The results go into the spec and decide the open points.
+
+### Task 3: Kind, connection and provider skeleton
+- `HypervisorKind.HyperV`, `ConnectionKinds`, Contracts (`CreateConnectionDto`/`ConnectionDto`, account validation) and DI registration.
+- The `VmPlatforms` centralisation (B).
+- `Backdafuckup.HyperV` with the provider, probe and test, and inventory (hosts, cluster, CSVs, vSwitches, VMs with BIOSGUID).
+- Tests in `ConnectionKindsTests` and a new `Backdafuckup.HyperV.Tests`.
+
+### Task 4: Host agent Hyper-V module
+- `IHyperVHost` with WMI v2 (jobs and return codes), virtdisk P/Invoke, the VHDX reader and writer (in Core, testable on Linux), and capability `hyperv-v1`.
+- Agent protocol commands: inventory, checkpoint, reference point, query changes, open/serve disk, write disk, define VM, cluster facts.
+- Push install on hosts and nodes (A).
+- `FakeHyperVHost` in `tests/Backdafuckup.Testing/HyperV/`, with real VHDX files and simulated RCT.
+
+### Task 5: Backup
+- Backup session (C) with both data routes, guest processing, the metadata blob, token release and epoch handling.
+- Integration tests `ApiIntegrationTests.HyperV.cs`: full, incremental with RCT, new epoch, guest agent, repository on a proxy.
+
+### Task 6: Restore, quick rollback, P2V
+- The restore session and rollback (D), and the guards for computers to Hyper-V.
+- Tests: new VM, in place, rollback through RCT and through hash compare, and undo on failure.
+
+### Task 7: Failover clusters
+- Owner routing, agents on every node, CSV paths, restore as an HA role, inventory.
+- Tests with a two-node fake cluster and an owner change between two backups.
+
+### Task 8: Instant recovery
+- The interface generalisation (F) with vSphere and Xen unchanged; their tests stay green.
+- Persistent overlay and direct repository reads in the publish code.
+- Hyper-V platform: start, move to production, stop or discard, crash cleanup through the ledger.
+
+### Task 9: Console
+- `AddPoolWizard` gets a Hyper-V toggle with address, Windows account and the agent install on the nodes.
+- `Pools`, `Inventory` (cluster/nodes/CSV columns), `JobEditor` (consistency text, no transport or proxy select), `RestoreWizard` (host or node, path or CSV, vSwitch per NIC, rollback offer), `InstantRecovery`, `Proxies` (host agents labelled "Hyper-V host").
+- Kind lists in `Jobs`, `Agents` and `ObjectGroupsPanel`.
+- Field hints and page help per `console/help-and-hints`. bUnit tests.
+
+### Task 10: Manual, README, demo
+- `docs/manual/hyper-v.md` plus `de/` (front matter group back-up).
+- The Hyper-V sections in `requirements.md` (ports), `permissions.md#hyper-v-account`, `restore-vm.md` (quick rollback on Hyper-V), `instant-recovery.md`, `backup-jobs.md`, `proxies.md` and `inventory.md`.
+- Glossary: RCT, recovery checkpoint, reference point. Page help.
+- README (Back up bullet, Planned line), roadmap, `THIRD-PARTY-NOTICES` (MS-VHDX, WMI v2 and RCT as specifications implemented from public documents).
+- Demo: a Hyper-V cluster in `DemoCompany`/`DemoSources`/`DemoSetup`, and screenshots through `scripts/screenshots.sh`.
+
+### Task 11: Lab run and wrap-up
+- Runbook section "Y. Hyper-V", with rows:
+  - add host and cluster with the automatic agent install;
+  - full and RCT incremental backup;
+  - application-consistent backup with SQL in the guest;
+  - restore new and in place;
+  - quick rollback;
+  - file restore;
+  - copy and tape of a Hyper-V point;
+  - backup after a live migration;
+  - restore into the cluster;
+  - instant recovery with move to production;
+  - crash cleanup.
+- Run the full suite, scan, commit, push, check CI (including Windows), deploy when idle, update memory, mark the roadmap "done".
+
+## Verification
+- Unit and integration tests in every phase, against `FakeHyperVHost` and the VHDX reader/writer round trip (a file written by us read back by virtdisk in the lab spike). Full suite via `scripts/test.sh`, CI green on Linux, Windows and integration.
+- Live on bdfu-hv01/hv02 per runbook section Y: backups, restores, rollback, instant recovery and cluster rows, with logs and checks on the hosts themselves. The lab instance of the server is restarted only when no session runs.

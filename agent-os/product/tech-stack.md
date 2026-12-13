@@ -56,7 +56,7 @@
 - **Hypervisor integration:** pluggable hypervisor provider layer behind a common core
   - XCP-ng / XenServer (MVP): XAPI for snapshots, VM export/import and SR handling
   - VMware vSphere (in progress, spec `2026-11-18-1713-vsphere-provider`): vim25 Web Services API for snapshots and CBT, through our own hand-written C# SOAP client (the WSDL that vCenter serves is the reference; no Broadcom DLLs). Disk data goes through a Linux HotAdd proxy VM (`ReconfigVM_Task`), which serves the attached disks to the server as NBD inside a WebSocket tunnel. No VDDK
-  - Hyper-V (later): WMI v2, Resilient Change Tracking (RCT), virtdisk.dll and VSS, all publicly documented by Microsoft
+  - Hyper-V (in progress, spec `2026-12-13-2014-hyper-v-support`): WMI v2, Resilient Change Tracking (RCT), virtdisk.dll and VSS, all publicly documented by Microsoft, driven by the Windows proxy agent on each host; VHDX files read and written by our own code from the open [MS-VHDX] specification
 - **Data mover abstraction:** hypervisor-neutral interface (changed-extent source plus random-access reader/writer), designed in Phase 1 so each hypervisor plugs in its own data mover
 - **Windows guest helpers:** VSS for application-consistent backups, plus MS SQL Server and Active Directory integration for app-aware backup and item-level restore
 - **Hosting:** self-hosted on-premises by each customer; our own environment is the first reference installation
