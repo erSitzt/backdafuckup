@@ -38,17 +38,17 @@ Constraints:
 - New project `src/Backdafuckup.HyperV`, split like `Backdafuckup.VSphere`: provider, partial session files, backup session, restore session plus `.Rollback`, instant recovery and inventory. It talks to the hosts only through the host agents.
 
 ### C. Backup
-- **Checkpoint:** a recovery checkpoint (`Msvm_VirtualSystemSnapshotService.CreateSnapshot`, type 32768, as in Microsoft's MIT sample "xHyper-VBackup"; spike H1 confirms the value).
+- **Checkpoint:** a recovery checkpoint (`Msvm_VirtualSystemSnapshotService.CreateSnapshot`, type 32768, as in Microsoft's MIT sample "xHyper-VBackup"; confirmed in spike H1, see `spikes.md`). The settings are `ConsistencyLevel` 1 and `GuestBackupType` 2 (copy).
   - It is application-consistent through the Hyper-V VSS integration service, the counterpart of the VMware Tools quiesce (`PlatformQuiesce`).
-  - Without integration services it is crash-consistent, with a warning.
+  - If Hyper-V refuses that (no VSS integration service in the guest), the checkpoint is taken again with `ConsistencyLevel` 2, crash-consistent, with a warning.
   - Our guest agent works as today (`IGuestQuiescer`, SQL log backups, AD). Guest and VM are matched through the BIOSGUID (`AgentService.VmIdCandidates`).
 - **Changes:**
   - `CommitAsync` turns the checkpoint into a reference point (`ConvertToReferencePoint`).
   - The token kind is `hyperv-rct`; its value holds the reference point id and the disk's RCT id (`ResilientChangeTrackingIdentifiers`).
-  - The next run asks `QueryChangesVirtualDisk` for the ranges since that RCT id.
+  - The next run asks `QueryChangesVirtualDisk` for the ranges since that RCT id. It asks on the frozen file of its own checkpoint, opened with OPEN_VIRTUAL_DISK_VERSION_2 and ReadOnly (H1); every other open is refused.
   - `ReleaseChangeTokensAsync` destroys superseded reference points (`DestroyReferencePoint`), as Xen does.
-  - A missing reference point or a changed disk size starts a new epoch: the allocated areas are read in full, with a reason in the log (`FullReadReasons`).
-- **Reading** (decided by spike H2): the frozen parent VHDX of the checkpoint, read by our own VHDX reader (MS-VHDX: region table, BAT, sector bitmap and differencing chains). Fallback: virtdisk attach read-only.
+  - An RCT id without change data (0xC03A0030) or a changed disk size starts a new epoch: the allocated areas are read in full, with a reason in the log (`FullReadReasons`).
+- **Reading** (decided by spikes H2 and H3): the frozen file of the checkpoint and its differencing parents, read by our own VHDX reader (MS-VHDX: region table, BAT, sector bitmap and differencing chains) while the VM runs. Its results matched Windows bit for bit, so no virtdisk attach is needed.
   - **Server repository:** the host serves the disk as a `Location`, the way HotAdd does.
   - **Repository on a proxy:** the host reads it itself as the new direct-source kind `hyperv-vhdx` (`DirectSourceKinds`, `ProxyDirectDiskBackup`, `ProxyMovers`).
   - Several VMs at once, limited per host.
@@ -62,12 +62,12 @@ Constraints:
   - the VM is created through WMI (`DefineSystem`, `AddResourceSettings`);
   - target: host or cluster node, folder or CSV path, vSwitch per NIC, NICs disconnected optional;
   - new VM or in place, with rollback on failure as in `VSphereRestoreSession`.
-- **Quick rollback:** the VM is shut down and a safety checkpoint taken. If the restore point's RCT id is still valid (spike H1), only the RCT ranges since then are written back. Otherwise the host reads the current disk and writes only chunks whose hash differs. The next backup then starts a new epoch.
+- **Quick rollback:** the VM is shut down and a safety checkpoint taken. If RCT still answers for the restore point's id (it does after its reference point was destroyed, H1), only the RCT ranges since then are written back. Otherwise the host reads the current disk and writes only chunks whose hash differs. The next backup then starts a new epoch.
 - **Computers as Hyper-V VMs (P2V):** the "computers to Xen/vSphere only" guards also allow Hyper-V.
 
 ### E. Failover clusters
 - **Nodes and owner:** read through WMI `root\MSCluster`, which gives the nodes, the VM roles and the owner node. Each node has its host agent.
-- **Backup:** runs on the node that owns the VM at snapshot time. RCT continues after a live migration, because the .rct file lives next to the VHDX on the CSV.
+- **Backup:** runs on the node that owns the VM at snapshot time. RCT and the reference points continue after a live migration, because the .rct file lives next to the VHDX on the CSV and reference points travel with the VM (H5).
 - **Restore into the cluster:** storage on a CSV, then the VM is registered as a highly available role.
 - **Inventory:** shows cluster, nodes, CSVs and VM ownership.
 
@@ -78,7 +78,7 @@ Constraints:
   - Blocks are read straight from the repository's proxy where possible.
   - More than one command at a time where the library allows it.
 - **The VM** starts from these disks attached as pass-through disks, within minutes.
-- **Move to production:** the agent copies into VHDX files in the background. It serves every write, so it knows the dirty blocks. A short switch then brings the VM onto the VHDX; spike H4 decides how (pause or a clean restart). After that comes stop or discard.
+- **Move to production:** the agent copies into VHDX files in the background. It serves every write, so it knows the dirty blocks. Hyper-V cannot swap a pass-through disk online or in the saved state (H4), so the switch is a clean guest shutdown, the last dirty blocks, the swap to the VHDX on the same SCSI slot and a start (about a minute). Guests that cannot be shut down cleanly are refused with the reason. After that comes stop or discard.
 
 ### Out of scope
 - Storage snapshots for Hyper-V (a separate roadmap item).
@@ -98,6 +98,8 @@ Create `agent-os/specs/2026-12-13-2014-hyper-v-support/` with:
 Add a roadmap entry "in progress". Commit.
 
 ### Task 2: Lab and spikes (vCenter test folder only)
+Done on 2026-12-13; the results and the decisions they led to are in `spikes.md`.
+
 - **H0, lab:**
   - Two VMs `bdfu-hv01`/`bdfu-hv02` with Windows Server 2025 Evaluation: 4 vCPU, 12 GB, 150 GB thin each, on a shared datastore, in the lab folder and resource pool of the test vCenter, with nested virtualisation and an address from DHCP.
   - The ISO is uploaded through the datastore. Installation is unattended, then the Hyper-V role and a NAT vSwitch for the guests, so the port group needs no promiscuous mode.
