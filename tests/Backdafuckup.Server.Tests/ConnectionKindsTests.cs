@@ -37,15 +37,15 @@ public sealed class ConnectionKindsTests
         Assert.Null(all);
 
         Assert.False(ConnectionKinds.TryParseList("XenServer,Proxmox", out _, out var error));
-        Assert.Equal("Unknown connection kind 'Proxmox' (XenServer, Kubernetes or VSphere).", error);
+        Assert.Equal("Unknown connection kind 'Proxmox' (XenServer, Kubernetes, VSphere or HyperV).", error);
     }
 
     [Fact]
     public void Each_kind_has_a_noun_and_a_platform_name()
     {
-        Assert.Equal(["pool", "cluster", "vCenter", "computers' connection"], Enum.GetValues<HypervisorKind>().Select(ConnectionKinds.Noun));
-        Assert.Equal(["XCP-ng", "Kubernetes", "vSphere", "Computers"], Enum.GetValues<HypervisorKind>().Select(ConnectionKinds.Platform));
-        Assert.Equal([HypervisorKind.XenServer, HypervisorKind.VSphere], ConnectionKinds.VmPlatforms.Order());
+        Assert.Equal(["pool", "cluster", "vCenter", "computers' connection", "Hyper-V host"], Enum.GetValues<HypervisorKind>().Select(ConnectionKinds.Noun));
+        Assert.Equal(["XCP-ng", "Kubernetes", "vSphere", "Computers", "Hyper-V"], Enum.GetValues<HypervisorKind>().Select(ConnectionKinds.Platform));
+        Assert.Equal([HypervisorKind.XenServer, HypervisorKind.VSphere, HypervisorKind.HyperV], ConnectionKinds.VmPlatforms.Order());
     }
 
     [Fact]

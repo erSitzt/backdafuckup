@@ -102,12 +102,15 @@ public sealed class FakeHyperVHost : IHyperVHost
     public Task<HyperVHostFacts> FactsAsync(CancellationToken cancellationToken) =>
         Task.FromResult(new HyperVHostFacts(ComputerName, $"{ComputerName.ToLowerInvariant()}.lab.example", "10.0.26100", _cluster?.Facts()));
 
-    public Task<IReadOnlyList<HyperVVm>> VmsAsync(CancellationToken cancellationToken)
+    public Task<IReadOnlyList<HyperVVm>> VmsAsync(string? vmId, CancellationToken cancellationToken)
     {
         Fail(HyperVOps.Inventory);
         lock (_gate)
         {
-            return Task.FromResult<IReadOnlyList<HyperVVm>>([.. Visible.Select(v => v.Describe(_cluster?.Vms.ContainsKey(v.Id) == true))]);
+            // In a cluster a node reports the clustered VMs it owns, as Get-VM does.
+            return Task.FromResult<IReadOnlyList<HyperVVm>>([.. Visible
+                .Where(v => v.Owner == this && (vmId is null || string.Equals(v.Id, vmId, StringComparison.OrdinalIgnoreCase)))
+                .Select(v => v.Describe(_cluster?.Vms.ContainsKey(v.Id) == true))]);
         }
     }
 
@@ -198,7 +201,8 @@ public sealed class FakeHyperVHost : IHyperVHost
         Calls.Enqueue($"destroy-reference-point {referencePointId}");
         lock (_gate)
         {
-            foreach (var vm in Visible)
+            // A node knows the reference points of the VMs registered on it (they move with the VM).
+            foreach (var vm in Visible.Where(v => v.Owner == this))
             {
                 vm.ReferencePoints.TryRemove(referencePointId, out _);
             }
@@ -213,8 +217,8 @@ public sealed class FakeHyperVHost : IHyperVHost
         {
             IReadOnlyList<HyperVArtifact> artifacts =
             [
-                .. _snapshots.Values.Select(s => new HyperVArtifact("snapshot", s.Id, s.Vm.Id, s.Name, null)),
-                .. Visible.SelectMany(v => v.ReferencePoints.Values.Select(r => new HyperVArtifact("reference-point", r.Id, v.Id, r.Name, null))),
+                .. _snapshots.Values.Select(s => new HyperVArtifact(HyperVArtifact.Snapshot, s.Id, s.Vm.Id, s.Name, null)),
+                .. Visible.Where(v => v.Owner == this).SelectMany(v => v.ReferencePoints.Values.Select(r => new HyperVArtifact(HyperVArtifact.ReferencePoint, r.Id, v.Id, r.Name, null, r.RctIds))),
             ];
             return Task.FromResult(artifacts);
         }

@@ -23,6 +23,7 @@
     <Project Path="src/Backdafuckup.TapeAgent/Backdafuckup.TapeAgent.csproj" />
     <Project Path="src/Backdafuckup.TapeRecover/Backdafuckup.TapeRecover.csproj" />
     <Project Path="src/Backdafuckup.VSphere/Backdafuckup.VSphere.csproj" />
+    <Project Path="src/Backdafuckup.HyperV/Backdafuckup.HyperV.csproj" />
     <Project Path="src/Backdafuckup.Arrays.Alletra/Backdafuckup.Arrays.Alletra.csproj" />
     <Project Path="src/Backdafuckup.Lvhd/Backdafuckup.Lvhd.csproj" />
     <Project Path="src/Backdafuckup.Vhdx/Backdafuckup.Vhdx.csproj" />
@@ -53,6 +54,7 @@
     <Project Path="tests/Backdafuckup.Testing/Backdafuckup.Testing.csproj" />
     <Project Path="tests/Backdafuckup.Demo/Backdafuckup.Demo.csproj" />
     <Project Path="tests/Backdafuckup.VSphere.Tests/Backdafuckup.VSphere.Tests.csproj" />
+    <Project Path="tests/Backdafuckup.HyperV.Tests/Backdafuckup.HyperV.Tests.csproj" />
     <Project Path="tests/Backdafuckup.Arrays.Tests/Backdafuckup.Arrays.Tests.csproj" />
     <Project Path="tests/Backdafuckup.Lvhd.Tests/Backdafuckup.Lvhd.Tests.csproj" />
     <Project Path="tests/Backdafuckup.Vmfs.Tests/Backdafuckup.Vmfs.Tests.csproj" />

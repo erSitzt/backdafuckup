@@ -127,6 +127,15 @@ The results go into the spec and decide the open points.
 - `Backdafuckup.HyperV` with the provider, probe and test, and inventory (hosts, cluster, CSVs, vSwitches, VMs with BIOSGUID).
 - Tests in `ConnectionKindsTests` and a new `Backdafuckup.HyperV.Tests`.
 
+Status 2026-12-13:
+- **Done:** `HypervisorKind.HyperV`, `ConnectionKinds` (noun "Hyper-V host", platform "Hyper-V"), the VM platform checks
+  that apply to Hyper-V (disk choice, per-VM settings, storage metrics, object groups, home), the probe answering 400
+  (no certificate), registration, and `Backdafuckup.HyperV`: the topology (a host by computer or DNS name, a cluster by
+  its name with an agent on every node, a single cluster node refused), the connection test, inventory (hosts, VMs with
+  lower-case ids and BIOS GUIDs, CSVs), the VM disk list, and `Backdafuckup.HyperV.Tests`.
+- **Open:** vSwitches in the inventory, the account check, and the restore, instant recovery and P2V guards (with
+  Tasks 6 and 8).
+
 ### Task 4: Host agent Hyper-V module
 - `IHyperVHost` with WMI v2 (jobs and return codes), virtdisk P/Invoke, the VHDX reader and writer (in Core, testable on Linux), and capability `hyperv-v1`.
 - Agent protocol commands: inventory, checkpoint, reference point, query changes, open/serve disk, write disk, define VM, cluster facts.
@@ -143,6 +152,17 @@ Status 2026-12-13:
 ### Task 5: Backup
 - Backup session (C) with both data routes, guest processing, the metadata blob, token release and epoch handling.
 - Integration tests `ApiIntegrationTests.HyperV.cs`: full, incremental with RCT, new epoch, guest agent, repository on a proxy.
+
+Status 2026-12-13:
+- **Done:** `HyperVBackupSession`: the VM found on the node that has it, disk choice (pass-through disks reported and
+  left out), the recovery checkpoint (crash-consistent, or quiesced by the integration service when guest processing
+  finds no agent, with the warning and fallback of spike H1), the ledger record, frozen files read by the host agent
+  (transport `vhdx`, through the tunnel), the allocated areas for full reads, RCT changes with the epoch rules (size,
+  another RCT file, no change data), the `hyperv-rct` token, commit to a reference point (deferred on failure), release
+  of superseded reference points, crash clean-up and late commit. Tests: full plus RCT incremental, integration service
+  with and without VSS, a cluster VM moved between backups, a grown disk and lost change data, connection refusals.
+- **Open:** our guest agent in a Hyper-V guest (matched by BIOS GUID), the repository on a proxy (direct source kind
+  `hyperv-vhdx` for the movers), and several VMs per host at once (limit per host).
 
 ### Task 6: Restore, quick rollback, P2V
 - The restore session and rollback (D), and the guards for computers to Hyper-V.

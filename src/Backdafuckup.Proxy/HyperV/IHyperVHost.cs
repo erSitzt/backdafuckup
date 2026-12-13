@@ -11,8 +11,8 @@ public interface IHyperVHost
     /// <summary>The host and its cluster, for the hello and the inventory.</summary>
     Task<HyperVHostFacts> FactsAsync(CancellationToken cancellationToken);
 
-    /// <summary>The VMs registered on this host; in a cluster each node reports the roles it owns.</summary>
-    Task<IReadOnlyList<HyperVVm>> VmsAsync(CancellationToken cancellationToken);
+    /// <summary>The VMs registered on this host (only <paramref name="vmId"/> if given); in a cluster each node reports the roles it owns.</summary>
+    Task<IReadOnlyList<HyperVVm>> VmsAsync(string? vmId, CancellationToken cancellationToken);
 
     /// <summary>
     /// A recovery checkpoint (<c>CreateSnapshot</c>, type 32768) named <paramref name="name"/>. With consistency 1 and
@@ -55,8 +55,20 @@ public static class HyperVModule
                 return new HyperVResult
                 {
                     Host = await host.FactsAsync(cancellationToken).ConfigureAwait(false),
-                    Vms = await host.VmsAsync(cancellationToken).ConfigureAwait(false),
+                    Vms = await host.VmsAsync(string.IsNullOrEmpty(command.VmId) ? null : command.VmId, cancellationToken).ConfigureAwait(false),
                 };
+            case HyperVOps.Allocated:
+                var path = Need(command.Path, "path");
+                if (!VhdxDevices.IsVirtualDisk(path))
+                {
+                    throw new InvalidOperationException($"{path} is not a VHDX file.");
+                }
+
+                await using (var chain = await Vhdx.VhdxChain.OpenFilesAsync(path, cancellationToken).ConfigureAwait(false))
+                {
+                    return new HyperVResult { Changes = new HyperVChanges([.. chain.AllocatedExtents.Select(e => new HyperVRange(e.Offset, e.Length))], NoData: false) };
+                }
+
             case HyperVOps.Checkpoint:
                 return new HyperVResult
                 {

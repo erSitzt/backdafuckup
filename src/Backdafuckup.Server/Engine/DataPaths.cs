@@ -827,6 +827,7 @@ public static class DataPathRoutes
         {
             Core.Hypervisor.HypervisorKind.XenServer => "http import",
             Core.Hypervisor.HypervisorKind.VSphere => "nbd",
+            Core.Hypervisor.HypervisorKind.HyperV => Backdafuckup.HyperV.HyperVArtifactKinds.Transport,
             Core.Hypervisor.HypervisorKind.Kubernetes => "volume import",
             Core.Hypervisor.HypervisorKind.Computers => "agent",
             _ => "restore",

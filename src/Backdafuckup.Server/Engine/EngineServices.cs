@@ -690,6 +690,12 @@ public static class EngineServiceCollectionExtensions
                 vsphere, null, sp.GetRequiredService<Backdafuckup.Core.Proxies.IProxyPool>(), () => sp.GetService<Proxies.ManagedProxyBroker>()));
         }
 
+        if (!HasProvider(services, HypervisorKind.HyperV))
+        {
+            var hyperv = configuration.GetSection("HyperV").Get<Backdafuckup.HyperV.HyperVOptions>() ?? new Backdafuckup.HyperV.HyperVOptions();
+            services.AddSingleton<IHypervisorProvider>(sp => new Backdafuckup.HyperV.HyperVProvider(sp.GetRequiredService<Backdafuckup.Core.HyperV.IHyperVHosts>(), hyperv));
+        }
+
         if (!HasProvider(services, HypervisorKind.Kubernetes))
         {
             services.AddSingleton<IHypervisorProvider>(sp => new Backdafuckup.Kubernetes.KubernetesProvider(

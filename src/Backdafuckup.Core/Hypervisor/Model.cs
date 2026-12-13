@@ -17,6 +17,12 @@ public enum HypervisorKind
     /// connection holds them all.
     /// </summary>
     Computers,
+
+    /// <summary>
+    /// A Hyper-V host or failover cluster: its VMs are backed up through recovery checkpoints and RCT, by the host agent on
+    /// each host or node (spec 2026-12-13-2014).
+    /// </summary>
+    HyperV,
 }
 
 public enum TlsTrustMode

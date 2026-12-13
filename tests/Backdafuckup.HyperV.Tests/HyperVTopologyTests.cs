@@ -1,0 +1,84 @@
+using Backdafuckup.Core.HyperV;
+using Backdafuckup.Core.Hypervisor;
+using Backdafuckup.Core.Proxies;
+
+namespace Backdafuckup.HyperV.Tests;
+
+public sealed class HyperVTopologyTests
+{
+    private static readonly HyperVClusterFacts Cluster = new("hvc", "hvc.lab.example", ["HV-NODE1", "HV-NODE2"], []);
+
+    [Fact]
+    public async Task A_standalone_host_is_found_by_its_computer_name_or_dns_name()
+    {
+        var hosts = new AgentList(Agent("HV01", null));
+        var provider = new HyperVProvider(hosts);
+        foreach (var address in new[] { "HV01", "hv01.lab.example", "hv01.lab.example." })
+        {
+            var result = await provider.TestConnectionAsync(Settings(address), TestContext.Current.CancellationToken);
+            Assert.True(result.Success, result.Error);
+            Assert.Equal("hyperv-host:hv01.lab.example", result.Platform!.PlatformId);
+            Assert.Equal("Hyper-V", result.Platform.ProductName);
+        }
+
+        var nobody = await provider.TestConnectionAsync(Settings("hv02.lab.example"), TestContext.Current.CancellationToken);
+        Assert.False(nobody.Success);
+        Assert.StartsWith("No host agent answers for hv02.lab.example", nobody.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_cluster_needs_an_agent_on_every_node_and_a_node_alone_is_refused()
+    {
+        var provider = new HyperVProvider(new AgentList(Agent("HV-NODE1", Cluster)));
+        var half = await provider.TestConnectionAsync(Settings("hvc"), TestContext.Current.CancellationToken);
+        Assert.False(half.Success);
+        Assert.Contains("the nodes HV-NODE2 have no host agent connected (connected: HV-NODE1)", half.Error, StringComparison.Ordinal);
+
+        provider = new HyperVProvider(new AgentList(Agent("HV-NODE1", Cluster), Agent("HV-NODE2", Cluster)));
+        var whole = await provider.TestConnectionAsync(Settings("hvc.lab.example"), TestContext.Current.CancellationToken);
+        Assert.True(whole.Success, whole.Error);
+        Assert.Equal(("hyperv-cluster:hvc.lab.example", "hvc", "Hyper-V failover cluster"), (whole.Platform!.PlatformId, whole.Platform.PlatformName, whole.Platform.ProductName));
+
+        var node = await provider.TestConnectionAsync(Settings("hv-node2.lab.example"), TestContext.Current.CancellationToken);
+        Assert.False(node.Success);
+        Assert.StartsWith("HV-NODE2 (hv-node2.lab.example) is a node of the failover cluster hvc: add the cluster (hvc.lab.example) instead", node.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task There_is_no_certificate_to_probe()
+    {
+        var provider = new HyperVProvider(new AgentList());
+        await Assert.ThrowsAsync<NotSupportedException>(() => provider.ProbeCertificateAsync("hv01", 443, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public void A_change_token_holds_the_rct_id_and_the_disk_size_and_its_epoch_is_the_rct_file()
+    {
+        const string rct = "rctX:4abf2d0e:7f44:4d2b:9d3a:0a1b2c3d4e5f:00000007";
+        var value = HyperVTokens.Format(rct, 64L << 30);
+        Assert.Equal($"{rct}|{64L << 30}", value);
+        Assert.Equal(new HyperVTokens.ChangeTokenValue(rct, 64L << 30), HyperVTokens.Parse(value));
+        Assert.Equal("rctX:4abf2d0e:7f44:4d2b:9d3a:0a1b2c3d4e5f", HyperVTokens.Epoch(rct));
+        Assert.NotEqual(HyperVTokens.Epoch(rct), HyperVTokens.Epoch("rctX:5bbf2d0e:7f44:4d2b:9d3a:0a1b2c3d4e5f:00000008"));
+        Assert.Null(HyperVTokens.Parse("cbt-42"));
+        Assert.Null(HyperVTokens.Parse($"{rct}|big"));
+        Assert.Null(HyperVTokens.Parse("snapshot|12"));
+    }
+
+    private static ConnectionSettings Settings(string address) =>
+        new(Guid.NewGuid(), HypervisorKind.HyperV, address, 0, new System.Net.NetworkCredential("LAB\\backup", "x"), default, [], new Dictionary<string, string>());
+
+    private static HyperVHostAgent Agent(string name, HyperVClusterFacts? cluster) =>
+        new(Guid.NewGuid(), name.ToLowerInvariant(), new HyperVHostFacts(name, $"{name.ToLowerInvariant()}.lab.example", "10.0.26100", cluster));
+
+    private sealed class AgentList(params HyperVHostAgent[] agents) : IHyperVHosts
+    {
+        public IReadOnlyList<HyperVHostAgent> Hosts() => agents;
+
+        public Task<HyperVResult> RunAsync(Guid proxyId, HyperVCommand command, TimeSpan timeout, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<IProxyDisk> OpenFileAsync(Guid proxyId, string path, VhdxCreateRequest? create, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+    }
+}

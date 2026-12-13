@@ -6,9 +6,9 @@ namespace Backdafuckup.Server.Engine;
 public static class ConnectionKinds
 {
     /// <summary>The kinds whose objects are VMs (backed up as disks plus VM metadata).</summary>
-    public static readonly IReadOnlySet<HypervisorKind> VmPlatforms = new HashSet<HypervisorKind> { HypervisorKind.XenServer, HypervisorKind.VSphere };
+    public static readonly IReadOnlySet<HypervisorKind> VmPlatforms = new HashSet<HypervisorKind> { HypervisorKind.XenServer, HypervisorKind.VSphere, HypervisorKind.HyperV };
 
-    /// <summary>"XenServer, Kubernetes or VSphere": the kinds of connections people add (the computers' one is built in).</summary>
+    /// <summary>"XenServer, Kubernetes, VSphere or HyperV": the kinds of connections people add (the computers' one is built in).</summary>
     public static string Accepted { get; } = Join([.. Enum.GetValues<HypervisorKind>().Where(k => k != HypervisorKind.Computers).Select(k => k.ToString())]);
 
     /// <summary>
@@ -52,22 +52,24 @@ public static class ConnectionKinds
         return true;
     }
 
-    /// <summary>What one connection of the kind is called: "pool", "cluster" or "vCenter".</summary>
+    /// <summary>What one connection of the kind is called: "pool", "cluster", "vCenter" or "Hyper-V host".</summary>
     public static string Noun(HypervisorKind kind) => kind switch
     {
         HypervisorKind.XenServer => "pool",
         HypervisorKind.Kubernetes => "cluster",
         HypervisorKind.VSphere => "vCenter",
+        HypervisorKind.HyperV => "Hyper-V host",
         HypervisorKind.Computers => "computers' connection",
         _ => "connection",
     };
 
-    /// <summary>The platform's name for people: "XCP-ng", "Kubernetes" or "vSphere".</summary>
+    /// <summary>The platform's name for people: "XCP-ng", "Kubernetes", "vSphere" or "Hyper-V".</summary>
     public static string Platform(HypervisorKind kind) => kind switch
     {
         HypervisorKind.XenServer => "XCP-ng",
         HypervisorKind.Kubernetes => "Kubernetes",
         HypervisorKind.VSphere => "vSphere",
+        HypervisorKind.HyperV => "Hyper-V",
         HypervisorKind.Computers => "Computers",
         _ => kind.ToString(),
     };

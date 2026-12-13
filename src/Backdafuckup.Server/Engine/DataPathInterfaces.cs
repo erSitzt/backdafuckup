@@ -51,6 +51,7 @@ public sealed class DataPathInterfaces(IProxyPool proxies, TimeProvider time)
             : leg.Kind == DataPathEdgeKinds.Data
               && leg.Transport is not ("local" or "tape" or IscsiLoopback)
               && !leg.Transport.StartsWith("hotadd", StringComparison.Ordinal)
+              && leg.Transport != Backdafuckup.HyperV.HyperVArtifactKinds.Transport
               && !leg.Transport.StartsWith("array-esxi", StringComparison.Ordinal);
     }
 

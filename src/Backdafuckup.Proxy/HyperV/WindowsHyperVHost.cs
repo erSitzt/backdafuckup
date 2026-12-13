@@ -73,7 +73,8 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
                 if ($n) { $owners[([string]$_.PrivateProperties.VmID).ToUpperInvariant()] = $n.Name }
             }
         } catch { }
-        $vms = @(Get-VM | ForEach-Object {
+        $list = if ($VmId) { @(Get-VM -Id $VmId -ErrorAction SilentlyContinue) } else { @(Get-VM) }
+        $vms = @($list | ForEach-Object {
             $vm = $_
             $id = $vm.Id.ToString().ToUpperInvariant()
             $vssd = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemSettingData -Filter "VirtualSystemIdentifier='$id' AND VirtualSystemType='Microsoft:Hyper-V:System:Realized'"
@@ -91,7 +92,7 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
             })
             $nics = @(Get-VMNetworkAdapter -VM $vm | ForEach-Object {
                 $v = Get-VMNetworkAdapterVlan -VMNetworkAdapter $_
-                @{ Name = $_.Name; Mac = $_.MacAddress; SwitchName = $_.SwitchName; VlanId = $(if ([string]$v.OperationMode -eq 'Access') { [int]$v.AccessVlanId } else { $null }) }
+                @{ Name = $_.Name; Mac = $_.MacAddress; SwitchName = $_.SwitchName; VlanId = $(if ([string]$v.OperationMode -eq 'Access') { [int]$v.AccessVlanId } else { $null }); Addresses = @($_.IPAddresses) }
             })
             @{ Id = $id; Name = $vm.Name; State = [string]$vm.State; Generation = [int]$vm.Generation; ConfigurationVersion = [string]$vm.Version
                ProcessorCount = [int]$vm.ProcessorCount; MemoryBytes = [long]$vm.MemoryStartup; DynamicMemory = [bool]$vm.DynamicMemoryEnabled
@@ -179,7 +180,7 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
         $list += @(Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemReferencePoint | ForEach-Object {
             $vm = $_.GetRelated('Msvm_ComputerSystem') | Select-Object -First 1
             $vmId = if ($vm) { [string]$vm.Name } else { ([string]@($_.VirtualDiskIdentifiers)[0]) -replace '^Microsoft:([^\\]+)\\.*$', '$1' }
-            @{ Kind = 'reference-point'; Id = $_.InstanceID; VmId = $vmId.ToUpperInvariant(); Name = $_.ElementName; Created = (When $_.CreationTime) }
+            @{ Kind = 'reference-point'; Id = $_.InstanceID; VmId = $vmId.ToUpperInvariant(); Name = $_.ElementName; Created = (When $_.CreationTime); RctIds = @($_.ResilientChangeTrackingIdentifiers) }
         })
         ConvertTo-Json -Depth 4 -Compress -InputObject $list
         """;
@@ -260,9 +261,10 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
         return Parse<HyperVHostFacts>(await RunAsync(FactsScript, cancellationToken).ConfigureAwait(false));
     }
 
-    public async Task<IReadOnlyList<HyperVVm>> VmsAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<HyperVVm>> VmsAsync(string? vmId, CancellationToken cancellationToken)
     {
-        var vms = Parse<List<HyperVVm>>(await RunAsync(Prelude + VmsScript, cancellationToken).ConfigureAwait(false));
+        var filter = $"$VmId = {(vmId is null ? "$null" : PowerShell.Quote(vmId))}\n";
+        var vms = Parse<List<HyperVVm>>(await RunAsync(Prelude + filter + VmsScript, cancellationToken).ConfigureAwait(false));
         return [.. vms.Select(v => v with
         {
             Id = v.Id.ToUpperInvariant(),

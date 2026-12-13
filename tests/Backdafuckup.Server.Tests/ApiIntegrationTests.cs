@@ -153,6 +153,8 @@ public sealed partial class ApiIntegrationTests : IAsyncLifetime
                 services.AddSingleton<IHypervisorProvider>(sp => new Backdafuckup.VSphere.VSphereProvider(
                     new Backdafuckup.VSphere.VSphereOptions(), _ => Vsphere.Vcenter.CreateHandler(), sp.GetRequiredService<Backdafuckup.Core.Proxies.IProxyPool>(),
                     () => sp.GetService<Backdafuckup.Server.Proxies.ManagedProxyBroker>()));
+                services.AddSingleton<IHypervisorProvider>(sp => new Backdafuckup.HyperV.HyperVProvider(sp.GetRequiredService<Backdafuckup.Core.HyperV.IHyperVHosts>(),
+                    new Backdafuckup.HyperV.HyperVOptions { CommandTimeout = TimeSpan.FromSeconds(30), CheckpointTimeout = TimeSpan.FromSeconds(30) }));
                 services.AddSingleton<IHypervisorProvider>(sp => new Computers.ComputerProvider(
                     sp.GetRequiredService<IDbContextFactory<Data.AppDbContext>>(), sp.GetRequiredService<AgentService>(), sp.GetRequiredService<Computers.MachineBackups>(), sp.GetRequiredService<TimeProvider>(),
                     sp.GetService<Computers.MachineDirectPaths>()));

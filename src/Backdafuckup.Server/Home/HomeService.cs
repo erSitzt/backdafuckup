@@ -237,7 +237,7 @@ public sealed class HomeService(
         foreach (var group in connections.GroupBy(c => c.Kind).OrderBy(g => g.Key))
         {
             var failed = group.Where(c => c.Status == ConnectionStatus.Error).ToList();
-            var name = group.Key switch { HypervisorKind.VSphere => "vCenter", HypervisorKind.Kubernetes => "Kubernetes", _ => "XCP-ng" };
+            var name = group.Key switch { HypervisorKind.VSphere => "vCenter", HypervisorKind.Kubernetes => "Kubernetes", HypervisorKind.HyperV => "Hyper-V", _ => "XCP-ng" };
             var link = group.Key == HypervisorKind.Kubernetes ? "/infrastructure/kubernetes" : "/infrastructure/pools";
             rows.Add(new HomeInfraRowDto("connections", group.Count() == 1 ? $"{name} {group.First().DisplayName}" : $"{name} ({group.Count()})",
                 group.Count() - failed.Count, group.Count(), failed.Count > 0 ? "error" : "ok",

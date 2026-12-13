@@ -91,8 +91,11 @@ public sealed class GuestProcessingService(
             : await UseAsync(settings, vm, agent, sql, warning, log, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Without our agent, a vSphere VM's snapshot is quiesced by VMware Tools (VSS on Windows, fsfreeze on Linux).</summary>
-    private static bool ToolsQuiesce(BackupJob job) => job.Connection?.Kind == Backdafuckup.Core.Hypervisor.HypervisorKind.VSphere;
+    /// <summary>
+    /// Without our agent, a vSphere VM's snapshot is quiesced by VMware Tools (VSS on Windows, fsfreeze on Linux), a Hyper-V
+    /// VM's checkpoint by its backup integration service (VSS in the guest).
+    /// </summary>
+    private static bool ToolsQuiesce(BackupJob job) => job.Connection?.Kind is Backdafuckup.Core.Hypervisor.HypervisorKind.VSphere or Backdafuckup.Core.Hypervisor.HypervisorKind.HyperV;
 
     /// <summary>
     /// A domain controller gets a VSS full backup, so that AD records it (otherwise event 2089 and an unknown backup age).

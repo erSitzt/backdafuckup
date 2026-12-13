@@ -505,8 +505,8 @@ public sealed class MetricsStateService(
         List<(Guid Id, string Name)> pools;
         await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
         {
-            // VM platforms only (pools, vCenters): a Kubernetes cluster has no storages of its own to report.
-            pools = (await db.Connections.AsNoTracking().Where(c => c.Kind == HypervisorKind.XenServer || c.Kind == HypervisorKind.VSphere).Select(c => new { c.Id, c.DisplayName }).ToListAsync(cancellationToken).ConfigureAwait(false))
+            // VM platforms only (pools, vCenters, Hyper-V hosts): a Kubernetes cluster has no storages of its own to report.
+            pools = (await db.Connections.AsNoTracking().Where(c => c.Kind == HypervisorKind.XenServer || c.Kind == HypervisorKind.VSphere || c.Kind == HypervisorKind.HyperV).Select(c => new { c.Id, c.DisplayName }).ToListAsync(cancellationToken).ConfigureAwait(false))
                 .Select(c => (c.Id, c.DisplayName)).ToList();
         }
 

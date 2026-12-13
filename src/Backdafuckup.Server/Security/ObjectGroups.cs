@@ -38,7 +38,7 @@ public sealed class ObjectGroupResolver(ConnectionManager connections, IDbContex
             if (rescan && time.GetUtcNow() - _rescanned >= CacheFor)
             {
                 await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
-                var sources = await db.Connections.AsNoTracking().Where(c => c.Kind == HypervisorKind.XenServer || c.Kind == HypervisorKind.VSphere)
+                var sources = await db.Connections.AsNoTracking().Where(c => c.Kind == HypervisorKind.XenServer || c.Kind == HypervisorKind.VSphere || c.Kind == HypervisorKind.HyperV)
                     .Select(c => new { c.Id, c.DisplayName }).ToListAsync(cancellationToken).ConfigureAwait(false);
                 foreach (var source in sources)
                 {
@@ -61,7 +61,7 @@ public sealed class ObjectGroupResolver(ConnectionManager connections, IDbContex
             var objects = new List<GroupObject>();
             await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
             {
-                var sources = await db.Connections.AsNoTracking().Where(c => c.Kind == HypervisorKind.XenServer || c.Kind == HypervisorKind.VSphere || c.Kind == HypervisorKind.Computers)
+                var sources = await db.Connections.AsNoTracking().Where(c => c.Kind == HypervisorKind.XenServer || c.Kind == HypervisorKind.VSphere || c.Kind == HypervisorKind.HyperV || c.Kind == HypervisorKind.Computers)
                     .ToDictionaryAsync(c => c.Id, c => (c.Kind, c.DisplayName), cancellationToken).ConfigureAwait(false);
                 var computers = sources.Where(c => c.Value.Kind == HypervisorKind.Computers).Select(c => (Guid?)c.Key).FirstOrDefault();
                 objects.AddRange((await db.Computers.AsNoTracking().ToListAsync(cancellationToken).ConfigureAwait(false))

@@ -1084,7 +1084,7 @@ public static class OperationEndpoints
         }
 
         var own = request.Objects.Select((o, i) => (Vm: o, Index: i, Settings: settings[i])).Where(v => v.Settings is { IsEmpty: false }).ToList();
-        if (own.Count > 0 && connectionKind is not (HypervisorKind.XenServer or HypervisorKind.VSphere))
+        if (own.Count > 0 && (connectionKind is not { } ownKind || !ConnectionKinds.VmPlatforms.Contains(ownKind)))
         {
             errors["objects"] = [connectionKind == HypervisorKind.Kubernetes
                 ? "Namespaces have no settings of their own: set them for the job."

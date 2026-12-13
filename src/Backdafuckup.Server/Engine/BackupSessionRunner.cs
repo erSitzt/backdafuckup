@@ -846,7 +846,9 @@ internal sealed class VmBackupTask(
         if (guest is { Quiescer: null, PlatformQuiesce: true })
         {
             // The platform's guest tools quiesce the snapshot; whether that worked is reported with the snapshot.
-            _log.Info($"Guest processing: {guest.Reason} VMware Tools quiesce the snapshot instead.");
+            _log.Info(job.Connection.Kind == HypervisorKind.HyperV
+                ? $"Guest processing: {guest.Reason} The Hyper-V backup integration service quiesces the checkpoint instead (VSS in the guest)."
+                : $"Guest processing: {guest.Reason} VMware Tools quiesce the snapshot instead.");
             return guest;
         }
 

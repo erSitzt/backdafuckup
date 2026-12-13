@@ -8,8 +8,17 @@ namespace Backdafuckup.Core.HyperV;
 /// </summary>
 public static class HyperVOps
 {
-    /// <summary>The host, its cluster and its VMs (<see cref="HyperVResult.Host"/>, <see cref="HyperVResult.Vms"/>).</summary>
+    /// <summary>
+    /// The host, its cluster and its VMs (<see cref="HyperVResult.Host"/>, <see cref="HyperVResult.Vms"/>); with
+    /// <see cref="HyperVCommand.VmId"/> only that VM, if it is registered on this host (in a cluster: its owner).
+    /// </summary>
     public const string Inventory = "inventory";
+
+    /// <summary>
+    /// The areas of the VHDX chain at <see cref="HyperVCommand.Path"/> that hold data (<see cref="HyperVResult.Changes"/>):
+    /// what a full backup reads.
+    /// </summary>
+    public const string Allocated = "allocated";
 
     /// <summary>
     /// A recovery checkpoint of <see cref="HyperVCommand.VmId"/> with <see cref="HyperVCommand.Consistency"/>; Hyper-V
@@ -148,7 +157,8 @@ public sealed record HyperVVm(
 public sealed record HyperVDisk(string Key, string ControllerType, int Controller, int Location, string Kind, string? Path, long VirtualSize, string? DiskId);
 
 /// <summary>A network adapter of a VM.</summary>
-public sealed record HyperVNic(string Name, string Mac, string? SwitchName, int? VlanId);
+/// <param name="Addresses">The guest's IP addresses on it, as its integration services report them.</param>
+public sealed record HyperVNic(string Name, string Mac, string? SwitchName, int? VlanId, IReadOnlyList<string>? Addresses = null);
 
 /// <summary>A recovery checkpoint made for a backup.</summary>
 /// <param name="Consistency">1 application-consistent, 2 crash-consistent (what was asked for and given).</param>
@@ -174,7 +184,13 @@ public sealed record HyperVRange(long Offset, long Length);
 public sealed record HyperVReferencePoint(string Id, IReadOnlyList<string> RctIds);
 
 /// <summary>A recovery checkpoint ("snapshot") or reference point ("reference-point") on a host.</summary>
-public sealed record HyperVArtifact(string Kind, string Id, string VmId, string Name, DateTimeOffset? Created);
+/// <param name="RctIds">A reference point's RCT ids (how a released change token finds it); null for a checkpoint.</param>
+public sealed record HyperVArtifact(string Kind, string Id, string VmId, string Name, DateTimeOffset? Created, IReadOnlyList<string>? RctIds = null)
+{
+    public const string Snapshot = "snapshot";
+
+    public const string ReferencePoint = "reference-point";
+}
 
 /// <summary>A VM to create (a restore).</summary>
 /// <param name="Path">The folder of the VM's configuration (a CSV path in a cluster).</param>
@@ -213,18 +229,36 @@ public interface IHyperVHosts
     Task<IProxyDisk> OpenFileAsync(Guid proxyId, string path, VhdxCreateRequest? create, CancellationToken cancellationToken);
 }
 
-/// <summary>The change token of a Hyper-V disk: reference point and RCT id (<c>"{referencePointId}|{rctId}"</c>).</summary>
+/// <summary>
+/// The change token of a Hyper-V disk: its RCT id at the backup and its size then (<c>"{rctId}|{size}"</c>). The
+/// reference point the backup left behind carries the same RCT id, which is how a released token finds it: the token is
+/// written before the checkpoint becomes a reference point.
+/// </summary>
 public static class HyperVTokens
 {
     public const string Kind = "hyperv-rct";
 
-    public static ChangeTokenValue Parse(string value)
+    /// <summary>The parts of a token; null for a value that is not one.</summary>
+    public static ChangeTokenValue? Parse(string value)
     {
-        var bar = value.IndexOf('|', StringComparison.Ordinal);
-        return bar < 0 ? new ChangeTokenValue(string.Empty, value) : new ChangeTokenValue(value[..bar], value[(bar + 1)..]);
+        var parts = (value ?? string.Empty).Split('|');
+        return parts.Length == 2 && parts[0].StartsWith("rct", StringComparison.OrdinalIgnoreCase)
+               && long.TryParse(parts[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var size)
+            ? new ChangeTokenValue(parts[0], size)
+            : null;
     }
 
-    public static string Format(string referencePointId, string rctId) => $"{referencePointId}|{rctId}";
+    public static string Format(string rctId, long size) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{rctId}|{size}");
 
-    public sealed record ChangeTokenValue(string ReferencePointId, string RctId);
+    /// <summary>
+    /// The change-tracking file an RCT id belongs to (<c>rctX:&lt;guid&gt;</c> without the sequence number): ids of different
+    /// files never compare (the disk was replaced, or tracking started over).
+    /// </summary>
+    public static string? Epoch(string rctId)
+    {
+        var colon = rctId.LastIndexOf(':');
+        return colon > 0 ? rctId[..colon] : null;
+    }
+
+    public sealed record ChangeTokenValue(string RctId, long Size);
 }

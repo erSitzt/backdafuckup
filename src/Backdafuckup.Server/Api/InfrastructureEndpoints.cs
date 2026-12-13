@@ -61,6 +61,10 @@ public static class InfrastructureEndpoints
             {
                 return Results.Ok((await manager.Provider(kind).ProbeCertificateAsync(request.Address.Trim(), request.Port, ct)).ToDto());
             }
+            catch (NotSupportedException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
             catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or TimeoutException or OperationCanceledException or System.Security.Authentication.AuthenticationException)
             {
                 return Results.Problem($"Cannot connect to {request.Address}:{request.Port}: {ex.Message}", statusCode: StatusCodes.Status502BadGateway);
@@ -399,9 +403,9 @@ public static class InfrastructureEndpoints
                 return Results.NotFound();
             }
 
-            if (connection.Kind is not (HypervisorKind.XenServer or HypervisorKind.VSphere))
+            if (!ConnectionKinds.VmPlatforms.Contains(connection.Kind))
             {
-                return Results.Problem($"{connection.DisplayName} has no VM disks to choose from: only VMs of XCP-ng pools and vCenters leave disks out.", statusCode: StatusCodes.Status400BadRequest);
+                return Results.Problem($"{connection.DisplayName} has no VM disks to choose from: only VMs (XCP-ng, vSphere, Hyper-V) leave disks out.", statusCode: StatusCodes.Status400BadRequest);
             }
 
             IReadOnlyList<VmDiskInfo>? disks;
