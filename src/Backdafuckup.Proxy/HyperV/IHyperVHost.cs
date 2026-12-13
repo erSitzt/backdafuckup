@@ -38,8 +38,11 @@ public interface IHyperVHost
     /// <summary>Creates a VM (<c>DefineSystem</c>) with its disks and NICs and returns its id.</summary>
     Task<string> DefineVmAsync(HyperVVmDefinition definition, CancellationToken cancellationToken);
 
-    /// <summary>Starts, shuts down, turns off or removes a VM (<see cref="HyperVStates"/>).</summary>
+    /// <summary>Starts, shuts down, turns off, removes or deletes a VM (<see cref="HyperVStates"/>).</summary>
     Task SetStateAsync(string vmId, string state, CancellationToken cancellationToken);
+
+    /// <summary>Renames a VM (and its cluster role).</summary>
+    Task RenameVmAsync(string vmId, string name, CancellationToken cancellationToken);
 }
 
 /// <summary>Runs a <see cref="HyperVCommand"/> of the server on the host.</summary>
@@ -98,6 +101,38 @@ public static class HyperVModule
                 };
             case HyperVOps.SetState:
                 await host.SetStateAsync(Need(command.VmId, "vmId"), Need(command.State, "state"), cancellationToken).ConfigureAwait(false);
+                return new HyperVResult();
+            case HyperVOps.Rename:
+                await host.RenameVmAsync(Need(command.VmId, "vmId"), Need(command.Name, "name"), cancellationToken).ConfigureAwait(false);
+                return new HyperVResult();
+            case HyperVOps.MakeFolder:
+                var parent = Need(command.Path, "path");
+                var leaf = Need(command.Name, "name");
+                if (!System.IO.Path.IsPathFullyQualified(parent) || leaf.IndexOfAny(['\\', '/', ':']) >= 0 || leaf is "." or "..")
+                {
+                    throw new InvalidOperationException($"make-folder needs a full path and a plain folder name ({parent}, {leaf}).");
+                }
+
+                for (var i = 0; i < 100; i++)
+                {
+                    var folder = System.IO.Path.Combine(parent, i == 0 ? leaf : $"{leaf}_{i}");
+                    if (!Directory.Exists(folder) && !File.Exists(folder))
+                    {
+                        Directory.CreateDirectory(folder);
+                        return new HyperVResult { Path = folder };
+                    }
+                }
+
+                throw new InvalidOperationException($"{parent} has folders {leaf} to {leaf}_99 already; give the restored VM another name.");
+            case HyperVOps.DeleteFile:
+                // Only a virtual disk file, given in full; Windows refuses one a VM has open.
+                var file = Need(command.Path, "path");
+                if (!VhdxDevices.IsVirtualDisk(file))
+                {
+                    throw new InvalidOperationException($"{file} is not a VHDX file.");
+                }
+
+                File.Delete(file);
                 return new HyperVResult();
             default:
                 throw new InvalidOperationException($"unknown Hyper-V operation {command.Op}");

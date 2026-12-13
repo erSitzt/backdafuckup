@@ -170,6 +170,95 @@ public sealed partial class ApiIntegrationTests
     }
 
     [Fact]
+    public async Task A_hyperv_restore_point_comes_back_as_a_new_vm_and_in_place_of_the_original_and_a_failed_restore_leaves_nothing()
+    {
+        var client = await SignedInClientAsync();
+        var host = new FakeHyperVHost("HV01", Path.Combine(_root, "hyperv", "hv01"));
+        var vm = host.AddVm("app02", 24L << 20, 8L << 20);
+        host.Write(vm.Id, "scsi0:0", 0, RandomNumberGenerator.GetBytes(2 << 20));
+        host.Write(vm.Id, "scsi0:0", 20L << 20, RandomNumberGenerator.GetBytes(512 << 10));
+        host.Write(vm.Id, "scsi0:1", 1L << 20, RandomNumberGenerator.GetBytes(1 << 20));
+        var backedUp = vm.Disks.Select(d => d.Read(0, (int)d.Size)).ToList();
+        var originalBios = vm.BiosGuid!;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var (connection, repository, running) = await StartHyperVAsync(client, [host], "hv01", stop.Token);
+        try
+        {
+            var job = await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", new SaveJobDto
+            {
+                Name = "Hyper-V restore", ConnectionId = connection.Id, RepositoryId = repository.Id, RetentionPoints = 7, Schedule = new ScheduleDto("None", "22:00", [], "Europe/Berlin"),
+                Objects = [new JobObjectDto(Guid.Parse(vm.Id).ToString("D"), "app02")], RetryCount = 0,
+            }, Ct));
+            await RunVsphereJobAsync(client, job.Id);
+            var point = Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!);
+            host.Write(vm.Id, "scsi0:0", 0, RandomNumberGenerator.GetBytes(4096)); // after the backup: the restore brings the old content back
+            var volume = Path.Combine(_root, "hyperv", "hv01");
+
+            // As a new VM: a folder of its own on the volume, dynamic VHDX files with only the data, new MACs, a new BIOS GUID, started.
+            var copy = await RestoreVsphereAsync(client, new RestoreRequestDto
+            {
+                RestorePointId = point.Id, Mode = RestoreModeDto.AlternateLocation, VmName = "app02-copy", RegenerateMacs = true, PowerOn = true,
+            });
+            var copyFolder = Path.Combine(volume, "app02-copy");
+            Assert.Contains(copy.Log, l => l.Contains($"Created disk app02-0_00000002.frozen.vhdx as {copyFolder}/Virtual Hard Disks/app02-copy.vhdx (24 MiB, dynamic) on HV01", StringComparison.Ordinal));
+            Assert.Contains(copy.Log, l => l.Contains("Created VM 'app02-copy'", StringComparison.Ordinal) && l.Contains($"on HV01 from the backed-up configuration of app02; its files are in {copyFolder}.", StringComparison.Ordinal));
+            Assert.Contains(copy.Log, l => l.Contains("The NICs of app02-copy start without a switch: the original VM still exists", StringComparison.Ordinal));
+            var copied = host.Vm("app02-copy");
+            Assert.Equal(("running", volume), (copied.State, copied.Defined!.Path));
+            Assert.NotEqual(originalBios, copied.BiosGuid);
+            Assert.Equal([("scsi0:0", $"{copyFolder}/Virtual Hard Disks/app02-copy.vhdx"), ("scsi0:1", $"{copyFolder}/Virtual Hard Disks/app02-copy_1.vhdx")],
+                copied.Disks.Select(d => (d.Key, d.Path)));
+            Assert.True(copied.Disk("scsi0:0").Read(0, 24 << 20).AsSpan().SequenceEqual(backedUp[0]), "disk 0 of the copy differs");
+            Assert.True(copied.Disk("scsi0:1").Read(0, 8 << 20).AsSpan().SequenceEqual(backedUp[1]), "disk 1 of the copy differs");
+            Assert.NotEqual(vm.Disk("scsi0:0").DiskId, copied.Disk("scsi0:0").DiskId);
+            var copyNic = Assert.Single(copied.Defined.Nics);
+            Assert.Equal((null, "LAN"), (copyNic.Mac, copyNic.SwitchName));
+            Assert.Null(Assert.Single(copied.Nics).SwitchName);
+            await using (var chain = await Backdafuckup.Vhdx.VhdxChain.OpenFilesAsync(copied.Disk("scsi0:0").Path, Ct))
+            {
+                Assert.True(chain.AllocatedExtents.Sum(e => e.Length) <= 6L << 20, $"the copy's disk 0 allocates {chain.AllocatedExtents.Sum(e => e.Length)} bytes");
+            }
+
+            // Creating the VM fails: the disk files this restore made are deleted again, nothing else is touched.
+            host.FailNext[HyperVOps.DefineVm] = new InvalidOperationException("New-VM: the operation failed (out of memory).");
+            var failed = await RestoreVsphereAsync(client, new RestoreRequestDto { RestorePointId = point.Id, Mode = RestoreModeDto.AlternateLocation, VmName = "app02-fail" }, "Failed");
+            Assert.Contains(failed.Log, l => l.Contains($"Removed the partially restored VM and disks (the folder {Path.Combine(volume, "app02-fail")} stays).", StringComparison.Ordinal));
+            Assert.Empty(Directory.GetFiles(Path.Combine(volume, "app02-fail"), "*", SearchOption.AllDirectories));
+            Assert.Throws<InvalidOperationException>(() => host.Vm("app02-fail"));
+
+            // To the original place: the original is shut down and renamed; the restored VM gets its name, BIOS GUID, MAC and disk ids.
+            var originalMac = Assert.Single(vm.Nics).Mac;
+            var back = await RestoreVsphereAsync(client, new RestoreRequestDto { RestorePointId = point.Id, Mode = RestoreModeDto.OriginalLocation, ReplaceExisting = true });
+            Assert.Contains(back.Log, l => l.Contains("The original VM is renamed to 'app02 (replaced ", StringComparison.Ordinal));
+            Assert.StartsWith("app02 (replaced ", vm.Name, StringComparison.Ordinal);
+            Assert.Equal("off", vm.State);
+            var restored = host.Vm("app02");
+            Assert.NotEqual(vm.Id, restored.Id);
+            Assert.Equal(originalBios, restored.BiosGuid);
+            Assert.Equal(vm.Disk("scsi0:0").DiskId, restored.Disk("scsi0:0").DiskId);
+            Assert.Equal((originalMac, "LAN"), (Assert.Single(restored.Nics).Mac, restored.Nics[0].SwitchName));
+            Assert.Equal($"{Path.Combine(volume, "app02_1")}/Virtual Hard Disks/app02.vhdx", restored.Disk("scsi0:0").Path);
+            Assert.True(restored.Disk("scsi0:0").Read(0, 24 << 20).AsSpan().SequenceEqual(backedUp[0]), "disk 0 of the restored VM differs");
+            Assert.False(vm.Disk("scsi0:0").Read(0, 24 << 20).AsSpan().SequenceEqual(backedUp[0]), "the replaced original was written to");
+
+            // The next backup of the job finds the restored VM (it replaced the original) and backs it up in full: its disks are new files.
+            var after = await RunVsphereJobAsync(client, job.Id);
+            Assert.Contains(after.Log, l => l.Contains("Recovery checkpoint of app02 on HV01 created", StringComparison.Ordinal));
+            Assert.Contains(after.Log, l => l.Contains("full backup (first backup with resilient change tracking)", StringComparison.Ordinal));
+            Assert.Contains($"checkpoint {restored.Id} 2", host.Calls);
+
+            // Nothing a restore created is left open in the ledger.
+            await using var db = await _factory!.Services.GetRequiredService<Microsoft.EntityFrameworkCore.IDbContextFactory<Backdafuckup.Server.Data.AppDbContext>>().CreateDbContextAsync(Ct);
+            Assert.Empty(db.Artifacts.Where(a => a.Kind.StartsWith("hyperv-") && a.State != Backdafuckup.Core.Operations.ArtifactState.Done).ToList());
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await running;
+        }
+    }
+
+    [Fact]
     public async Task A_hyperv_connection_needs_a_host_agent_on_its_host_and_on_every_node_of_its_cluster()
     {
         var client = await SignedInClientAsync();

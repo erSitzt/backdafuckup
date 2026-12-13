@@ -100,7 +100,8 @@ public sealed class FakeHyperVHost : IHyperVHost
     }
 
     public Task<HyperVHostFacts> FactsAsync(CancellationToken cancellationToken) =>
-        Task.FromResult(new HyperVHostFacts(ComputerName, $"{ComputerName.ToLowerInvariant()}.lab.example", "10.0.26100", _cluster?.Facts()));
+        Task.FromResult(new HyperVHostFacts(ComputerName, $"{ComputerName.ToLowerInvariant()}.lab.example", "10.0.26100", _cluster?.Facts(),
+            [new HyperVSharedVolume("D:", _folder, 128L << 30, 100L << 30)], ["LAN", "Isolated"]));
 
     public Task<IReadOnlyList<HyperVVm>> VmsAsync(string? vmId, CancellationToken cancellationToken)
     {
@@ -239,16 +240,26 @@ public sealed class FakeHyperVHost : IHyperVHost
             SecureBoot = definition.SecureBoot,
             Notes = definition.Notes,
             Defined = definition,
+            BiosGuid = definition.BiosGuid?.ToUpperInvariant() ?? Guid.NewGuid().ToString("D").ToUpperInvariant(),
         };
         foreach (var d in definition.Disks)
         {
+            // The VM's disk holds what the restore wrote into its file.
             await using var chain = await VhdxChain.OpenFilesAsync(d.Path, cancellationToken).ConfigureAwait(false);
-            vm.Disks.Add(new FakeVmDisk(d.Key, d.Controller, d.Location, chain.Capacity, chain.VirtualDiskId, d.Path));
+            var disk = new FakeVmDisk(d.Key, d.Controller, d.Location, chain.Capacity, chain.VirtualDiskId, d.Path);
+            foreach (var extent in chain.AllocatedExtents)
+            {
+                var data = new byte[extent.Length];
+                await chain.ReadAsync(extent.Offset, data, cancellationToken).ConfigureAwait(false);
+                disk.Write(extent.Offset, data);
+            }
+
+            vm.Disks.Add(disk);
         }
 
         foreach (var n in definition.Nics)
         {
-            vm.Nics.Add(new HyperVNic(n.Name, n.Mac ?? "00155D000000", n.SwitchName, n.VlanId));
+            vm.Nics.Add(new HyperVNic(n.Name, n.Mac ?? "00155D000000", definition.ConnectNics ? n.SwitchName : null, n.VlanId));
         }
 
         lock (_gate)
@@ -272,6 +283,12 @@ public sealed class FakeHyperVHost : IHyperVHost
         Calls.Enqueue($"{state} {vmId}");
         lock (_gate)
         {
+            // Removing a VM that is gone already is fine, as on a real host.
+            if (state is HyperVStates.Remove or HyperVStates.Delete && !Visible.Any(v => string.Equals(v.Id, vmId, StringComparison.OrdinalIgnoreCase)))
+            {
+                return Task.CompletedTask;
+            }
+
             var vm = Vm(vmId);
             switch (state)
             {
@@ -285,9 +302,30 @@ public sealed class FakeHyperVHost : IHyperVHost
                     _vms.TryRemove(vm.Id, out _);
                     _cluster?.Vms.TryRemove(vm.Id, out _);
                     break;
+                case HyperVStates.Delete:
+                    _vms.TryRemove(vm.Id, out _);
+                    _cluster?.Vms.TryRemove(vm.Id, out _);
+                    foreach (var disk in vm.Disks)
+                    {
+                        File.Delete(disk.Path);
+                    }
+
+                    break;
                 default:
                     throw new InvalidOperationException($"unknown state {state}");
             }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task RenameVmAsync(string vmId, string name, CancellationToken cancellationToken)
+    {
+        Fail(HyperVOps.Rename);
+        Calls.Enqueue($"rename {vmId} {name}");
+        lock (_gate)
+        {
+            Vm(vmId).Name = name;
         }
 
         return Task.CompletedTask;
@@ -328,7 +366,7 @@ public sealed class FakeVm(string id, string name, string folder)
 {
     public string Id { get; } = id;
 
-    public string Name { get; } = name;
+    public string Name { get; set; } = name;
 
     public string Folder { get; } = folder;
 

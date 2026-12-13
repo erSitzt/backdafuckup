@@ -105,8 +105,34 @@ public sealed class HyperVHypervisorSession : IHypervisorSession, IVmDiskSource
                 items.Add(new InventoryItem(InventoryKind.Storage, volume.Path, volume.Name, null, Properties(
                     ("type", "csv"),
                     ("path", volume.Path),
+                    ("shared", "True"),
                     ("sizeBytes", volume.SizeBytes.ToString(CultureInfo.InvariantCulture)),
                     ("freeBytes", volume.FreeBytes.ToString(CultureInfo.InvariantCulture)))));
+            }
+        }
+
+        // Each host's own volumes (restored VMs can go there, outside the cluster) and its virtual switches.
+        var switches = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (agent, result) in answers)
+        {
+            var host = result.Host ?? agent.Host;
+            foreach (var volume in host.Volumes ?? [])
+            {
+                items.Add(new InventoryItem(InventoryKind.Storage, HyperVStorage.HostVolume(host.ComputerName, volume.Path), $"{volume.Name} on {host.ComputerName}", host.ComputerName, Properties(
+                    ("type", "volume"),
+                    ("path", volume.Path),
+                    ("host", host.ComputerName),
+                    ("shared", "False"),
+                    ("sizeBytes", volume.SizeBytes.ToString(CultureInfo.InvariantCulture)),
+                    ("freeBytes", volume.FreeBytes.ToString(CultureInfo.InvariantCulture)))));
+            }
+
+            foreach (var name in host.Switches ?? [])
+            {
+                if (switches.Add(name))
+                {
+                    items.Add(new InventoryItem(InventoryKind.Network, name, name, topology.Cluster is null ? host.ComputerName : null, Properties(("type", "vswitch"))));
+                }
             }
         }
 
@@ -119,6 +145,8 @@ public sealed class HyperVHypervisorSession : IHypervisorSession, IVmDiskSource
         var storages = topology.Cluster?.SharedVolumes
             .Select(v => new StorageUsage(v.Path, v.Name, "csv", true, v.SizeBytes, v.SizeBytes - v.FreeBytes, 0, 0, 0, 0, 0))
             .ToList() ?? [];
+        storages.AddRange(topology.Agents.SelectMany(a => (a.Host.Volumes ?? []).Select(v =>
+            new StorageUsage(HyperVStorage.HostVolume(a.Host.ComputerName, v.Path), $"{v.Name} on {a.Host.ComputerName}", "volume", false, v.SizeBytes, v.SizeBytes - v.FreeBytes, 0, 0, 0, 0, 0))));
         var snapshots = new List<VmSnapshotInfo>();
         foreach (var agent in topology.Agents)
         {
@@ -146,7 +174,7 @@ public sealed class HyperVHypervisorSession : IHypervisorSession, IVmDiskSource
         var disks = found.Vm.Disks.Where(d => d.Kind is "vhdx" or "vhd" or "passthrough").OrderBy(d => d.Key, StringComparer.Ordinal).ToList();
         var boot = disks.FirstOrDefault(d => d.Kind is "vhdx" or "vhd")?.Key;
         return [.. disks.Select(d => new VmDiskInfo(d.Key, NativeId(d.DiskId), d.Path is { } p ? p[(p.LastIndexOfAny(['\\', '/']) + 1)..] : $"pass-through disk {d.Key}", d.VirtualSize,
-            d.Key == boot, d.Path is { } q ? q[..Math.Max(0, q.LastIndexOfAny(['\\', '/']))] : null,
+            d.Key == boot, d.Path is { } q ? HyperVStorage.Of(q, found.Agent.Host)?.Name ?? q[..Math.Max(0, q.LastIndexOfAny(['\\', '/']))] : null,
             d.Kind == "passthrough" ? "a pass-through disk: Hyper-V checkpoints leave it out" : null))];
     }
 
@@ -161,14 +189,38 @@ public sealed class HyperVHypervisorSession : IHypervisorSession, IVmDiskSource
         return await HyperVBackupSession.CreateAsync(this, request, log, ledger, cancellationToken).ConfigureAwait(false);
     }
 
-    public Task<IVmRestoreSession> BeginRestoreAsync(VmRestorePlan plan, IOperationLog log, IArtifactLedger ledger, CancellationToken cancellationToken) =>
-        throw new NotSupportedException("Restoring Hyper-V VMs is not available yet.");
+    public Task<IVmRestoreSession> BeginRestoreAsync(VmRestorePlan plan, IOperationLog log, IArtifactLedger ledger, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        return Task.FromResult<IVmRestoreSession>(new HyperVRestoreSession(this, plan, log, ledger));
+    }
 
-    /// <summary>After a crash: removes a backup's recovery checkpoint on whichever node has the VM now.</summary>
+    /// <summary>
+    /// After a crash: removes a backup's recovery checkpoint on whichever node has the VM now, or what an interrupted
+    /// restore created (its VM, its disk files).
+    /// </summary>
     public async Task CleanupArtifactAsync(ProviderArtifact artifact, IOperationLog log, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(artifact);
         ArgumentNullException.ThrowIfNull(log);
+        if (artifact.Kind is HyperVArtifactKinds.RestoredVm or HyperVArtifactKinds.RestoredDisk)
+        {
+            var agent = Topology().Agents.FirstOrDefault(a => a.ProxyId.ToString("D") == artifact.NativeRef)
+                ?? throw new InvalidOperationException($"The host agent ({artifact.NativeRef}) that holds {artifact.NativeId} is not connected; it is tried again later.");
+            if (artifact.Kind == HyperVArtifactKinds.RestoredVm && artifact.NativeId is { Length: > 0 } vm)
+            {
+                await RunAsync(agent, new HyperVCommand { Op = HyperVOps.SetState, VmId = vm, State = HyperVStates.Remove }, cancellationToken).ConfigureAwait(false);
+                log.Info($"Removed the VM {NativeId(vm)} on {agent.Host.ComputerName} that an interrupted restore created (its disk files are removed with their own records).");
+            }
+            else if (artifact.Kind == HyperVArtifactKinds.RestoredDisk && artifact.NativeId is { Length: > 0 } file)
+            {
+                await RunAsync(agent, new HyperVCommand { Op = HyperVOps.DeleteFile, Path = file }, cancellationToken).ConfigureAwait(false);
+                log.Info($"Deleted {file} on {agent.Host.ComputerName} that an interrupted restore created.");
+            }
+
+            return;
+        }
+
         if (artifact.Kind == HyperVArtifactKinds.Checkpoint && artifact.NativeId is { Length: > 0 } snapshot)
         {
             foreach (var agent in Topology().Agents)
@@ -239,6 +291,13 @@ public sealed class HyperVHypervisorSession : IHypervisorSession, IVmDiskSource
     }
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    /// <summary>A NIC's device name for restores: its name, numbered when several NICs share it (Hyper-V names them all "Network Adapter").</summary>
+    internal static string NicDevice(IReadOnlyList<HyperVNic> nics, int index)
+    {
+        var name = string.IsNullOrWhiteSpace(nics[index].Name) ? "Network Adapter" : nics[index].Name;
+        return nics.Count(n => string.Equals(n.Name, nics[index].Name, StringComparison.OrdinalIgnoreCase)) > 1 ? $"{name} #{index + 1}" : name;
+    }
 
     /// <summary>VM ids and BIOS GUIDs as the other providers write them (lower case), so that guest agents match their VM.</summary>
     internal static string NativeId(string? guid) => Guid.TryParse(guid, out var parsed) ? parsed.ToString("D", CultureInfo.InvariantCulture) : guid ?? string.Empty;

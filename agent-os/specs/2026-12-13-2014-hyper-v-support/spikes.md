@@ -196,6 +196,11 @@ The Hyper-V module's PowerShell scripts (`WindowsHyperVHost`) ran unchanged on b
 - **Artifacts:** reference points have no `CreationTime`; their VM comes from the associated `Msvm_ComputerSystem`.
 - **New VM:** `New-VM` plus the disk, NIC and firmware cmdlets gave a Gen2 VM with Secure Boot, the template, the
   restored disk as first boot device and an unconnected NIC. `remove` took the VM away and left the disk.
+- **Restore parts (Task 6):** the host facts list the host's own volumes (C: on a node; a CSV has no drive letter
+  and is listed only as CSV) and its virtual switches. The VM list carries each disk's sector sizes (512/4096 on the
+  lab). A new VM got the BIOS GUID it was given (`ModifySystemSettings` on the realized settings right after
+  `New-VM`), a static MAC and a NIC without a switch. `Rename-VM` renamed it, and the `delete` state removed the VM
+  and its disk file, leaving other files in the folder alone.
 
 ## Still open for the live run (Task 11)
 

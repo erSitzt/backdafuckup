@@ -106,8 +106,9 @@ internal sealed class HyperVBackupSession : IVmBackupSession
 
         foreach (var disk in files.Where(d => choice.Excluded.Contains(d.Key)))
         {
+            var (storageId, storageName) = Storage(disk.Path, agent.Host);
             excluded.Add(new SnapshotDisk(disk.Key, HyperVHypervisorSession.NativeId(disk.DiskId), string.Empty, FileName(disk.Path), disk.VirtualSize, disk.Key == bootKey,
-                Folder(disk.Path), Folder(disk.Path), new Dictionary<string, string>()) { Exclusion = DiskExclusions.Job });
+                storageId, storageName, new Dictionary<string, string>()) { Exclusion = DiskExclusions.Job });
             log.Info($"{FileName(disk.Path)} ({disk.Key}) is not backed up: the job leaves it out. It is in the VM's checkpoint all the same, but not read; a restore creates it empty.");
         }
 
@@ -168,8 +169,9 @@ internal sealed class HyperVBackupSession : IVmBackupSession
             foreach (var frozen in checkpoint.Disks.Where(d => !choice.Excluded.Contains(d.Key)).OrderBy(d => d.Key, StringComparer.Ordinal))
             {
                 var path = frozen.Chain[0];
+                var (storageId, storageName) = Storage(path, agent.Host);
                 disks.Add(new SnapshotDisk(frozen.Key, HyperVHypervisorSession.NativeId(frozen.DiskId), path, FileName(path), frozen.VirtualSize, frozen.Key == bootKey,
-                    Folder(path), Folder(path), new Dictionary<string, string>
+                    storageId, storageName, new Dictionary<string, string>
                     {
                         ["path"] = path,
                         ["chain"] = string.Join('|', frozen.Chain),
@@ -198,7 +200,7 @@ internal sealed class HyperVBackupSession : IVmBackupSession
                 MemoryBytes = vm.MemoryBytes,
                 Firmware = vm.Generation == 2 ? "uefi" : "bios",
                 SecureBoot = vm.SecureBoot,
-                Nics = [.. vm.Nics.Select(n => new VmNic(n.Name, n.Mac, n.SwitchName ?? string.Empty, n.SwitchName ?? string.Empty, 1500))],
+                Nics = [.. vm.Nics.Select((n, i) => new VmNic(HyperVHypervisorSession.NicDevice(vm.Nics, i), n.Mac, n.SwitchName ?? string.Empty, n.SwitchName ?? string.Empty, 1500))],
             };
             var facts = new SnapshotFacts(watch.Elapsed, TimeSpan.Zero, disks.Count, stores, null) { DisksAtOnce = true };
             return new HyperVBackupSession(owner, agent, ledger, log, checkpoint, artifact, descriptor, disks, excluded, metadata, freezeResult, facts, warned);
@@ -369,7 +371,17 @@ internal sealed class HyperVBackupSession : IVmBackupSession
 
     private static string FileName(string? path) => path is null ? string.Empty : path[(path.LastIndexOfAny(['\\', '/']) + 1)..];
 
-    private static string Folder(string? path) => path is null ? string.Empty : path[..Math.Max(0, path.LastIndexOfAny(['\\', '/']))];
+    /// <summary>The storage of a disk file (its CSV, or the host's volume), else the file's folder.</summary>
+    private static (string Id, string Name) Storage(string? path, HyperVHostFacts host)
+    {
+        if (path is null)
+        {
+            return (string.Empty, string.Empty);
+        }
+
+        var folder = path[..Math.Max(0, path.LastIndexOfAny(['\\', '/']))];
+        return HyperVStorage.Of(path, host) ?? (folder, folder);
+    }
 
     private static string Size(long bytes) =>
         bytes >= 1L << 30

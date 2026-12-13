@@ -168,9 +168,27 @@ Status 2026-12-13:
 - The restore session and rollback (D), and the guards for computers to Hyper-V.
 - Tests: new VM, in place, rollback through RCT and through hash compare, and undo on failure.
 
+Status 2026-12-13:
+- **Done:** `HyperVRestoreSession` for a new VM and for the original location. The target is the host asked for, else
+  where the VM ran. Storages are a CSV or a host's own volume ("HV01|D:\"); each gets a folder named after the VM
+  (`make-folder`, _1, _2, … when taken), and the disks go into "Virtual Hard Disks" as dynamic VHDX files written by
+  the host agent with the backed-up sector sizes (the virtual disk id kept at the original location). The VM is
+  created from the backed-up configuration: on CSVs of a cluster as an HA role, with the BIOS GUID and MACs at the
+  original location, and NICs without a switch for a copy whose original exists. The original is shut down and
+  renamed, or deleted with its checkpoints and files when asked. A failure removes the VM and files and gives the
+  original its name back; crash clean-up goes through the ledger. Inventory and storage state list host volumes and
+  vSwitches. Tests: copy, failed define, original location, and the backup after it.
+- **Open:** quick rollback, computers as Hyper-V VMs (P2V), and the restore wizard (Task 9).
+
 ### Task 7: Failover clusters
 - Owner routing, agents on every node, CSV paths, restore as an HA role, inventory.
 - Tests with a two-node fake cluster and an owner change between two backups.
+
+Status 2026-12-13:
+- **Done:** a cluster connection needs an agent on every node; a backup runs on the node that owns the VM at that
+  moment, and RCT continues after a live migration (test). Disks are placed by CSV, restores onto CSVs become HA
+  roles, and the inventory shows nodes, VM owners and CSVs.
+- **Open:** a restore test into the fake cluster, and the live rows of runbook section Y.
 
 ### Task 8: Instant recovery
 - The interface generalisation (F) with vSphere and Xen unchanged; their tests stay green.

@@ -60,7 +60,11 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
             $cfqdn = if ($c.Fqdn) { $c.Fqdn } elseif ($ip.DomainName) { "$($c.Name).$($ip.DomainName)" } else { $c.Name }
             $cluster = @{ Name = $c.Name; Fqdn = $cfqdn; Nodes = $nodes; SharedVolumes = $csv }
         }
-        ConvertTo-Json -Depth 6 -Compress -InputObject @{ ComputerName = $env:COMPUTERNAME; Fqdn = $fqdn; OsVersion = (Get-CimInstance Win32_OperatingSystem).Version; Cluster = $cluster }
+        $volumes = @(Get-CimInstance Win32_Volume | Where-Object { $_.DriveType -eq 3 -and $_.DriveLetter -and $_.FileSystem -in 'NTFS', 'ReFS' } | ForEach-Object {
+            @{ Name = [string]$_.DriveLetter; Path = [string]$_.Name; SizeBytes = [long]$_.Capacity; FreeBytes = [long]$_.FreeSpace }
+        })
+        $switches = @(Get-VMSwitch -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+        ConvertTo-Json -Depth 6 -Compress -InputObject @{ ComputerName = $env:COMPUTERNAME; Fqdn = $fqdn; OsVersion = (Get-CimInstance Win32_OperatingSystem).Version; Cluster = $cluster; Volumes = $volumes; Switches = $switches }
         """;
 
     internal const string VmsScript = """
@@ -81,14 +85,14 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
             $vss = Get-WmiObject -Namespace $ns -Class Msvm_VssComponent -Filter "SystemName='$id'"
             $fw = if ($vm.Generation -eq 2) { Get-VMFirmware -VM $vm } else { $null }
             $disks = @(Get-VMHardDiskDrive -VM $vm | ForEach-Object {
-                $kind = 'passthrough'; $size = [long]0; $diskId = $null; $p = $null
+                $kind = 'passthrough'; $size = [long]0; $diskId = $null; $p = $null; $ls = 512; $ps = 4096
                 if ($null -eq $_.DiskNumber -and $_.Path) {
                     $p = $_.Path
                     $vhd = Get-VHD -Path $p -ErrorAction SilentlyContinue
-                    if ($vhd) { $kind = ([string]$vhd.VhdFormat).ToLowerInvariant(); $size = [long]$vhd.Size; $diskId = [string]$vhd.DiskIdentifier } else { $kind = 'missing' }
+                    if ($vhd) { $kind = ([string]$vhd.VhdFormat).ToLowerInvariant(); $size = [long]$vhd.Size; $diskId = [string]$vhd.DiskIdentifier; $ls = [int]$vhd.LogicalSectorSize; $ps = [int]$vhd.PhysicalSectorSize } else { $kind = 'missing' }
                 }
                 @{ Key = "$(([string]$_.ControllerType).ToLowerInvariant())$($_.ControllerNumber):$($_.ControllerLocation)"; ControllerType = [string]$_.ControllerType
-                   Controller = [int]$_.ControllerNumber; Location = [int]$_.ControllerLocation; Kind = $kind; Path = $p; VirtualSize = $size; DiskId = $diskId }
+                   Controller = [int]$_.ControllerNumber; Location = [int]$_.ControllerLocation; Kind = $kind; Path = $p; VirtualSize = $size; DiskId = $diskId; LogicalSectorSize = $ls; PhysicalSectorSize = $ps }
             })
             $nics = @(Get-VMNetworkAdapter -VM $vm | ForEach-Object {
                 $v = Get-VMNetworkAdapterVlan -VMNetworkAdapter $_
@@ -193,6 +197,12 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
         try {
             Set-VMProcessor -VM $vm -Count $d.ProcessorCount
             Get-VMNetworkAdapter -VM $vm | Remove-VMNetworkAdapter
+            if ($d.BiosGuid) {
+                $vssd = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemSettingData -Filter "VirtualSystemIdentifier='$($vm.Id)' AND VirtualSystemType='Microsoft:Hyper-V:System:Realized'"
+                $vssd.BIOSGUID = "{$($d.BiosGuid)}"
+                $vsms = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemManagementService
+                Wait-WmiJob ($vsms.ModifySystemSettings($vssd.GetText(2))) 'Setting the BIOS GUID' | Out-Null
+            }
             if ($d.Generation -eq 2) {
                 if (-not $d.SecureBoot) { Set-VMFirmware -VM $vm -EnableSecureBoot Off }
                 elseif ($d.SecureBootTemplateId) { Set-VMFirmware -VM $vm -EnableSecureBoot On -SecureBootTemplateId $d.SecureBootTemplateId }
@@ -203,7 +213,7 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
                 Add-VMHardDiskDrive -VM $vm -ControllerType $k.ControllerType -ControllerNumber $k.Controller -ControllerLocation $k.Location -Path $k.Path
             }
             foreach ($n in @($d.Nics)) {
-                $a = if ($n.SwitchName) { Add-VMNetworkAdapter -VM $vm -Name $n.Name -SwitchName $n.SwitchName -Passthru } else { Add-VMNetworkAdapter -VM $vm -Name $n.Name -Passthru }
+                $a = if ($n.SwitchName -and $d.ConnectNics) { Add-VMNetworkAdapter -VM $vm -Name $n.Name -SwitchName $n.SwitchName -Passthru } else { Add-VMNetworkAdapter -VM $vm -Name $n.Name -Passthru }
                 if ($n.Mac) { Set-VMNetworkAdapter -VMNetworkAdapter $a -StaticMacAddress $n.Mac }
                 if ($n.VlanId) { Set-VMNetworkAdapterVlan -VMNetworkAdapter $a -Access -VlanId $n.VlanId }
             }
@@ -223,20 +233,44 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
     internal const string SetStateScript = """
         Import-Module Hyper-V
         $vm = Get-VM -Id $VmId -ErrorAction SilentlyContinue
-        if (-not $vm) { if ($State -eq 'remove') { return }; throw "No VM $VmId on $env:COMPUTERNAME." }
+        if (-not $vm) { if ($State -in 'remove', 'delete') { return }; throw "No VM $VmId on $env:COMPUTERNAME." }
+        function Unregister {
+            if ($vm.IsClustered) {
+                Get-ClusterResource | Where-Object { $_.ResourceType -eq 'Virtual Machine' -and (Get-ClusterParameter -InputObject $_ -Name VmID).Value -eq $vm.Id.ToString() } |
+                    ForEach-Object { Remove-ClusterGroup -Name $_.OwnerGroup.Name -RemoveResources -Force }
+            }
+            if ([string]$vm.State -ne 'Off') { Stop-VM -VM $vm -TurnOff -Force }
+        }
         switch ($State) {
             'start' { Start-VM -VM $vm }
             'shutdown' { Stop-VM -VM $vm -Force }
             'turn-off' { Stop-VM -VM $vm -TurnOff -Force }
-            'remove' {
-                if ($vm.IsClustered) {
-                    Get-ClusterResource | Where-Object { $_.ResourceType -eq 'Virtual Machine' -and (Get-ClusterParameter -InputObject $_ -Name VmID).Value -eq $vm.Id.ToString() } |
-                        ForEach-Object { Remove-ClusterGroup -Name $_.OwnerGroup.Name -RemoveResources -Force }
-                }
-                if ([string]$vm.State -ne 'Off') { Stop-VM -VM $vm -TurnOff -Force }
+            'remove' { Unregister; Remove-VM -VM $vm -Force }
+            'delete' {
+                Unregister
+                # Checkpoints are merged into the disks first, so that the files left are the VM's own (no parent shared with another VM).
+                Get-VMSnapshot -VM $vm | Remove-VMSnapshot -IncludeAllChildSnapshots
+                for ($i = 0; $i -lt 3600 -and @(Get-VMHardDiskDrive -VM $vm | Where-Object { $_.Path -like '*.avhd*' }).Count -gt 0; $i++) { Start-Sleep -Seconds 2 }
+                $files = @(Get-VMHardDiskDrive -VM $vm | Where-Object { $null -eq $_.DiskNumber -and $_.Path } | ForEach-Object { $_.Path })
+                if (@($files | Where-Object { $_ -like '*.avhd*' }).Count -gt 0) { throw "The checkpoints of $($vm.Name) are still being merged; it was not deleted." }
                 Remove-VM -VM $vm -Force
+                foreach ($f in $files) { foreach ($x in @($f, "$f.rct", "$f.mrt")) { if (Test-Path -LiteralPath $x) { Remove-Item -LiteralPath $x -Force } } }
             }
             default { throw "unknown state $State" }
+        }
+        """;
+
+    /// <summary>Renames the VM, and its cluster role with it (best effort).</summary>
+    internal const string RenameScript = """
+        Import-Module Hyper-V
+        $vm = Get-VM -Id $VmId -ErrorAction SilentlyContinue
+        if (-not $vm) { throw "No VM $VmId on $env:COMPUTERNAME." }
+        Rename-VM -VM $vm -NewName $Name
+        if ($vm.IsClustered) {
+            try {
+                Get-ClusterResource | Where-Object { $_.ResourceType -eq 'Virtual Machine' -and (Get-ClusterParameter -InputObject $_ -Name VmID).Value -eq $vm.Id.ToString() } |
+                    ForEach-Object { $_.OwnerGroup.Name = $Name }
+            } catch { }
         }
         """;
 
@@ -309,13 +343,16 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
 
     public async Task<string> DefineVmAsync(HyperVVmDefinition definition, CancellationToken cancellationToken)
     {
-        var script = $"$Definition = {PowerShell.Quote(JsonSerializer.Serialize(definition))}\n" + DefineScript;
+        var script = Prelude + $"$Definition = {PowerShell.Quote(JsonSerializer.Serialize(definition))}\n" + DefineScript;
         var id = await RunAsync(script, cancellationToken).ConfigureAwait(false);
         return Guid.TryParse(id, out _) ? id : throw new InvalidDataException($"New-VM on this host answered \"{id}\" instead of the new VM's id.");
     }
 
     public Task SetStateAsync(string vmId, string state, CancellationToken cancellationToken) =>
         RunAsync($"$VmId = {PowerShell.Quote(vmId)}; $State = {PowerShell.Quote(state)}\n" + SetStateScript, cancellationToken);
+
+    public Task RenameVmAsync(string vmId, string name, CancellationToken cancellationToken) =>
+        RunAsync($"$VmId = {PowerShell.Quote(vmId)}; $Name = {PowerShell.Quote(name)}\n" + RenameScript, cancellationToken);
 
     /// <summary>The RCT state of a frozen file; a disk without change tracking (configuration version below 6.2) is read in full each time.</summary>
     private (bool Tracking, string? RctId) Tracking(string path)

@@ -49,6 +49,21 @@ public static class HyperVOps
 
     /// <summary>Starts, shuts down (guest), turns off or removes <see cref="HyperVCommand.VmId"/> (<see cref="HyperVCommand.State"/>).</summary>
     public const string SetState = "set-state";
+
+    /// <summary>Renames <see cref="HyperVCommand.VmId"/> to <see cref="HyperVCommand.Name"/>.</summary>
+    public const string Rename = "rename";
+
+    /// <summary>
+    /// Creates the folder <see cref="HyperVCommand.Name"/> in <see cref="HyperVCommand.Path"/>, or Name_1, Name_2, … when it
+    /// exists already, and answers its path (<see cref="HyperVResult.Path"/>): the folder of a restored VM.
+    /// </summary>
+    public const string MakeFolder = "make-folder";
+
+    /// <summary>
+    /// Deletes the VHDX file at <see cref="HyperVCommand.Path"/> that a restore created (gone already is fine; a file a VM
+    /// uses is refused by the host).
+    /// </summary>
+    public const string DeleteFile = "delete-file";
 }
 
 /// <summary>The states <see cref="HyperVOps.SetState"/> takes.</summary>
@@ -63,6 +78,12 @@ public static class HyperVStates
 
     /// <summary>Removes the VM (<c>DestroySystem</c>); its disk files stay.</summary>
     public const string Remove = "remove";
+
+    /// <summary>
+    /// Deletes the VM: its checkpoints are removed (merged into the disks), then the VM, then its disk files. For a VM a
+    /// restore replaced, when asked to delete it.
+    /// </summary>
+    public const string Delete = "delete";
 }
 
 /// <summary>A command for the Hyper-V module of a host agent; which fields are set depends on <see cref="Op"/>.</summary>
@@ -113,13 +134,19 @@ public sealed record HyperVResult
 
     /// <summary>define-vm: the new VM's id.</summary>
     public string? VmId { get; init; }
+
+    /// <summary>make-folder: the folder created.</summary>
+    public string? Path { get; init; }
 }
 
 /// <summary>A Hyper-V host as its agent reports it (in the hello and in the inventory).</summary>
 /// <param name="ComputerName">The NetBIOS name ("HV01").</param>
 /// <param name="Fqdn">The DNS name with the primary suffix ("hv01.example.test"), or the computer name without one.</param>
 /// <param name="Cluster">The failover cluster the host is a node of; null for a standalone host.</param>
-public sealed record HyperVHostFacts(string ComputerName, string Fqdn, string OsVersion, HyperVClusterFacts? Cluster)
+/// <param name="Volumes">The host's own volumes with a drive letter (NTFS, ReFS), where restored VMs can go.</param>
+/// <param name="Switches">The names of the host's virtual switches.</param>
+public sealed record HyperVHostFacts(
+    string ComputerName, string Fqdn, string OsVersion, HyperVClusterFacts? Cluster, IReadOnlyList<HyperVSharedVolume>? Volumes = null, IReadOnlyList<string>? Switches = null)
 {
     /// <summary>Whether <paramref name="address"/> (a connection's address) names this host or its cluster.</summary>
     public bool Answers(string address)
@@ -154,7 +181,9 @@ public sealed record HyperVVm(
 /// <param name="Kind">"vhdx", "vhd", "passthrough" or "dvd".</param>
 /// <param name="Path">The VHD(X) the VM writes to now (a checkpoint's AVHDX while one exists); null for pass-through disks.</param>
 /// <param name="DiskId">The virtual disk id of the VHDX (stays the same across checkpoints).</param>
-public sealed record HyperVDisk(string Key, string ControllerType, int Controller, int Location, string Kind, string? Path, long VirtualSize, string? DiskId);
+/// <param name="LogicalSectorSize">The sector size the guest sees (512 or 4096): a restored disk gets the same, or its partition table is not found.</param>
+public sealed record HyperVDisk(
+    string Key, string ControllerType, int Controller, int Location, string Kind, string? Path, long VirtualSize, string? DiskId, int LogicalSectorSize = 512, int PhysicalSectorSize = 4096);
 
 /// <summary>A network adapter of a VM.</summary>
 /// <param name="Addresses">The guest's IP addresses on it, as its integration services report them.</param>
@@ -198,7 +227,14 @@ public sealed record HyperVArtifact(string Kind, string Id, string VmId, string 
 /// <param name="Clustered">Add the VM to the host's cluster as a highly available role.</param>
 public sealed record HyperVVmDefinition(
     string Name, string Path, int Generation, int ProcessorCount, long MemoryBytes, bool SecureBoot, string? SecureBootTemplateId,
-    IReadOnlyList<HyperVDiskDefinition> Disks, IReadOnlyList<HyperVNicDefinition> Nics, bool Clustered, string? Notes);
+    IReadOnlyList<HyperVDiskDefinition> Disks, IReadOnlyList<HyperVNicDefinition> Nics, bool Clustered, string? Notes)
+{
+    /// <summary>The BIOS GUID the VM gets (a restore to the original location keeps the backed-up VM's); null: a new one.</summary>
+    public string? BiosGuid { get; init; }
+
+    /// <summary>Whether the NICs start connected to their switch; false: created without a switch.</summary>
+    public bool ConnectNics { get; init; } = true;
+}
 
 public sealed record HyperVDiskDefinition(string Key, string ControllerType, int Controller, int Location, string Path);
 

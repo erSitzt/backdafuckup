@@ -19,6 +19,12 @@ public static class HyperVArtifactKinds
     /// <summary>A recovery checkpoint of a backup (native id: its id; reference: the VM id).</summary>
     public const string Checkpoint = "hyperv-checkpoint";
 
+    /// <summary>A VHDX file a restore created (native id: its path; reference: the host agent's proxy id).</summary>
+    public const string RestoredDisk = "hyperv-restored-disk";
+
+    /// <summary>A VM a restore created (native id: its id; reference: the host agent's proxy id).</summary>
+    public const string RestoredVm = "hyperv-restored-vm";
+
     /// <summary>The format of the VM configuration stored with a restore point (<see cref="HyperVVmConfig"/>).</summary>
     public const string MetadataFormat = "hyperv-vm-v1";
 
