@@ -1,0 +1,362 @@
+using System.ComponentModel;
+using System.Text.Json;
+using Backdafuckup.Core.HyperV;
+using Backdafuckup.Proxy.Windows;
+
+namespace Backdafuckup.Proxy.HyperV;
+
+/// <summary>
+/// The Hyper-V host this agent runs on (spec 2026-12-13-2014), through Windows PowerShell 5.1: the Hyper-V cmdlets for
+/// the inventory and new VMs, WMI <c>root\virtualization\v2</c> for recovery checkpoints and reference points (the calls
+/// spikes H1, H3 and H5 ran), <c>root\MSCluster</c> for cluster facts; virtdisk.dll for change tracking.
+/// </summary>
+/// <param name="log">The agent's log (what the module installed or could not read).</param>
+public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskApi virtualDisks, Action<string> log) : IHyperVHost
+{
+    private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
+
+    private int _prepared;
+
+    /// <summary>Waits for a WMI method's job (return value 4096) and throws with its error text when it fails.</summary>
+    internal const string Prelude = """
+        $ns = 'root\virtualization\v2'
+        function Wait-WmiJob($out, [string]$what) {
+            if ($out.ReturnValue -eq 0) { return $null }
+            if ($out.ReturnValue -ne 4096) { throw "$what on $env:COMPUTERNAME returned $($out.ReturnValue)" }
+            $job = [wmi]$out.Job
+            while ($job.JobState -in 2, 3, 4) { Start-Sleep -Milliseconds 250; $job = [wmi]$out.Job }
+            if ($job.JobState -ne 7) { throw "$what on $env:COMPUTERNAME failed: $($job.ErrorDescription) (job state $($job.JobState), error $($job.ErrorCode))" }
+            return $job
+        }
+        function Find-Recovery([string]$id) {
+            Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemSettingData -Filter "VirtualSystemType='Microsoft:Hyper-V:Snapshot:Recovery'" |
+                Where-Object { $_.InstanceID -eq $id } | Select-Object -First 1
+        }
+
+        """;
+
+    /// <summary>Installs the PowerShell modules the module uses when the role was installed without them (no restart needed).</summary>
+    internal const string PrepareScript = """
+        $done = @()
+        if (-not (Get-Module -ListAvailable -Name Hyper-V)) { Install-WindowsFeature Hyper-V-PowerShell | Out-Null; $done += 'Hyper-V-PowerShell' }
+        $clustered = $false
+        try { $null = Get-CimInstance -Namespace root\MSCluster -ClassName MSCluster_Cluster -ErrorAction Stop; $clustered = $true } catch { }
+        if ($clustered -and -not (Get-Module -ListAvailable -Name FailoverClusters)) { Install-WindowsFeature RSAT-Clustering-PowerShell | Out-Null; $done += 'RSAT-Clustering-PowerShell' }
+        $done -join ', '
+        """;
+
+    internal const string FactsScript = """
+        $ip = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+        $fqdn = if ($ip.DomainName) { "$($ip.HostName).$($ip.DomainName)" } else { $ip.HostName }
+        $c = $null
+        try { $c = Get-CimInstance -Namespace root\MSCluster -ClassName MSCluster_Cluster -ErrorAction Stop } catch { }
+        $cluster = $null
+        if ($c) {
+            $nodes = @(Get-CimInstance -Namespace root\MSCluster -ClassName MSCluster_Node | ForEach-Object { $_.Name })
+            $csv = @(Get-CimInstance Win32_Volume | Where-Object { $_.FileSystem -like 'CSVFS*' } | ForEach-Object {
+                $p = $_.Name.TrimEnd('\')
+                @{ Name = $(if ($_.Label) { $_.Label } else { Split-Path $p -Leaf }); Path = $p; SizeBytes = [long]$_.Capacity; FreeBytes = [long]$_.FreeSpace }
+            })
+            $cfqdn = if ($c.Fqdn) { $c.Fqdn } elseif ($ip.DomainName) { "$($c.Name).$($ip.DomainName)" } else { $c.Name }
+            $cluster = @{ Name = $c.Name; Fqdn = $cfqdn; Nodes = $nodes; SharedVolumes = $csv }
+        }
+        ConvertTo-Json -Depth 6 -Compress -InputObject @{ ComputerName = $env:COMPUTERNAME; Fqdn = $fqdn; OsVersion = (Get-CimInstance Win32_OperatingSystem).Version; Cluster = $cluster }
+        """;
+
+    internal const string VmsScript = """
+        Import-Module Hyper-V
+        $owners = @{}
+        try {
+            Get-CimInstance -Namespace root\MSCluster -ClassName MSCluster_Resource -Filter "Type='Virtual Machine'" -ErrorAction Stop | ForEach-Object {
+                $g = Get-CimAssociatedInstance -InputObject $_ -ResultClassName MSCluster_ResourceGroup
+                $n = if ($g) { Get-CimAssociatedInstance -InputObject $g -ResultClassName MSCluster_Node } else { $null }
+                if ($n) { $owners[([string]$_.PrivateProperties.VmID).ToUpperInvariant()] = $n.Name }
+            }
+        } catch { }
+        $vms = @(Get-VM | ForEach-Object {
+            $vm = $_
+            $id = $vm.Id.ToString().ToUpperInvariant()
+            $vssd = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemSettingData -Filter "VirtualSystemIdentifier='$id' AND VirtualSystemType='Microsoft:Hyper-V:System:Realized'"
+            $vss = Get-WmiObject -Namespace $ns -Class Msvm_VssComponent -Filter "SystemName='$id'"
+            $fw = if ($vm.Generation -eq 2) { Get-VMFirmware -VM $vm } else { $null }
+            $disks = @(Get-VMHardDiskDrive -VM $vm | ForEach-Object {
+                $kind = 'passthrough'; $size = [long]0; $diskId = $null; $p = $null
+                if ($null -eq $_.DiskNumber -and $_.Path) {
+                    $p = $_.Path
+                    $vhd = Get-VHD -Path $p -ErrorAction SilentlyContinue
+                    if ($vhd) { $kind = ([string]$vhd.VhdFormat).ToLowerInvariant(); $size = [long]$vhd.Size; $diskId = [string]$vhd.DiskIdentifier } else { $kind = 'missing' }
+                }
+                @{ Key = "$(([string]$_.ControllerType).ToLowerInvariant())$($_.ControllerNumber):$($_.ControllerLocation)"; ControllerType = [string]$_.ControllerType
+                   Controller = [int]$_.ControllerNumber; Location = [int]$_.ControllerLocation; Kind = $kind; Path = $p; VirtualSize = $size; DiskId = $diskId }
+            })
+            $nics = @(Get-VMNetworkAdapter -VM $vm | ForEach-Object {
+                $v = Get-VMNetworkAdapterVlan -VMNetworkAdapter $_
+                @{ Name = $_.Name; Mac = $_.MacAddress; SwitchName = $_.SwitchName; VlanId = $(if ([string]$v.OperationMode -eq 'Access') { [int]$v.AccessVlanId } else { $null }) }
+            })
+            @{ Id = $id; Name = $vm.Name; State = [string]$vm.State; Generation = [int]$vm.Generation; ConfigurationVersion = [string]$vm.Version
+               ProcessorCount = [int]$vm.ProcessorCount; MemoryBytes = [long]$vm.MemoryStartup; DynamicMemory = [bool]$vm.DynamicMemoryEnabled
+               SecureBoot = $(if ($fw) { [string]$fw.SecureBoot -eq 'On' } else { $false }); SecureBootTemplateId = $(if ($fw -and $fw.SecureBootTemplateId) { [string]$fw.SecureBootTemplateId } else { $null })
+               BiosGuid = $(if ($vssd -and $vssd.BIOSGUID) { ([string]$vssd.BIOSGUID).Trim('{', '}').ToUpperInvariant() } else { $null })
+               ConfigurationPath = $vm.ConfigurationLocation; Clustered = [bool]$vm.IsClustered; OwnerNode = $owners[$id]
+               VssIntegration = [bool]($vss -and $vss.EnabledState -eq 2 -and @($vss.OperationalStatus) -contains 2); Disks = $disks; Nics = $nics; Notes = $vm.Notes }
+        })
+        ConvertTo-Json -Depth 8 -Compress -InputObject $vms
+        """;
+
+    /// <summary>
+    /// A recovery checkpoint (type 32768, copy backup); level 1 refused gives level 2 with the refusal as warning. The
+    /// frozen files are the parents of the files the VM writes to afterwards; a mismatch removes the checkpoint again.
+    /// </summary>
+    internal const string CheckpointScript = """
+        Import-Module Hyper-V
+        $vm = Get-WmiObject -Namespace $ns -Class Msvm_ComputerSystem -Filter "Name='$VmId'"
+        if (-not $vm) { throw "No VM $VmId on $env:COMPUTERNAME." }
+        $svc = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemSnapshotService
+        function Snap([int]$level) {
+            $ssd = ([wmiclass]"\\.\${ns}:Msvm_VirtualSystemSnapshotSettingData").CreateInstance()
+            $ssd.ConsistencyLevel = $level; $ssd.IgnoreNonSnapshottableDisks = $true; $ssd.GuestBackupType = 2
+            $in = $svc.GetMethodParameters('CreateSnapshot'); $in.AffectedSystem = $vm.__PATH; $in.SnapshotSettings = $ssd.GetText(2); $in.SnapshotType = 32768
+            $out = $svc.InvokeMethod('CreateSnapshot', $in, $null); $job = Wait-WmiJob $out "Recovery checkpoint of $($vm.ElementName)"
+            if ($out.ResultingSnapshot) { [wmi]$out.ResultingSnapshot } else { $job.GetRelated('Msvm_VirtualSystemSettingData') | Select-Object -First 1 }
+        }
+        $warning = $null
+        try { $snap = Snap $Level } catch { if ($Level -ne 1) { throw }; $warning = $_.Exception.Message; $Level = 2; $snap = Snap 2 }
+        $named = $false
+        try {
+            $snap.ElementName = $Name
+            $vsms = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemManagementService
+            Wait-WmiJob ($vsms.ModifySystemSettings($snap.GetText(2))) 'Naming the checkpoint' | Out-Null; $named = $true
+        } catch { }
+        $frozen = @($snap.GetRelated('Msvm_StorageAllocationSettingData') | Where-Object { $_.ResourceType -eq 31 } | ForEach-Object { $_.HostResource[0] })
+        $disks = @(Get-VMHardDiskDrive -VM (Get-VM -Id $VmId) | Where-Object { $null -eq $_.DiskNumber -and $_.Path } | ForEach-Object {
+            $parent = (Get-VHD -Path $_.Path).ParentPath
+            if ($parent -and $frozen -contains $parent) {
+                $chain = @(); $p = $parent
+                while ($p) { $chain += $p; $p = (Get-VHD -Path $p).ParentPath }
+                $top = Get-VHD -Path $parent
+                @{ Key = "$(([string]$_.ControllerType).ToLowerInvariant())$($_.ControllerNumber):$($_.ControllerLocation)"; Chain = $chain; VirtualSize = [long]$top.Size; DiskId = [string]$top.DiskIdentifier }
+            }
+        })
+        if ($disks.Count -ne $frozen.Count) {
+            Wait-WmiJob ($svc.DestroySnapshot($snap.__PATH)) 'Removing the checkpoint' | Out-Null
+            throw "The checkpoint of $($vm.ElementName) froze $($frozen -join ', '), but only $($disks.Count) of them are the parents of the VM's disks now; it was removed again."
+        }
+        ConvertTo-Json -Depth 6 -Compress -InputObject @{ SnapshotId = $snap.InstanceID; Consistency = $Level; Warning = $warning; Named = $named; Disks = $disks }
+        """;
+
+    internal const string ConvertScript = """
+        $svc = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemSnapshotService
+        $snap = Find-Recovery $SnapshotId
+        if (-not $snap) { throw "No recovery checkpoint $SnapshotId on $env:COMPUTERNAME." }
+        $in = $svc.GetMethodParameters('ConvertToReferencePoint'); $in.AffectedSnapshot = $snap.__PATH
+        $out = $svc.InvokeMethod('ConvertToReferencePoint', $in, $null); $job = Wait-WmiJob $out 'ConvertToReferencePoint'
+        $rp = if ($out.ResultingReferencePoint) { [wmi]$out.ResultingReferencePoint } else { $job.GetRelated('Msvm_VirtualSystemReferencePoint') | Select-Object -First 1 }
+        ConvertTo-Json -Compress -InputObject @{ Id = $rp.InstanceID; RctIds = @($rp.ResilientChangeTrackingIdentifiers) }
+        """;
+
+    internal const string DestroySnapshotScript = """
+        $snap = Find-Recovery $SnapshotId
+        if ($snap) {
+            $svc = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemSnapshotService
+            Wait-WmiJob ($svc.DestroySnapshot($snap.__PATH)) 'Removing the recovery checkpoint' | Out-Null
+        }
+        """;
+
+    internal const string DestroyReferencePointScript = """
+        $rp = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemReferencePoint | Where-Object { $_.InstanceID -eq $ReferencePointId } | Select-Object -First 1
+        if ($rp) {
+            $svc = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemReferencePointService
+            $in = $svc.GetMethodParameters('DestroyReferencePoint'); $in.AffectedReferencePoint = $rp.__PATH
+            Wait-WmiJob ($svc.InvokeMethod('DestroyReferencePoint', $in, $null)) 'DestroyReferencePoint' | Out-Null
+        }
+        """;
+
+    internal const string ArtifactsScript = """
+        function When($value) { if ($value) { [Management.ManagementDateTimeConverter]::ToDateTime($value).ToUniversalTime().ToString('o') } else { $null } }
+        $list = @(Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemSettingData -Filter "VirtualSystemType='Microsoft:Hyper-V:Snapshot:Recovery'" | ForEach-Object {
+            @{ Kind = 'snapshot'; Id = $_.InstanceID; VmId = ([string]$_.VirtualSystemIdentifier).ToUpperInvariant(); Name = $_.ElementName; Created = (When $_.CreationTime) }
+        })
+        $list += @(Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemReferencePoint | ForEach-Object {
+            $vm = $_.GetRelated('Msvm_ComputerSystem') | Select-Object -First 1
+            $vmId = if ($vm) { [string]$vm.Name } else { ([string]@($_.VirtualDiskIdentifiers)[0]) -replace '^Microsoft:([^\\]+)\\.*$', '$1' }
+            @{ Kind = 'reference-point'; Id = $_.InstanceID; VmId = $vmId.ToUpperInvariant(); Name = $_.ElementName; Created = (When $_.CreationTime) }
+        })
+        ConvertTo-Json -Depth 4 -Compress -InputObject $list
+        """;
+
+    /// <summary>A new VM from the definition (JSON in <c>$Definition</c>); removed again if a step fails.</summary>
+    internal const string DefineScript = """
+        Import-Module Hyper-V
+        $d = ConvertFrom-Json $Definition
+        $vm = New-VM -Name $d.Name -Path $d.Path -Generation $d.Generation -MemoryStartupBytes ([long]$d.MemoryBytes) -NoVHD
+        try {
+            Set-VMProcessor -VM $vm -Count $d.ProcessorCount
+            Get-VMNetworkAdapter -VM $vm | Remove-VMNetworkAdapter
+            if ($d.Generation -eq 2) {
+                if (-not $d.SecureBoot) { Set-VMFirmware -VM $vm -EnableSecureBoot Off }
+                elseif ($d.SecureBootTemplateId) { Set-VMFirmware -VM $vm -EnableSecureBoot On -SecureBootTemplateId $d.SecureBootTemplateId }
+                else { Set-VMFirmware -VM $vm -EnableSecureBoot On }
+            }
+            foreach ($k in @($d.Disks)) {
+                if ($k.ControllerType -eq 'SCSI') { while (@(Get-VMScsiController -VM $vm).Count -le $k.Controller) { Add-VMScsiController -VM $vm } }
+                Add-VMHardDiskDrive -VM $vm -ControllerType $k.ControllerType -ControllerNumber $k.Controller -ControllerLocation $k.Location -Path $k.Path
+            }
+            foreach ($n in @($d.Nics)) {
+                $a = if ($n.SwitchName) { Add-VMNetworkAdapter -VM $vm -Name $n.Name -SwitchName $n.SwitchName -Passthru } else { Add-VMNetworkAdapter -VM $vm -Name $n.Name -Passthru }
+                if ($n.Mac) { Set-VMNetworkAdapter -VMNetworkAdapter $a -StaticMacAddress $n.Mac }
+                if ($n.VlanId) { Set-VMNetworkAdapterVlan -VMNetworkAdapter $a -Access -VlanId $n.VlanId }
+            }
+            if ($d.Generation -eq 2) {
+                $first = Get-VMHardDiskDrive -VM $vm | Sort-Object ControllerNumber, ControllerLocation | Select-Object -First 1
+                if ($first) { Set-VMFirmware -VM $vm -FirstBootDevice $first }
+            }
+            if ($d.Notes) { Set-VM -VM $vm -Notes $d.Notes }
+            if ($d.Clustered) { Add-ClusterVirtualMachineRole -VMId $vm.Id | Out-Null }
+        } catch {
+            Remove-VM -VM $vm -Force -ErrorAction SilentlyContinue
+            throw
+        }
+        $vm.Id.ToString().ToUpperInvariant()
+        """;
+
+    internal const string SetStateScript = """
+        Import-Module Hyper-V
+        $vm = Get-VM -Id $VmId -ErrorAction SilentlyContinue
+        if (-not $vm) { if ($State -eq 'remove') { return }; throw "No VM $VmId on $env:COMPUTERNAME." }
+        switch ($State) {
+            'start' { Start-VM -VM $vm }
+            'shutdown' { Stop-VM -VM $vm -Force }
+            'turn-off' { Stop-VM -VM $vm -TurnOff -Force }
+            'remove' {
+                if ($vm.IsClustered) {
+                    Get-ClusterResource | Where-Object { $_.ResourceType -eq 'Virtual Machine' -and (Get-ClusterParameter -InputObject $_ -Name VmID).Value -eq $vm.Id.ToString() } |
+                        ForEach-Object { Remove-ClusterGroup -Name $_.OwnerGroup.Name -RemoveResources -Force }
+                }
+                if ([string]$vm.State -ne 'Off') { Stop-VM -VM $vm -TurnOff -Force }
+                Remove-VM -VM $vm -Force
+            }
+            default { throw "unknown state $State" }
+        }
+        """;
+
+    public async Task<HyperVHostFacts> FactsAsync(CancellationToken cancellationToken)
+    {
+        if (Interlocked.Exchange(ref _prepared, 1) == 0)
+        {
+            try
+            {
+                var installed = await RunAsync(PrepareScript, cancellationToken).ConfigureAwait(false);
+                if (installed.Length > 0)
+                {
+                    log($"Hyper-V: installed {installed} (the role was installed without its PowerShell module).");
+                }
+            }
+            catch (InvalidOperationException ex)
+            {
+                log($"Hyper-V: the PowerShell modules are missing and could not be installed: {ex.Message}");
+            }
+        }
+
+        return Parse<HyperVHostFacts>(await RunAsync(FactsScript, cancellationToken).ConfigureAwait(false));
+    }
+
+    public async Task<IReadOnlyList<HyperVVm>> VmsAsync(CancellationToken cancellationToken)
+    {
+        var vms = Parse<List<HyperVVm>>(await RunAsync(Prelude + VmsScript, cancellationToken).ConfigureAwait(false));
+        return [.. vms.Select(v => v with
+        {
+            Id = v.Id.ToUpperInvariant(),
+            State = v.State.ToLowerInvariant() is "running" or "off" or "saved" or "paused" ? v.State.ToLowerInvariant() : "other",
+            Disks = [.. v.Disks.Select(d => d with { DiskId = NormalizeGuid(d.DiskId) })],
+        })];
+    }
+
+    public async Task<HyperVCheckpoint> CheckpointAsync(string vmId, int consistency, string name, CancellationToken cancellationToken)
+    {
+        var script = Prelude + $"$VmId = {PowerShell.Quote(vmId)}; $Level = {consistency}; $Name = {PowerShell.Quote(name)}\n" + CheckpointScript;
+        var reply = Parse<CheckpointReply>(await RunAsync(script, cancellationToken).ConfigureAwait(false));
+        if (!reply.Named)
+        {
+            log($"Hyper-V: the recovery checkpoint {reply.SnapshotId} of VM {vmId} keeps the name Hyper-V gave it.");
+        }
+
+        var disks = new List<HyperVFrozenDisk>();
+        foreach (var disk in reply.Disks)
+        {
+            var (tracking, rctId) = Tracking(disk.Chain[0]);
+            disks.Add(new HyperVFrozenDisk(disk.Key, disk.Chain, disk.VirtualSize, NormalizeGuid(disk.DiskId) ?? string.Empty, tracking, rctId));
+        }
+
+        return new HyperVCheckpoint(reply.SnapshotId, reply.Consistency, reply.Warning, disks);
+    }
+
+    public Task<HyperVChanges> QueryChangesAsync(string path, string rctId, long length, CancellationToken cancellationToken) =>
+        Task.Run(() => virtualDisks.QueryChanges(path, rctId, length), cancellationToken);
+
+    public async Task<HyperVReferencePoint> ConvertToReferencePointAsync(string snapshotId, CancellationToken cancellationToken) =>
+        Parse<HyperVReferencePoint>(await RunAsync(Prelude + $"$SnapshotId = {PowerShell.Quote(snapshotId)}\n" + ConvertScript, cancellationToken).ConfigureAwait(false));
+
+    public Task DestroySnapshotAsync(string snapshotId, CancellationToken cancellationToken) =>
+        RunAsync(Prelude + $"$SnapshotId = {PowerShell.Quote(snapshotId)}\n" + DestroySnapshotScript, cancellationToken);
+
+    public Task DestroyReferencePointAsync(string referencePointId, CancellationToken cancellationToken) =>
+        RunAsync(Prelude + $"$ReferencePointId = {PowerShell.Quote(referencePointId)}\n" + DestroyReferencePointScript, cancellationToken);
+
+    public async Task<IReadOnlyList<HyperVArtifact>> ArtifactsAsync(CancellationToken cancellationToken) =>
+        Parse<List<HyperVArtifact>>(await RunAsync(Prelude + ArtifactsScript, cancellationToken).ConfigureAwait(false));
+
+    public async Task<string> DefineVmAsync(HyperVVmDefinition definition, CancellationToken cancellationToken)
+    {
+        var script = $"$Definition = {PowerShell.Quote(JsonSerializer.Serialize(definition))}\n" + DefineScript;
+        var id = await RunAsync(script, cancellationToken).ConfigureAwait(false);
+        return Guid.TryParse(id, out _) ? id : throw new InvalidDataException($"New-VM on this host answered \"{id}\" instead of the new VM's id.");
+    }
+
+    public Task SetStateAsync(string vmId, string state, CancellationToken cancellationToken) =>
+        RunAsync($"$VmId = {PowerShell.Quote(vmId)}; $State = {PowerShell.Quote(state)}\n" + SetStateScript, cancellationToken);
+
+    /// <summary>The RCT state of a frozen file; a disk without change tracking (configuration version below 6.2) is read in full each time.</summary>
+    private (bool Tracking, string? RctId) Tracking(string path)
+    {
+        try
+        {
+            return virtualDisks.TrackingState(path);
+        }
+        catch (Win32Exception ex)
+        {
+            log($"Hyper-V: no change tracking state for {path} ({ex.Message}); this disk is read in full.");
+            return (false, null);
+        }
+    }
+
+    /// <summary>Runs a script; its last line is the answer. A failure throws with the script's error text.</summary>
+    private async Task<string> RunAsync(string script, CancellationToken cancellationToken)
+    {
+        var (code, output) = await powershell(script, cancellationToken).ConfigureAwait(false);
+        if (code != 0)
+        {
+            throw new InvalidOperationException(output.Trim().Length > 0 ? output.Trim() : $"PowerShell ended with exit code {code}");
+        }
+
+        var lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return lines.Length == 0 ? string.Empty : lines[^1];
+    }
+
+    private static T Parse<T>(string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<T>(json, Json) ?? throw new InvalidDataException("The host answered null.");
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException($"The host's answer is not what the Hyper-V module expects ({ex.Message}): {(json.Length > 300 ? json[..300] + "…" : json)}", ex);
+        }
+    }
+
+    private static string? NormalizeGuid(string? value) => Guid.TryParse(value, out var guid) ? guid.ToString("D") : value;
+
+    private sealed record CheckpointReply(string SnapshotId, int Consistency, string? Warning, bool Named, List<FrozenReply> Disks);
+
+    private sealed record FrozenReply(string Key, List<string> Chain, long VirtualSize, string? DiskId);
+}

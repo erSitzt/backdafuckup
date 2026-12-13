@@ -1,0 +1,490 @@
+using System.Collections.Concurrent;
+using Backdafuckup.Core.HyperV;
+using Backdafuckup.Proxy.HyperV;
+using Backdafuckup.Vhdx;
+
+namespace Backdafuckup.Testing.HyperV;
+
+/// <summary>
+/// The failover cluster of fake hosts: VMs on its shared volume are seen by every node and owned by one
+/// (<see cref="Move"/> is a live migration).
+/// </summary>
+public sealed class FakeHyperVCluster(string name, string folder)
+{
+    public string Name { get; } = name;
+
+    public string SharedVolume { get; } = Path.Combine(folder, "ClusterStorage", "Volume1");
+
+    internal List<FakeHyperVHost> Nodes { get; } = [];
+
+    internal ConcurrentDictionary<string, FakeVm> Vms { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Moves the VM's role to <paramref name="node"/>; its disks, change tracking and reference points move with it.</summary>
+    public void Move(string vmId, FakeHyperVHost node) => Vms[vmId].Owner = node;
+
+    internal HyperVClusterFacts Facts() => new(Name, $"{Name}.lab.example", [.. Nodes.Select(n => n.ComputerName)],
+        [new HyperVSharedVolume("Cluster Disk 1", SharedVolume, 64L << 30, 32L << 30)]);
+}
+
+/// <summary>
+/// A Hyper-V host for tests: VMs with disks held in memory, guest writes, recovery checkpoints whose frozen disks are
+/// real VHDX files (written by our writer, read by the agent's VHDX handles), RCT ids and change queries, reference
+/// points and VMs defined from VHDX files. Records the operations it ran in <see cref="Calls"/>.
+/// </summary>
+public sealed class FakeHyperVHost : IHyperVHost
+{
+    private readonly string _folder;
+    private readonly FakeHyperVCluster? _cluster;
+    private readonly ConcurrentDictionary<string, FakeVm> _vms = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, FakeSnapshot> _snapshots = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _gate = new();
+
+    public FakeHyperVHost(string computerName, string folder, FakeHyperVCluster? cluster = null)
+    {
+        ComputerName = computerName;
+        _folder = folder;
+        _cluster = cluster;
+        cluster?.Nodes.Add(this);
+        Directory.CreateDirectory(folder);
+    }
+
+    public string ComputerName { get; }
+
+    public ConcurrentQueue<string> Calls { get; } = new();
+
+    /// <summary>VMs whose guest refuses an application-consistent checkpoint (no VSS integration service).</summary>
+    public HashSet<string> NoVss { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Thrown by the next operation of this kind (<see cref="HyperVOps"/>), once.</summary>
+    public ConcurrentDictionary<string, Exception> FailNext { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The VMs this host can see: its own (not clustered), and in a cluster the clustered roles of every node.</summary>
+    private IEnumerable<FakeVm> Visible => _cluster is null ? _vms.Values : _vms.Values.Concat(_cluster.Vms.Values);
+
+    public FakeVm Vm(string idOrName) =>
+        Visible.FirstOrDefault(v => string.Equals(v.Id, idOrName, StringComparison.OrdinalIgnoreCase) || v.Name == idOrName)
+        ?? throw new InvalidOperationException($"No VM {idOrName} on {ComputerName}.");
+
+    /// <summary>Adds a running Gen2 VM with empty disks of the given sizes (keys scsi0:0, scsi0:1, …).</summary>
+    public FakeVm AddVm(string name, params long[] diskSizes)
+    {
+        var id = Guid.NewGuid().ToString("D").ToUpperInvariant();
+        var folder = Path.Combine(_cluster?.SharedVolume ?? _folder, name);
+        Directory.CreateDirectory(folder);
+        var vm = new FakeVm(id, name, folder) { Owner = this, BiosGuid = Guid.NewGuid().ToString("D").ToUpperInvariant() };
+        for (var i = 0; i < diskSizes.Length; i++)
+        {
+            vm.Disks.Add(new FakeVmDisk($"scsi0:{i}", 0, i, diskSizes[i], Guid.NewGuid(), Path.Combine(folder, $"{name}-{i}.vhdx")));
+        }
+
+        vm.Nics.Add(new HyperVNic("Network Adapter", "00155D0A0B0C", "LAN", null));
+        if (_cluster is null)
+        {
+            _vms[id] = vm;
+        }
+        else
+        {
+            _cluster.Vms[id] = vm;
+        }
+
+        return vm;
+    }
+
+    /// <summary>The guest writes <paramref name="data"/> at <paramref name="offset"/> of a disk.</summary>
+    public void Write(string vmId, string key, long offset, byte[] data)
+    {
+        lock (_gate)
+        {
+            Vm(vmId).Disk(key).Write(offset, data);
+        }
+    }
+
+    public Task<HyperVHostFacts> FactsAsync(CancellationToken cancellationToken) =>
+        Task.FromResult(new HyperVHostFacts(ComputerName, $"{ComputerName.ToLowerInvariant()}.lab.example", "10.0.26100", _cluster?.Facts()));
+
+    public Task<IReadOnlyList<HyperVVm>> VmsAsync(CancellationToken cancellationToken)
+    {
+        Fail(HyperVOps.Inventory);
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyList<HyperVVm>>([.. Visible.Select(v => v.Describe(_cluster?.Vms.ContainsKey(v.Id) == true))]);
+        }
+    }
+
+    public Task<HyperVCheckpoint> CheckpointAsync(string vmId, int consistency, string name, CancellationToken cancellationToken)
+    {
+        Fail(HyperVOps.Checkpoint);
+        Calls.Enqueue($"checkpoint {vmId} {consistency}");
+        lock (_gate)
+        {
+            var vm = Owned(vmId);
+            string? warning = null;
+            if (consistency == 1 && NoVss.Contains(vm.Id))
+            {
+                consistency = 2;
+                warning = $"Production checkpoints cannot be created for '{vm.Name}': the guest's backup (VSS) integration service does not answer. The checkpoint is crash-consistent.";
+            }
+
+            var snapshotId = $"Microsoft:{Guid.NewGuid().ToString("D").ToUpperInvariant()}";
+            var disks = new List<HyperVFrozenDisk>();
+            foreach (var disk in vm.Disks)
+            {
+                disk.Generation++;
+                var frozen = Path.Combine(vm.Folder, $"{Path.GetFileNameWithoutExtension(disk.Path)}_{disk.Generation:x8}.frozen.vhdx");
+                disk.WriteVhdx(frozen);
+                disk.Frozen[frozen] = disk.Generation;
+                disks.Add(new HyperVFrozenDisk(disk.Key, [frozen], disk.Size, disk.DiskId.ToString("D"), true, disk.RctId(disk.Generation)));
+            }
+
+            _snapshots[snapshotId] = new FakeSnapshot(snapshotId, vm, name, disks);
+            return Task.FromResult(new HyperVCheckpoint(snapshotId, consistency, warning, disks));
+        }
+    }
+
+    public Task<HyperVChanges> QueryChangesAsync(string path, string rctId, long length, CancellationToken cancellationToken)
+    {
+        Fail(HyperVOps.QueryChanges);
+        Calls.Enqueue($"query {Path.GetFileName(path)} since {rctId[^8..]}");
+        lock (_gate)
+        {
+            var disk = Visible.SelectMany(v => v.Disks).FirstOrDefault(d => d.Frozen.ContainsKey(path))
+                ?? throw new InvalidOperationException($"QueryChangesVirtualDisk({path}) failed: 5 (not the frozen file of a checkpoint)");
+            var upTo = disk.Frozen[path];
+            if (!disk.TryParse(rctId, out var since) || since < disk.ForgottenBefore || since > upTo)
+            {
+                return Task.FromResult(new HyperVChanges([], NoData: true));
+            }
+
+            return Task.FromResult(new HyperVChanges(disk.ChangesBetween(since, upTo), NoData: false));
+        }
+    }
+
+    public Task<HyperVReferencePoint> ConvertToReferencePointAsync(string snapshotId, CancellationToken cancellationToken)
+    {
+        Fail(HyperVOps.ConvertToReferencePoint);
+        Calls.Enqueue($"convert {snapshotId}");
+        lock (_gate)
+        {
+            if (!_snapshots.TryRemove(snapshotId, out var snapshot))
+            {
+                throw new InvalidOperationException($"No checkpoint {snapshotId} on {ComputerName}.");
+            }
+
+            var reference = new FakeReferencePoint(snapshot.Id, snapshot.Name, [.. snapshot.Disks.Select(d => d.RctId!)]);
+            snapshot.Vm.ReferencePoints[reference.Id] = reference;
+            DropFrozen(snapshot);
+            return Task.FromResult(new HyperVReferencePoint(reference.Id, reference.RctIds));
+        }
+    }
+
+    public Task DestroySnapshotAsync(string snapshotId, CancellationToken cancellationToken)
+    {
+        Fail(HyperVOps.DestroySnapshot);
+        Calls.Enqueue($"destroy-snapshot {snapshotId}");
+        lock (_gate)
+        {
+            if (_snapshots.TryRemove(snapshotId, out var snapshot))
+            {
+                DropFrozen(snapshot);
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task DestroyReferencePointAsync(string referencePointId, CancellationToken cancellationToken)
+    {
+        Fail(HyperVOps.DestroyReferencePoint);
+        Calls.Enqueue($"destroy-reference-point {referencePointId}");
+        lock (_gate)
+        {
+            foreach (var vm in Visible)
+            {
+                vm.ReferencePoints.TryRemove(referencePointId, out _);
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<HyperVArtifact>> ArtifactsAsync(CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            IReadOnlyList<HyperVArtifact> artifacts =
+            [
+                .. _snapshots.Values.Select(s => new HyperVArtifact("snapshot", s.Id, s.Vm.Id, s.Name, null)),
+                .. Visible.SelectMany(v => v.ReferencePoints.Values.Select(r => new HyperVArtifact("reference-point", r.Id, v.Id, r.Name, null))),
+            ];
+            return Task.FromResult(artifacts);
+        }
+    }
+
+    public async Task<string> DefineVmAsync(HyperVVmDefinition definition, CancellationToken cancellationToken)
+    {
+        Fail(HyperVOps.DefineVm);
+        Calls.Enqueue($"define {definition.Name}");
+        var id = Guid.NewGuid().ToString("D").ToUpperInvariant();
+        var vm = new FakeVm(id, definition.Name, definition.Path)
+        {
+            Owner = this,
+            State = "off",
+            Generation = definition.Generation,
+            ProcessorCount = definition.ProcessorCount,
+            MemoryBytes = definition.MemoryBytes,
+            SecureBoot = definition.SecureBoot,
+            Notes = definition.Notes,
+            Defined = definition,
+        };
+        foreach (var d in definition.Disks)
+        {
+            await using var chain = await VhdxChain.OpenFilesAsync(d.Path, cancellationToken).ConfigureAwait(false);
+            vm.Disks.Add(new FakeVmDisk(d.Key, d.Controller, d.Location, chain.Capacity, chain.VirtualDiskId, d.Path));
+        }
+
+        foreach (var n in definition.Nics)
+        {
+            vm.Nics.Add(new HyperVNic(n.Name, n.Mac ?? "00155D000000", n.SwitchName, n.VlanId));
+        }
+
+        lock (_gate)
+        {
+            if (definition.Clustered && _cluster is not null)
+            {
+                _cluster.Vms[id] = vm;
+            }
+            else
+            {
+                _vms[id] = vm;
+            }
+        }
+
+        return id;
+    }
+
+    public Task SetStateAsync(string vmId, string state, CancellationToken cancellationToken)
+    {
+        Fail(HyperVOps.SetState);
+        Calls.Enqueue($"{state} {vmId}");
+        lock (_gate)
+        {
+            var vm = Vm(vmId);
+            switch (state)
+            {
+                case HyperVStates.Start:
+                    vm.State = "running";
+                    break;
+                case HyperVStates.Shutdown or HyperVStates.TurnOff:
+                    vm.State = "off";
+                    break;
+                case HyperVStates.Remove:
+                    _vms.TryRemove(vm.Id, out _);
+                    _cluster?.Vms.TryRemove(vm.Id, out _);
+                    break;
+                default:
+                    throw new InvalidOperationException($"unknown state {state}");
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private FakeVm Owned(string vmId)
+    {
+        var vm = Vm(vmId);
+        return vm.Owner == this ? vm : throw new InvalidOperationException($"'{vm.Name}' is owned by {vm.Owner.ComputerName}, not {ComputerName}.");
+    }
+
+    private static void DropFrozen(FakeSnapshot snapshot)
+    {
+        foreach (var disk in snapshot.Disks)
+        {
+            var vmDisk = snapshot.Vm.Disk(disk.Key);
+            vmDisk.Frozen.Remove(disk.Chain[0]);
+            File.Delete(disk.Chain[0]);
+        }
+    }
+
+    private void Fail(string op)
+    {
+        if (FailNext.TryRemove(op, out var ex))
+        {
+            throw ex;
+        }
+    }
+
+    private sealed record FakeSnapshot(string Id, FakeVm Vm, string Name, IReadOnlyList<HyperVFrozenDisk> Disks);
+}
+
+/// <summary>A reference point of a fake VM.</summary>
+public sealed record FakeReferencePoint(string Id, string Name, IReadOnlyList<string> RctIds);
+
+/// <summary>A VM of a fake host.</summary>
+public sealed class FakeVm(string id, string name, string folder)
+{
+    public string Id { get; } = id;
+
+    public string Name { get; } = name;
+
+    public string Folder { get; } = folder;
+
+    public required FakeHyperVHost Owner { get; set; }
+
+    public string State { get; set; } = "running";
+
+    public int Generation { get; set; } = 2;
+
+    public int ProcessorCount { get; set; } = 2;
+
+    public long MemoryBytes { get; set; } = 2L << 30;
+
+    public bool SecureBoot { get; set; } = true;
+
+    public string? BiosGuid { get; set; }
+
+    public string? Notes { get; set; }
+
+    /// <summary>What a define-vm asked for (null for VMs added by the test).</summary>
+    public HyperVVmDefinition? Defined { get; init; }
+
+    public List<FakeVmDisk> Disks { get; } = [];
+
+    public List<HyperVNic> Nics { get; } = [];
+
+    public ConcurrentDictionary<string, FakeReferencePoint> ReferencePoints { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public FakeVmDisk Disk(string key) => Disks.First(d => d.Key == key);
+
+    internal HyperVVm Describe(bool clustered) => new(
+        Id, Name, State, Generation, "12.0", ProcessorCount, MemoryBytes, false, SecureBoot, SecureBoot ? "1734C6E8-3154-4DDA-BA5F-A874CC483422" : null, BiosGuid, Folder,
+        clustered, clustered ? Owner.ComputerName : null, !Owner.NoVss.Contains(Id),
+        [.. Disks.Select(d => new HyperVDisk(d.Key, "SCSI", d.Controller, d.Location, "vhdx", d.Path, d.Size, d.DiskId.ToString("D")))], [.. Nics], Notes);
+}
+
+/// <summary>A disk of a fake VM: its content in 64 KiB chunks, and every write with the change-tracking generation it fell into.</summary>
+public sealed class FakeVmDisk(string key, int controller, int location, long size, Guid diskId, string path)
+{
+    private const int Chunk = 64 * 1024;
+    private readonly Dictionary<long, byte[]> _chunks = [];
+    private readonly List<(long Generation, long Offset, long Length)> _writes = [];
+
+    public string Key { get; } = key;
+
+    public int Controller { get; } = controller;
+
+    public int Location { get; } = location;
+
+    public long Size { get; private set; } = size;
+
+    public Guid DiskId { get; } = diskId;
+
+    public string Path { get; } = path;
+
+    /// <summary>The change-tracking generation: one more with each checkpoint. Writes fall into the current one.</summary>
+    public long Generation { get; set; } = 1;
+
+    /// <summary>Ids older than this have no change data any more (0xC03A0030).</summary>
+    public long ForgottenBefore { get; set; }
+
+    /// <summary>Frozen files of open checkpoints → the generation they froze.</summary>
+    public Dictionary<string, long> Frozen { get; } = new(StringComparer.Ordinal);
+
+    public string RctId(long generation) => $"rctX:{DiskId.ToString("D").Replace('-', ':')}:{generation:x8}";
+
+    public bool TryParse(string rctId, out long generation)
+    {
+        generation = 0;
+        var prefix = RctId(0)[..^8];
+        return rctId.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && long.TryParse(rctId[prefix.Length..], System.Globalization.NumberStyles.HexNumber, null, out generation);
+    }
+
+    public void Write(long offset, byte[] data)
+    {
+        for (var done = 0; done < data.Length;)
+        {
+            var at = offset + done;
+            var index = at / Chunk;
+            var within = (int)(at % Chunk);
+            var n = Math.Min(Chunk - within, data.Length - done);
+            if (!_chunks.TryGetValue(index, out var chunk))
+            {
+                _chunks[index] = chunk = new byte[Chunk];
+            }
+
+            Array.Copy(data, done, chunk, within, n);
+            done += n;
+        }
+
+        _writes.Add((Generation, offset, data.Length));
+    }
+
+    /// <summary>Grows the disk (an online resize); the new area counts as changed.</summary>
+    public void Grow(long newSize)
+    {
+        _writes.Add((Generation, Size, newSize - Size));
+        Size = newSize;
+    }
+
+    /// <summary>The disk's content now.</summary>
+    public byte[] Read(long offset, int length)
+    {
+        var result = new byte[length];
+        for (var done = 0; done < length;)
+        {
+            var at = offset + done;
+            var within = (int)(at % Chunk);
+            var n = Math.Min(Chunk - within, length - done);
+            if (_chunks.TryGetValue(at / Chunk, out var chunk))
+            {
+                Array.Copy(chunk, within, result, done, n);
+            }
+
+            done += n;
+        }
+
+        return result;
+    }
+
+    internal IReadOnlyList<HyperVRange> ChangesBetween(long since, long upTo)
+    {
+        var ranges = _writes.Where(w => w.Generation >= since && w.Generation < upTo).Select(w => (Start: w.Offset, End: w.Offset + w.Length)).OrderBy(r => r.Start).ToList();
+        var merged = new List<HyperVRange>();
+        foreach (var (start, end) in ranges)
+        {
+            if (merged.Count > 0 && start <= merged[^1].Offset + merged[^1].Length)
+            {
+                var last = merged[^1];
+                merged[^1] = last with { Length = Math.Max(last.Offset + last.Length, end) - last.Offset };
+            }
+            else
+            {
+                merged.Add(new HyperVRange(start, end - start));
+            }
+        }
+
+        return merged;
+    }
+
+    /// <summary>Writes the content now into a new dynamic VHDX (a checkpoint's frozen file).</summary>
+    internal void WriteVhdx(string file)
+    {
+        var writer = VhdxWriter.Create(FileVhdxTarget.Create(file), new VhdxCreateOptions(Size, DiskId));
+        try
+        {
+            foreach (var (index, chunk) in _chunks.OrderBy(c => c.Key))
+            {
+                var offset = index * Chunk;
+                if (offset < Size)
+                {
+                    writer.WriteAsync(offset, chunk.AsMemory(0, (int)Math.Min(Chunk, Size - offset)), CancellationToken.None).AsTask().GetAwaiter().GetResult();
+                }
+            }
+
+            writer.CompleteAsync(CancellationToken.None).GetAwaiter().GetResult();
+        }
+        finally
+        {
+            writer.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+    }
+}

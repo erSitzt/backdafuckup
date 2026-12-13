@@ -181,6 +181,22 @@ to the host's own initiator. The agent's target is tested live in Task 8.
   - "Move to production" ends with a clean guest shutdown, the last dirty blocks, the disk swap and a start. There is
     no online switch for pass-through disks.
 
+## Host agent scripts on the lab (Task 4, 2026-12-13)
+
+The Hyper-V module's PowerShell scripts (`WindowsHyperVHost`) ran unchanged on both nodes:
+
+- **Facts:** the cluster `bdfu-hvc` with both nodes, and the CSV from `Win32_Volume` (file system `CSVFS`) with its
+  label, size and free space. The node FQDN comes from the primary DNS suffix.
+- **VMs:** each node lists only the VMs registered on it; `hv-win01` reported as clustered with owner `BDFU-HV02` from
+  `root\MSCluster`, its VSS integration as working (`Msvm_VssComponent`), BIOSGUID, Secure Boot template and disk key
+  `scsi0:0`.
+- **Checkpoint:** level 1 granted. Renaming the recovery checkpoint through `ModifySystemSettings` works, so our
+  checkpoints carry our name. The frozen file was found as the parent of the VM's new AVHDX on the CSV, and the
+  checkpoint was removed again with `DestroySnapshot`.
+- **Artifacts:** reference points have no `CreationTime`; their VM comes from the associated `Msvm_ComputerSystem`.
+- **New VM:** `New-VM` plus the disk, NIC and firmware cmdlets gave a Gen2 VM with Secure Boot, the template, the
+  restored disk as first boot device and an unconnected NIC. `remove` took the VM away and left the disk.
+
 ## Still open for the live run (Task 11)
 
 - A Linux guest (Gen2) for the Hyper-V VSS daemon path, and a crash-consistent checkpoint without integration

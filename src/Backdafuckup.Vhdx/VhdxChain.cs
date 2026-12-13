@@ -121,6 +121,65 @@ public sealed class VhdxChain : IDiskReader
         }
     }
 
+    /// <summary>
+    /// Opens the file at <paramref name="leafPath"/> and its differencing parents, found through each parent locator
+    /// (<see cref="ParentCandidates"/>, the first that exists), read-only and shared with a VM that has them open.
+    /// </summary>
+    /// <param name="exists">Whether a file exists (tests); null: the file system.</param>
+    public static async Task<VhdxChain> OpenFilesAsync(string leafPath, CancellationToken cancellationToken, Func<string, bool>? exists = null)
+    {
+        exists ??= File.Exists;
+        var paths = new List<string>();
+        var path = leafPath;
+        while (true)
+        {
+            if (paths.Count >= MaxChain)
+            {
+                throw new VhdxFormatException($"{leafPath} has more than {MaxChain} files in its chain.");
+            }
+
+            paths.Add(path);
+            IReadOnlyDictionary<string, string> locator;
+            await using (var file = await VhdxFile.OpenAsync(FileVhdxSource.Open(path), cancellationToken).ConfigureAwait(false))
+            {
+                if (!file.HasParent)
+                {
+                    break;
+                }
+
+                locator = file.ParentLocator;
+            }
+
+            // The locator holds Windows paths; elsewhere (tests) the relative one is taken with the local separator.
+            var candidates = ParentCandidates(path, locator).Select(c => Path.DirectorySeparatorChar == '\\' ? c : c.Replace('\\', Path.DirectorySeparatorChar)).ToList();
+            path = candidates.FirstOrDefault(exists)
+                ?? throw new VhdxFormatException($"The parent of {path} is not there (looked at {string.Join(", ", candidates)}).");
+        }
+
+        var sources = new List<IVhdxSource>();
+        try
+        {
+            foreach (var p in paths)
+            {
+                sources.Add(FileVhdxSource.Open(p));
+            }
+        }
+        catch
+        {
+            foreach (var source in sources)
+            {
+                await source.DisposeAsync().ConfigureAwait(false);
+            }
+
+            throw;
+        }
+
+        return await OpenAsync(sources, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>The longest chain <see cref="OpenFilesAsync"/> follows (Hyper-V allows far fewer checkpoints).</summary>
+    public const int MaxChain = 128;
+
     /// <summary>Whether <paramref name="parent"/> is the file <paramref name="child"/> was forked from.</summary>
     public static bool LinksTo(VhdxFile child, VhdxFile parent)
     {

@@ -25,7 +25,7 @@ public sealed class ProxyRequestException(string message, int statusCode = Statu
 /// </summary>
 public sealed class ProxyAgents(
     IDbContextFactory<AppDbContext> dbFactory, Agents.AgentSettingsStore settings, TimeProvider time, ILogger<ProxyAgents> logger, System.Diagnostics.Metrics.IMeterFactory meters,
-    ProxyPackage package, Tape.ProxyTapeChannels tapeChannels, ProxyRepositoryChannels repositoryChannels) : IProxyPool
+    ProxyPackage package, Tape.ProxyTapeChannels tapeChannels, ProxyRepositoryChannels repositoryChannels) : IProxyPool, Core.HyperV.IHyperVHosts
 {
     private readonly System.Diagnostics.Metrics.Meter _meter = meters.Create(Telemetry.BackupMetrics.MeterName);
     private readonly ConcurrentDictionary<Guid, string> _seen = new();
@@ -1033,6 +1033,33 @@ public sealed class ProxyAgents(
     public IReadOnlyList<ProxyInfo> Connected() =>
         [.. _connections.Values.Select(c => new ProxyInfo(c.ProxyId, c.Name, c.Hello.HostName, c.Hello.SmbiosUuid, c.Hello.BiosSerial, c.Hello.Capabilities ?? [], c.Hello.InitiatorName, c.Hello.SanRefusal,
             ProxyPlatforms.Of(c.Hello.Platform), c.Automatic, c.Interfaces, c.Addresses, c.RemoteAddress, c.ServerAddress, c.Managed))];
+
+    /// <summary>The connected host agents with the Hyper-V capability and the host each reported.</summary>
+    public IReadOnlyList<Core.HyperV.HyperVHostAgent> Hosts() =>
+        [.. _connections.Values
+            .Where(c => c.Hello.HyperVHost is not null && (c.Hello.Capabilities ?? []).Contains(ProxyCapabilities.HyperV))
+            .Select(c => new Core.HyperV.HyperVHostAgent(c.ProxyId, c.Name, c.Hello.HyperVHost!))];
+
+    public async Task<Core.HyperV.HyperVResult> RunAsync(Guid proxyId, Core.HyperV.HyperVCommand command, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var connection = _connections.GetValueOrDefault(proxyId)
+            ?? throw new InvalidOperationException($"Host agent {proxyId} is not connected.");
+        var reply = await connection.CommandAsync(new ProxyAgentMessage { Type = ProxyMessageTypes.HyperV, HyperV = command }, timeout, cancellationToken).ConfigureAwait(false);
+        return reply.HyperVResult ?? new Core.HyperV.HyperVResult();
+    }
+
+    public async Task<IProxyDisk> OpenFileAsync(Guid proxyId, string path, Core.HyperV.VhdxCreateRequest? create, CancellationToken cancellationToken)
+    {
+        var connection = _connections.GetValueOrDefault(proxyId)
+            ?? throw new InvalidOperationException($"Host agent {proxyId} is not connected.");
+        var handle = Guid.NewGuid().ToString("N");
+        var device = (await connection.CommandAsync(
+                new ProxyAgentMessage { Type = ProxyMessageTypes.Open, Handle = handle, Path = path, Format = ProxyAgentClient.VhdxFormat, Create = create, Writable = create is not null },
+                TimeSpan.FromSeconds(120), cancellationToken)
+            .ConfigureAwait(false)).Device ?? throw new InvalidDataException($"{connection.Describe()} opened {path} without describing it.");
+        Interlocked.Increment(ref connection.OpenHandleCount);
+        return new ProxyDisk(this, connection, handle, device);
+    }
 
     public async Task LoginIscsiAsync(Guid proxyId, IReadOnlyList<string> portals, string targetIqn, CancellationToken cancellationToken)
     {

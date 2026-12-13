@@ -1,0 +1,230 @@
+using Backdafuckup.Core.Proxies;
+
+namespace Backdafuckup.Core.HyperV;
+
+/// <summary>
+/// The operations a host agent with the Hyper-V capability runs for the server (spec 2026-12-13-2014): WMI
+/// <c>root\virtualization\v2</c>, <c>root\MSCluster</c> and virtdisk.dll on the host itself.
+/// </summary>
+public static class HyperVOps
+{
+    /// <summary>The host, its cluster and its VMs (<see cref="HyperVResult.Host"/>, <see cref="HyperVResult.Vms"/>).</summary>
+    public const string Inventory = "inventory";
+
+    /// <summary>
+    /// A recovery checkpoint of <see cref="HyperVCommand.VmId"/> with <see cref="HyperVCommand.Consistency"/>; Hyper-V
+    /// refusing the application-consistent one gives a crash-consistent one with <see cref="HyperVCheckpoint.Warning"/>.
+    /// </summary>
+    public const string Checkpoint = "checkpoint";
+
+    /// <summary>
+    /// The ranges of <see cref="HyperVCommand.Path"/> (a frozen file of a checkpoint) changed since
+    /// <see cref="HyperVCommand.RctId"/> (<c>QueryChangesVirtualDisk</c>).
+    /// </summary>
+    public const string QueryChanges = "query-changes";
+
+    /// <summary>Turns the checkpoint <see cref="HyperVCommand.SnapshotId"/> into a reference point (<c>ConvertToReferencePoint</c>).</summary>
+    public const string ConvertToReferencePoint = "convert";
+
+    /// <summary>Removes the checkpoint <see cref="HyperVCommand.SnapshotId"/> (a backup that did not complete).</summary>
+    public const string DestroySnapshot = "destroy-snapshot";
+
+    /// <summary>Removes the reference point <see cref="HyperVCommand.ReferencePointId"/> (superseded by a newer restore point).</summary>
+    public const string DestroyReferencePoint = "destroy-reference-point";
+
+    /// <summary>Our recovery checkpoints and reference points on the host (<see cref="HyperVResult.Artifacts"/>).</summary>
+    public const string Artifacts = "artifacts";
+
+    /// <summary>Creates a VM from <see cref="HyperVCommand.Define"/> (<c>DefineSystem</c>, <c>AddResourceSettings</c>).</summary>
+    public const string DefineVm = "define-vm";
+
+    /// <summary>Starts, shuts down (guest), turns off or removes <see cref="HyperVCommand.VmId"/> (<see cref="HyperVCommand.State"/>).</summary>
+    public const string SetState = "set-state";
+}
+
+/// <summary>The states <see cref="HyperVOps.SetState"/> takes.</summary>
+public static class HyperVStates
+{
+    public const string Start = "start";
+
+    /// <summary>A clean shutdown through the guest's integration service.</summary>
+    public const string Shutdown = "shutdown";
+
+    public const string TurnOff = "turn-off";
+
+    /// <summary>Removes the VM (<c>DestroySystem</c>); its disk files stay.</summary>
+    public const string Remove = "remove";
+}
+
+/// <summary>A command for the Hyper-V module of a host agent; which fields are set depends on <see cref="Op"/>.</summary>
+public sealed record HyperVCommand
+{
+    public required string Op { get; init; }
+
+    /// <summary>The VM's id (<c>Msvm_ComputerSystem.Name</c>, a GUID).</summary>
+    public string? VmId { get; init; }
+
+    public string? SnapshotId { get; init; }
+
+    public string? ReferencePointId { get; init; }
+
+    /// <summary>query-changes: the frozen file to ask.</summary>
+    public string? Path { get; init; }
+
+    public string? RctId { get; init; }
+
+    /// <summary>query-changes: the virtual size of the disk.</summary>
+    public long? Length { get; init; }
+
+    /// <summary>checkpoint: 1 application-consistent (falls back to 2 when refused), 2 crash-consistent.</summary>
+    public int? Consistency { get; init; }
+
+    /// <summary>checkpoint: the name the checkpoint gets, so that the orphan scan knows it as ours.</summary>
+    public string? Name { get; init; }
+
+    public HyperVVmDefinition? Define { get; init; }
+
+    public string? State { get; init; }
+}
+
+/// <summary>The answer to a <see cref="HyperVCommand"/>; only the parts of its operation are set.</summary>
+public sealed record HyperVResult
+{
+    public HyperVHostFacts? Host { get; init; }
+
+    public IReadOnlyList<HyperVVm>? Vms { get; init; }
+
+    public HyperVCheckpoint? Checkpoint { get; init; }
+
+    public HyperVChanges? Changes { get; init; }
+
+    public HyperVReferencePoint? ReferencePoint { get; init; }
+
+    public IReadOnlyList<HyperVArtifact>? Artifacts { get; init; }
+
+    /// <summary>define-vm: the new VM's id.</summary>
+    public string? VmId { get; init; }
+}
+
+/// <summary>A Hyper-V host as its agent reports it (in the hello and in the inventory).</summary>
+/// <param name="ComputerName">The NetBIOS name ("HV01").</param>
+/// <param name="Fqdn">The DNS name with the primary suffix ("hv01.example.test"), or the computer name without one.</param>
+/// <param name="Cluster">The failover cluster the host is a node of; null for a standalone host.</param>
+public sealed record HyperVHostFacts(string ComputerName, string Fqdn, string OsVersion, HyperVClusterFacts? Cluster)
+{
+    /// <summary>Whether <paramref name="address"/> (a connection's address) names this host or its cluster.</summary>
+    public bool Answers(string address)
+    {
+        var a = address.Trim().TrimEnd('.');
+        string?[] names = [ComputerName, Fqdn, Cluster?.Name, Cluster?.Fqdn];
+        return names.Any(n => n is not null && (Same(a, n) || (!a.Contains('.', StringComparison.Ordinal) && Same(a, n.Split('.')[0]))));
+
+        static bool Same(string x, string y) => string.Equals(x, y, StringComparison.OrdinalIgnoreCase);
+    }
+}
+
+/// <summary>The failover cluster of a host: its name, nodes and cluster shared volumes.</summary>
+public sealed record HyperVClusterFacts(string Name, string Fqdn, IReadOnlyList<string> Nodes, IReadOnlyList<HyperVSharedVolume> SharedVolumes);
+
+/// <summary>A cluster shared volume, by its path on every node ("C:\ClusterStorage\Volume1").</summary>
+public sealed record HyperVSharedVolume(string Name, string Path, long SizeBytes, long FreeBytes);
+
+/// <summary>A VM on a host.</summary>
+/// <param name="Id">The VM id (GUID, <c>Msvm_ComputerSystem.Name</c>).</param>
+/// <param name="State">"running", "off", "saved", "paused" or "other".</param>
+/// <param name="BiosGuid">The SMBIOS UUID the guest sees (matches our guest agent to the VM).</param>
+/// <param name="OwnerNode">In a cluster: the node that owns the VM's role; null for a VM that is not clustered.</param>
+/// <param name="VssIntegration">Whether the guest's backup (VSS) integration service is on and answers.</param>
+public sealed record HyperVVm(
+    string Id, string Name, string State, int Generation, string ConfigurationVersion, int ProcessorCount, long MemoryBytes, bool DynamicMemory,
+    bool SecureBoot, string? SecureBootTemplateId, string? BiosGuid, string ConfigurationPath, bool Clustered, string? OwnerNode, bool VssIntegration,
+    IReadOnlyList<HyperVDisk> Disks, IReadOnlyList<HyperVNic> Nics, string? Notes);
+
+/// <summary>A disk drive of a VM.</summary>
+/// <param name="Key">The stable key from controller and slot ("scsi0:1", "ide0:0").</param>
+/// <param name="Kind">"vhdx", "vhd", "passthrough" or "dvd".</param>
+/// <param name="Path">The VHD(X) the VM writes to now (a checkpoint's AVHDX while one exists); null for pass-through disks.</param>
+/// <param name="DiskId">The virtual disk id of the VHDX (stays the same across checkpoints).</param>
+public sealed record HyperVDisk(string Key, string ControllerType, int Controller, int Location, string Kind, string? Path, long VirtualSize, string? DiskId);
+
+/// <summary>A network adapter of a VM.</summary>
+public sealed record HyperVNic(string Name, string Mac, string? SwitchName, int? VlanId);
+
+/// <summary>A recovery checkpoint made for a backup.</summary>
+/// <param name="Consistency">1 application-consistent, 2 crash-consistent (what was asked for and given).</param>
+/// <param name="Warning">Why the checkpoint is less than asked for (no VSS integration service in the guest), or null.</param>
+public sealed record HyperVCheckpoint(string SnapshotId, int Consistency, string? Warning, IReadOnlyList<HyperVFrozenDisk> Disks);
+
+/// <summary>A disk of a checkpoint: its frozen file (read and queried while the checkpoint exists) and RCT state.</summary>
+/// <param name="Chain">The frozen file and its differencing parents, leaf first.</param>
+/// <param name="RctId">The most recent RCT id of the frozen file: the id the reference point will get.</param>
+public sealed record HyperVFrozenDisk(string Key, IReadOnlyList<string> Chain, long VirtualSize, string DiskId, bool Tracking, string? RctId);
+
+/// <summary>The answer of query-changes.</summary>
+/// <param name="NoData">The id is unknown to the disk's change tracking (0xC03A0030): read everything.</param>
+public sealed record HyperVChanges(IReadOnlyList<HyperVRange> Ranges, bool NoData);
+
+public sealed record HyperVRange(long Offset, long Length);
+
+/// <summary>
+/// A reference point: its id and the RCT ids of its disks (<c>ResilientChangeTrackingIdentifiers</c>). Hyper-V does not
+/// say which id belongs to which disk; each equals the <see cref="HyperVFrozenDisk.RctId"/> of a disk of the checkpoint
+/// it was made from (spike H1).
+/// </summary>
+public sealed record HyperVReferencePoint(string Id, IReadOnlyList<string> RctIds);
+
+/// <summary>A recovery checkpoint ("snapshot") or reference point ("reference-point") on a host.</summary>
+public sealed record HyperVArtifact(string Kind, string Id, string VmId, string Name, DateTimeOffset? Created);
+
+/// <summary>A VM to create (a restore).</summary>
+/// <param name="Path">The folder of the VM's configuration (a CSV path in a cluster).</param>
+/// <param name="Disks">Disks by key ("scsi0:0"), each a VHDX already written.</param>
+/// <param name="Clustered">Add the VM to the host's cluster as a highly available role.</param>
+public sealed record HyperVVmDefinition(
+    string Name, string Path, int Generation, int ProcessorCount, long MemoryBytes, bool SecureBoot, string? SecureBootTemplateId,
+    IReadOnlyList<HyperVDiskDefinition> Disks, IReadOnlyList<HyperVNicDefinition> Nics, bool Clustered, string? Notes);
+
+public sealed record HyperVDiskDefinition(string Key, string ControllerType, int Controller, int Location, string Path);
+
+/// <param name="SwitchName">The virtual switch to connect to; null leaves the NIC unconnected.</param>
+public sealed record HyperVNicDefinition(string Name, string? Mac, string? SwitchName, int? VlanId);
+
+/// <summary>A new VHDX for a host agent to write (a restore): its size, id and geometry.</summary>
+public sealed record VhdxCreateRequest(long VirtualSize, Guid DiskId, int LogicalSectorSize = 512, int PhysicalSectorSize = 4096);
+
+/// <summary>A connected host agent with the Hyper-V capability.</summary>
+public sealed record HyperVHostAgent(Guid ProxyId, string ProxyName, HyperVHostFacts Host);
+
+/// <summary>
+/// The host agents as the Hyper-V provider uses them: which hosts are connected, their Hyper-V module, and VHDX files
+/// opened on a host for reading or writing (served through the agent's tunnels like a hot-added disk).
+/// </summary>
+public interface IHyperVHosts
+{
+    IReadOnlyList<HyperVHostAgent> Hosts();
+
+    /// <summary>Runs <paramref name="command"/> on the host; a failure there throws with the host's message.</summary>
+    Task<HyperVResult> RunAsync(Guid proxyId, HyperVCommand command, TimeSpan timeout, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Opens a VHDX on the host: read-only with its differencing parents (<paramref name="create"/> null), or a new one
+    /// to write (it must not exist). Disposing closes it; a written file is completed first.
+    /// </summary>
+    Task<IProxyDisk> OpenFileAsync(Guid proxyId, string path, VhdxCreateRequest? create, CancellationToken cancellationToken);
+}
+
+/// <summary>The change token of a Hyper-V disk: reference point and RCT id (<c>"{referencePointId}|{rctId}"</c>).</summary>
+public static class HyperVTokens
+{
+    public const string Kind = "hyperv-rct";
+
+    public static ChangeTokenValue Parse(string value)
+    {
+        var bar = value.IndexOf('|', StringComparison.Ordinal);
+        return bar < 0 ? new ChangeTokenValue(string.Empty, value) : new ChangeTokenValue(value[..bar], value[(bar + 1)..]);
+    }
+
+    public static string Format(string referencePointId, string rctId) => $"{referencePointId}|{rctId}";
+
+    public sealed record ChangeTokenValue(string ReferencePointId, string RctId);
+}

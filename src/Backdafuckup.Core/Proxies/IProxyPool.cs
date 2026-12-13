@@ -39,6 +39,12 @@ public static class ProxyCapabilities
     /// <summary>Can hold repositories on its machine and serve them to the server (spec 2026-11-24-1246).</summary>
     public const string Repository = "repository-v1";
 
+    /// <summary>
+    /// Runs on a Hyper-V host and drives it for the server: inventory, recovery checkpoints, RCT queries, reference
+    /// points, VMs, and VHDX files opened for reading or writing (spec 2026-12-13-2014).
+    /// </summary>
+    public const string HyperV = "hyperv-v1";
+
     /// <summary>Can make a blank LUN of a target into a repository disk (iSCSI login at boot, file system, mount; spec 2026-11-24-1246, stage 2).</summary>
     public const string RepositoryDisks = "repository-disks-v1";
 

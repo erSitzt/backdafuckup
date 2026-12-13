@@ -44,7 +44,7 @@ public sealed class ProxyAgentClient(
     ProxyAgentSettings settings, ProxyHostInfo host, IBlockDevices devices, Func<Uri, string, CancellationToken, Task<WebSocket>> connect, Action<string> log,
     IIscsiInitiator? iscsi = null, Func<CancellationToken, Task<IReadOnlyList<string>>>? sanCheck = null, Func<ProxyAgentMessage, Task>? update = null,
     Func<CancellationToken, Task>? prepareSan = null, Func<bool, Task>? tape = null, ProxyRepositoryRole? repositories = null, IRepositoryDisks? disks = null,
-    ITapeIscsi? tapeIscsi = null, Action? restart = null, Func<string?>? otherWork = null)
+    ITapeIscsi? tapeIscsi = null, Action? restart = null, Func<string?>? otherWork = null, HyperV.IHyperVHost? hyperV = null)
 {
     private readonly ConcurrentDictionary<string, OpenHandle> _handles = new(StringComparer.Ordinal);
 
@@ -109,6 +109,7 @@ public sealed class ProxyAgentClient(
         }
 
         var network = Network();
+        var hyperVHost = await HyperVFactsAsync(cancellationToken).ConfigureAwait(false);
         await ProxyAgentProtocol.SendAsync(socket, send, new ProxyAgentMessage
         {
             Type = ProxyMessageTypes.Hello,
@@ -134,7 +135,9 @@ public sealed class ProxyAgentClient(
                 .. repositories is { CanListen: true } ? [ProxyAgentProtocol.CapabilityAgentUpload] : Array.Empty<string>(),
                 .. disks is not null ? [ProxyAgentProtocol.CapabilityRepositoryDisks] : Array.Empty<string>(),
                 .. tape is not null && tapeIscsi is not null and not UnsupportedTapeIscsi ? [ProxyAgentProtocol.CapabilityTapeIscsi] : Array.Empty<string>(),
+                .. hyperVHost is not null ? [ProxyAgentProtocol.CapabilityHyperV] : Array.Empty<string>(),
             ],
+            HyperVHost = hyperVHost,
             RepositoryDisks = disks?.List(),
             Devices = await devices.ListAsync(cancellationToken).ConfigureAwait(false),
             InitiatorName = initiator,
@@ -312,6 +315,10 @@ public sealed class ProxyAgentClient(
         ProxyMessageTypes.IscsiProbe => iscsi is null
             ? Error(command, $"{host.HostName} has no iSCSI initiator")
             : Reply(command) with { PortalReach = await iscsi.ProbeAsync(command.Portals ?? [], cancellationToken).ConfigureAwait(false), Addresses = NetworkAddresses.Ipv4() },
+        ProxyMessageTypes.HyperV when hyperV is not null => Reply(command) with
+        {
+            HyperVResult = await HyperV.HyperVModule.RunAsync(hyperV, command.HyperV ?? throw new InvalidOperationException("hyperv without a command"), cancellationToken).ConfigureAwait(false),
+        },
         ProxyMessageTypes.Update => Update(command),
         ProxyMessageTypes.Network => NetworkReply(command),
         ProxyMessageTypes.Restart => Restart(command),
@@ -459,6 +466,11 @@ public sealed class ProxyAgentClient(
     private async Task<ProxyAgentMessage> OpenAsync(ProxyAgentMessage command, CancellationToken cancellationToken)
     {
         var handle = command.Handle ?? throw new InvalidOperationException("open without a handle");
+        if (command.Format == VhdxFormat)
+        {
+            return await OpenFileAsync(command, handle, cancellationToken).ConfigureAwait(false);
+        }
+
         var device = (await devices.ListAsync(cancellationToken).ConfigureAwait(false)).FirstOrDefault(d => d.Path == command.Path)
             ?? throw new InvalidOperationException($"no device {command.Path} on {host.HostName}");
         var opened = await devices.OpenAsync(device, command.Writable == true, cancellationToken).ConfigureAwait(false);
@@ -470,6 +482,51 @@ public sealed class ProxyAgentClient(
 
         log($"Opened {device.Path} ({device.SizeBytes} bytes, serial {device.Serial}) {(command.Writable == true ? "writable" : "read-only")} as {handle}.");
         return Reply(command) with { Device = device };
+    }
+
+    /// <summary>The <see cref="ProxyAgentMessage.Format"/> of a VHDX file opened like a device (a Hyper-V host's disk).</summary>
+    public const string VhdxFormat = "vhdx";
+
+    /// <summary>
+    /// Opens a VHDX of this Hyper-V host under a handle: a checkpoint's frozen file with its parents (read-only, while the
+    /// VM runs) or a new file to write (a restore).
+    /// </summary>
+    private async Task<ProxyAgentMessage> OpenFileAsync(ProxyAgentMessage command, string handle, CancellationToken cancellationToken)
+    {
+        if (hyperV is null)
+        {
+            throw new InvalidOperationException($"{host.HostName} is no Hyper-V host: it opens no VHDX files");
+        }
+
+        var path = command.Path ?? throw new InvalidOperationException("open without a path");
+        var opened = await HyperV.VhdxDevices.OpenAsync(path, command.Create, cancellationToken).ConfigureAwait(false);
+        if (!_handles.TryAdd(handle, new OpenHandle(opened) { File = true }))
+        {
+            opened.Dispose();
+            throw new InvalidOperationException($"handle {handle} is open already");
+        }
+
+        log($"Opened {path} ({opened.Size} bytes) {(command.Create is null ? "read-only" : "as a new disk to write")} as {handle}.");
+        return Reply(command) with { Device = opened.Device };
+    }
+
+    /// <summary>The Hyper-V host's facts for the hello; null without Hyper-V or when they cannot be read (logged).</summary>
+    private async Task<Core.HyperV.HyperVHostFacts?> HyperVFactsAsync(CancellationToken cancellationToken)
+    {
+        if (hyperV is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await hyperV.FactsAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log($"Hyper-V is installed, but its state cannot be read ({ex.Message}): no Hyper-V capability for now.");
+            return null;
+        }
     }
 
     private async Task<ProxyAgentMessage> TunnelAsync(ProxyAgentMessage command, CancellationToken cancellationToken)
@@ -519,11 +576,16 @@ public sealed class ProxyAgentClient(
                 await open.Device.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
 
+            if (open.Device is HyperV.ICompletingDevice completing)
+            {
+                await completing.CompleteAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             open.Device.Dispose();
             open.Stop.Dispose();
         }
 
-        if (deleteDevice)
+        if (deleteDevice && !open.File)
         {
             await devices.DeleteAsync(open.Device.Device, cancellationToken).ConfigureAwait(false);
         }
@@ -611,5 +673,8 @@ public sealed class ProxyAgentClient(
         public ConcurrentBag<Task> Streams { get; } = [];
 
         public CancellationTokenSource Stop { get; } = new();
+
+        /// <summary>A VHDX file of a Hyper-V host, not a kernel device: nothing to remove from the kernel.</summary>
+        public bool File { get; init; }
     }
 }

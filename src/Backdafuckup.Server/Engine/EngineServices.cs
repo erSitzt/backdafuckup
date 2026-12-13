@@ -785,6 +785,7 @@ public static class EngineServiceCollectionExtensions
         services.AddSingleton<Home.RepositorySpaceSampler>();
         services.AddHostedService(sp => sp.GetRequiredService<Home.RepositorySpaceSampler>());
         services.AddSingleton<Backdafuckup.Core.Proxies.IProxyPool>(sp => sp.GetRequiredService<Proxies.ProxyAgents>());
+        services.AddSingleton<Backdafuckup.Core.HyperV.IHyperVHosts>(sp => sp.GetRequiredService<Proxies.ProxyAgents>());
         services.AddSingleton<Tape.TapeHosts>();
         services.AddSingleton<Tape.TapeLocks>();
         services.AddSingleton<Tape.TapeLibraries>();

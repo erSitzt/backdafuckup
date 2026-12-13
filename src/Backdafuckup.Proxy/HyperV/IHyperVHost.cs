@@ -1,0 +1,96 @@
+using Backdafuckup.Core.HyperV;
+
+namespace Backdafuckup.Proxy.HyperV;
+
+/// <summary>
+/// The Hyper-V host the agent runs on, as the server drives it (spec 2026-12-13-2014): WMI <c>root\virtualization\v2</c>
+/// and <c>root\MSCluster</c>, virtdisk.dll. Windows only; tests use a fake.
+/// </summary>
+public interface IHyperVHost
+{
+    /// <summary>The host and its cluster, for the hello and the inventory.</summary>
+    Task<HyperVHostFacts> FactsAsync(CancellationToken cancellationToken);
+
+    /// <summary>The VMs registered on this host; in a cluster each node reports the roles it owns.</summary>
+    Task<IReadOnlyList<HyperVVm>> VmsAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// A recovery checkpoint (<c>CreateSnapshot</c>, type 32768) named <paramref name="name"/>. With consistency 1 and
+    /// Hyper-V refusing it (no VSS integration service in the guest), a crash-consistent one with a warning.
+    /// </summary>
+    Task<HyperVCheckpoint> CheckpointAsync(string vmId, int consistency, string name, CancellationToken cancellationToken);
+
+    /// <summary>The ranges of a checkpoint's frozen file changed since an RCT id (<c>QueryChangesVirtualDisk</c>).</summary>
+    Task<HyperVChanges> QueryChangesAsync(string path, string rctId, long length, CancellationToken cancellationToken);
+
+    /// <summary>Turns a recovery checkpoint into a reference point; the checkpoint is gone afterwards.</summary>
+    Task<HyperVReferencePoint> ConvertToReferencePointAsync(string snapshotId, CancellationToken cancellationToken);
+
+    /// <summary>Removes a checkpoint; one that is gone already is fine.</summary>
+    Task DestroySnapshotAsync(string snapshotId, CancellationToken cancellationToken);
+
+    /// <summary>Removes a reference point; one that is gone already is fine.</summary>
+    Task DestroyReferencePointAsync(string referencePointId, CancellationToken cancellationToken);
+
+    /// <summary>The recovery checkpoints and reference points of the host's VMs.</summary>
+    Task<IReadOnlyList<HyperVArtifact>> ArtifactsAsync(CancellationToken cancellationToken);
+
+    /// <summary>Creates a VM (<c>DefineSystem</c>) with its disks and NICs and returns its id.</summary>
+    Task<string> DefineVmAsync(HyperVVmDefinition definition, CancellationToken cancellationToken);
+
+    /// <summary>Starts, shuts down, turns off or removes a VM (<see cref="HyperVStates"/>).</summary>
+    Task SetStateAsync(string vmId, string state, CancellationToken cancellationToken);
+}
+
+/// <summary>Runs a <see cref="HyperVCommand"/> of the server on the host.</summary>
+public static class HyperVModule
+{
+    public static async Task<HyperVResult> RunAsync(IHyperVHost host, HyperVCommand command, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(command);
+        switch (command.Op)
+        {
+            case HyperVOps.Inventory:
+                return new HyperVResult
+                {
+                    Host = await host.FactsAsync(cancellationToken).ConfigureAwait(false),
+                    Vms = await host.VmsAsync(cancellationToken).ConfigureAwait(false),
+                };
+            case HyperVOps.Checkpoint:
+                return new HyperVResult
+                {
+                    Checkpoint = await host.CheckpointAsync(Need(command.VmId, "vmId"), command.Consistency ?? 1, command.Name ?? "backdafuckup", cancellationToken)
+                        .ConfigureAwait(false),
+                };
+            case HyperVOps.QueryChanges:
+                return new HyperVResult
+                {
+                    Changes = await host.QueryChangesAsync(Need(command.Path, "path"), Need(command.RctId, "rctId"),
+                        command.Length ?? throw new InvalidOperationException("query-changes without a length"), cancellationToken).ConfigureAwait(false),
+                };
+            case HyperVOps.ConvertToReferencePoint:
+                return new HyperVResult { ReferencePoint = await host.ConvertToReferencePointAsync(Need(command.SnapshotId, "snapshotId"), cancellationToken).ConfigureAwait(false) };
+            case HyperVOps.DestroySnapshot:
+                await host.DestroySnapshotAsync(Need(command.SnapshotId, "snapshotId"), cancellationToken).ConfigureAwait(false);
+                return new HyperVResult();
+            case HyperVOps.DestroyReferencePoint:
+                await host.DestroyReferencePointAsync(Need(command.ReferencePointId, "referencePointId"), cancellationToken).ConfigureAwait(false);
+                return new HyperVResult();
+            case HyperVOps.Artifacts:
+                return new HyperVResult { Artifacts = await host.ArtifactsAsync(cancellationToken).ConfigureAwait(false) };
+            case HyperVOps.DefineVm:
+                return new HyperVResult
+                {
+                    VmId = await host.DefineVmAsync(command.Define ?? throw new InvalidOperationException("define-vm without a definition"), cancellationToken).ConfigureAwait(false),
+                };
+            case HyperVOps.SetState:
+                await host.SetStateAsync(Need(command.VmId, "vmId"), Need(command.State, "state"), cancellationToken).ConfigureAwait(false);
+                return new HyperVResult();
+            default:
+                throw new InvalidOperationException($"unknown Hyper-V operation {command.Op}");
+        }
+
+        string Need(string? value, string name) => string.IsNullOrEmpty(value) ? throw new InvalidOperationException($"{command.Op} without {name}") : value;
+    }
+}

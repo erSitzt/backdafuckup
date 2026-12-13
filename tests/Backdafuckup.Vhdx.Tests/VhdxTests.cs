@@ -140,6 +140,48 @@ public sealed class VhdxTests
     }
 
     [Fact]
+    public async Task A_chain_of_files_is_opened_from_its_leaf_through_the_parent_locator()
+    {
+        var folder = Directory.CreateTempSubdirectory("vhdx-chain-").FullName;
+        try
+        {
+            var parentData = Random(4 * Mb, 20);
+            var parent = new VhdxImageBuilder { VirtualSize = 4 * Mb };
+            for (var block = 0; block < 4; block++)
+            {
+                parent.Blocks[block] = (VhdxFormat.PayloadFullyPresent, parentData.AsSpan(block * Mb, Mb).ToArray(), null);
+            }
+
+            var childBlock = Random(Mb, 21);
+            var child = new VhdxImageBuilder { VirtualSize = 4 * Mb, ParentLinkage = parent.DataWriteGuid, RelativePath = @"..\base\parent.vhdx" };
+            child.Blocks[2] = (VhdxFormat.PayloadFullyPresent, childBlock, null);
+            Directory.CreateDirectory(Path.Combine(folder, "base"));
+            Directory.CreateDirectory(Path.Combine(folder, "checkpoints"));
+            await File.WriteAllBytesAsync(Path.Combine(folder, "base", "parent.vhdx"), parent.Build(), Ct);
+            var leaf = Path.Combine(folder, "checkpoints", "child.avhdx");
+            await File.WriteAllBytesAsync(leaf, child.Build(), Ct);
+
+            var expected = (byte[])parentData.Clone();
+            childBlock.CopyTo(expected, 2 * Mb);
+            await using (var chain = await VhdxChain.OpenFilesAsync(leaf, Ct))
+            {
+                Assert.Equal(2, chain.Members.Count);
+                Assert.Equal(expected, await ReadAllAsync(chain));
+            }
+
+            // Its parent gone: the error names where it looked.
+            File.Delete(Path.Combine(folder, "base", "parent.vhdx"));
+            var missing = await Assert.ThrowsAsync<VhdxFormatException>(() => VhdxChain.OpenFilesAsync(leaf, Ct));
+            Assert.Contains("The parent of " + leaf + " is not there", missing.Message, StringComparison.Ordinal);
+            Assert.Contains(Path.Combine(folder, "base", "parent.vhdx"), missing.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task A_parent_that_is_not_the_one_the_child_was_made_from_is_refused()
     {
         var parent = new VhdxImageBuilder();

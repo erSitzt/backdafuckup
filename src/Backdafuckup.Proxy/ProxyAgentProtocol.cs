@@ -75,6 +75,9 @@ public static class ProxyAgentProtocol
     /// <summary>Creates and opens repositories with S3 Object Lock (spec 2026-12-09-2316).</summary>
     public const string CapabilityRepositoryObjectLock = Core.Proxies.ProxyCapabilities.RepositoryObjectLock;
 
+    /// <inheritdoc cref="Core.Proxies.ProxyCapabilities.HyperV"/>
+    public const string CapabilityHyperV = Core.Proxies.ProxyCapabilities.HyperV;
+
     public const string EnrollPath = "api/agent/proxies/enroll";
 
     /// <summary>The agent's program file of the server's package, for its self-update (authenticated with the agent key).</summary>
@@ -179,6 +182,9 @@ public static class ProxyMessageTypes
     /// </summary>
     public const string IscsiProbe = "iscsi-probe";
 
+    /// <summary>Server → agent: a Hyper-V operation (<see cref="ProxyAgentMessage.HyperV"/>); reply: <see cref="ProxyAgentMessage.HyperVResult"/>.</summary>
+    public const string HyperV = "hyperv";
+
     /// <summary>Agent → server: the answer to a command (same id); <see cref="ProxyAgentMessage.Error"/> when it failed.</summary>
     public const string Reply = "reply";
 }
@@ -259,8 +265,23 @@ public sealed record ProxyAgentMessage
 
     public int? TimeoutMs { get; init; }
 
+    /// <summary>hello: the Hyper-V host, its cluster (an agent with <see cref="ProxyAgentProtocol.CapabilityHyperV"/>).</summary>
+    public Core.HyperV.HyperVHostFacts? HyperVHost { get; init; }
+
+    /// <summary>hyperv: the operation.</summary>
+    public Core.HyperV.HyperVCommand? HyperV { get; init; }
+
+    /// <summary>Reply to hyperv.</summary>
+    public Core.HyperV.HyperVResult? HyperVResult { get; init; }
+
     // open, tunnel, release
     public string? Handle { get; init; }
+
+    /// <summary>open: "vhdx" opens <see cref="Path"/> as a VHDX file (read-only with its parents, or new with <see cref="Create"/>); null: a block device.</summary>
+    public string? Format { get; init; }
+
+    /// <summary>open with format vhdx: create the file with this size and id, writable.</summary>
+    public Core.HyperV.VhdxCreateRequest? Create { get; init; }
 
     public string? Path { get; init; }
 

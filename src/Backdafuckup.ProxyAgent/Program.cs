@@ -380,7 +380,11 @@ internal static class Program
                 disks,
                 new UnsupportedTapeIscsi(),
                 restartAgent,
-                () => tapeDevices.Any ? "a tape drive is in use" : null);
+                () => tapeDevices.Any ? "a tape drive is in use" : null,
+                // A Hyper-V host (the role's management service is there): its VMs, checkpoints and disks for the server.
+                File.Exists(Path.Combine(Environment.SystemDirectory, "vmms.exe"))
+                    ? new Backdafuckup.Proxy.HyperV.WindowsHyperVHost(powershell, new Backdafuckup.Proxy.HyperV.VirtualDiskApi(), AgentLog.Write)
+                    : null);
         }
         else
         {

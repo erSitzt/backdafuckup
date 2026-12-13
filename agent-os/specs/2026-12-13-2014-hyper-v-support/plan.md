@@ -133,6 +133,13 @@ The results go into the spec and decide the open points.
 - Push install on hosts and nodes (A).
 - `FakeHyperVHost` in `tests/Backdafuckup.Testing/HyperV/`, with real VHDX files and simulated RCT.
 
+Status 2026-12-13:
+- **Done:** contracts in `Core/HyperV` (`IHyperVHosts`, commands, the change token), the `hyperv` message and
+  `hyperv-v1` capability, VHDX files under handles (read-only chain or new file, completed on release),
+  `WindowsHyperVHost` (PowerShell 5.1 scripts, checked live on both lab nodes; see `spikes.md`), `VirtualDiskApi`,
+  `FakeHyperVHost` with cluster, and the tests.
+- **Open:** the push install over SMB/SCM, which comes with the connection (Task 3).
+
 ### Task 5: Backup
 - Backup session (C) with both data routes, guest processing, the metadata blob, token release and epoch handling.
 - Integration tests `ApiIntegrationTests.HyperV.cs`: full, incremental with RCT, new epoch, guest agent, repository on a proxy.
