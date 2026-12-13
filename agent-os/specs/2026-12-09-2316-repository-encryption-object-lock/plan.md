@@ -377,7 +377,8 @@ Where the code differs from the design above, and why.
     pack, so garbage collection later deletes that one and leaves the copy as a leftover; only an attacker who locks
     their own overwrites causes it.
   - **Lab runbook rows S13–S25** (S6–S12 belong to the scale-out section).
-- **Lab (2026-12-10), S13–S23 passed; S19 waits for the lock day, S24 not run live (covered by tests), S25 needs SILO.**
+- **Lab (2026-12-10), S13–S23 passed; S19 waits for the lock day, S24 not run live (covered by tests); S25 (S13 and S14
+  on SILO) passed 2026-12-13.**
   Found and fixed on the way:
   - **The bucket test** asked for the compliance confirmation before anything was created (`ae9f391`).
   - **The lease** of an encrypted repository named the backup server's machine; it now names "an installation of
