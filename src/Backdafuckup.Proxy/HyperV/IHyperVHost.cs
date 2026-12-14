@@ -80,6 +80,28 @@ public interface IHyperVHost
     /// </summary>
     Task<IReadOnlyList<string>> SwapToVhdxAsync(
         string vmId, IReadOnlyList<(int DiskNumber, string Path)> disks, bool clustered, string configurationFolder, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Where the files of a recovery checkpoint that hold the VM's guest state are (spike H6), and whether the VM has a
+    /// vTPM. Nothing is opened: the module reads them read-only.
+    /// </summary>
+    Task<HyperVGuestState> GuestStateAsync(string snapshotId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Before the first start of a new VM (off, no checkpoints): the staged guest state file replaces the VM's own,
+    /// written into it in place. With <paramref name="newKeyProtector"/> the VM gets a new local key protector before and
+    /// its vTPM after (its UEFI variables survive a new key protector; the TPM's contents do not).
+    /// </summary>
+    Task RestoreGuestStateAsync(string vmId, string stagedFile, bool newKeyProtector, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// A VM from staged recovery checkpoint files (their <c>.vmcx</c>), copied with a new id and without the disks,
+    /// network adapters and DVD drives of the backup, then set up from <paramref name="definition"/> as
+    /// <see cref="DefineVmAsync"/> does; its configuration goes into <see cref="HyperVVmDefinition.Path"/>. A copy without
+    /// disks is started first: when Hyper-V cannot unwrap the key protector on this host, the answer is
+    /// <see cref="HyperVImported.Refused"/> and no VM is created.
+    /// </summary>
+    Task<HyperVImported> ImportVmAsync(string stagedConfiguration, HyperVVmDefinition definition, CancellationToken cancellationToken);
 }
 
 /// <summary>Runs a <see cref="HyperVCommand"/> of the server on the host.</summary>
@@ -196,6 +218,66 @@ public static class HyperVModule
                 }
 
                 File.Delete(file);
+                return new HyperVResult();
+            case HyperVOps.GuestState:
+                var state = await host.GuestStateAsync(Need(command.SnapshotId, "snapshotId"), cancellationToken).ConfigureAwait(false);
+                string?[] paths = [state.Configuration, state.GuestState, state.RuntimeState];
+                var files = new List<HyperVHostFile>();
+                foreach (var p in paths.OfType<string>())
+                {
+                    files.Add(await GuestStateFileIo.DescribeAsync(p, cancellationToken).ConfigureAwait(false));
+                }
+
+                return new HyperVResult { GuestState = state with { Files = files } };
+            case HyperVOps.ReadFile:
+                return new HyperVResult
+                {
+                    Data = await GuestStateFileIo.ReadAsync(Need(command.Path, "path"), command.Offset ?? 0, command.Length ?? HyperVGuestStateFiles.PieceBytes, cancellationToken)
+                        .ConfigureAwait(false),
+                };
+            case HyperVOps.WriteFile:
+                await GuestStateFileIo.WriteAsync(Need(command.Path, "path"), command.Offset ?? 0, command.Data ?? throw new InvalidOperationException("write-file without data"), cancellationToken)
+                    .ConfigureAwait(false);
+                return new HyperVResult();
+            case HyperVOps.RestoreGuestState:
+                var staged = GuestStateFileIo.Staged(Need(command.Path, "path"), ".vmgs");
+                try
+                {
+                    await host.RestoreGuestStateAsync(Need(command.VmId, "vmId"), staged, command.NewKeyProtector == true, cancellationToken).ConfigureAwait(false);
+                }
+                catch
+                {
+                    GuestStateFileIo.TryDropStaging(HyperVGuestStateFiles.StagingFolderOf(staged)!);
+                    throw;
+                }
+
+                // A staging folder that stays is no reason to fail what was done: it is named instead.
+                return new HyperVResult { Warnings = GuestStateFileIo.TryDropStaging(HyperVGuestStateFiles.StagingFolderOf(staged)!) is { } stays ? [stays] : null };
+            case HyperVOps.ImportVm:
+                var configuration = GuestStateFileIo.Staged(Need(command.Path, "path"), ".vmcx");
+                HyperVImported imported;
+                try
+                {
+                    imported = await host.ImportVmAsync(configuration, command.Define ?? throw new InvalidOperationException("import-vm without a definition"), cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch
+                {
+                    GuestStateFileIo.TryDropStaging(HyperVGuestStateFiles.StagingFolderOf(configuration)!);
+                    throw;
+                }
+
+                List<string> notes = [.. imported.Warnings];
+                if (GuestStateFileIo.TryDropStaging(HyperVGuestStateFiles.StagingFolderOf(configuration)!) is { } left)
+                {
+                    notes.Add(left);
+                }
+
+                return imported.Refused is { } refused
+                    ? new HyperVResult { Refused = refused, Warnings = notes.Count > 0 ? notes : null }
+                    : new HyperVResult { VmId = imported.VmId ?? throw new InvalidDataException("The host imported no VM."), Warnings = notes.Count > 0 ? notes : null };
+            case HyperVOps.DropStaging:
+                GuestStateFileIo.DropStaging(Need(command.Path, "path"));
                 return new HyperVResult();
             default:
                 throw new InvalidOperationException($"unknown Hyper-V operation {command.Op}");

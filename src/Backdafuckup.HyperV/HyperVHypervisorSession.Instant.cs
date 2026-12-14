@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Backdafuckup.Core.HyperV;
 using Backdafuckup.Core.Hypervisor;
+using Backdafuckup.Core.Operations;
 using Backdafuckup.Core.Repository;
 
 namespace Backdafuckup.HyperV;
@@ -36,9 +37,14 @@ public interface IHyperVInstantPlatform
     /// <summary>Runs an instant-* operation on the host's agent; its answer.</summary>
     Task<HyperVInstant> InstantAsync(HyperVInstantHost host, HyperVCommand command, CancellationToken cancellationToken, TimeSpan? timeout = null);
 
-    /// <summary>Creates the VM around the presented disks (their numbers by disk key) in <paramref name="folder"/>; not a cluster role (its disks are this host's).</summary>
+    /// <summary>
+    /// Creates the VM around the presented disks (their numbers by disk key) in <paramref name="folder"/>; not a cluster role
+    /// (its disks are this host's). Before its first start it gets the backed-up UEFI variables, if the restore point has
+    /// them (a vTPM comes back new and empty); <paramref name="log"/> says what came back.
+    /// </summary>
     Task<(string VmId, IReadOnlyList<string> Warnings)> CreateVmAsync(
-        HyperVInstantHost host, HyperVInstantPlan plan, string name, string folder, IReadOnlyDictionary<string, int> diskNumbers, bool connectNics, CancellationToken cancellationToken);
+        HyperVInstantHost host, HyperVInstantPlan plan, string name, string folder, IReadOnlyDictionary<string, int> diskNumbers, bool connectNics, IOperationLog log,
+        CancellationToken cancellationToken);
 
     Task SetStateAsync(HyperVInstantHost host, string vmId, string state, CancellationToken cancellationToken);
 
@@ -53,7 +59,11 @@ public sealed record HyperVInstantHost(HyperVHostAgent Agent, string StorageId, 
 /// <summary>A VM of an instant recovery: its configuration and its disks, in the order of the presentation.</summary>
 /// <param name="Nics">The VM's NICs with the switches they get (new MAC addresses: the original may still run).</param>
 public sealed record HyperVInstantPlan(
-    HyperVVmConfig? Config, IReadOnlyList<HyperVInstantPlanDisk> Disks, IReadOnlyList<HyperVNicDefinition> Nics, IReadOnlyList<string> Problems, IReadOnlyList<string> Warnings);
+    HyperVVmConfig? Config, IReadOnlyList<HyperVInstantPlanDisk> Disks, IReadOnlyList<HyperVNicDefinition> Nics, IReadOnlyList<string> Problems, IReadOnlyList<string> Warnings)
+{
+    /// <summary>The VM is built from a computer's facts (P2V), not from a VM's own configuration: it has no guest state to restore.</summary>
+    public bool FromComputer { get; init; }
+}
 
 /// <param name="Empty">Left out of the backup: it starts empty (zeros).</param>
 public sealed record HyperVInstantPlanDisk(string Key, string Name, long CapacityBytes, int SectorSize, bool Empty);
@@ -173,7 +183,7 @@ public sealed partial class HyperVHypervisorSession
             }
         }
 
-        return new HyperVInstantPlan(config, disks, nics, problems, warnings);
+        return new HyperVInstantPlan(config, disks, nics, problems, warnings) { FromComputer = machine is not null };
 
         static int SectorSize(HyperVVmConfig config, string key) =>
             config.Vm.Disks.FirstOrDefault(d => d.Key == key)?.LogicalSectorSize is 4096 ? 4096 : 512;
@@ -201,11 +211,13 @@ public sealed partial class HyperVHypervisorSession
     }
 
     public async Task<(string VmId, IReadOnlyList<string> Warnings)> CreateVmAsync(
-        HyperVInstantHost host, HyperVInstantPlan plan, string name, string folder, IReadOnlyDictionary<string, int> diskNumbers, bool connectNics, CancellationToken cancellationToken)
+        HyperVInstantHost host, HyperVInstantPlan plan, string name, string folder, IReadOnlyDictionary<string, int> diskNumbers, bool connectNics, IOperationLog log,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(diskNumbers);
+        ArgumentNullException.ThrowIfNull(log);
         var config = plan.Config ?? throw new InvalidOperationException($"{name} has no VM configuration to create it from.");
 
         // The disks in the VM's slots by their key; a disk of a computer has no slot in a configuration, so it takes the next one on SCSI 0.
@@ -241,7 +253,18 @@ public sealed partial class HyperVHypervisorSession
             throw;
         }
 
-        return (defined.VmId ?? throw new InvalidDataException($"The host agent on {host.Agent.Host.ComputerName} created no VM {name}."), defined.Warnings ?? []);
+        var vmId = defined.VmId ?? throw new InvalidDataException($"The host agent on {host.Agent.Host.ComputerName} created no VM {name}.");
+
+        // The backed-up UEFI variables before the first start (the vTPM's contents would need the import a restore does: the
+        // instant VM is defined around the presented disks, so a vTPM comes back new and empty, with a warning).
+        if (HyperVGuestStateTransfer.Usable(config, plan.FromComputer, host.Agent, name, log) is { } state)
+        {
+            await HyperVGuestStateTransfer.RestoreLoggedAsync(this, host.Agent, vmId, name, folder, state,
+                "an instant recovery creates the VM around the presented disks instead of importing the backed-up configuration (a full restore keeps them on hosts " +
+                "that hold the original's key protector guardian)", log, cancellationToken).ConfigureAwait(false);
+        }
+
+        return (vmId, defined.Warnings ?? []);
     }
 
     private async Task RemoveLeftoverVmAsync(HyperVInstantHost host, string name, string folder)

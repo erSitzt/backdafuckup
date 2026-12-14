@@ -251,7 +251,7 @@ public sealed partial class InstantRecoverySessionRunner
 
                 var artifact = await ledger.RecordAsync(HyperVArtifactKinds.InstantVm, string.Empty, proxy,
                     JsonSerializer.Serialize(new { host = host.Agent.Host.ComputerName, name = vm.Name }), cancellationToken).ConfigureAwait(false);
-                var (vmId, warnings) = await platform.CreateVmAsync(host, plan.Plan, vm.Name, ConfigFolder(vmFolder, vm.Name), numbers, recovery.ConnectNics, cancellationToken)
+                var (vmId, warnings) = await platform.CreateVmAsync(host, plan.Plan, vm.Name, ConfigFolder(vmFolder, vm.Name), numbers, recovery.ConnectNics, log, cancellationToken)
                     .ConfigureAwait(false);
                 await ledger.UpdateAsync(artifact, ArtifactState.Active, vmId, cancellationToken).ConfigureAwait(false);
                 foreach (var warning in warnings)

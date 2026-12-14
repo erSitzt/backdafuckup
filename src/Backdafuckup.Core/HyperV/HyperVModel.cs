@@ -118,6 +118,48 @@ public static class HyperVOps
 
     /// <summary>Ends the presentation of the instant recovery: logs out, stops its target, deletes its overlays (the VM is removed before).</summary>
     public const string InstantRemove = "instant-remove";
+
+    /// <summary>
+    /// The files of the recovery checkpoint <see cref="HyperVCommand.SnapshotId"/> that hold the VM's guest state, with
+    /// their sizes and SHA-256 (<see cref="HyperVResult.GuestState"/>): its configuration (<c>.vmcx</c>), guest state
+    /// (<c>.vmgs</c>: UEFI variables and vTPM) and runtime state (<c>.vmrs</c>). Spec 2026-12-14-1553, D (spike H6).
+    /// </summary>
+    public const string GuestState = "guest-state";
+
+    /// <summary>
+    /// Up to <see cref="HyperVGuestStateFiles.PieceBytes"/> bytes at <see cref="HyperVCommand.Offset"/> of the file
+    /// <see cref="HyperVCommand.Path"/> (<see cref="HyperVResult.Data"/>): only a <c>.vmcx</c>, <c>.vmgs</c> or <c>.vmrs</c>
+    /// file, opened read-only while Hyper-V may still use it. A file travels in pieces: an agent message is at most 1 MiB.
+    /// </summary>
+    public const string ReadFile = "read-file";
+
+    /// <summary>
+    /// Writes <see cref="HyperVCommand.Data"/> at <see cref="HyperVCommand.Offset"/> of a staged guest state file
+    /// (<see cref="HyperVGuestStateFiles.IsStaged"/>): offset 0 creates it (never an existing file), any other offset
+    /// appends at its end.
+    /// </summary>
+    public const string WriteFile = "write-file";
+
+    /// <summary>
+    /// The staged <c>.vmgs</c> at <see cref="HyperVCommand.Path"/> replaces the guest state file of
+    /// <see cref="HyperVCommand.VmId"/>, a new VM that is off and has no checkpoints, before its first start; with
+    /// <see cref="HyperVCommand.NewKeyProtector"/> the VM first gets a new local key protector and then its vTPM. The
+    /// staging folder is deleted afterwards.
+    /// </summary>
+    public const string RestoreGuestState = "restore-guest-state";
+
+    /// <summary>
+    /// A VM from the staged recovery checkpoint files at <see cref="HyperVCommand.Path"/> (its <c>.vmcx</c>), with a new id
+    /// and without the backed-up disks, then set up as <see cref="HyperVCommand.Define"/> says (its configuration goes into
+    /// <see cref="HyperVVmDefinition.Path"/> itself): <see cref="HyperVResult.VmId"/>. Its vTPM keeps its contents, which
+    /// only a host holding the original's key protector guardian can unwrap: a test start of a copy without disks decides,
+    /// and a refusal answers <see cref="HyperVResult.Refused"/> without creating the VM. The staging folder is deleted
+    /// afterwards.
+    /// </summary>
+    public const string ImportVm = "import-vm";
+
+    /// <summary>Deletes the staging folder <see cref="HyperVCommand.Path"/> (<see cref="HyperVGuestStateFiles.IsStagingFolder"/>); gone already is fine.</summary>
+    public const string DropStaging = "drop-staging";
 }
 
 /// <summary>The states <see cref="HyperVOps.SetState"/> takes.</summary>
@@ -157,8 +199,17 @@ public sealed record HyperVCommand
 
     public string? RctId { get; init; }
 
-    /// <summary>query-changes: the virtual size of the disk.</summary>
+    /// <summary>query-changes: the virtual size of the disk; read-file: how many bytes to read.</summary>
     public long? Length { get; init; }
+
+    /// <summary>read-file, write-file: where in the file.</summary>
+    public long? Offset { get; init; }
+
+    /// <summary>write-file: the bytes to write (base64 in JSON).</summary>
+    public byte[]? Data { get; init; }
+
+    /// <summary>restore-guest-state: give the VM a new local key protector and a new vTPM around the restored guest state.</summary>
+    public bool? NewKeyProtector { get; init; }
 
     /// <summary>checkpoint: 1 application-consistent (falls back to 2 when refused), 2 crash-consistent.</summary>
     public int? Consistency { get; init; }
@@ -203,6 +254,95 @@ public sealed record HyperVResult
 
     /// <summary>The instant-* operations: the instant recovery's disks and its move.</summary>
     public HyperVInstant? Instant { get; init; }
+
+    /// <summary>guest-state: the recovery checkpoint's files.</summary>
+    public HyperVGuestState? GuestState { get; init; }
+
+    /// <summary>read-file: the bytes read (base64 in JSON); fewer than asked at the end of the file.</summary>
+    public byte[]? Data { get; init; }
+
+    /// <summary>
+    /// import-vm: why the VM was not imported because the host cannot start it with the original's key protector (Hyper-V's
+    /// own message from the test start); null when it was imported.
+    /// </summary>
+    public string? Refused { get; init; }
+}
+
+/// <summary>
+/// The files of a recovery checkpoint that hold the VM's guest state (spike H6): <c>Snapshots\&lt;checkpoint id&gt;</c> with
+/// the extensions <c>.vmcx</c>, <c>.vmgs</c> and <c>.vmrs</c>, read read-only while the VM runs.
+/// </summary>
+/// <param name="Configuration">The checkpoint's configuration (<c>.vmcx</c>; with a vTPM it holds the key protector).</param>
+/// <param name="GuestState">The checkpoint's guest state file (<c>.vmgs</c>: UEFI variables and the vTPM's contents).</param>
+/// <param name="RuntimeState">The checkpoint's runtime state (<c>.vmrs</c>; small without memory), if it has one.</param>
+/// <param name="Tpm">The VM has a vTPM.</param>
+public sealed record HyperVGuestState(string Configuration, string GuestState, string? RuntimeState, bool Tpm)
+{
+    /// <summary>Each file with its size and SHA-256, as the agent's module read them.</summary>
+    public IReadOnlyList<HyperVHostFile>? Files { get; init; }
+}
+
+/// <summary>A file on a host, its size and its SHA-256 (lower-case hex).</summary>
+public sealed record HyperVHostFile(string Path, long SizeBytes, string Sha256);
+
+/// <summary>The answer of an import: the new VM and what Hyper-V warned about, or why the host refused to start it.</summary>
+public sealed record HyperVImported(string? VmId, IReadOnlyList<string> Warnings, string? Refused = null);
+
+/// <summary>
+/// The guest state files a host agent reads and writes (spec 2026-12-14-1553, D): which files, where staged files go,
+/// and the size of the pieces they travel in.
+/// </summary>
+public static class HyperVGuestStateFiles
+{
+    /// <summary>The prefix of a staging folder's name: the files a restore writes before Hyper-V imports or uses them.</summary>
+    public const string StagingPrefix = "backdafuckup-guest-state";
+
+    /// <summary>The folder in a staging folder that holds the files (as Hyper-V keeps a configuration).</summary>
+    public const string ConfigurationFolder = "Virtual Machines";
+
+    /// <summary>
+    /// The largest piece read-file answers and write-file takes: in base64 it stays well below an agent message (1 MiB).
+    /// </summary>
+    public const int PieceBytes = 512 * 1024;
+
+    /// <summary>The largest guest state file taken: a <c>.vmgs</c> is 4 MiB, a checkpoint's <c>.vmrs</c> without memory some KiB.</summary>
+    public const long MostBytes = 64L << 20;
+
+    private static readonly string[] Extensions = [".vmcx", ".vmgs", ".vmrs"];
+
+    /// <summary>Whether <paramref name="path"/> names a configuration, guest state or runtime state file.</summary>
+    public static bool IsGuestStateFile(string path)
+    {
+        var name = Leaf(path);
+        var dot = name.LastIndexOf('.');
+        return dot > 0 && Extensions.Contains(name[dot..], StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Whether <paramref name="path"/> is a staging folder (its name starts with <see cref="StagingPrefix"/>).</summary>
+    public static bool IsStagingFolder(string path) => Leaf(path).StartsWith(StagingPrefix, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether <paramref name="path"/> is a guest state file in the <see cref="ConfigurationFolder"/> of a staging folder.</summary>
+    public static bool IsStaged(string path) =>
+        IsGuestStateFile(path) && Parent(path) is { } folder && string.Equals(Leaf(folder), ConfigurationFolder, StringComparison.OrdinalIgnoreCase)
+        && Parent(folder) is { } staging && IsStagingFolder(staging);
+
+    /// <summary>The staging folder of a staged file; null for a file that is not staged.</summary>
+    public static string? StagingFolderOf(string path) => IsStaged(path) ? Parent(Parent(path)!) : null;
+
+    /// <summary>The file name of a path with either separator.</summary>
+    public static string Leaf(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        var trimmed = path.TrimEnd('\\', '/');
+        return trimmed[(trimmed.LastIndexOfAny(['\\', '/']) + 1)..];
+    }
+
+    private static string? Parent(string path)
+    {
+        var trimmed = path.TrimEnd('\\', '/');
+        var cut = trimmed.LastIndexOfAny(['\\', '/']);
+        return cut > 0 ? trimmed[..cut] : null;
+    }
 }
 
 /// <summary>An instant recovery on a host (spec 2026-12-13-2014, Task 8).</summary>

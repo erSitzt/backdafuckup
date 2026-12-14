@@ -257,6 +257,8 @@ internal sealed partial class HyperVRestoreSession : IVmRestoreSession
         var folder = _folders.Values.FirstOrDefault() ?? throw new InvalidOperationException($"No disk of {config.Vm.Name} was restored, so there is no folder for the VM.");
         var shared = _plan.DiskStorage.Values.Where(s => s.Length > 0).All(s => HyperVStorage.Parse(s).Host is null);
         var clustered = topology.Cluster is not null && shared;
+        // Secure Boot as backed up. Where no guest state comes back, the Secure Boot fallback of spec 2026-12-14-1553 (E,
+        // Task 7) decides here; the template of a Windows Server 2025 host holds the Windows UEFI CA 2023 already (spike H6).
         var definition = new HyperVVmDefinition(
             _plan.VmName, ConfigFolder(folder), config.Vm.Generation, config.Vm.ProcessorCount, config.Vm.MemoryBytes, config.Vm.SecureBoot, config.Vm.SecureBootTemplateId,
             disks, nics, clustered, config.Vm.Notes)
@@ -268,30 +270,61 @@ internal sealed partial class HyperVRestoreSession : IVmRestoreSession
             MemoryMaximumBytes = config.Vm.MemoryMaximumBytes,
         };
 
+        var guestState = HyperVGuestStateTransfer.Usable(config, _plan.Machine is not null, target, _plan.VmName, _log);
         _vmArtifact = await _ledger.RecordAsync(HyperVArtifactKinds.RestoredVm, string.Empty, target.ProxyId.ToString("D"),
             HyperVHypervisorSession.Json(new { host = target.Host.ComputerName, name = _plan.VmName }), cancellationToken).ConfigureAwait(false);
         string id;
         IReadOnlyList<string> warnings;
-        try
+        string? lostTpm = null;
+        (string Id, IReadOnlyList<string> Warnings)? imported = null;
+        if (guestState is { HasVtpm: true })
         {
-            var defined = await _owner.RunAsync(target, new HyperVCommand { Op = HyperVOps.DefineVm, Define = definition }, cancellationToken).ConfigureAwait(false);
-            id = defined.VmId ?? throw new InvalidDataException($"The host agent on {target.Host.ComputerName} created no VM {_plan.VmName}.");
-            warnings = defined.Warnings ?? [];
+            // A vTPM keeps its contents only with the VM's own configuration: the checkpoint's files are imported (spike H6).
+            (imported, lostTpm) = HyperVGuestStateTransfer.ImportFiles(guestState) is null
+                ? (null, "the restore point holds only its guest state file, not the configuration its vTPM needs")
+                : await ImportAsync(target, definition with { Path = folder }, folder, guestState, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+
+        if (imported is { } done)
         {
-            // The host may have created the VM before the failure (its answer lost on the way): found by its name in this
-            // restore's folder, it is removed with the disks.
-            _vmId = await LeftoverVmAsync(target, folder).ConfigureAwait(false);
-            throw;
+            (id, warnings) = done;
+        }
+        else
+        {
+            try
+            {
+                var defined = await _owner.RunAsync(target, new HyperVCommand { Op = HyperVOps.DefineVm, Define = definition }, cancellationToken).ConfigureAwait(false);
+                id = defined.VmId ?? throw new InvalidDataException($"The host agent on {target.Host.ComputerName} created no VM {_plan.VmName}.");
+                warnings = defined.Warnings ?? [];
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                // The host may have created the VM before the failure (its answer lost on the way): found by its name in this
+                // restore's folder, it is removed with the disks.
+                _vmId = await LeftoverVmAsync(target, folder).ConfigureAwait(false);
+                throw;
+            }
         }
 
         _vmId = id;
         await _ledger.UpdateAsync(_vmArtifact.Value, ArtifactState.Active, id, cancellationToken).ConfigureAwait(false);
         var created = await _owner.FindVmAsync(id, cancellationToken).ConfigureAwait(false);
+        var from = imported is not null ? $"by importing the configuration of {config.Vm.Name}'s recovery checkpoint from the backup (with a new VM id)"
+            : _plan.Machine is null ? $"from the backed-up configuration of {config.Vm.Name}" : $"from the facts of the computer {config.Vm.Name}";
         _log.Info($"Created VM '{_plan.VmName}' ({HyperVHypervisorSession.NativeId(id)}, generation {config.Vm.Generation}, BIOS GUID {HyperVHypervisorSession.NativeId(created?.Vm.BiosGuid)}) " +
-                  $"on {target.Host.ComputerName} from {(_plan.Machine is null ? "the backed-up configuration of" : "the facts of the computer")} {config.Vm.Name}" +
+                  $"on {target.Host.ComputerName} {from}" +
                   $"{(clustered ? $", as a highly available role of cluster {topology.Cluster!.Name}" : string.Empty)}; its files are in {folder}.");
+        if (imported is not null)
+        {
+            _log.Info($"The vTPM of {_plan.VmName} keeps its contents (the original's key protector unwraps on {target.Host.ComputerName}), and its UEFI variables " +
+                      $"(Secure Boot keys, boot entries) are restored. It starts only on hosts that hold the original's key protector guardian" +
+                      $"{(clustered ? "; a failover or live migration needs that guardian on every node of the cluster" : string.Empty)}.");
+        }
+        else if (guestState is not null)
+        {
+            await HyperVGuestStateTransfer.RestoreLoggedAsync(_owner, target, id, _plan.VmName, folder, guestState, lostTpm, _log, cancellationToken).ConfigureAwait(false);
+        }
+
         foreach (var warning in warnings)
         {
             // The cluster's own check of the new role (an unconnected NIC, a switch missing on another node): it says what to look at, the VM is there.

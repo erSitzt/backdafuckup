@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Security.Cryptography;
+using System.Text.Json;
 using Backdafuckup.Core.HyperV;
 using Backdafuckup.Proxy.HyperV;
 using Backdafuckup.Vhdx;
@@ -208,7 +210,8 @@ public sealed class FakeHyperVHost : IHyperVHost
                 disks.Add(new HyperVFrozenDisk(disk.Key, [frozen], disk.Size, disk.DiskId.ToString("D"), true, disk.RctId(disk.Generation)));
             }
 
-            _snapshots[snapshotId] = new FakeSnapshot(snapshotId, vm, name, disks);
+            var configuration = vm.Configuration();
+            _snapshots[snapshotId] = new FakeSnapshot(snapshotId, vm, name, disks, WriteGuestStateFiles(vm, snapshotId, configuration), configuration);
             return Task.FromResult(new HyperVCheckpoint(snapshotId, consistency, warning, disks));
         }
     }
@@ -309,10 +312,17 @@ public sealed class FakeHyperVHost : IHyperVHost
     /// <summary>What define-vm warns about for a clustered VM (as Add-ClusterVirtualMachineRole does).</summary>
     public List<string> ClusterRoleWarnings { get; } = [];
 
-    public async Task<(string Id, IReadOnlyList<string> Warnings)> DefineVmAsync(HyperVVmDefinition definition, CancellationToken cancellationToken)
+    public Task<(string Id, IReadOnlyList<string> Warnings)> DefineVmAsync(HyperVVmDefinition definition, CancellationToken cancellationToken)
     {
         Fail(HyperVOps.DefineVm);
         Calls.Enqueue($"define {definition.Name}");
+        return CreateVmAsync(definition, HyperVOps.DefineVm, cancellationToken, null);
+    }
+
+    /// <summary>A VM as the definition says (define-vm), or one imported from a checkpoint's files that <paramref name="imported"/> fills in.</summary>
+    private async Task<(string Id, IReadOnlyList<string> Warnings)> CreateVmAsync(
+        HyperVVmDefinition definition, string op, CancellationToken cancellationToken, Action<FakeVm>? imported)
+    {
         var id = Guid.NewGuid().ToString("D").ToUpperInvariant();
         var vm = new FakeVm(id, definition.Name, definition.Path)
         {
@@ -327,6 +337,7 @@ public sealed class FakeHyperVHost : IHyperVHost
             Defined = definition,
             BiosGuid = definition.BiosGuid?.ToUpperInvariant() ?? Guid.NewGuid().ToString("D").ToUpperInvariant(),
         };
+        imported?.Invoke(vm);
         foreach (var d in definition.Disks)
         {
             if (d.DiskNumber is { } number)
@@ -376,7 +387,7 @@ public sealed class FakeHyperVHost : IHyperVHost
             }
         }
 
-        if (FailAfterNext.TryRemove(HyperVOps.DefineVm, out var lost))
+        if (FailAfterNext.TryRemove(op, out var lost))
         {
             throw lost;
         }
@@ -400,7 +411,13 @@ public sealed class FakeHyperVHost : IHyperVHost
             switch (state)
             {
                 case HyperVStates.Start:
+                    if (vm.Tpm && !vm.Owner.Unwraps(vm.KeyProtector))
+                    {
+                        throw new InvalidOperationException($"'{vm.Name}' failed to start. {UnwrapRefusal}");
+                    }
+
                     vm.State = "running";
+                    vm.Starts++;
                     break;
                 case HyperVStates.Shutdown or HyperVStates.TurnOff:
                     vm.State = "off";
@@ -473,7 +490,8 @@ public sealed class FakeHyperVHost : IHyperVHost
             }
 
             vm.Checkpoints[snapshotId] = name;
-            _snapshots[snapshotId] = new FakeSnapshot(snapshotId, vm, name, disks);
+            // A standard checkpoint: its guest state files are of no interest here.
+            _snapshots[snapshotId] = new FakeSnapshot(snapshotId, vm, name, disks, [], vm.Configuration());
             return Task.FromResult(new HyperVCheckpoint(snapshotId, 2, null, disks));
         }
     }
@@ -700,6 +718,115 @@ public sealed class FakeHyperVHost : IHyperVHost
             vmDisk.Frozen.Remove(disk.Chain[0]);
             File.Delete(disk.Chain[0]);
         }
+
+        foreach (var file in snapshot.Files)
+        {
+            File.Delete(file);
+        }
+
+        var folder = Path.Combine(snapshot.Vm.Folder, "Snapshots");
+        if (Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any())
+        {
+            Directory.Delete(folder);
+        }
+    }
+
+    /// <summary>
+    /// What a recovery checkpoint keeps of the VM's guest state, as on a real host (spike H6): <c>Snapshots\&lt;id&gt;</c>
+    /// .vmcx (here the VM's settings as JSON, with its vTPM's key protector and endorsement key), .vmgs (its guest state)
+    /// and .vmrs.
+    /// </summary>
+    private static IReadOnlyList<string> WriteGuestStateFiles(FakeVm vm, string snapshotId, FakeVmConfiguration configuration)
+    {
+        var folder = Path.Combine(vm.Folder, "Snapshots");
+        Directory.CreateDirectory(folder);
+        var name = Path.Combine(folder, snapshotId["Microsoft:".Length..]);
+        File.WriteAllBytes(name + ".vmcx", JsonSerializer.SerializeToUtf8Bytes(configuration));
+        File.WriteAllBytes(name + ".vmgs", vm.GuestState);
+        File.WriteAllBytes(name + ".vmrs", vm.RuntimeState);
+        return [name + ".vmcx", name + ".vmgs", name + ".vmrs"];
+    }
+
+    /// <summary>The local guardian of this host: a vTPM whose key protector it wraps starts here.</summary>
+    public string LocalGuardian => $"local guardian of {ComputerName}";
+
+    /// <summary>
+    /// The guardians whose key protectors this host unwraps: its own, and those whose certificates it was given (hosts that
+    /// share the guardian of another).
+    /// </summary>
+    public HashSet<string> Guardians { get; } = new(StringComparer.Ordinal);
+
+    private bool Unwraps(string? keyProtector) => keyProtector is not null && (keyProtector == LocalGuardian || Guardians.Contains(keyProtector));
+
+    public Task<HyperVGuestState> GuestStateAsync(string snapshotId, CancellationToken cancellationToken)
+    {
+        Fail(HyperVOps.GuestState);
+        Calls.Enqueue($"guest-state {snapshotId}");
+        lock (_gate)
+        {
+            var snapshot = _snapshots.TryGetValue(snapshotId, out var s) && s.Files.Count == 3 ? s : throw new InvalidOperationException($"No recovery checkpoint {snapshotId} on {ComputerName}.");
+            return Task.FromResult(new HyperVGuestState(snapshot.Files[0], snapshot.Files[1], snapshot.Files[2], snapshot.Configuration.Tpm));
+        }
+    }
+
+    public Task RestoreGuestStateAsync(string vmId, string stagedFile, bool newKeyProtector, CancellationToken cancellationToken)
+    {
+        Fail(HyperVOps.RestoreGuestState);
+        Calls.Enqueue($"restore-guest-state {vmId}{(newKeyProtector ? " new-key-protector" : string.Empty)}");
+        var content = File.ReadAllBytes(stagedFile);
+        lock (_gate)
+        {
+            var vm = Vm(vmId);
+            if (vm.State != "off" || vm.Starts > 0 || vm.Generation != 2)
+            {
+                throw new InvalidOperationException($"{vm.Name} is {vm.State} (started {vm.Starts} times, generation {vm.Generation}); its guest state file is replaced only before its first start.");
+            }
+
+            vm.GuestState = content;
+            if (newKeyProtector)
+            {
+                vm.KeyProtector = LocalGuardian;
+                vm.Tpm = true;
+                vm.EndorsementKey = Guid.NewGuid().ToString("N");
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>The message a host without the original's guardian gives when the VM starts (spike H6, G).</summary>
+    public const string UnwrapRefusal = "The key protector could not be unwrapped. Details are included in the HostGuardianService-Client event log.";
+
+    public async Task<HyperVImported> ImportVmAsync(string stagedConfiguration, HyperVVmDefinition definition, CancellationToken cancellationToken)
+    {
+        Fail(HyperVOps.ImportVm);
+        var configuration = JsonSerializer.Deserialize<FakeVmConfiguration>(await File.ReadAllBytesAsync(stagedConfiguration, cancellationToken).ConfigureAwait(false))
+                            ?? throw new InvalidDataException($"{stagedConfiguration} is empty.");
+        var vmgs = Path.ChangeExtension(stagedConfiguration, ".vmgs");
+        if (!File.Exists(vmgs) || !File.Exists(Path.ChangeExtension(stagedConfiguration, ".vmrs")))
+        {
+            throw new InvalidOperationException($"Compare-VM: the guest state or runtime state file of {stagedConfiguration} is missing.");
+        }
+
+        // The test start of a copy without disks: the key protector unwraps only where its guardian is.
+        if (configuration.Tpm && !Unwraps(configuration.KeyProtector))
+        {
+            Calls.Enqueue($"import-refused {definition.Name}");
+            return new HyperVImported(null, [], $"'{configuration.Name} (key protector test)' failed to start. {UnwrapRefusal}");
+        }
+
+        Calls.Enqueue($"import {definition.Name}");
+        var guestState = await File.ReadAllBytesAsync(vmgs, cancellationToken).ConfigureAwait(false);
+        var (id, warnings) = await CreateVmAsync(definition, HyperVOps.ImportVm, cancellationToken, vm =>
+        {
+            vm.Imported = true;
+            vm.GuestState = guestState;
+            vm.Tpm = configuration.Tpm;
+            vm.KeyProtector = configuration.KeyProtector;
+            vm.EndorsementKey = configuration.EndorsementKey;
+            vm.SecureBoot = definition.SecureBoot && configuration.SecureBoot;
+        }).ConfigureAwait(false);
+        return new HyperVImported(id, warnings);
     }
 
     private void Fail(string op)
@@ -710,8 +837,12 @@ public sealed class FakeHyperVHost : IHyperVHost
         }
     }
 
-    private sealed record FakeSnapshot(string Id, FakeVm Vm, string Name, IReadOnlyList<HyperVFrozenDisk> Disks);
+    /// <param name="Files">Its guest state files: .vmcx, .vmgs, .vmrs.</param>
+    private sealed record FakeSnapshot(string Id, FakeVm Vm, string Name, IReadOnlyList<HyperVFrozenDisk> Disks, IReadOnlyList<string> Files, FakeVmConfiguration Configuration);
 }
+
+/// <summary>A fake VM's configuration file (.vmcx) as JSON: what an import takes from it, the vTPM's key protector and endorsement key with it.</summary>
+public sealed record FakeVmConfiguration(string Name, int Generation, int ProcessorCount, long MemoryBytes, bool SecureBoot, bool Tpm, string? KeyProtector, string? EndorsementKey);
 
 /// <summary>A reference point of a fake VM; <paramref name="Created"/> null: a host that does not tell.</summary>
 public sealed record FakeReferencePoint(string Id, string Name, IReadOnlyList<string> RctIds, DateTimeOffset? Created = null);
@@ -745,8 +876,40 @@ public sealed class FakeVm(string id, string name, string folder)
 
     public string? Notes { get; set; }
 
-    /// <summary>What a define-vm asked for (null for VMs added by the test).</summary>
+    /// <summary>What a define-vm or import-vm asked for (null for VMs added by the test).</summary>
     public HyperVVmDefinition? Defined { get; init; }
+
+    /// <summary>Created by import-vm from a checkpoint's files (not by define-vm).</summary>
+    public bool Imported { get; set; }
+
+    /// <summary>How often it was started (a guest state file is replaced only before the first start).</summary>
+    public int Starts { get; set; }
+
+    /// <summary>Its guest state file (.vmgs: UEFI variables and the vTPM's contents); random for each VM, as two VMs' differ.</summary>
+    public byte[] GuestState { get; set; } = RandomNumberGenerator.GetBytes(HyperVGuestStateFiles.PieceBytes + 4096);
+
+    /// <summary>What a checkpoint keeps as its runtime state (.vmrs; small without memory).</summary>
+    public byte[] RuntimeState { get; set; } = RandomNumberGenerator.GetBytes(4096);
+
+    /// <summary>The VM has a vTPM, sealed by <see cref="KeyProtector"/>.</summary>
+    public bool Tpm { get; set; }
+
+    /// <summary>The guardian whose key protector seals the vTPM (<see cref="FakeHyperVHost.LocalGuardian"/> of the host that made it).</summary>
+    public string? KeyProtector { get; set; }
+
+    /// <summary>The vTPM's endorsement key: it stays only when its contents come back.</summary>
+    public string? EndorsementKey { get; set; }
+
+    /// <summary>Gives the VM a vTPM with a new key protector of its host.</summary>
+    public void EnableTpm()
+    {
+        Tpm = true;
+        KeyProtector = Owner.LocalGuardian;
+        EndorsementKey = Guid.NewGuid().ToString("N");
+    }
+
+    /// <summary>What its configuration file (.vmcx) holds of it in the fake.</summary>
+    public FakeVmConfiguration Configuration() => new(Name, Generation, ProcessorCount, MemoryBytes, SecureBoot, Tpm, KeyProtector, EndorsementKey);
 
     public List<FakeVmDisk> Disks { get; } = [];
 

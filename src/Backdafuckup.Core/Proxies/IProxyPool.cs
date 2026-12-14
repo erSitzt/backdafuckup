@@ -52,6 +52,13 @@ public static class ProxyCapabilities
     /// </summary>
     public const string HyperVVhdx = "hyperv-vhdx-v1";
 
+    /// <summary>
+    /// A Hyper-V host agent that reads a recovery checkpoint's guest state files (UEFI variables, vTPM) and restores them
+    /// into a new VM, or imports the VM from them to keep its vTPM (spec 2026-12-14-1553, D): the operations
+    /// <see cref="HyperV.HyperVOps.GuestState"/> to <see cref="HyperV.HyperVOps.DropStaging"/>.
+    /// </summary>
+    public const string HyperVGuestState = "hyperv-guest-state-v1";
+
     /// <summary>Can make a blank LUN of a target into a repository disk (iSCSI login at boot, file system, mount; spec 2026-11-24-1246, stage 2).</summary>
     public const string RepositoryDisks = "repository-disks-v1";
 

@@ -41,6 +41,38 @@ public sealed class HyperVVmConfigTests
         Assert.Equal(new VmFirmwareSummary(VmFirmwareKinds.HyperVVmgs, 1 << 20, false, true, null), firmware.Summary());
     }
 
+    [Fact]
+    public void The_checkpoints_configuration_and_runtime_state_travel_with_the_guest_state_under_their_names()
+    {
+        var vmgs = new byte[4096];
+        new Random(7).NextBytes(vmgs);
+        var vmcx = "{\"configuration\":1}"u8.ToArray();
+        var vmrs = new byte[] { 1, 2, 3 };
+        const string id = "6C1E8A2B-2D4F-4E3A-9C1B-7A0D5E4F3B21";
+        var state = new VmFirmwareState
+        {
+            Kind = VmFirmwareKinds.HyperVVmgs, Content = vmgs, ContentName = $"{id}.vmgs", HasVtpm = true,
+            Files = new Dictionary<string, byte[]> { [$"{id}.vmcx"] = vmcx, [$"{id}.vmrs"] = vmrs },
+        };
+
+        var read = JsonSerializer.Deserialize<HyperVVmConfig>(JsonSerializer.SerializeToUtf8Bytes(new HyperVVmConfig(Vm(), "hv01", null, state)))!.FirmwareState!;
+
+        Assert.Equal(vmgs, read.Content);
+        Assert.Equal($"{id}.vmgs", read.ContentName);
+        Assert.Equal([$"{id}.vmcx", $"{id}.vmrs"], read.Files!.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(vmcx, read.Files[$"{id}.vmcx"]);
+        Assert.Equal(vmrs, read.Files[$"{id}.vmrs"]);
+        // The summary counts the guest state file only: the companions are a few KB.
+        Assert.Equal(4096, read.Summary().SizeBytes);
+        // The logged form names the files, not their bytes.
+        Assert.Contains($"Files = [{id}.vmcx (19 bytes), {id}.vmrs (3 bytes)]", state.ToString(), StringComparison.Ordinal);
+
+        // Everything an import needs, by name; without the configuration there is nothing to import.
+        Assert.Equal([$"{id}.vmcx", $"{id}.vmgs", $"{id}.vmrs"], HyperVGuestStateTransfer.ImportFiles(read)!.Keys.Order(StringComparer.Ordinal));
+        Assert.Null(HyperVGuestStateTransfer.ImportFiles(read with { Files = new Dictionary<string, byte[]> { [$"{id}.vmrs"] = vmrs } }));
+        Assert.Null(HyperVGuestStateTransfer.ImportFiles(read with { Files = null }));
+    }
+
     private static HyperVVm Vm() => new(
         "0f0e0d0c-0b0a-4909-8807-060504030201", "app01", "running", 2, "12.0", 2, 4L << 30, false, true, "1734c6e8-3154-4dda-ba5f-a874cc483422", null,
         @"C:\ClusterStorage\Volume1\app01", true, "hv01", true,

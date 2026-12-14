@@ -204,7 +204,9 @@ internal sealed class HyperVBackupSession : IVmBackupSession
             var untracked = checkpoint.Disks.Where(d => !choice.Excluded.Contains(d.Key) && d is { Tracking: false } or { RctId: null }).Select(d => FileName(d.Chain[0])).ToList();
             log.Info($"Recovery checkpoint of {vm.Name} on {host} created in {seconds} s: {disks.Count} disk(s) in {string.Join(", ", stores)}" +
                      (untracked.Count > 0 ? $"; change tracking (RCT) is off for {string.Join(", ", untracked)}, which are read in full." : "."));
-            var metadata = new VmMetadataBlob(HyperVArtifactKinds.MetadataFormat, JsonSerializer.SerializeToUtf8Bytes(new HyperVVmConfig(vm, host, agent.Host.Cluster?.Name)));
+            var (firmware, firmwareWarned) = await CaptureFirmwareAsync(owner, agent, vm, checkpoint.SnapshotId, log, cancellationToken).ConfigureAwait(false);
+            warned |= firmwareWarned;
+            var metadata = new VmMetadataBlob(HyperVArtifactKinds.MetadataFormat, JsonSerializer.SerializeToUtf8Bytes(new HyperVVmConfig(vm, host, agent.Host.Cluster?.Name, firmware)));
             var descriptor = new VmDescriptor
             {
                 VmId = HyperVHypervisorSession.NativeId(vm.Id),
@@ -214,6 +216,8 @@ internal sealed class HyperVBackupSession : IVmBackupSession
                 MemoryBytes = vm.MemoryBytes,
                 Firmware = vm.Generation == 2 ? "uefi" : "bios",
                 SecureBoot = vm.SecureBoot,
+                HasVtpm = firmware?.HasVtpm ?? false,
+                FirmwareState = firmware?.Summary(),
                 Nics = [.. vm.Nics.Select((n, i) => new VmNic(HyperVHypervisorSession.NicDevice(vm.Nics, i), n.Mac, n.SwitchName ?? string.Empty, n.SwitchName ?? string.Empty, 1500))],
             };
             var facts = new SnapshotFacts(watch.Elapsed, TimeSpan.Zero, disks.Count, stores, null) { DisksAtOnce = true };
@@ -419,6 +423,44 @@ internal sealed class HyperVBackupSession : IVmBackupSession
         catch (Exception ex) when (ex is IOException or TimeoutException or InvalidOperationException)
         {
             log.Warning($"The recovery checkpoint {snapshotId} of {vmName} on {agent.Host.ComputerName} could not be removed ({ex.Message}); it is removed when the server cleans up.");
+        }
+    }
+
+    /// <summary>
+    /// The VM's guest state from the files of its recovery checkpoint (spec 2026-12-14-1553, D): the UEFI variables (Secure
+    /// Boot keys, boot entries) and the vTPM, with the configuration a restore imports to keep the vTPM. Generation 1 VMs
+    /// have no UEFI variables. A read that fails is a warning (<c>true</c>), never a failed backup.
+    /// </summary>
+    private static async Task<(VmFirmwareState? State, bool Warned)> CaptureFirmwareAsync(
+        HyperVHypervisorSession owner, HyperVHostAgent agent, HyperVVm vm, string snapshotId, IOperationLog log, CancellationToken cancellationToken)
+    {
+        var host = agent.Host.ComputerName;
+        if (vm.Generation != 2)
+        {
+            return (null, false);
+        }
+
+        if (!agent.Can(ProxyCapabilities.HyperVGuestState))
+        {
+            log.Info($"The host agent on {host} cannot read guest state files (it does not offer {ProxyCapabilities.HyperVGuestState}; an older version?), " +
+                     $"so the UEFI variables of {vm.Name} are not saved; a restore creates the VM with fresh ones. The agent updates itself from this server.");
+            return (null, false);
+        }
+
+        try
+        {
+            var state = await HyperVGuestStateTransfer.CaptureAsync(owner, agent, snapshotId, cancellationToken).ConfigureAwait(false);
+            var companions = (state.Files ?? new Dictionary<string, byte[]>()).Select(f => $"{f.Key} ({HyperVGuestStateTransfer.Size(f.Value.LongLength)})").ToList();
+            log.Info($"UEFI variables (Secure Boot keys, boot entries){(state.HasVtpm ? " and vTPM" : string.Empty)} of {vm.Name} saved from its recovery checkpoint on {host}: " +
+                     $"its guest state file {state.ContentName} ({HyperVGuestStateTransfer.Size(state.Content.LongLength)})" +
+                     (companions.Count > 0 ? $", with its configuration and runtime state {string.Join(", ", companions)}." : "."));
+            return (state, false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            log.Warning($"The UEFI variables (Secure Boot keys, boot entries) and vTPM of {vm.Name} could not be read from its recovery checkpoint on {host}: {ex.Message} " +
+                        "The disks are backed up all the same; a restore of this restore point creates the VM with fresh UEFI variables and without the vTPM's contents.");
+            return (null, true);
         }
     }
 

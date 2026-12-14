@@ -165,7 +165,7 @@ public sealed class ProxyAgentClient(
                 .. repositories is { CanListen: true } ? [ProxyAgentProtocol.CapabilityAgentUpload] : Array.Empty<string>(),
                 .. disks is not null ? [ProxyAgentProtocol.CapabilityRepositoryDisks] : Array.Empty<string>(),
                 .. tape is not null && tapeIscsi is not null and not UnsupportedTapeIscsi ? [ProxyAgentProtocol.CapabilityTapeIscsi] : Array.Empty<string>(),
-                .. hyperVHost is not null ? [ProxyAgentProtocol.CapabilityHyperV] : Array.Empty<string>(),
+                .. hyperVHost is not null ? [ProxyAgentProtocol.CapabilityHyperV, ProxyAgentProtocol.CapabilityHyperVGuestState] : Array.Empty<string>(),
                 // Its checkpoints' VHDX files, read here into a repository (this one's, or another proxy's through the data port).
                 .. hyperVHost is not null && repositories?.Host.ReadsSources == true ? [ProxyAgentProtocol.CapabilityHyperVVhdx] : Array.Empty<string>(),
             ],

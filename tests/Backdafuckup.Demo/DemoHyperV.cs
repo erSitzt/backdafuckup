@@ -195,4 +195,12 @@ internal sealed class DemoHyperVHost(FakeHyperVHost fake, DemoHyperVCluster clus
     public Task<IReadOnlyList<string>> SwapToVhdxAsync(
         string vmId, IReadOnlyList<(int DiskNumber, string Path)> disks, bool clustered, string configurationFolder, CancellationToken cancellationToken) =>
         fake.SwapToVhdxAsync(vmId, disks, clustered, configurationFolder, cancellationToken);
+
+    public Task<HyperVGuestState> GuestStateAsync(string snapshotId, CancellationToken cancellationToken) => fake.GuestStateAsync(snapshotId, cancellationToken);
+
+    public Task RestoreGuestStateAsync(string vmId, string stagedFile, bool newKeyProtector, CancellationToken cancellationToken) =>
+        fake.RestoreGuestStateAsync(vmId, stagedFile, newKeyProtector, cancellationToken);
+
+    public Task<HyperVImported> ImportVmAsync(string stagedConfiguration, HyperVVmDefinition definition, CancellationToken cancellationToken) =>
+        fake.ImportVmAsync(stagedConfiguration, definition, cancellationToken);
 }

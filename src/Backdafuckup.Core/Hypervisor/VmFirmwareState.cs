@@ -30,6 +30,19 @@ public sealed record VmFirmwareState
     /// <summary>The file or store as the platform handed it out (base64 in JSON); ciphertext when <see cref="Encrypted"/>.</summary>
     public required byte[] Content { get; init; }
 
+    /// <summary>
+    /// The name of the file <see cref="Content"/> was read from, where other files find it by that name (Hyper-V: the
+    /// recovery checkpoint's <c>&lt;checkpoint id&gt;.vmgs</c>, which its <c>.vmcx</c> names); null otherwise.
+    /// </summary>
+    public string? ContentName { get; init; }
+
+    /// <summary>
+    /// Further files that belong with <see cref="Content"/>, by file name (base64 in JSON); null when there are none.
+    /// Hyper-V: the recovery checkpoint's configuration (<c>.vmcx</c>) and runtime state (<c>.vmrs</c>), which a restore
+    /// imports to bring a vTPM back with its contents.
+    /// </summary>
+    public IReadOnlyDictionary<string, byte[]>? Files { get; init; }
+
     /// <summary>The platform encrypted <see cref="Content"/> (vSphere: an encrypted VM home); only the original key opens it.</summary>
     public bool Encrypted { get; init; }
 
@@ -53,10 +66,20 @@ public sealed record VmFirmwareState
     /// <summary>The short form without the content, for the restore point's description (<see cref="VmDescriptor.FirmwareState"/>).</summary>
     public VmFirmwareSummary Summary() => new(Kind, Content.LongLength, Encrypted, HasVtpm, KeyProviderId);
 
-    /// <summary>Kind, size and flags only: neither the content, the key id nor the <c>.vmx</c> lines end up in a log.</summary>
+    /// <summary>Kind, size, flags and file names only: neither the content, the key id nor the <c>.vmx</c> lines end up in a log.</summary>
     private bool PrintMembers(StringBuilder builder)
     {
         builder.Append($"Kind = {Kind}, SizeBytes = {Content.LongLength}, Encrypted = {Encrypted}, HasVtpm = {HasVtpm}, KeyProviderId = {KeyProviderId}");
+        if (ContentName is not null)
+        {
+            builder.Append($", ContentName = {ContentName}");
+        }
+
+        if (Files is { Count: > 0 })
+        {
+            builder.Append($", Files = [{string.Join(", ", Files.Select(f => $"{f.Key} ({f.Value.LongLength} bytes)"))}]");
+        }
+
         return true;
     }
 }

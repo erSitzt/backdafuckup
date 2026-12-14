@@ -297,4 +297,231 @@ public sealed class HyperVHostTests
         await Assert.ThrowsAnyAsync<Exception>(() => host.ResetTrackingAsync("vm-1", @"D:\other.vhdx", Ct));
         Assert.Single(disks.Resets);
     }
+
+    [Fact]
+    public async Task A_checkpoints_guest_state_files_are_named_by_the_host_and_read_read_only_in_pieces_while_hyperv_holds_them()
+    {
+        var folder = Directory.CreateTempSubdirectory("hv-gs-read-").FullName;
+        try
+        {
+            const string id = "6C1E8A2B-2D4F-4E3A-9C1B-7A0D5E4F3B21";
+            var snapshots = Directory.CreateDirectory(Path.Combine(folder, "app01", "Snapshots")).FullName;
+            var vmgs = new byte[(512 * 1024) + 100];
+            new Random(3).NextBytes(vmgs);
+            await File.WriteAllBytesAsync(Path.Combine(snapshots, $"{id}.vmgs"), vmgs, Ct);
+            await File.WriteAllTextAsync(Path.Combine(snapshots, $"{id}.vmcx"), "configuration", Ct);
+            var shell = new FakePowerShell().On("$snap.GuestStateFile", JsonSerializer.Serialize(new
+            {
+                Configuration = Path.Combine(snapshots, $"{id}.vmcx"), GuestState = Path.Combine(snapshots, $"{id}.vmgs"), RuntimeState = (string?)null, Tpm = true,
+            }));
+            var host = new WindowsHyperVHost(shell.Runner, new FakeVirtualDisks(), _ => { });
+
+            var state = (await HyperVModule.RunAsync(host, new HyperVCommand { Op = HyperVOps.GuestState, SnapshotId = $"Microsoft:{id}" }, Ct)).GuestState!;
+
+            Assert.Contains($"$SnapshotId = 'Microsoft:{id}'", shell.Scripts[0], StringComparison.Ordinal);
+            Assert.True(state.Tpm);
+            Assert.Null(state.RuntimeState);
+            Assert.Equal([(13L, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData("configuration"u8))), (vmgs.Length, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(vmgs)))],
+                state.Files!.Select(f => (f.SizeBytes, f.Sha256)));
+
+            // Hyper-V keeps its files open for writing: the agent reads beside it and never writes.
+            await using (new FileStream(state.GuestState, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+            {
+                var first = (await HyperVModule.RunAsync(host, new HyperVCommand { Op = HyperVOps.ReadFile, Path = state.GuestState, Offset = 0, Length = 512 * 1024 }, Ct)).Data!;
+                var last = (await HyperVModule.RunAsync(host, new HyperVCommand { Op = HyperVOps.ReadFile, Path = state.GuestState, Offset = 512 * 1024, Length = 512 * 1024 }, Ct)).Data!;
+                Assert.Equal(vmgs, first.Concat(last).ToArray());
+            }
+
+            // Only guest state files by their full path, and pieces of at most 512 KiB.
+            await File.WriteAllTextAsync(Path.Combine(folder, "app01", "app01.vhdx"), "disk", Ct);
+            HyperVCommand[] refused =
+            [
+                new() { Op = HyperVOps.ReadFile, Path = Path.Combine(folder, "app01", "app01.vhdx"), Offset = 0, Length = 4 },
+                new() { Op = HyperVOps.ReadFile, Path = Path.Combine("app01", "Snapshots", $"{id}.vmgs"), Offset = 0, Length = 4 },
+                new() { Op = HyperVOps.ReadFile, Path = Path.Combine(snapshots, "..", "Snapshots", $"{id}.vmgs"), Offset = 0, Length = 4 },
+                new() { Op = HyperVOps.ReadFile, Path = state.GuestState, Offset = 0, Length = (512 * 1024) + 1 },
+            ];
+            foreach (var command in refused)
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(() => HyperVModule.RunAsync(host, command, Ct));
+            }
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Guest_state_files_are_staged_only_as_new_files_of_a_staging_folder_piece_after_piece_and_only_staging_folders_are_dropped()
+    {
+        var folder = Directory.CreateTempSubdirectory("hv-gs-stage-").FullName;
+        try
+        {
+            var host = new WindowsHyperVHost(new FakePowerShell().Runner, new FakeVirtualDisks(), _ => { });
+            var staging = Path.Combine(folder, "backdafuckup-guest-state-0a1b2c3d4e5f");
+            var file = Path.Combine(staging, "Virtual Machines", "6C1E8A2B-2D4F-4E3A-9C1B-7A0D5E4F3B21.vmgs");
+            Task Write(string path, long offset, byte[] data) =>
+                HyperVModule.RunAsync(host, new HyperVCommand { Op = HyperVOps.WriteFile, Path = path, Offset = offset, Data = data }, Ct);
+
+            await Write(file, 0, [1, 2, 3]);
+            await Write(file, 3, [4, 5]);
+            Assert.Equal([1, 2, 3, 4, 5], await File.ReadAllBytesAsync(file, Ct));
+
+            // A file is never replaced, and a piece sent twice or one missing fails.
+            await Assert.ThrowsAsync<IOException>(() => Write(file, 0, [9]));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Write(file, 3, [9]));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Write(file, 7, [9]));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Write(file, 5, new byte[(512 * 1024) + 1]));
+            Assert.Equal([1, 2, 3, 4, 5], await File.ReadAllBytesAsync(file, Ct));
+
+            // Nowhere but in "Virtual Machines" of a staging folder, and only guest state files.
+            foreach (var elsewhere in new[]
+                     {
+                         Path.Combine(folder, "x.vmgs"), Path.Combine(folder, "Virtual Machines", "x.vmgs"), Path.Combine(staging, "x.vmgs"),
+                         Path.Combine(staging, "Virtual Machines", "x.vhdx"), Path.Combine(staging, "Virtual Machines", "..", "Virtual Machines", "x.vmgs"),
+                         Path.Combine("backdafuckup-guest-state-1", "Virtual Machines", "x.vmgs"),
+                     })
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(() => Write(elsewhere, 0, [1]));
+                Assert.False(File.Exists(elsewhere));
+            }
+
+            foreach (var other in new[] { folder, Path.Combine(staging, "Virtual Machines"), Path.Combine(staging, "..") })
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(() => HyperVModule.RunAsync(host, new HyperVCommand { Op = HyperVOps.DropStaging, Path = other }, Ct));
+            }
+
+            Assert.True(File.Exists(file));
+            await HyperVModule.RunAsync(host, new HyperVCommand { Op = HyperVOps.DropStaging, Path = staging }, Ct);
+            Assert.False(Directory.Exists(staging));
+            await HyperVModule.RunAsync(host, new HyperVCommand { Op = HyperVOps.DropStaging, Path = staging }, Ct);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_new_vms_guest_state_file_is_overwritten_in_place_after_a_new_key_protector_and_before_its_vtpm()
+    {
+        var folder = Directory.CreateTempSubdirectory("hv-gs-write-").FullName;
+        try
+        {
+            var target = Path.Combine(Directory.CreateDirectory(Path.Combine(folder, "app01", "Virtual Machines")).FullName, "9A3E0C11-7D7A-4F0B-9C55-2E8F1A6B0C01.vmgs");
+            var staging = Path.Combine(folder, "app01", "backdafuckup-guest-state-0a1b2c3d4e5f");
+            var staged = Path.Combine(staging, "Virtual Machines", "6C1E8A2B-2D4F-4E3A-9C1B-7A0D5E4F3B21.vmgs");
+            var shell = new FakePowerShell().On("Enable-VMTPM", string.Empty).On("Set-VMKeyProtector", target);
+            var logged = new List<string>();
+            var host = new WindowsHyperVHost(shell.Runner, new FakeVirtualDisks(), logged.Add);
+            async Task Stage(byte[] content)
+            {
+                await HyperVModule.RunAsync(host, new HyperVCommand { Op = HyperVOps.WriteFile, Path = staged, Offset = 0, Data = content }, Ct);
+            }
+
+            await File.WriteAllBytesAsync(target, Enumerable.Repeat((byte)0xEE, 4096).ToArray(), Ct);
+            await Stage([1, 2, 3]);
+            await HyperVModule.RunAsync(host, new HyperVCommand { Op = HyperVOps.RestoreGuestState, VmId = "9A3E0C11-7D7A-4F0B-9C55-2E8F1A6B0C01", Path = staged, NewKeyProtector = true }, Ct);
+
+            // The new VM's own file, shorter now, and the staging folder is gone.
+            Assert.Equal([1, 2, 3], await File.ReadAllBytesAsync(target, Ct));
+            Assert.False(Directory.Exists(staging));
+            Assert.Equal(2, shell.Scripts.Count);
+            Assert.Contains("$VmId = '9A3E0C11-7D7A-4F0B-9C55-2E8F1A6B0C01'; $NewKeyProtector = $true", shell.Scripts[0], StringComparison.Ordinal);
+            Assert.Contains("if ([string]$vm.State -ne 'Off')", shell.Scripts[0], StringComparison.Ordinal);
+            Assert.Contains("if ($NewKeyProtector) { Set-VMKeyProtector -VM $vm -NewLocalKeyProtector }", shell.Scripts[0], StringComparison.Ordinal);
+            Assert.Contains("Enable-VMTPM -VM $vm", shell.Scripts[1], StringComparison.Ordinal);
+            Assert.Contains(logged, l => l.Contains($"the guest state file {target}", StringComparison.Ordinal) && l.Contains("after a new local key protector", StringComparison.Ordinal));
+
+            // Without a vTPM: no key protector, no vTPM.
+            shell.Scripts.Clear();
+            await Stage([4, 5, 6, 7]);
+            await HyperVModule.RunAsync(host, new HyperVCommand { Op = HyperVOps.RestoreGuestState, VmId = "9A3E0C11-7D7A-4F0B-9C55-2E8F1A6B0C01", Path = staged }, Ct);
+            Assert.Equal([4, 5, 6, 7], await File.ReadAllBytesAsync(target, Ct));
+            Assert.Single(shell.Scripts);
+            Assert.Contains("$NewKeyProtector = $false", shell.Scripts[0], StringComparison.Ordinal);
+
+            // A host answer that names no guest state file leaves every file alone; the staging goes all the same.
+            shell.Scripts.Clear();
+            shell.Rules.Clear();
+            shell.On("Set-VMKeyProtector", Path.Combine(folder, "app01", "app01.vhdx"));
+            await Stage([8]);
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                HyperVModule.RunAsync(host, new HyperVCommand { Op = HyperVOps.RestoreGuestState, VmId = "9A3E0C11-7D7A-4F0B-9C55-2E8F1A6B0C01", Path = staged }, Ct));
+            Assert.Equal([4, 5, 6, 7], await File.ReadAllBytesAsync(target, Ct));
+            Assert.False(Directory.Exists(staging));
+
+            // Only a staged file, before any script runs.
+            shell.Scripts.Clear();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                HyperVModule.RunAsync(host, new HyperVCommand { Op = HyperVOps.RestoreGuestState, VmId = "9A3E0C11-7D7A-4F0B-9C55-2E8F1A6B0C01", Path = target }, Ct));
+            Assert.Empty(shell.Scripts);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_vm_is_imported_from_the_staged_files_after_a_test_start_and_a_refused_test_start_is_the_answer()
+    {
+        var folder = Directory.CreateTempSubdirectory("hv-gs-import-").FullName;
+        try
+        {
+            var staging = Path.Combine(folder, "app01", "backdafuckup-guest-state-0a1b2c3d4e5f");
+            var configuration = Path.Combine(staging, "Virtual Machines", "6C1E8A2B-2D4F-4E3A-9C1B-7A0D5E4F3B21.vmcx");
+            var shell = new FakePowerShell().On("Compare-VM", """{"VmId":"9A3E0C11-7D7A-4F0B-9C55-2E8F1A6B0C01","Warnings":["The role could not be started."]}""");
+            var host = new WindowsHyperVHost(shell.Runner, new FakeVirtualDisks(), _ => { });
+            var definition = new HyperVVmDefinition("app01 (restored)", Path.Combine(folder, "app01"), 2, 2, 4L << 30, true, null,
+                [new HyperVDiskDefinition("scsi0:0", "SCSI", 0, 0, Path.Combine(folder, "app01", "app01.vhdx"))], [new HyperVNicDefinition("Network Adapter", null, "LAN", 15, "55b20c5e-7f8b-49b2-9c70-617eb1545b52")], true, null);
+            Task<HyperVResult> Import() => HyperVModule.RunAsync(host, new HyperVCommand { Op = HyperVOps.ImportVm, Path = configuration, Define = definition }, Ct);
+
+            await HyperVModule.RunAsync(host, new HyperVCommand { Op = HyperVOps.WriteFile, Path = configuration, Offset = 0, Data = [1] }, Ct);
+            var imported = await Import();
+
+            Assert.Equal("9A3E0C11-7D7A-4F0B-9C55-2E8F1A6B0C01", imported.VmId);
+            Assert.Equal(["The role could not be started."], imported.Warnings);
+            Assert.False(Directory.Exists(staging));
+            var script = shell.Scripts.Single();
+            Assert.Contains($"$Configuration = '{configuration}'", script, StringComparison.Ordinal);
+            // A copy with a new id; the backup's disks, DVD drives and adapters stay out (the restore attaches its own).
+            Assert.Contains("Compare-VM -Path $Configuration -Copy -GenerateNewId -VirtualMachinePath $folder -SnapshotFilePath $folder -SmartPagingFilePath $folder -VhdDestinationPath $folder",
+                script, StringComparison.Ordinal);
+            Assert.Contains("Get-VMHardDiskDrive -VM $r.VM | Remove-VMHardDiskDrive", script, StringComparison.Ordinal);
+            Assert.Contains("Get-VMNetworkAdapter -VM $r.VM | Remove-VMNetworkAdapter", script, StringComparison.Ordinal);
+            // The test start comes first, in its own folder, and goes again.
+            Assert.True(script.IndexOf("Start-VM -VM $probe", StringComparison.Ordinal) < script.IndexOf("Import-VM -CompatibilityReport (Plan $d.Path)", StringComparison.Ordinal));
+            Assert.Contains("Remove-VM -VM $probe -Force", script, StringComparison.Ordinal);
+            // Then it is set up as a defined VM is, but keeps the Secure Boot keys it brought.
+            Assert.Contains("Rename-VM -VM $vm -NewName $d.Name", script, StringComparison.Ordinal);
+            Assert.Contains("elseif ($imported) { }", script, StringComparison.Ordinal);
+            Assert.Contains("$port.VirtualSystemIdentifiers = @(\"{$($n.DeviceId)}\")", script, StringComparison.Ordinal);
+            Assert.Contains("Add-ClusterVirtualMachineRole", script, StringComparison.Ordinal);
+
+            // Refused: the answer says why, and there is no VM.
+            shell.Rules.Clear();
+            shell.On("Compare-VM", """{"Refused":"The key protector could not be unwrapped."}""");
+            await HyperVModule.RunAsync(host, new HyperVCommand { Op = HyperVOps.WriteFile, Path = configuration, Offset = 0, Data = [1] }, Ct);
+            var refused = await Import();
+            Assert.Equal(("The key protector could not be unwrapped.", null), (refused.Refused, refused.VmId));
+            Assert.False(Directory.Exists(staging));
+
+            // An answer without an id is not taken for one.
+            shell.Rules.Clear();
+            shell.On("Compare-VM", """{"VmId":"not-an-id"}""");
+            await HyperVModule.RunAsync(host, new HyperVCommand { Op = HyperVOps.WriteFile, Path = configuration, Offset = 0, Data = [1] }, Ct);
+            await Assert.ThrowsAsync<InvalidDataException>(Import);
+            Assert.False(Directory.Exists(staging));
+
+            // Only a staged configuration file.
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                HyperVModule.RunAsync(host, new HyperVCommand { Op = HyperVOps.ImportVm, Path = Path.Combine(folder, "app01", "x.vmcx"), Define = definition }, Ct));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
 }

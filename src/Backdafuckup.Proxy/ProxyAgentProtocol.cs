@@ -84,6 +84,9 @@ public static class ProxyAgentProtocol
     /// <inheritdoc cref="Core.Proxies.ProxyCapabilities.HyperVVhdx"/>
     public const string CapabilityHyperVVhdx = Core.Proxies.ProxyCapabilities.HyperVVhdx;
 
+    /// <inheritdoc cref="Core.Proxies.ProxyCapabilities.HyperVGuestState"/>
+    public const string CapabilityHyperVGuestState = Core.Proxies.ProxyCapabilities.HyperVGuestState;
+
     public const string EnrollPath = "api/agent/proxies/enroll";
 
     /// <summary>The agent's program file of the server's package, for its self-update (authenticated with the agent key).</summary>

@@ -207,9 +207,29 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
     internal const string DefineScript = """
         Import-Module Hyper-V
         $d = ConvertFrom-Json $Definition
+        $imported = $false
+        $warnings = @()
         $vm = New-VM -Name $d.Name -Path $d.Path -Generation $d.Generation -MemoryStartupBytes ([long]$d.MemoryBytes) -NoVHD
         try {
+
+        """ + ConfigureScript + """
+        } catch {
+
+        """ + UndoScript + """
+        }
+        foreach ($w in $warnings) { 'warning: ' + $w }
+        $vm.Id.ToString().ToUpperInvariant()
+        """;
+
+    /// <summary>
+    /// Sets up <c>$vm</c> (new, or <c>$imported</c> from a checkpoint's files) as the definition <c>$d</c> says: processors,
+    /// memory, BIOS GUID, Secure Boot, disks, network adapters, first boot device, notes, cluster role; what Hyper-V or the
+    /// cluster warned about goes into <c>$warnings</c>. An imported VM keeps its Secure Boot template: setting one would
+    /// replace the keys in the UEFI variables it brought along.
+    /// </summary>
+    internal const string ConfigureScript = """
             Set-VMProcessor -VM $vm -Count $d.ProcessorCount
+            if ($imported) { Set-VMMemory -VM $vm -DynamicMemoryEnabled $false -StartupBytes ([long]$d.MemoryBytes) }
             if ($d.DynamicMemory) {
                 $memory = @{ VM = $vm; DynamicMemoryEnabled = $true }
                 if ($d.MemoryMinimumBytes) { $memory.MinimumBytes = [long]$d.MemoryMinimumBytes }
@@ -217,14 +237,17 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
                 Set-VMMemory @memory
             }
             Get-VMNetworkAdapter -VM $vm | Remove-VMNetworkAdapter
-            if ($d.BiosGuid) {
+            # An imported VM would keep the backed-up VM's BIOS GUID: a copy gets a new one, as New-VM gives it.
+            $bios = if ($d.BiosGuid) { $d.BiosGuid } elseif ($imported) { [guid]::NewGuid().ToString().ToUpperInvariant() } else { $null }
+            if ($bios) {
                 $vssd = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemSettingData -Filter "VirtualSystemIdentifier='$($vm.Id)' AND VirtualSystemType='Microsoft:Hyper-V:System:Realized'"
-                $vssd.BIOSGUID = "{$($d.BiosGuid)}"
+                $vssd.BIOSGUID = "{$bios}"
                 $vsms = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemManagementService
                 Wait-WmiJob ($vsms.ModifySystemSettings($vssd.GetText(2))) 'Setting the BIOS GUID' | Out-Null
             }
             if ($d.Generation -eq 2) {
                 if (-not $d.SecureBoot) { Set-VMFirmware -VM $vm -EnableSecureBoot Off }
+                elseif ($imported) { }
                 elseif ($d.SecureBootTemplateId) { Set-VMFirmware -VM $vm -EnableSecureBoot On -SecureBootTemplateId $d.SecureBootTemplateId }
                 else { Set-VMFirmware -VM $vm -EnableSecureBoot On }
             }
@@ -261,9 +284,13 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
             if ($d.Clustered) {
                 $roleWarnings = @()
                 Add-ClusterVirtualMachineRole -VMId $vm.Id -WarningVariable +roleWarnings -WarningAction SilentlyContinue | Out-Null
-                foreach ($w in $roleWarnings) { 'warning: ' + ([string]$w -replace '\s+', ' ') }
+                foreach ($w in $roleWarnings) { $warnings += ([string]$w -replace '\s+', ' ') }
             }
-        } catch {
+
+        """;
+
+    /// <summary>After a failed <see cref="ConfigureScript"/>: removes the VM's cluster role, if added already, and the VM, then rethrows.</summary>
+    internal const string UndoScript = """
             if ($d.Clustered) {
                 # The role of this VM, if it was added already: removing the role leaves the VM, which is removed next.
                 Get-ClusterResource -ErrorAction SilentlyContinue | Where-Object { $_.ResourceType -eq 'Virtual Machine' -and ($_ | Get-ClusterParameter -Name VmID -ErrorAction SilentlyContinue).Value -eq $vm.Id.ToString() } |
@@ -271,8 +298,123 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
             }
             Remove-VM -VM $vm -Force -ErrorAction SilentlyContinue
             throw
+
+        """;
+
+    /// <summary>
+    /// Where a recovery checkpoint keeps the VM's guest state (spike H6): <c>Snapshots\&lt;checkpoint id&gt;.vmcx</c> below
+    /// the checkpoint's or the VM's folders, the <c>.vmgs</c> the checkpoint names (else the one beside it) and the
+    /// <c>.vmrs</c> beside it; whether the VM has a vTPM. Nothing is opened here.
+    /// </summary>
+    internal const string GuestStateScript = """
+        Import-Module Hyper-V
+        $snap = Find-Recovery $SnapshotId
+        if (-not $snap) { throw "No recovery checkpoint $SnapshotId on $env:COMPUTERNAME." }
+        $id = ([string]$snap.InstanceID) -replace '^Microsoft:', ''
+        $vm = Get-VM -Id ([string]$snap.VirtualSystemIdentifier) -ErrorAction SilentlyContinue
+        $name = if ($vm) { $vm.Name } else { [string]$snap.VirtualSystemIdentifier }
+        function Here([string]$root, [string]$file) {
+            if (-not $file) { return $null }
+            if (-not [IO.Path]::IsPathRooted($file)) { if (-not $root) { return $null }; $file = Join-Path $root $file }
+            if (Test-Path -LiteralPath $file -PathType Leaf) { return $file }
+            return $null
         }
-        $vm.Id.ToString().ToUpperInvariant()
+        $roots = @($snap.ConfigurationDataRoot, $snap.SnapshotDataRoot, $(if ($vm) { $vm.SnapshotFileLocation }), $(if ($vm) { $vm.ConfigurationLocation })) | Where-Object { $_ } | Select-Object -Unique
+        $config = $null
+        foreach ($r in $roots) { foreach ($f in @($snap.ConfigurationFile, "Snapshots\$id.vmcx")) { if (-not $config) { $config = Here $r $f } } }
+        if (-not $config) { throw "The recovery checkpoint $id of $name on $env:COMPUTERNAME has no configuration file: Snapshots\$id.vmcx is in none of $($roots -join ', ')." }
+        $base = $config.Substring(0, $config.Length - 5)
+        $state = Here $snap.GuestStateDataRoot $snap.GuestStateFile
+        if (-not $state) { $state = Here $null "$base.vmgs" }
+        if (-not $state) { throw "The recovery checkpoint $id of $name on $env:COMPUTERNAME has no guest state file (.vmgs) beside $config." }
+        $runtime = Here $null "$base.vmrs"
+        $security = $snap.GetRelated('Msvm_SecuritySettingData') | Select-Object -First 1
+        $tpm = if ($security) { [bool]$security.TpmEnabled } elseif ($vm) { [bool](Get-VMSecurity -VM $vm).TpmEnabled } else { $false }
+        ConvertTo-Json -Compress -InputObject @{ Configuration = $config; GuestState = $state; RuntimeState = $runtime; Tpm = $tpm }
+        """;
+
+    /// <summary>
+    /// Before the guest state file of a new VM is replaced: the VM is off, generation 2 and has no checkpoints; with
+    /// <c>$NewKeyProtector</c> it gets a new local key protector first. Answers the path of its guest state file.
+    /// </summary>
+    internal const string GuestStateTargetScript = """
+        Import-Module Hyper-V
+        $vm = Get-VM -Id $VmId -ErrorAction SilentlyContinue
+        if (-not $vm) { throw "No VM $VmId on $env:COMPUTERNAME." }
+        if ([string]$vm.State -ne 'Off') { throw "$($vm.Name) is $($vm.State); its guest state file is replaced only before its first start, while it is off." }
+        if ($vm.Generation -ne 2) { throw "$($vm.Name) is a generation $($vm.Generation) VM; only generation 2 VMs have UEFI variables." }
+        if (@(Get-VMSnapshot -VM $vm).Count -gt 0) { throw "$($vm.Name) has checkpoints; the guest state file is replaced only in a VM a restore has just created." }
+        $vssd = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemSettingData -Filter "VirtualSystemIdentifier='$($vm.Id)' AND VirtualSystemType='Microsoft:Hyper-V:System:Realized'"
+        $file = $null
+        if ($vssd -and $vssd.GuestStateFile) {
+            $file = if ([IO.Path]::IsPathRooted([string]$vssd.GuestStateFile)) { [string]$vssd.GuestStateFile } else { Join-Path $vssd.GuestStateDataRoot $vssd.GuestStateFile }
+        }
+        if (-not ($file -and (Test-Path -LiteralPath $file -PathType Leaf))) { $file = Join-Path $vm.ConfigurationLocation "Virtual Machines\$($vm.Id.ToString().ToUpperInvariant()).vmgs" }
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "$($vm.Name) on $env:COMPUTERNAME has no guest state file (.vmgs) to replace (looked for $file)." }
+        if ($NewKeyProtector) { Set-VMKeyProtector -VM $vm -NewLocalKeyProtector }
+        $file
+        """;
+
+    /// <summary>After the guest state file of a VM with a new key protector was replaced: its vTPM.</summary>
+    internal const string EnableTpmScript = """
+        Import-Module Hyper-V
+        $vm = Get-VM -Id $VmId -ErrorAction SilentlyContinue
+        if (-not $vm) { throw "No VM $VmId on $env:COMPUTERNAME." }
+        Enable-VMTPM -VM $vm
+        """;
+
+    /// <summary>
+    /// A VM from a recovery checkpoint's staged files (<c>$Configuration</c>, spike H6). Compare-VM plans a copy with a new
+    /// id; the backup's disks, network adapters and DVD drives are taken out of the plan (the restore attaches the disks it
+    /// wrote, and a checkpoint's disk may still be a running VM's). A test copy without disks starts first: only a start
+    /// shows whether this host can unwrap the key protector (it holds the original's guardian); refused, the answer is the
+    /// refusal and no VM is created. Then the VM is imported into <c>$d.Path</c>, renamed and set up as the definition says.
+    /// </summary>
+    internal const string ImportScript = """
+        Import-Module Hyper-V
+        $d = ConvertFrom-Json $Definition
+        function Plan([string]$folder) {
+            $r = Compare-VM -Path $Configuration -Copy -GenerateNewId -VirtualMachinePath $folder -SnapshotFilePath $folder -SmartPagingFilePath $folder -VhdDestinationPath $folder
+            Get-VMHardDiskDrive -VM $r.VM | Remove-VMHardDiskDrive
+            Get-VMDvdDrive -VM $r.VM | Remove-VMDvdDrive
+            Get-VMNetworkAdapter -VM $r.VM | Remove-VMNetworkAdapter
+            $r = Compare-VM -CompatibilityReport $r
+            $left = @($r.Incompatibilities)
+            if ($left.Count -gt 0) { throw ("The backed-up configuration cannot be imported on $($env:COMPUTERNAME): " + (($left | ForEach-Object { "$($_.Message) ($($_.MessageId))" }) -join '; ')) }
+            $r
+        }
+        $probeFolder = Join-Path (Split-Path (Split-Path $Configuration)) 'key-protector-test'
+        $probe = $null
+        $refused = $null
+        try {
+            $r = Plan $probeFolder
+            Set-VMMemory -VM $r.VM -DynamicMemoryEnabled $false -StartupBytes 512MB
+            $probe = Import-VM -CompatibilityReport $r
+            Rename-VM -VM $probe -NewName "$($d.Name) (key protector test)"
+            try { Start-VM -VM $probe } catch { $refused = ([string]$_.Exception.Message -replace '\s+', ' ').Trim() }
+        } finally {
+            if ($probe) {
+                Stop-VM -VM $probe -TurnOff -Force -ErrorAction SilentlyContinue
+                Remove-VM -VM $probe -Force -ErrorAction SilentlyContinue
+            }
+            Remove-Item -LiteralPath $probeFolder -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if ($refused) {
+            ConvertTo-Json -Compress -InputObject @{ Refused = $refused }
+        } else {
+            $imported = $true
+            $warnings = @()
+            $vm = Import-VM -CompatibilityReport (Plan $d.Path)
+            try {
+                Rename-VM -VM $vm -NewName $d.Name
+
+        """ + ConfigureScript + """
+            } catch {
+
+        """ + UndoScript + """
+            }
+            ConvertTo-Json -Compress -InputObject @{ VmId = $vm.Id.ToString().ToUpperInvariant(); Warnings = @($warnings) }
+        }
         """;
 
     internal const string SetStateScript = """
@@ -703,6 +845,42 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
         return [.. lines.Where(l => l.StartsWith("warning: ", StringComparison.Ordinal)).Select(l => l["warning: ".Length..])];
     }
 
+    public async Task<HyperVGuestState> GuestStateAsync(string snapshotId, CancellationToken cancellationToken) =>
+        Parse<HyperVGuestState>(await RunAsync(Prelude + $"$SnapshotId = {PowerShell.Quote(snapshotId)}\n" + GuestStateScript, cancellationToken).ConfigureAwait(false));
+
+    public async Task RestoreGuestStateAsync(string vmId, string stagedFile, bool newKeyProtector, CancellationToken cancellationToken)
+    {
+        var content = await File.ReadAllBytesAsync(stagedFile, cancellationToken).ConfigureAwait(false);
+        var target = await RunAsync(
+            Prelude + $"$VmId = {PowerShell.Quote(vmId)}; $NewKeyProtector = {(newKeyProtector ? "$true" : "$false")}\n" + GuestStateTargetScript, cancellationToken).ConfigureAwait(false);
+        if (!Path.IsPathFullyQualified(target) || !target.EndsWith(".vmgs", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException($"The host named \"{target}\" as the guest state file of VM {vmId}.");
+        }
+
+        // In place: the file keeps the permissions Hyper-V gave it (the VM's own account).
+        await GuestStateFileIo.ReplaceContentAsync(target, content, cancellationToken).ConfigureAwait(false);
+        log($"Hyper-V: the guest state file {target} of VM {vmId} replaced with {stagedFile} ({content.Length} bytes){(newKeyProtector ? " after a new local key protector" : string.Empty)}.");
+        if (newKeyProtector)
+        {
+            await RunAsync($"$VmId = {PowerShell.Quote(vmId)}\n" + EnableTpmScript, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    public async Task<HyperVImported> ImportVmAsync(string stagedConfiguration, HyperVVmDefinition definition, CancellationToken cancellationToken)
+    {
+        var script = Prelude + $"$Configuration = {PowerShell.Quote(stagedConfiguration)}; $Definition = {PowerShell.Quote(JsonSerializer.Serialize(definition))}\n" + ImportScript;
+        var reply = Parse<ImportReply>(await RunAsync(script, cancellationToken).ConfigureAwait(false));
+        if (reply.Refused is { Length: > 0 } refused)
+        {
+            log($"Hyper-V: {definition.Name} was not imported from {stagedConfiguration}: its test copy did not start on this host ({refused}).");
+            return new HyperVImported(null, [], refused);
+        }
+
+        var id = reply.VmId is { } vm && Guid.TryParse(vm, out _) ? vm : throw new InvalidDataException($"Import-VM on this host answered no VM id for {definition.Name}.");
+        return new HyperVImported(id, reply.Warnings ?? []);
+    }
+
     /// <summary>The process that owns the client end of a loopback TCP connection (IPv4).</summary>
     private static class TcpOwner
     {
@@ -825,4 +1003,6 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
     private sealed record CheckpointReply(string SnapshotId, int Consistency, string? Warning, bool Named, List<FrozenReply> Disks);
 
     private sealed record FrozenReply(string Key, List<string> Chain, long VirtualSize, string? DiskId, string? Current = null);
+
+    private sealed record ImportReply(string? VmId, List<string>? Warnings, string? Refused);
 }
