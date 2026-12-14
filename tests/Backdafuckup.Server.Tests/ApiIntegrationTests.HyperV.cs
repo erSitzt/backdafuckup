@@ -272,6 +272,9 @@ public sealed partial class ApiIntegrationTests
             Assert.Equal(vm.Disk("scsi0:0").DiskId, restored.Disk("scsi0:0").DiskId);
             Assert.Equal((originalMac, "LAN"), (Assert.Single(restored.Nics).Mac, restored.Nics[0].SwitchName));
             Assert.Equal(vm.Nics[0].DeviceId, restored.Nics[0].DeviceId);
+            // The inventory knows the restored VM at once (a guest agent in it belongs to it, not to the replaced original).
+            var inventory = await client.GetFromJsonAsync<List<InventoryItemDto>>($"/api/connections/{connection.Id}/inventory", Ct);
+            Assert.Contains(inventory!, i => i.Kind == "Vm" && i.NativeId.Equals(restored.Id, StringComparison.OrdinalIgnoreCase) && i.Name == "app02");
             Assert.Equal($"{Path.Combine(volume, "app02_1")}/Virtual Hard Disks/app02.vhdx", restored.Disk("scsi0:0").Path);
             Assert.True(restored.Disk("scsi0:0").Read(0, 24 << 20).AsSpan().SequenceEqual(backedUp[0]), "disk 0 of the restored VM differs");
             Assert.False(vm.Disk("scsi0:0").Read(0, 24 << 20).AsSpan().SequenceEqual(backedUp[0]), "the replaced original was written to");

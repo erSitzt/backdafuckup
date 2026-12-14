@@ -322,6 +322,11 @@ public sealed partial class RestoreSessionRunner(
                 warnings |= await FollowRestoredVmAsync(session.Id, point.VmName, targetConnection, replaced, restored, hypervisor as IVmDiskSource, log).ConfigureAwait(false);
             }
 
+            if (plan.Kubernetes is null)
+            {
+                await RefreshInventoryAsync(targetConnection, log).ConfigureAwait(false);
+            }
+
             var final = Metrics(done, transferred) with { CurrentBytesPerSecond = 0 };
             await using (var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false))
             {
@@ -484,6 +489,20 @@ public sealed partial class RestoreSessionRunner(
     /// </summary>
     /// <param name="disks">The platform's disks, to point the disks a job leaves out to the restored VM's; null: the platform cannot list them.</param>
     /// <returns>True when the catalog could not be changed (a warning was logged).</returns>
+    /// <summary>
+    /// The restored VM shows in the inventory right away, and a guest agent in it belongs to it: a restore to the original
+    /// location keeps the BIOS UUID, and until the inventory knows the restored VM, the agent is matched to the replaced one,
+    /// so guest processing of the restored VM finds no agent.
+    /// </summary>
+    private async Task RefreshInventoryAsync(Guid connectionId, IOperationLog log)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false);
+        if (await Api.InfrastructureEndpoints.TryRefreshInventoryAsync(connectionId, db, connections, time, CancellationToken.None).ConfigureAwait(false) is { } error)
+        {
+            log.Info($"{error} The restored VM shows in the inventory after the next rescan.");
+        }
+    }
+
     private async Task<bool> FollowRestoredVmAsync(
         Guid sessionId, string vmName, Guid connectionId, string replacedVmId, RestoredVm restored, IVmDiskSource? disks, IOperationLog log)
     {
