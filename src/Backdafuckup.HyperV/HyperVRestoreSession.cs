@@ -242,6 +242,9 @@ internal sealed class HyperVRestoreSession : IVmRestoreSession
         {
             BiosGuid = _plan.Mode == RestoreMode.OriginalLocation ? config.Vm.BiosGuid : null,
             ConnectNics = connect,
+            DynamicMemory = config.Vm.DynamicMemory,
+            MemoryMinimumBytes = config.Vm.MemoryMinimumBytes,
+            MemoryMaximumBytes = config.Vm.MemoryMaximumBytes,
         };
 
         _vmArtifact = await _ledger.RecordAsync(HyperVArtifactKinds.RestoredVm, string.Empty, target.ProxyId.ToString("D"),

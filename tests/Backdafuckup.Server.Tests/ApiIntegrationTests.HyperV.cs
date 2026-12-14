@@ -202,6 +202,7 @@ public sealed partial class ApiIntegrationTests
         host.Write(vm.Id, "scsi0:1", 1L << 20, RandomNumberGenerator.GetBytes(1 << 20));
         var backedUp = vm.Disks.Select(d => d.Read(0, (int)d.Size)).ToList();
         var originalBios = vm.BiosGuid!;
+        vm.DynamicMemory = (1L << 30, 8L << 30);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var (connection, repository, running) = await StartHyperVAsync(client, [host], "hv01", stop.Token);
         try
@@ -228,6 +229,7 @@ public sealed partial class ApiIntegrationTests
             var copied = host.Vm("app02-copy");
             Assert.Equal(("running", volume), (copied.State, copied.Defined!.Path));
             Assert.NotEqual(originalBios, copied.BiosGuid);
+            Assert.Equal((2L << 30, (1L << 30, 8L << 30)), (copied.MemoryBytes, copied.DynamicMemory));
             Assert.Equal([("scsi0:0", $"{copyFolder}/Virtual Hard Disks/app02-copy.vhdx"), ("scsi0:1", $"{copyFolder}/Virtual Hard Disks/app02-copy_1.vhdx")],
                 copied.Disks.Select(d => (d.Key, d.Path)));
             Assert.True(copied.Disk("scsi0:0").Read(0, 24 << 20).AsSpan().SequenceEqual(backedUp[0]), "disk 0 of the copy differs");

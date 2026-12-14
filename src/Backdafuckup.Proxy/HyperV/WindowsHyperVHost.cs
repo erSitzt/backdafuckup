@@ -100,6 +100,7 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
             })
             @{ Id = $id; Name = $vm.Name; State = [string]$vm.State; Generation = [int]$vm.Generation; ConfigurationVersion = [string]$vm.Version
                ProcessorCount = [int]$vm.ProcessorCount; MemoryBytes = [long]$vm.MemoryStartup; DynamicMemory = [bool]$vm.DynamicMemoryEnabled
+               MemoryMinimumBytes = [long]$vm.MemoryMinimum; MemoryMaximumBytes = [long]$vm.MemoryMaximum
                SecureBoot = $(if ($fw) { [string]$fw.SecureBoot -eq 'On' } else { $false }); SecureBootTemplateId = $(if ($fw -and $fw.SecureBootTemplateId) { [string]$fw.SecureBootTemplateId } else { $null })
                BiosGuid = $(if ($vssd -and $vssd.BIOSGUID) { ([string]$vssd.BIOSGUID).Trim('{', '}').ToUpperInvariant() } else { $null })
                ConfigurationPath = $vm.ConfigurationLocation; Clustered = [bool]$vm.IsClustered; OwnerNode = $owners[$id]
@@ -196,6 +197,12 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
         $vm = New-VM -Name $d.Name -Path $d.Path -Generation $d.Generation -MemoryStartupBytes ([long]$d.MemoryBytes) -NoVHD
         try {
             Set-VMProcessor -VM $vm -Count $d.ProcessorCount
+            if ($d.DynamicMemory) {
+                $memory = @{ VM = $vm; DynamicMemoryEnabled = $true }
+                if ($d.MemoryMinimumBytes) { $memory.MinimumBytes = [long]$d.MemoryMinimumBytes }
+                if ($d.MemoryMaximumBytes) { $memory.MaximumBytes = [long]$d.MemoryMaximumBytes }
+                Set-VMMemory @memory
+            }
             Get-VMNetworkAdapter -VM $vm | Remove-VMNetworkAdapter
             if ($d.BiosGuid) {
                 $vssd = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemSettingData -Filter "VirtualSystemIdentifier='$($vm.Id)' AND VirtualSystemType='Microsoft:Hyper-V:System:Realized'"

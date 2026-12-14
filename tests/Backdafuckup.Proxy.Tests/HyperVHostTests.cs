@@ -76,7 +76,7 @@ public sealed class HyperVHostTests
     {
         var shell = new FakePowerShell().On("Msvm_VssComponent", """
             WARNING: something unrelated
-            [{"Id":"c75dbab2-06ed-4dd2-a42e-92b6020a75e6","Name":"app01","State":"Running","Generation":2,"ConfigurationVersion":"12.0","ProcessorCount":2,"MemoryBytes":4294967296,"DynamicMemory":true,"SecureBoot":true,"SecureBootTemplateId":"1734c6e8-3154-4dda-ba5f-a874cc483422","BiosGuid":"0E4F3F0A-1111-2222-3333-444455556666","ConfigurationPath":"C:\\ClusterStorage\\Volume1\\app01","Clustered":true,"OwnerNode":"HV02","VssIntegration":true,"Disks":[{"Key":"scsi0:0","ControllerType":"SCSI","Controller":0,"Location":0,"Kind":"vhdx","Path":"C:\\ClusterStorage\\Volume1\\app01\\app01.vhdx","VirtualSize":42949672960,"DiskId":"AB0FB3C1-F35B-4D18-9C0F-7A4C2F7E1F55"}],"Nics":[{"Name":"Network Adapter","Mac":"00155D0A0B0C","SwitchName":"LAN","VlanId":15}],"Notes":""},
+            [{"Id":"c75dbab2-06ed-4dd2-a42e-92b6020a75e6","Name":"app01","State":"Running","Generation":2,"ConfigurationVersion":"12.0","ProcessorCount":2,"MemoryBytes":4294967296,"DynamicMemory":true,"MemoryMinimumBytes":1073741824,"MemoryMaximumBytes":17179869184,"SecureBoot":true,"SecureBootTemplateId":"1734c6e8-3154-4dda-ba5f-a874cc483422","BiosGuid":"0E4F3F0A-1111-2222-3333-444455556666","ConfigurationPath":"C:\\ClusterStorage\\Volume1\\app01","Clustered":true,"OwnerNode":"HV02","VssIntegration":true,"Disks":[{"Key":"scsi0:0","ControllerType":"SCSI","Controller":0,"Location":0,"Kind":"vhdx","Path":"C:\\ClusterStorage\\Volume1\\app01\\app01.vhdx","VirtualSize":42949672960,"DiskId":"AB0FB3C1-F35B-4D18-9C0F-7A4C2F7E1F55"}],"Nics":[{"Name":"Network Adapter","Mac":"00155D0A0B0C","SwitchName":"LAN","VlanId":15}],"Notes":""},
              {"Id":"D2A1B0F3-0000-4000-8000-000000000001","Name":"old","State":"OffCritical","Generation":1,"ConfigurationVersion":"9.0","ProcessorCount":1,"MemoryBytes":1073741824,"DynamicMemory":false,"SecureBoot":false,"SecureBootTemplateId":null,"BiosGuid":null,"ConfigurationPath":"D:\\VMs\\old","Clustered":false,"OwnerNode":null,"VssIntegration":false,"Disks":[{"Key":"ide0:0","ControllerType":"IDE","Controller":0,"Location":0,"Kind":"passthrough","Path":null,"VirtualSize":0,"DiskId":null}],"Nics":[],"Notes":null}]
             """.Replace("\n {", " {", StringComparison.Ordinal));
         var host = new WindowsHyperVHost(shell.Runner, new FakeVirtualDisks(), _ => { });
@@ -92,6 +92,8 @@ public sealed class HyperVHostTests
         Assert.Equal(15, vms[0].Nics[0].VlanId);
         Assert.Equal("HV02", vms[0].OwnerNode);
         Assert.Equal("passthrough", vms[1].Disks[0].Kind);
+        Assert.Equal((true, 1L << 30, 16L << 30), (vms[0].DynamicMemory, vms[0].MemoryMinimumBytes, vms[0].MemoryMaximumBytes));
+        Assert.Equal((false, (long?)null), (vms[1].DynamicMemory, vms[1].MemoryMinimumBytes));
         Assert.Contains("$ns = 'root\\virtualization\\v2'", shell.Scripts[0], StringComparison.Ordinal);
         Assert.Contains("$VmId = $null", shell.Scripts[0], StringComparison.Ordinal);
         Assert.Contains("$VmId = 'C75DBAB2-06ED-4DD2-A42E-92B6020A75E6'", shell.Scripts[1], StringComparison.Ordinal);

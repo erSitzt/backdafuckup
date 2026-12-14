@@ -243,6 +243,7 @@ public sealed class FakeHyperVHost : IHyperVHost
             Generation = definition.Generation,
             ProcessorCount = definition.ProcessorCount,
             MemoryBytes = definition.MemoryBytes,
+            DynamicMemory = definition.DynamicMemory ? (definition.MemoryMinimumBytes ?? 512L << 20, definition.MemoryMaximumBytes ?? 1L << 40) : null,
             SecureBoot = definition.SecureBoot,
             Notes = definition.Notes,
             Defined = definition,
@@ -391,6 +392,9 @@ public sealed class FakeVm(string id, string name, string folder)
 
     public long MemoryBytes { get; set; } = 2L << 30;
 
+    /// <summary>Dynamic memory between these bounds; null: static memory.</summary>
+    public (long Minimum, long Maximum)? DynamicMemory { get; set; }
+
     public bool SecureBoot { get; set; } = true;
 
     public string? BiosGuid { get; set; }
@@ -409,9 +413,10 @@ public sealed class FakeVm(string id, string name, string folder)
     public FakeVmDisk Disk(string key) => Disks.First(d => d.Key == key);
 
     internal HyperVVm Describe(bool clustered) => new(
-        Id, Name, State, Generation, "12.0", ProcessorCount, MemoryBytes, false, SecureBoot, SecureBoot ? "1734C6E8-3154-4DDA-BA5F-A874CC483422" : null, BiosGuid, Folder,
+        Id, Name, State, Generation, "12.0", ProcessorCount, MemoryBytes, DynamicMemory is not null, SecureBoot, SecureBoot ? "1734C6E8-3154-4DDA-BA5F-A874CC483422" : null, BiosGuid, Folder,
         clustered, clustered ? Owner.ComputerName : null, !Owner.NoVss.Contains(Id),
-        [.. Disks.Select(d => new HyperVDisk(d.Key, "SCSI", d.Controller, d.Location, "vhdx", d.Path, d.Size, d.DiskId.ToString("D")))], [.. Nics], Notes);
+        [.. Disks.Select(d => new HyperVDisk(d.Key, "SCSI", d.Controller, d.Location, "vhdx", d.Path, d.Size, d.DiskId.ToString("D")))], [.. Nics], Notes,
+        DynamicMemory?.Minimum, DynamicMemory?.Maximum);
 }
 
 /// <summary>A disk of a fake VM: its content in 64 KiB chunks, and every write with the change-tracking generation it fell into.</summary>

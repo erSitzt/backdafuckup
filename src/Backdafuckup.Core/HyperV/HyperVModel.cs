@@ -174,10 +174,12 @@ public sealed record HyperVSharedVolume(string Name, string Path, long SizeBytes
 /// <param name="BiosGuid">The SMBIOS UUID the guest sees (matches our guest agent to the VM).</param>
 /// <param name="OwnerNode">In a cluster: the node that owns the VM's role; null for a VM that is not clustered.</param>
 /// <param name="VssIntegration">Whether the guest's backup (VSS) integration service is on and answers.</param>
+/// <param name="MemoryMinimumBytes">With dynamic memory: its minimum; null in restore points of older versions.</param>
+/// <param name="MemoryMaximumBytes">With dynamic memory: its maximum; null in restore points of older versions.</param>
 public sealed record HyperVVm(
     string Id, string Name, string State, int Generation, string ConfigurationVersion, int ProcessorCount, long MemoryBytes, bool DynamicMemory,
     bool SecureBoot, string? SecureBootTemplateId, string? BiosGuid, string ConfigurationPath, bool Clustered, string? OwnerNode, bool VssIntegration,
-    IReadOnlyList<HyperVDisk> Disks, IReadOnlyList<HyperVNic> Nics, string? Notes);
+    IReadOnlyList<HyperVDisk> Disks, IReadOnlyList<HyperVNic> Nics, string? Notes, long? MemoryMinimumBytes = null, long? MemoryMaximumBytes = null);
 
 /// <summary>A disk drive of a VM.</summary>
 /// <param name="Key">The stable key from controller and slot ("scsi0:1", "ide0:0").</param>
@@ -237,6 +239,13 @@ public sealed record HyperVVmDefinition(
 
     /// <summary>Whether the NICs start connected to their switch; false: created without a switch.</summary>
     public bool ConnectNics { get; init; } = true;
+
+    /// <summary>Dynamic memory with <see cref="MemoryBytes"/> at the start, between these bounds (null: Hyper-V's defaults).</summary>
+    public bool DynamicMemory { get; init; }
+
+    public long? MemoryMinimumBytes { get; init; }
+
+    public long? MemoryMaximumBytes { get; init; }
 }
 
 public sealed record HyperVDiskDefinition(string Key, string ControllerType, int Controller, int Location, string Path);
