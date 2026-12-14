@@ -113,6 +113,13 @@
   - Still open: SQL Server in a Hyper-V guest (log backups, SQL Server snapshot), tape of a Hyper-V point, P2V restore
     of a computer's backup booted live, a repository on a proxy read by the host directly (today the data goes through
     the server), several VMs per host at once (a limit per host)
+- **UEFI variables and vTPM in VM restores (in progress since 2026-12-14, user request):** a restored Windows VM whose
+  boot manager is signed by the Windows UEFI CA 2023 did not boot, because the restore created a fresh NVRAM without
+  that CA in the Secure Boot db; the vTPM and the VM-home encryption were lost too
+  - Spec `2026-12-14-1553-uefi-nvram-and-vtpm`: back up the NVRAM (vSphere), check `VM.NVRAM` (XCP-ng) and the guest
+    state file (Hyper-V); encrypted VMs with a vTPM come back with their original key material where the key provider
+    still has the key, otherwise with a new vTPM and a warning; with no usable NVRAM and a boot manager signed by the
+    2023 CA, the restore turns Secure Boot off and explains how to add the CA
 - **Storage snapshots for vSphere and Hyper-V:**
   - vSphere (in progress, spec `2026-11-18-1713-storage-snapshot-backup`): the snapshot LUN is mounted on an ESXi host as a resignatured datastore and read through the HotAdd proxy; opt-in, our own VMFS6 reader reads it directly on the proxy
   - Hyper-V: the array's VSS hardware provider plus transportable shadow copies
