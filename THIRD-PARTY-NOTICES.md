@@ -44,6 +44,16 @@ Inno Setup compiler and the Windows SDK's signtool in the release workflow.
 
 Managed proxy VMs (vSphere) run the official Debian cloud image (`genericcloud`, a pinned dated build checked by its SHA-512). It is not shipped: the backup server downloads it from cloud.debian.org at the installation's site, or the admin uploads it. Its packages keep their own licenses (mostly GPL and other free licenses, see `/usr/share/doc/*/copyright` in the image). Backdafuckup is not affiliated with or endorsed by the Debian project.
 
+Hyper-V support is written from Microsoft's public documentation only; no Microsoft code is included:
+- the VHDX file format ([MS-VHDX], Microsoft Open Specifications), for our own VHDX reader and writer;
+- the Hyper-V WMI provider (`root\virtualization\v2`), for recovery checkpoints, reference points and new VMs;
+- resilient change tracking through `QueryChangesVirtualDisk` and the related functions of virtdisk.dll (the Virtual
+  Hard Disk API), for incremental backups and quick rollback;
+- the failover cluster WMI provider (`root\MSCluster`), for the nodes, the VM roles and their owner nodes.
+
+The host agent calls these interfaces, and the Hyper-V and failover cluster modules of Windows PowerShell, on the
+Hyper-V host at run time. They are part of Windows there and are not shipped.
+
 Test-only dependencies (not shipped): xUnit (Apache-2.0), LTRData.DiscUtils.Iso9660 (MIT, reads the seed CD back), Testcontainers and Testcontainers.MsSql (MIT), the SQL Server container image (Developer edition, development and test use only), bUnit (MIT), BenchmarkDotNet (MIT), coverlet (MIT). Container images built only for interoperability tests, from Debian packages: nbdkit (BSD-3-Clause), the libnfs utilities (LGPL-2.1-or-later), rpcbind (BSD-3-Clause), nfs-common (the Linux NFS client utilities, GPL-2.0-or-later) and fio (GPL-2.0-only), the last two in a privileged container that mounts the instant recovery NFS server with the kernel's client. None of them is shipped or linked. The VMFS6 images in `tests/fixtures/vmfs6` come from the OpenVmfs repository (Apache-2.0); they are test data only.
 
 Specifications implemented from public documents (no code copied):

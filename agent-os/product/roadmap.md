@@ -101,7 +101,18 @@
 - **Hyper-V support (in progress since 2026-12-13, user request):** back up and restore Hyper-V VMs on standalone hosts and failover clusters, using only public Microsoft APIs (WMI v2, RCT through virtdisk.dll, VSS) and the open VHDX specification
   - Spec `2026-12-13-2014-hyper-v-support`: recovery checkpoints turned into reference points, incrementals from RCT, whole-VM restore and quick rollback, instant recovery over the host agent's loopback iSCSI target, Cluster Shared Volumes; the Windows proxy agent runs on each host and the server installs it itself
   - Windows Server 2016 or later
-  - Done 2026-12-14 and live-tested on a two-node lab cluster (runbook Y1–Y7, Y9 file restore and copy, Y10): push install of the host agents, inventory, full and RCT backups across live migrations, restores as a new VM and in place (onto a CSV as an HA role), file restore, copy jobs, crash cleanup; computers restored as Hyper-V VMs (generation 2 from UEFI, generation 1 from BIOS); quick rollback under a safety checkpoint (RCT ranges, or a compare without change data). Still open: instant recovery, the direct route into a repository on a proxy
+  - Done 2026-12-14 and live-tested on a two-node lab cluster (runbook Y1–Y8, Y9 file restore and copy, Y10, Y12,
+    Y13): push install and self-update of the host agents, inventory, full and RCT backups across live migrations,
+    application-consistent backups through our guest agent in the VM (VSS) or Hyper-V's backup integration service,
+    restores as a new VM and in place (onto a CSV as an HA role; network adapters keep their device ids), file restore,
+    copy jobs, quick rollback under a safety checkpoint (RCT ranges, or a compare without change data), instant recovery
+    from pass-through disks with migrate to production (VHDX files on the CSV, cluster role) through a host agent
+    restart and a server crash, crash cleanup of interrupted backups
+  - Computers restored as Hyper-V VMs (P2V): the VM definitions are checked on a host (generation 2 from UEFI,
+    generation 1 from BIOS; runbook Y11, partly)
+  - Still open: SQL Server in a Hyper-V guest (log backups, SQL Server snapshot), tape of a Hyper-V point, P2V restore
+    of a computer's backup booted live, a repository on a proxy read by the host directly (today the data goes through
+    the server), several VMs per host at once (a limit per host)
 - **Storage snapshots for vSphere and Hyper-V:**
   - vSphere (in progress, spec `2026-11-18-1713-storage-snapshot-backup`): the snapshot LUN is mounted on an ESXi host as a resignatured datastore and read through the HotAdd proxy; opt-in, our own VMFS6 reader reads it directly on the proxy
   - Hyper-V: the array's VSS hardware provider plus transportable shadow copies

@@ -302,7 +302,8 @@ Status 2026-12-14:
 - **Done later:** the restore-vm, instant-recovery and inventory sections; a Hyper-V failover cluster in the demo and
   five pictures in the chapter (the Inventory and Guest Agents pages now list Hyper-V connections, and the console
   shows Hyper-V's power states).
-- **Open:** permissions, backup-jobs and proxies sections; README, roadmap, third-party notices.
+- **Done since:** the permissions, backup-jobs and proxies sections (host agents on Hyper-V hosts), with the German
+  files; README, roadmap and third-party notices.
 
 ### Task 11: Lab run and wrap-up
 - Runbook section "Y. Hyper-V", with rows:

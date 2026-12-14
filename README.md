@@ -53,7 +53,9 @@ The pictures show a demo instance with made-up data; `scripts/screenshots.sh` ma
   point is complete on its own, so no full backup ever has to be taken again. Snapshots can include the VM's memory.
 - **VMware vSphere:** through backup proxy VMs (HotAdd or NBD) with changed block tracking. No VDDK is needed.
 - **Microsoft Hyper-V:** standalone hosts and failover clusters with cluster shared volumes, through a host agent the
-  server installs on each host. Incremental backups from resilient change tracking (RCT).
+  server installs on each host. Incremental backups from resilient change tracking (RCT), application-consistent
+  through the guest agent or Hyper-V's own backup integration service. Restores onto hosts and into the cluster, quick
+  rollback, and instant recovery with the move to production storage.
 - **Kubernetes:** namespaces with their objects and the data of their volumes, or a whole cluster.
 - **Windows computers:** physical machines, or VMs on platforms it does not back up directly. The agent backs up whole
   disks or chosen folders.
@@ -74,8 +76,9 @@ The pictures show a demo instance with made-up data; `scripts/screenshots.sh` ma
   S3 object storage, Object Lock keeps restore points from being deleted or overwritten for a chosen number of days.
 
 **Restore**
-- **Entire VMs:** to the original or a new location. **Instant recovery** (XCP-ng and vSphere) runs a VM straight from
-  the backup within minutes, then moves it to production storage while it runs.
+- **Entire VMs:** to the original or a new location. **Quick rollback** (vSphere and Hyper-V) writes back only what
+  changed since the restore point. **Instant recovery** (XCP-ng, vSphere and Hyper-V) runs a VM straight from the
+  backup within minutes, then moves it to production storage while it runs.
 - **Files and folders:** as a download, back into the VM through the agent or over SSH, or onto an SMB share.
 - **SQL Server databases:** to any second, as a new database, over the original, published without copying, or
   exported as a `.bak` file.
@@ -91,7 +94,7 @@ The pictures show a demo instance with made-up data; `scripts/screenshots.sh` ma
 - **Monitoring:** Prometheus metrics, with alert rules and a Grafana dashboard in `deploy/monitoring/`.
 - **Help:** the manual in the console, help on every page, and a guided tour.
 
-Planned: quick rollback and instant recovery for Hyper-V, Linux computers, and mail and webhook notifications.
+Planned: Linux computers, and mail and webhook notifications.
 
 ## Requirements
 
