@@ -35,8 +35,8 @@ public interface IHyperVHost
     /// <summary>The recovery checkpoints and reference points of the host's VMs.</summary>
     Task<IReadOnlyList<HyperVArtifact>> ArtifactsAsync(CancellationToken cancellationToken);
 
-    /// <summary>Creates a VM (<c>DefineSystem</c>) with its disks and NICs and returns its id.</summary>
-    Task<string> DefineVmAsync(HyperVVmDefinition definition, CancellationToken cancellationToken);
+    /// <summary>Creates a VM (<c>DefineSystem</c>) with its disks and NICs and returns its id, with what Hyper-V warned about.</summary>
+    Task<(string Id, IReadOnlyList<string> Warnings)> DefineVmAsync(HyperVVmDefinition definition, CancellationToken cancellationToken);
 
     /// <summary>Starts, shuts down, turns off, removes or deletes a VM (<see cref="HyperVStates"/>).</summary>
     Task SetStateAsync(string vmId, string state, CancellationToken cancellationToken);
@@ -95,10 +95,9 @@ public static class HyperVModule
             case HyperVOps.Artifacts:
                 return new HyperVResult { Artifacts = await host.ArtifactsAsync(cancellationToken).ConfigureAwait(false) };
             case HyperVOps.DefineVm:
-                return new HyperVResult
-                {
-                    VmId = await host.DefineVmAsync(command.Define ?? throw new InvalidOperationException("define-vm without a definition"), cancellationToken).ConfigureAwait(false),
-                };
+                var (vmId, warnings) = await host.DefineVmAsync(command.Define ?? throw new InvalidOperationException("define-vm without a definition"), cancellationToken)
+                    .ConfigureAwait(false);
+                return new HyperVResult { VmId = vmId, Warnings = warnings.Count > 0 ? warnings : null };
             case HyperVOps.SetState:
                 await host.SetStateAsync(Need(command.VmId, "vmId"), Need(command.State, "state"), cancellationToken).ConfigureAwait(false);
                 return new HyperVResult();

@@ -222,8 +222,17 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
                 if ($first) { Set-VMFirmware -VM $vm -FirstBootDevice $first }
             }
             if ($d.Notes) { Set-VM -VM $vm -Notes $d.Notes }
-            if ($d.Clustered) { Add-ClusterVirtualMachineRole -VMId $vm.Id | Out-Null }
+            if ($d.Clustered) {
+                $roleWarnings = @()
+                Add-ClusterVirtualMachineRole -VMId $vm.Id -WarningVariable +roleWarnings -WarningAction SilentlyContinue | Out-Null
+                foreach ($w in $roleWarnings) { 'warning: ' + ([string]$w -replace '\s+', ' ') }
+            }
         } catch {
+            if ($d.Clustered) {
+                # The role of this VM, if it was added already: removing the role leaves the VM, which is removed next.
+                Get-ClusterResource -ErrorAction SilentlyContinue | Where-Object { $_.ResourceType -eq 'Virtual Machine' -and ($_ | Get-ClusterParameter -Name VmID -ErrorAction SilentlyContinue).Value -eq $vm.Id.ToString() } |
+                    ForEach-Object { Remove-ClusterGroup -Name $_.OwnerGroup.Name -RemoveResources -Force -ErrorAction SilentlyContinue }
+            }
             Remove-VM -VM $vm -Force -ErrorAction SilentlyContinue
             throw
         }
@@ -341,11 +350,14 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
     public async Task<IReadOnlyList<HyperVArtifact>> ArtifactsAsync(CancellationToken cancellationToken) =>
         Parse<List<HyperVArtifact>>(await RunAsync(Prelude + ArtifactsScript, cancellationToken).ConfigureAwait(false));
 
-    public async Task<string> DefineVmAsync(HyperVVmDefinition definition, CancellationToken cancellationToken)
+    public async Task<(string Id, IReadOnlyList<string> Warnings)> DefineVmAsync(HyperVVmDefinition definition, CancellationToken cancellationToken)
     {
         var script = Prelude + $"$Definition = {PowerShell.Quote(JsonSerializer.Serialize(definition))}\n" + DefineScript;
-        var id = await RunAsync(script, cancellationToken).ConfigureAwait(false);
-        return Guid.TryParse(id, out _) ? id : throw new InvalidDataException($"New-VM on this host answered \"{id}\" instead of the new VM's id.");
+        // The id is the script's last line; cmdlets such as Add-ClusterVirtualMachineRole may write warnings around it.
+        var lines = await RunLinesAsync(script, cancellationToken).ConfigureAwait(false);
+        var id = lines.LastOrDefault(l => Guid.TryParse(l, out _))
+            ?? throw new InvalidDataException($"New-VM on this host answered \"{string.Join(" ", lines)}\" instead of the new VM's id.");
+        return (id, [.. lines.Where(l => l.StartsWith("warning: ", StringComparison.Ordinal)).Select(l => l["warning: ".Length..])]);
     }
 
     public Task SetStateAsync(string vmId, string state, CancellationToken cancellationToken) =>
@@ -369,7 +381,11 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
     }
 
     /// <summary>Runs a script; its last line is the answer. A failure throws with the script's error text.</summary>
-    private async Task<string> RunAsync(string script, CancellationToken cancellationToken)
+    private async Task<string> RunAsync(string script, CancellationToken cancellationToken) =>
+        (await RunLinesAsync(script, cancellationToken).ConfigureAwait(false)) is { Count: > 0 } lines ? lines[^1] : string.Empty;
+
+    /// <summary>The lines the script wrote (without PowerShell's stderr part, which is logged).</summary>
+    private async Task<IReadOnlyList<string>> RunLinesAsync(string script, CancellationToken cancellationToken)
     {
         var (code, output) = await powershell(script, cancellationToken).ConfigureAwait(false);
         if (code != 0)
@@ -377,8 +393,22 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
             throw new InvalidOperationException(output.Trim().Length > 0 ? output.Trim() : $"PowerShell ended with exit code {code}");
         }
 
-        var lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return lines.Length == 0 ? string.Empty : lines[^1];
+        // The answer is the last line the script wrote; what PowerShell wrote to stderr (warnings and other records in
+        // its CLIXML wrapping) follows the output and is only logged.
+        var (answer, stderr) = SplitClixml(output);
+        if (stderr.Length > 0)
+        {
+            log($"Hyper-V script wrote to stderr: {(stderr.Length > 2000 ? stderr[..2000] + "…" : stderr)}");
+        }
+
+        return answer.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    }
+
+    /// <summary>The script's own output, and PowerShell's CLIXML stderr part (empty when there is none).</summary>
+    internal static (string Output, string Stderr) SplitClixml(string output)
+    {
+        var start = output.IndexOf("#< CLIXML", StringComparison.Ordinal);
+        return start < 0 ? (output, string.Empty) : (output[..start], output[start..].Trim());
     }
 
     private static T Parse<T>(string json)

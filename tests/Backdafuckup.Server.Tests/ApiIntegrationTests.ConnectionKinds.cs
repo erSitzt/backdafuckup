@@ -39,7 +39,7 @@ public sealed partial class ApiIntegrationTests
         Assert.Equal(["Lab vCenter"], (await client.GetFromJsonAsync<List<ConnectionDto>>("/api/connections?kind=vsphere", Ct))!.Select(c => c.DisplayName));
         var unknown = await client.GetAsync("/api/connections?kind=XenServer,Proxmox", Ct);
         Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
-        Assert.Contains("Unknown connection kind 'Proxmox' (XenServer, Kubernetes or VSphere)", await unknown.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Contains("Unknown connection kind 'Proxmox' (XenServer, Kubernetes, VSphere or HyperV)", await unknown.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
 
         // A VM of the pool cannot go to the vCenter: its XAPI metadata means nothing there.
         var refused = await client.PostAsJsonAsync("/api/restores", new RestoreRequestDto

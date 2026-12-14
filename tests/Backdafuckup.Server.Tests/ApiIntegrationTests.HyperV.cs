@@ -163,6 +163,17 @@ public sealed partial class ApiIntegrationTests
             latest = (await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!.OrderByDescending(p => p.CreatedUtc).First();
             await AssertHyperVPointAsync(latest, vm);
             Assert.DoesNotContain((await node1.ArtifactsAsync(Ct)).Concat(await node2.ArtifactsAsync(Ct)), a => a.Kind == HyperVArtifact.Snapshot);
+
+            // Restored onto the CSV: the VM becomes a role of the cluster, and what the cluster's check of the role says is logged.
+            node1.ClusterRoleWarnings.Add("There were issues while creating the clustered role that may prevent it from starting.");
+            var copy = await RestoreVsphereAsync(client, new RestoreRequestDto
+            {
+                RestorePointId = latest.Id, Mode = RestoreModeDto.AlternateLocation, VmName = "app01-copy", TargetHostId = "HV-NODE1",
+                DiskStorage = { ["scsi0:0"] = cluster.SharedVolume, ["scsi0:1"] = cluster.SharedVolume },
+            });
+            Assert.Contains(copy.Log, l => l.Contains("on HV-NODE1 from the backed-up configuration of app01, as a highly available role of cluster hvc", StringComparison.Ordinal));
+            Assert.Contains(copy.Log, l => l.Contains("Failover cluster hvc about the role app01-copy: There were issues while creating the clustered role", StringComparison.Ordinal));
+            Assert.True(Assert.Single(await node1.VmsAsync(null, Ct), v => v.Name == "app01-copy").Clustered);
         }
         finally
         {
@@ -224,9 +235,16 @@ public sealed partial class ApiIntegrationTests
             // Creating the VM fails: the disk files this restore made are deleted again, nothing else is touched.
             host.FailNext[HyperVOps.DefineVm] = new InvalidOperationException("New-VM: the operation failed (out of memory).");
             var failed = await RestoreVsphereAsync(client, new RestoreRequestDto { RestorePointId = point.Id, Mode = RestoreModeDto.AlternateLocation, VmName = "app02-fail" }, "Failed");
-            Assert.Contains(failed.Log, l => l.Contains($"Removed the partially restored VM and disks (the folder {Path.Combine(volume, "app02-fail")} stays).", StringComparison.Ordinal));
+            Assert.Contains(failed.Log, l => l.Contains($"Removed the partially restored disks (the folder {Path.Combine(volume, "app02-fail")} stays).", StringComparison.Ordinal));
             Assert.Empty(Directory.GetFiles(Path.Combine(volume, "app02-fail"), "*", SearchOption.AllDirectories));
             Assert.Throws<InvalidOperationException>(() => host.Vm("app02-fail"));
+
+            // The VM is created but the answer is lost: found by its name in the restore's folder, it is removed with the disks.
+            host.FailAfterNext[HyperVOps.DefineVm] = new TimeoutException("the answer was lost");
+            var lost = await RestoreVsphereAsync(client, new RestoreRequestDto { RestorePointId = point.Id, Mode = RestoreModeDto.AlternateLocation, VmName = "app02-lost" }, "Failed");
+            Assert.Contains(lost.Log, l => l.Contains($"Removed the partially restored VM and disks (the folder {Path.Combine(volume, "app02-lost")} stays).", StringComparison.Ordinal));
+            Assert.Throws<InvalidOperationException>(() => host.Vm("app02-lost"));
+            Assert.Empty(Directory.GetFiles(Path.Combine(volume, "app02-lost"), "*", SearchOption.AllDirectories));
 
             // To the original place: the original is shut down and renamed; the restored VM gets its name, BIOS GUID, MAC and disk ids.
             var originalMac = Assert.Single(vm.Nics).Mac;
@@ -321,7 +339,7 @@ public sealed partial class ApiIntegrationTests
             Assert.Equal(Backdafuckup.Proxy.Windows.WindowsSetup.ServiceName, service);
             var enrollment = JsonSerializer.Deserialize<PushedEnrollment>(_remote.Files[@"C$\ProgramData\backdafuckup-proxy\enroll.json"], ProxyAgentProtocol.Json)!;
             pushed.Add(enrollment);
-            running.Add(RunPushedHostAgentAsync(hosts[address], enrollment, stop.Token));
+            running.Add(RunPushedHostAgentAsync(hosts[address], enrollment, address.StartsWith("hv-node1", StringComparison.OrdinalIgnoreCase) ? "192.0.2.61" : "192.0.2.62", stop.Token));
         };
         try
         {
@@ -360,6 +378,20 @@ public sealed partial class ApiIntegrationTests
             Assert.Equal("Succeeded", again.State);
             Assert.Contains(again.Log, l => l.Contains("(hvc.lab.example) has its host agent connected already", StringComparison.Ordinal));
             Assert.Equal(connects, _remote.Calls.Count(c => c.StartsWith("connect ", StringComparison.Ordinal)));
+
+            // By address: the one agent that reports it; an address every node has (a NAT switch's gateway) names none of them.
+            var byAddress = await InstallHostAgentsAsync(client, credential.Id, "192.0.2.62");
+            Assert.Contains(byAddress.Log, l => l.Contains("HV-NODE2 (192.0.2.62) has its host agent connected already", StringComparison.Ordinal));
+            Assert.Equal(connects, _remote.Calls.Count(c => c.StartsWith("connect ", StringComparison.Ordinal)));
+            var shared = await InstallHostAgentsAsync(client, credential.Id, "192.168.250.1");
+            Assert.Equal("Failed", shared.State);
+            Assert.Contains(shared.Log, l => l.Contains("192.168.250.1 accepts no SMB connection on port 445", StringComparison.Ordinal));
+
+            // A node name the server cannot resolve says so.
+            _remote.Unresolvable.Add("hv-node3.lab.example");
+            var unresolved = await InstallHostAgentsAsync(client, credential.Id, "hv-node3.lab.example");
+            Assert.Contains(unresolved.Log, l => l.Contains("hv-node3.lab.example does not resolve on this server", StringComparison.Ordinal) &&
+                                                 l.Contains("add it to the DNS the server uses", StringComparison.Ordinal));
         }
         finally
         {
@@ -380,14 +412,14 @@ public sealed partial class ApiIntegrationTests
     }
 
     /// <summary>What the pushed agent does at its start: enroll with the token from enroll.json, then run with the Hyper-V module.</summary>
-    private async Task RunPushedHostAgentAsync(FakeHyperVHost host, PushedEnrollment enrollment, CancellationToken stop)
+    private async Task RunPushedHostAgentAsync(FakeHyperVHost host, PushedEnrollment enrollment, string address, CancellationToken stop)
     {
         using var http = _factory!.CreateClient();
         var name = host.ComputerName.ToLowerInvariant();
         var key = (await Read<EnrollProxyResponseDto>(http.PostAsJsonAsync("/api/agent/proxies/enroll", new EnrollProxyRequestDto(enrollment.ProxyId, enrollment.Token, name), Ct))).AgentKey;
         var agent = new ProxyAgentClient(
             new ProxyAgentSettings(_factory.Server.BaseAddress, enrollment.ProxyId, key),
-            new ProxyHostInfo($"{name}.lab.example", null, null, ["10.26.16.98"], "test", null),
+            new ProxyHostInfo($"{name}.lab.example", null, null, [address, "192.168.250.1"], "test", null),
             new FileBlockDevices(), ConnectAgentSocketAsync, _ => { }, hyperV: host);
         await agent.RunAsync(stop);
     }

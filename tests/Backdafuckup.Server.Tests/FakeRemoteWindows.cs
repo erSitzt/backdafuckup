@@ -17,6 +17,9 @@ internal sealed class FakeRemoteWindowsConnector : IRemoteWindowsConnector
     /// <summary>The addresses that accept SMB connections.</summary>
     public HashSet<string> Reachable { get; } = [];
 
+    /// <summary>Names whose lookup fails (no DNS entry).</summary>
+    public HashSet<string> Unresolvable { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     public string Password { get; set; } = "secret";
 
     public bool HasCDollar { get; set; } = true;
@@ -38,6 +41,11 @@ internal sealed class FakeRemoteWindowsConnector : IRemoteWindowsConnector
         lock (Calls)
         {
             Calls.Add($"connect {address} as {userName}");
+        }
+
+        if (Unresolvable.Contains(address))
+        {
+            throw new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.HostNotFound);
         }
 
         if (!Reachable.Contains(address))

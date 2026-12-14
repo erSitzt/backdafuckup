@@ -135,6 +135,9 @@ public sealed record HyperVResult
     /// <summary>define-vm: the new VM's id.</summary>
     public string? VmId { get; init; }
 
+    /// <summary>define-vm: what Hyper-V warned about while creating the VM (such as a cluster role's issues and its report file).</summary>
+    public IReadOnlyList<string>? Warnings { get; init; }
+
     /// <summary>make-folder: the folder created.</summary>
     public string? Path { get; init; }
 }

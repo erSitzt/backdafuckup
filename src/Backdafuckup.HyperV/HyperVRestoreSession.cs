@@ -246,14 +246,33 @@ internal sealed class HyperVRestoreSession : IVmRestoreSession
 
         _vmArtifact = await _ledger.RecordAsync(HyperVArtifactKinds.RestoredVm, string.Empty, target.ProxyId.ToString("D"),
             HyperVHypervisorSession.Json(new { host = target.Host.ComputerName, name = _plan.VmName }), cancellationToken).ConfigureAwait(false);
-        var id = (await _owner.RunAsync(target, new HyperVCommand { Op = HyperVOps.DefineVm, Define = definition }, cancellationToken).ConfigureAwait(false)).VmId
-            ?? throw new InvalidDataException($"The host agent on {target.Host.ComputerName} created no VM {_plan.VmName}.");
+        string id;
+        IReadOnlyList<string> warnings;
+        try
+        {
+            var defined = await _owner.RunAsync(target, new HyperVCommand { Op = HyperVOps.DefineVm, Define = definition }, cancellationToken).ConfigureAwait(false);
+            id = defined.VmId ?? throw new InvalidDataException($"The host agent on {target.Host.ComputerName} created no VM {_plan.VmName}.");
+            warnings = defined.Warnings ?? [];
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            // The host may have created the VM before the failure (its answer lost on the way): found by its name in this
+            // restore's folder, it is removed with the disks.
+            _vmId = await LeftoverVmAsync(target, folder).ConfigureAwait(false);
+            throw;
+        }
+
         _vmId = id;
         await _ledger.UpdateAsync(_vmArtifact.Value, ArtifactState.Active, id, cancellationToken).ConfigureAwait(false);
         var created = await _owner.FindVmAsync(id, cancellationToken).ConfigureAwait(false);
         _log.Info($"Created VM '{_plan.VmName}' ({HyperVHypervisorSession.NativeId(id)}, generation {config.Vm.Generation}, BIOS GUID {HyperVHypervisorSession.NativeId(created?.Vm.BiosGuid)}) " +
                   $"on {target.Host.ComputerName} from the backed-up configuration of {config.Vm.Name}" +
                   $"{(clustered ? $", as a highly available role of cluster {topology.Cluster!.Name}" : string.Empty)}; its files are in {folder}.");
+        foreach (var warning in warnings)
+        {
+            // The cluster's own check of the new role (an unconnected NIC, a switch missing on another node): it says what to look at, the VM is there.
+            _log.Info($"Failover cluster {topology.Cluster?.Name} about the role {_plan.VmName}: {warning}");
+        }
         return new RestoredVm(HyperVHypervisorSession.NativeId(id), _plan.VmName);
     }
 
@@ -283,6 +302,25 @@ internal sealed class HyperVRestoreSession : IVmRestoreSession
         }
 
         return new RestoredVm(HyperVHypervisorSession.NativeId(id), _plan.VmName, ReplacedVmId: _replaced is { } r ? HyperVHypervisorSession.NativeId(r.Id) : null);
+    }
+
+    /// <summary>The id of a VM named like the restored one whose configuration is in <paramref name="folder"/>, if the host has one.</summary>
+    private async Task<string?> LeftoverVmAsync(HyperVHostAgent target, string folder)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            var vms = (await _owner.RunAsync(target, new HyperVCommand { Op = HyperVOps.Inventory }, timeout.Token).ConfigureAwait(false)).Vms ?? [];
+            // New-VM -Path keeps the configuration in the VM's folder below that path (the restore's folder).
+            string[] places = [folder.TrimEnd('\\', '/'), ConfigFolder(folder).TrimEnd('\\', '/')];
+            return vms.FirstOrDefault(v => string.Equals(v.Name, _plan.VmName, StringComparison.OrdinalIgnoreCase) && v.Id != _replaced?.Id &&
+                                           places.Contains(v.ConfigurationPath.TrimEnd('\\', '/'), StringComparer.OrdinalIgnoreCase))?.Id;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log.Warning($"Looking for a half-created VM {_plan.VmName} on {target.Host.ComputerName} failed: {ex.Message}");
+            return null;
+        }
     }
 
     public async ValueTask DisposeAsync()
@@ -319,7 +357,7 @@ internal sealed class HyperVRestoreSession : IVmRestoreSession
 
             if (clean)
             {
-                _log.Info($"Removed the partially restored VM and disks{(_folders.Count > 0 ? $" (the folder {string.Join(", ", _folders.Values)} stays)" : string.Empty)}.");
+                _log.Info($"Removed the partially restored {(_vmId is not null ? "VM and " : null)}disks{(_folders.Count > 0 ? $" (the folder {string.Join(", ", _folders.Values)} stays)" : string.Empty)}.");
             }
             else
             {

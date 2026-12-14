@@ -156,6 +156,30 @@ public sealed class HyperVHostTests
     }
 
     [Fact]
+    public async Task The_new_vms_id_is_found_between_warnings_and_powershells_stderr_records_which_are_logged()
+    {
+        // As Add-ClusterVirtualMachineRole may answer: a warning line, the id, then PowerShell's CLIXML from stderr.
+        var shell = new FakePowerShell().On("New-VM",
+            "warning: There were issues while creating the clustered role that may prevent it from starting.\nwarning: Report file location: C:\\Windows\\Cluster\\Reports\\x.htm\n" +
+            "WARNING: something a cmdlet wrote itself\n9A3E0C11-7D7A-4F0B-9C55-2E8F1A6B0C01\n" +
+            "#< CLIXML\n<Objs Version=\"1.1.0.1\"><S S=\"warning\">Report file location: C:\\Windows\\Cluster\\Reports\\x.htm</S></Objs>");
+        var logged = new List<string>();
+        var host = new WindowsHyperVHost(shell.Runner, new FakeVirtualDisks(), logged.Add);
+        var definition = new HyperVVmDefinition("app01", @"C:\ClusterStorage\Volume1", 2, 2, 4L << 30, true, null, [], [], true, null);
+
+        var defined = await HyperVModule.RunAsync(host, new HyperVCommand { Op = HyperVOps.DefineVm, Define = definition }, Ct);
+        Assert.Equal("9A3E0C11-7D7A-4F0B-9C55-2E8F1A6B0C01", defined.VmId);
+        Assert.Equal(["There were issues while creating the clustered role that may prevent it from starting.", @"Report file location: C:\Windows\Cluster\Reports\x.htm"], defined.Warnings);
+        Assert.Contains(logged, l => l.StartsWith("Hyper-V script wrote to stderr: #< CLIXML", StringComparison.Ordinal) && l.Contains("Report file location", StringComparison.Ordinal));
+
+        // No id at all: the error names what came back.
+        shell.Rules.Clear();
+        shell.On("New-VM", "WARNING: something else");
+        var none = await Assert.ThrowsAsync<InvalidDataException>(() => HyperVModule.RunAsync(host, new HyperVCommand { Op = HyperVOps.DefineVm, Define = definition }, Ct));
+        Assert.Contains("answered \"WARNING: something else\"", none.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_vm_is_defined_from_its_definition_and_the_module_runs_the_servers_commands()
     {
         var shell = new FakePowerShell()

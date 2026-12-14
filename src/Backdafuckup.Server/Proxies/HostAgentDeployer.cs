@@ -37,8 +37,28 @@ public sealed class HostAgentDeployer(
     /// <summary>How long the installed agent has to connect with the Hyper-V capability.</summary>
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromMinutes(3);
 
-    /// <summary>A connected host agent that answers for <paramref name="address"/> (the host, or a node of the cluster it names), if any.</summary>
-    public HyperVHostAgent? Connected(string address) => proxies.Hosts().FirstOrDefault(h => h.Host.Answers(address));
+    /// <summary>
+    /// A connected host agent that answers for <paramref name="address"/> (the host, or a node of the cluster it names), if
+    /// any. An IP address matches the one agent that reports it or connects from it (none when several share it, such as
+    /// the gateway address of a NAT switch on every node).
+    /// </summary>
+    public HyperVHostAgent? Connected(string address)
+    {
+        var hosts = proxies.Hosts();
+        if (hosts.FirstOrDefault(h => h.Host.Answers(address)) is { } named)
+        {
+            return named;
+        }
+
+        if (!System.Net.IPAddress.TryParse(address.Trim(), out var ip))
+        {
+            return null;
+        }
+
+        var text = ip.ToString();
+        var owners = proxies.Connected().Where(p => (p.Addresses ?? []).Contains(text) || p.RemoteAddress == text).Select(p => p.Id).ToHashSet();
+        return owners.Count == 1 ? hosts.FirstOrDefault(h => owners.Contains(h.ProxyId)) : null;
+    }
 
     /// <summary>The nodes of <paramref name="agent"/>'s cluster that have no host agent connected, by DNS name (node plus the cluster's domain).</summary>
     public IReadOnlyList<string> NodesWithoutAgent(HyperVHostAgent agent)
@@ -154,6 +174,11 @@ public sealed class HostAgentDeployer(
         {
             throw new InvalidOperationException(ex.Message, ex);
         }
+        catch (Exception ex) when ((ex as SocketException ?? ex.InnerException as SocketException) is { SocketErrorCode: SocketError.HostNotFound or SocketError.TryAgain or SocketError.NoData })
+        {
+            throw new InvalidOperationException(
+                $"{host} does not resolve on this server ({ex.Message}): add it to the DNS the server uses, then install the host agents again (Virtualization → Install host agents).", ex);
+        }
         catch (Exception ex) when (ex is IOException or SocketException)
         {
             throw new InvalidOperationException($"{host} accepts no SMB connection on port 445 from this server: {ex.Message}", ex);
@@ -174,6 +199,13 @@ public sealed class HostAgentDeployer(
 
         if (proxies.Connected().FirstOrDefault(p => p.Id == existing.Id) is { } online)
         {
+            if (online.Capabilities.Contains(ProxyCapabilities.HyperV))
+            {
+                throw new InvalidOperationException(
+                    $"The proxy {name} is connected from {online.HostName ?? online.RemoteAddress} as a host agent, but {host} is none of that host's names. " +
+                    "Give the host's computer name or DNS name, or the cluster's name.");
+            }
+
             throw new InvalidOperationException(
                 $"The proxy {name} is connected from {online.HostName ?? online.RemoteAddress} without Hyper-V. If that is {host}, install the Hyper-V role there; " +
                 "otherwise rename that proxy, so this host's agent gets the name.");

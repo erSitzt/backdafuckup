@@ -260,6 +260,12 @@ public sealed class ProxyAgentClient(
         {
             reply = Error(command, ex.Message);
         }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            // Anything else is answered too: without a reply the server would wait for its timeout and then only say so.
+            log($"{command.Type} failed: {ex}");
+            reply = Error(command, $"{ex.GetType().Name}: {ex.Message}");
+        }
 
         try
         {
@@ -664,7 +670,11 @@ public sealed class ProxyAgentClient(
 
     private static ProxyAgentMessage Reply(ProxyAgentMessage command) => new() { Type = ProxyMessageTypes.Reply, Id = command.Id };
 
-    private static ProxyAgentMessage Error(ProxyAgentMessage command, string error) => Reply(command) with { Error = error };
+    private static ProxyAgentMessage Error(ProxyAgentMessage command, string error) =>
+        Reply(command) with { Error = error.Length > MaxErrorLength ? error[..MaxErrorLength] + "…" : error };
+
+    /// <summary>An error message's longest length in a reply (a script's output can be long).</summary>
+    private const int MaxErrorLength = 4000;
 
     private sealed class OpenHandle(IOpenDevice device)
     {

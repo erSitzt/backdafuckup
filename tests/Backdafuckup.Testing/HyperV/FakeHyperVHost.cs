@@ -58,6 +58,9 @@ public sealed class FakeHyperVHost : IHyperVHost
     /// <summary>Thrown by the next operation of this kind (<see cref="HyperVOps"/>), once.</summary>
     public ConcurrentDictionary<string, Exception> FailNext { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Operations whose next call does its work and then fails, as when the answer is lost on the way.</summary>
+    public ConcurrentDictionary<string, Exception> FailAfterNext { get; } = new(StringComparer.Ordinal);
+
     /// <summary>The VMs this host can see: its own (not clustered), and in a cluster the clustered roles of every node.</summary>
     private IEnumerable<FakeVm> Visible => _cluster is null ? _vms.Values : _vms.Values.Concat(_cluster.Vms.Values);
 
@@ -225,7 +228,10 @@ public sealed class FakeHyperVHost : IHyperVHost
         }
     }
 
-    public async Task<string> DefineVmAsync(HyperVVmDefinition definition, CancellationToken cancellationToken)
+    /// <summary>What define-vm warns about for a clustered VM (as Add-ClusterVirtualMachineRole does).</summary>
+    public List<string> ClusterRoleWarnings { get; } = [];
+
+    public async Task<(string Id, IReadOnlyList<string> Warnings)> DefineVmAsync(HyperVVmDefinition definition, CancellationToken cancellationToken)
     {
         Fail(HyperVOps.DefineVm);
         Calls.Enqueue($"define {definition.Name}");
@@ -274,7 +280,12 @@ public sealed class FakeHyperVHost : IHyperVHost
             }
         }
 
-        return id;
+        if (FailAfterNext.TryRemove(HyperVOps.DefineVm, out var lost))
+        {
+            throw lost;
+        }
+
+        return (id, definition.Clustered && _cluster is not null ? [.. ClusterRoleWarnings] : []);
     }
 
     public Task SetStateAsync(string vmId, string state, CancellationToken cancellationToken)
