@@ -55,7 +55,11 @@ public interface INetworkDiskSource
 /// </summary>
 public interface IProxyDiskSource : IDiskSource
 {
-    /// <summary>Where it is open on a proxy; null: open nowhere yet, the proxy holding the repository reads it as <see cref="Direct"/> says.</summary>
+    /// <summary>
+    /// Where it is open on a proxy, or the proxy that reads it as <see cref="Direct"/> says (its handle empty when that
+    /// proxy opens the source itself: a Hyper-V host's files); null: open nowhere yet, the proxy holding the repository
+    /// reads it as <see cref="Direct"/> says.
+    /// </summary>
     Proxies.ProxyDiskLocation? Location { get; }
 
     /// <summary>How the proxy reads it; null: the device under <see cref="Location"/>'s handle as it is.</summary>

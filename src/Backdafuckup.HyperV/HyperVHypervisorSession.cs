@@ -302,16 +302,23 @@ public sealed partial class HyperVHypervisorSession : IHypervisorSession, IVmDis
     }
 
     /// <summary>
-    /// Removes the reference points of superseded restore points (found by their RCT ids). Their ids stay usable for a
+    /// Removes the reference points of superseded restore points: the one each token names. Their ids stay usable for a
     /// quick rollback as long as the disk's change tracking history has them (spike H1).
     /// </summary>
+    /// <remarks>
+    /// A token without its reference point (written before the conversion: an older version, a conversion put off, a
+    /// manifest read back) finds them by its RCT ids. A disk nobody wrote to keeps its RCT id over backups, so newer
+    /// reference points of the VM may carry the same ids: the VM's newest reference point is never removed that way (it
+    /// belongs to its newest restore point), nor one whose age the host does not tell.
+    /// </remarks>
     public async Task ReleaseChangeTokensAsync(IEnumerable<ChangeToken> tokens, IOperationLog log, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(tokens);
         ArgumentNullException.ThrowIfNull(log);
-        var released = tokens.Where(t => t.Kind == HyperVTokens.Kind).Select(t => HyperVTokens.Parse(t.Value)?.RctId).OfType<string>()
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (released.Count == 0)
+        var values = tokens.Where(t => t.Kind == HyperVTokens.Kind).Select(t => HyperVTokens.Parse(t.Value)).OfType<HyperVTokens.ChangeTokenValue>().ToList();
+        var named = values.Select(v => v.ReferencePointId).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var byRct = values.Where(v => v.ReferencePointId is null).Select(v => v.RctId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (named.Count == 0 && byRct.Count == 0)
         {
             return;
         }
@@ -319,8 +326,27 @@ public sealed partial class HyperVHypervisorSession : IHypervisorSession, IVmDis
         foreach (var agent in Topology().Agents)
         {
             var artifacts = (await RunAsync(agent, new HyperVCommand { Op = HyperVOps.Artifacts }, cancellationToken).ConfigureAwait(false)).Artifacts ?? [];
-            foreach (var reference in artifacts.Where(a => a.Kind == HyperVArtifact.ReferencePoint && (a.RctIds ?? []).Any(released.Contains)))
+            var references = artifacts.Where(a => a.Kind == HyperVArtifact.ReferencePoint).ToList();
+            foreach (var reference in references)
             {
+                if (!named.Contains(reference.Id))
+                {
+                    if (!(reference.RctIds ?? []).Any(byRct.Contains))
+                    {
+                        continue;
+                    }
+
+                    var ages = references.Where(r => string.Equals(r.VmId, reference.VmId, StringComparison.OrdinalIgnoreCase)).Select(r => r.Created).ToList();
+                    if (ages.Any(a => a is null) || ages.All(a => a <= reference.Created))
+                    {
+                        log.Info($"Kept the reference point {reference.Id} of VM {reference.VmId} on {agent.Host.ComputerName}: the released change token names only RCT ids, " +
+                                 (ages.Any(a => a is null)
+                                     ? "which it carries too, and the host does not tell the age of the VM's reference points."
+                                     : "which it carries too, and it is the VM's newest reference point (its newest restore point's)."));
+                        continue;
+                    }
+                }
+
                 await RunAsync(agent, new HyperVCommand { Op = HyperVOps.DestroyReferencePoint, ReferencePointId = reference.Id }, cancellationToken).ConfigureAwait(false);
                 log.Info($"Removed the reference point {reference.Id} of VM {reference.VmId} on {agent.Host.ComputerName}: a newer restore point took its place.");
             }

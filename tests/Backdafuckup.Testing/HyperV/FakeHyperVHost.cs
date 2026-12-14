@@ -56,6 +56,48 @@ public sealed class FakeHyperVHost : IHyperVHost
     /// <summary>VMs whose guest refuses an application-consistent checkpoint (no VSS integration service).</summary>
     public HashSet<string> NoVss { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// A disk nobody wrote to since the last checkpoint keeps its RCT id, as on a real host (a VM that is off); false: the
+    /// id moves on with each checkpoint.
+    /// </summary>
+    public bool KeepRctIdWithoutWrites { get; set; }
+
+    /// <summary>
+    /// How long a checkpoint, a change query and a conversion take; spent outside the host's lock, so that those of
+    /// several VMs overlap as on a real host.
+    /// </summary>
+    public TimeSpan Latency { get; set; }
+
+    /// <summary>The most checkpoints, change queries and conversions that were under way at once.</summary>
+    public int MostAtOnce => Volatile.Read(ref _mostAtOnce);
+
+    private int _atOnce;
+    private int _mostAtOnce;
+
+    private async Task BusyAsync(CancellationToken cancellationToken)
+    {
+        var now = Interlocked.Increment(ref _atOnce);
+        for (var most = Volatile.Read(ref _mostAtOnce); now > most; most = Volatile.Read(ref _mostAtOnce))
+        {
+            if (Interlocked.CompareExchange(ref _mostAtOnce, now, most) == most)
+            {
+                break;
+            }
+        }
+
+        try
+        {
+            if (Latency > TimeSpan.Zero)
+            {
+                await Task.Delay(Latency, cancellationToken);
+            }
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _atOnce);
+        }
+    }
+
     /// <summary>Thrown by the next operation of this kind (<see cref="HyperVOps"/>), once.</summary>
     public ConcurrentDictionary<string, Exception> FailNext { get; } = new(StringComparer.Ordinal);
 
@@ -125,7 +167,13 @@ public sealed class FakeHyperVHost : IHyperVHost
         }
     }
 
-    public Task<HyperVCheckpoint> CheckpointAsync(string vmId, int consistency, string name, CancellationToken cancellationToken)
+    public async Task<HyperVCheckpoint> CheckpointAsync(string vmId, int consistency, string name, CancellationToken cancellationToken)
+    {
+        await BusyAsync(cancellationToken);
+        return await CheckpointNowAsync(vmId, consistency, name);
+    }
+
+    private Task<HyperVCheckpoint> CheckpointNowAsync(string vmId, int consistency, string name)
     {
         Fail(HyperVOps.Checkpoint);
         Calls.Enqueue($"checkpoint {vmId} {consistency}");
@@ -143,8 +191,18 @@ public sealed class FakeHyperVHost : IHyperVHost
             var disks = new List<HyperVFrozenDisk>();
             foreach (var disk in vm.Disks)
             {
-                disk.Generation++;
+                // A real host's RCT id moves on only with writes (KeepRctIdWithoutWrites); the fake's by default with each checkpoint.
+                if (!KeepRctIdWithoutWrites || disk.WrittenIn(disk.Generation))
+                {
+                    disk.Generation++;
+                }
+
                 var frozen = Path.Combine(vm.Folder, $"{Path.GetFileNameWithoutExtension(disk.Path)}_{disk.Generation:x8}.frozen.vhdx");
+                for (var n = 2; File.Exists(frozen); n++)
+                {
+                    frozen = Path.Combine(vm.Folder, $"{Path.GetFileNameWithoutExtension(disk.Path)}_{disk.Generation:x8}-{n}.frozen.vhdx");
+                }
+
                 disk.WriteVhdx(frozen);
                 disk.Frozen[frozen] = disk.Generation;
                 disks.Add(new HyperVFrozenDisk(disk.Key, [frozen], disk.Size, disk.DiskId.ToString("D"), true, disk.RctId(disk.Generation)));
@@ -155,7 +213,13 @@ public sealed class FakeHyperVHost : IHyperVHost
         }
     }
 
-    public Task<HyperVChanges> QueryChangesAsync(string path, string rctId, long length, CancellationToken cancellationToken)
+    public async Task<HyperVChanges> QueryChangesAsync(string path, string rctId, long length, CancellationToken cancellationToken)
+    {
+        await BusyAsync(cancellationToken);
+        return await QueryChangesNowAsync(path, rctId, length);
+    }
+
+    private Task<HyperVChanges> QueryChangesNowAsync(string path, string rctId, long length)
     {
         Fail(HyperVOps.QueryChanges);
         Calls.Enqueue($"query {Path.GetFileName(path)} since {rctId[^8..]}");
@@ -173,7 +237,13 @@ public sealed class FakeHyperVHost : IHyperVHost
         }
     }
 
-    public Task<HyperVReferencePoint> ConvertToReferencePointAsync(string snapshotId, CancellationToken cancellationToken)
+    public async Task<HyperVReferencePoint> ConvertToReferencePointAsync(string snapshotId, CancellationToken cancellationToken)
+    {
+        await BusyAsync(cancellationToken);
+        return await ConvertNowAsync(snapshotId);
+    }
+
+    private Task<HyperVReferencePoint> ConvertNowAsync(string snapshotId)
     {
         Fail(HyperVOps.ConvertToReferencePoint);
         Calls.Enqueue($"convert {snapshotId}");
@@ -184,7 +254,8 @@ public sealed class FakeHyperVHost : IHyperVHost
                 throw new InvalidOperationException($"No checkpoint {snapshotId} on {ComputerName}.");
             }
 
-            var reference = new FakeReferencePoint(snapshot.Id, snapshot.Name, [.. snapshot.Disks.Select(d => d.RctId!)]);
+            // An id of its own (not the checkpoint's), and its creation time.
+            var reference = new FakeReferencePoint($"Microsoft:{Guid.NewGuid().ToString("D").ToUpperInvariant()}", snapshot.Name, [.. snapshot.Disks.Select(d => d.RctId!)], DateTimeOffset.UtcNow);
             snapshot.Vm.ReferencePoints[reference.Id] = reference;
             DropFrozen(snapshot);
             return Task.FromResult(new HyperVReferencePoint(reference.Id, reference.RctIds));
@@ -229,7 +300,7 @@ public sealed class FakeHyperVHost : IHyperVHost
             IReadOnlyList<HyperVArtifact> artifacts =
             [
                 .. _snapshots.Values.Select(s => new HyperVArtifact(HyperVArtifact.Snapshot, s.Id, s.Vm.Id, s.Name, null)),
-                .. Visible.Where(v => v.Owner == this).SelectMany(v => v.ReferencePoints.Values.Select(r => new HyperVArtifact(HyperVArtifact.ReferencePoint, r.Id, v.Id, r.Name, null, r.RctIds))),
+                .. Visible.Where(v => v.Owner == this).SelectMany(v => v.ReferencePoints.Values.Select(r => new HyperVArtifact(HyperVArtifact.ReferencePoint, r.Id, v.Id, r.Name, r.Created, r.RctIds))),
             ];
             return Task.FromResult(artifacts);
         }
@@ -642,8 +713,8 @@ public sealed class FakeHyperVHost : IHyperVHost
     private sealed record FakeSnapshot(string Id, FakeVm Vm, string Name, IReadOnlyList<HyperVFrozenDisk> Disks);
 }
 
-/// <summary>A reference point of a fake VM.</summary>
-public sealed record FakeReferencePoint(string Id, string Name, IReadOnlyList<string> RctIds);
+/// <summary>A reference point of a fake VM; <paramref name="Created"/> null: a host that does not tell.</summary>
+public sealed record FakeReferencePoint(string Id, string Name, IReadOnlyList<string> RctIds, DateTimeOffset? Created = null);
 
 /// <summary>A VM of a fake host.</summary>
 public sealed class FakeVm(string id, string name, string folder)
@@ -823,6 +894,9 @@ public sealed class FakeVmDisk(string key, int controller, int location, long si
 
         return result;
     }
+
+    /// <summary>Whether the guest wrote while the generation was the current one.</summary>
+    internal bool WrittenIn(long generation) => _writes.Any(w => w.Generation == generation);
 
     internal IReadOnlyList<HyperVRange> ChangesBetween(long since, long upTo)
     {

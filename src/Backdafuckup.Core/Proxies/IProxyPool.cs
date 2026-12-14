@@ -45,6 +45,13 @@ public static class ProxyCapabilities
     /// </summary>
     public const string HyperV = "hyperv-v1";
 
+    /// <summary>
+    /// A Hyper-V host agent that backs up its host's checkpoint files itself (direct source kind
+    /// <see cref="Repository.DirectSourceKinds.HyperVVhdx"/>): into a repository it holds, or, with
+    /// <see cref="ProxyToProxy"/>, into another proxy's (spec 2026-12-13-2014, C).
+    /// </summary>
+    public const string HyperVVhdx = "hyperv-vhdx-v1";
+
     /// <summary>Can make a blank LUN of a target into a repository disk (iSCSI login at boot, file system, mount; spec 2026-11-24-1246, stage 2).</summary>
     public const string RepositoryDisks = "repository-disks-v1";
 

@@ -81,6 +81,25 @@ public sealed class HyperVTopologyTests
         Assert.Null(HyperVTokens.Parse("snapshot|12"));
     }
 
+    [Fact]
+    public void A_change_token_names_the_reference_point_its_checkpoint_became_and_tokens_without_it_still_parse()
+    {
+        const string rct = "rctX:4abf2d0e:7f44:4d2b:9d3a:0a1b2c3d4e5f:00000000";
+        const string reference = "Microsoft:6C1E8A2B-2D4F-4E3A-9C1B-7A0D5E4F3B21";
+        var value = HyperVTokens.Format(rct, 64L << 30, reference);
+        Assert.Equal($"{rct}|{64L << 30}|{reference}", value);
+        Assert.Equal(new HyperVTokens.ChangeTokenValue(rct, 64L << 30, reference), HyperVTokens.Parse(value));
+
+        // Two backups of a disk nobody wrote to: the same RCT id, but tokens that tell their reference points apart.
+        Assert.NotEqual(value, HyperVTokens.Format(rct, 64L << 30, "Microsoft:0D9B3C4E-5F6A-4B7C-8D9E-0F1A2B3C4D5E"));
+
+        // As older versions wrote them (and before the conversion): no reference point.
+        Assert.Equal($"{rct}|{64L << 30}", HyperVTokens.Format(rct, 64L << 30, null));
+        Assert.Equal(new HyperVTokens.ChangeTokenValue(rct, 64L << 30, null), HyperVTokens.Parse($"{rct}|{64L << 30}"));
+        Assert.Null(HyperVTokens.Parse($"{rct}|{64L << 30}|"));
+        Assert.Null(HyperVTokens.Parse($"{rct}|-1|{reference}"));
+    }
+
     private static ConnectionSettings Settings(string address) =>
         new(Guid.NewGuid(), HypervisorKind.HyperV, address, 0, new System.Net.NetworkCredential("LAB\\backup", "x"), default, [], new Dictionary<string, string>());
 

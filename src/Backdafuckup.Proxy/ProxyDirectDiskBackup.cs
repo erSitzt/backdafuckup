@@ -9,14 +9,16 @@ using Backdafuckup.DataMover;
 using Backdafuckup.Lvhd;
 using Backdafuckup.Nbd;
 using Backdafuckup.Storage.Remote;
+using Backdafuckup.Vhdx;
 
 namespace Backdafuckup.Proxy;
 
 /// <summary>
 /// Disk backups on this proxy into a repository it holds (spec 2026-11-24-1246, stages 3 and 4): a disk the server had
 /// the agent open (a hot-added snapshot disk), a disk on an array snapshot LUN open here (its VHD chain in an LVM SR, or
-/// its VMDK in a VMFS6 datastore), or the hypervisor's NBD export of the snapshot disk, which this proxy connects to
-/// itself. Only the restore point's index reference, counters and checks go back to the server; the data never passes it.
+/// its VMDK in a VMFS6 datastore), the hypervisor's NBD export of the snapshot disk, which this proxy connects to
+/// itself, or (on a Hyper-V host) a recovery checkpoint's frozen VHDX files. Only the restore point's index reference,
+/// counters and checks go back to the server; the data never passes it.
 /// </summary>
 /// <param name="device">The agent's open device by handle (<see cref="ProxyAgentClient.Device"/>), or null.</param>
 /// <param name="vmfs">The VMFS reader; null: disks on VMFS datastores are refused here (and read by the server).</param>
@@ -57,8 +59,48 @@ public sealed class ProxyDirectDiskBackup(
             DirectSourceKinds.Lvhd => await OpenLvhdAsync(request, source, repository, cancellationToken).ConfigureAwait(false),
             DirectSourceKinds.Vmfs => await OpenVmfsAsync(request, source, repository, cancellationToken).ConfigureAwait(false),
             DirectSourceKinds.Nbd => await OpenNbdAsync(request, source, repository, cancellationToken).ConfigureAwait(false),
+            DirectSourceKinds.HyperVVhdx => await OpenVhdxAsync(request, source, repository, cancellationToken).ConfigureAwait(false),
             _ => throw new DirectSourceUnavailableException($"This proxy agent does not read sources of kind '{source.Kind}'."),
         };
+    }
+
+    /// <summary>
+    /// A Hyper-V checkpoint's frozen VHDX with its differencing parents on this host, read with our VHDX reader while the
+    /// VM runs (spec 2026-12-13-2014, C), checked against what the checkpoint reported.
+    /// </summary>
+    private async Task<IDiskReader> OpenVhdxAsync(DirectDiskRequest request, DirectDiskSource source, IBackupRepository repository, CancellationToken cancellationToken)
+    {
+        var where = $"{source.Where ?? "this host"} ({Environment.MachineName})";
+        var path = source.Path is { Length: > 0 } named ? named : throw new DirectSourceUnavailableException($"The request for disk {request.DiskKey} names no VHDX file.");
+        if (!HyperV.VhdxDevices.IsVirtualDisk(path) || !System.IO.Path.IsPathFullyQualified(path))
+        {
+            throw new DirectSourceUnavailableException($"{path} (disk {request.DiskKey}) is not the full path of a VHDX file on {where}.");
+        }
+
+        VhdxChain chain;
+        try
+        {
+            chain = await VhdxChain.OpenFilesAsync(path, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or VhdxFormatException or InvalidDataException)
+        {
+            throw new DirectSourceUnavailableException($"The frozen file {path} of disk {request.DiskKey} cannot be read on {where}: {ex.Message}", ex);
+        }
+
+        var problem = chain.Capacity != request.CapacityBytes
+            ? $"disk {request.DiskKey} is {request.CapacityBytes} bytes at the checkpoint, {path} on {where} {chain.Capacity}"
+            : source.DiskId is { } id && id != chain.VirtualDiskId
+                ? $"{path} on {where} is the virtual disk {chain.VirtualDiskId:D}, disk {request.DiskKey} the virtual disk {id:D}"
+                : null;
+        if (problem is not null)
+        {
+            await chain.DisposeAsync().ConfigureAwait(false);
+            throw new DirectSourceUnavailableException(char.ToUpperInvariant(problem[0]) + problem[1..] + ".");
+        }
+
+        var parents = chain.Members.Count > 1 ? $" with its {chain.Members.Count - 1} parent file(s) ({string.Join(", ", chain.Members.Skip(1).Select(m => m.Name))})" : string.Empty;
+        log?.Invoke($"Backing up disk {request.DiskKey} from {path}{parents} on {where} directly into {repository.Info.Location}.");
+        return new Renamed(chain, "vhdx-direct", null);
     }
 
     private IOpenDevice Open(string? handle) =>

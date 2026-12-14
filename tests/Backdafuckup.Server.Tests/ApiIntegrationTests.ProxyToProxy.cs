@@ -179,9 +179,11 @@ public sealed partial class ApiIntegrationTests
 
     /// <param name="wrapLane">Wraps each lane of its repository connection (to watch what crosses it).</param>
     /// <param name="objectStores">The agent can hold repositories on S3-compatible object storage.</param>
+    /// <param name="hyperV">The agent is the host agent of this Hyper-V host as well.</param>
+    /// <param name="wrapDirect">Wraps its disk backups on the proxy (to refuse some).</param>
     private async Task<SourceProxy> StartPeerProxyAsync(
         HttpClient client, string name, IReadOnlyList<string> addresses, bool hotAdd = false, Func<System.Net.WebSockets.WebSocket, System.Net.WebSockets.WebSocket>? wrapLane = null,
-        bool objectStores = false)
+        bool objectStores = false, Backdafuckup.Testing.HyperV.FakeHyperVHost? hyperV = null, Func<IDirectDiskBackup, IDirectDiskBackup>? wrapDirect = null)
     {
         await _factory!.Services.GetRequiredService<AgentSettingsStore>().SetServerUrlAsync("https://localhost/", Ct);
         var created = await Read<ProxyInstallDto>(client.PostAsJsonAsync("/api/proxies", new CreateProxyDto(name), Ct));
@@ -189,9 +191,10 @@ public sealed partial class ApiIntegrationTests
         var id = created.Proxy.Id;
         var log = new ConcurrentQueue<string>();
         ProxyAgentClient? agent = null;
+        IDirectDiskBackup direct = new ProxyDirectDiskBackup(handle => agent?.Device(handle), log.Enqueue);
         var role = new ProxyRepositoryRole(
             new RepositoryHost(
-                log: log.Enqueue, direct: new ProxyDirectDiskBackup(handle => agent?.Device(handle), log.Enqueue), connectData: ProxyDataPort.ConnectAsync,
+                log: log.Enqueue, direct: wrapDirect is null ? direct : wrapDirect(direct), connectData: ProxyDataPort.ConnectAsync,
                 objectStores: objectStores ? Backdafuckup.Storage.S3.S3ObjectStore.FromArgs : null, objectStoreCache: objectStores ? Path.Combine(_root, $"proxy-{name}-object-stores") : null),
             async (session, lane, lanes, ct) =>
             {
@@ -214,7 +217,7 @@ public sealed partial class ApiIntegrationTests
 
                 return await ConnectAgentSocketAsync(uri, bearer, ct);
             },
-            log.Enqueue, repositories: role);
+            log.Enqueue, repositories: role, hyperV: hyperV);
         var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var running = agent.RunAsync(stop.Token);
         var online = await WaitAsync(async () => (await client.GetFromJsonAsync<List<ProxyDto>>("/api/proxies", Ct))!.SingleOrDefault(p => p.Id == id && p.Online));

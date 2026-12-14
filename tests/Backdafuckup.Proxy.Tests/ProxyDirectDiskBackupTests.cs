@@ -7,13 +7,15 @@ using Backdafuckup.DataMover;
 using Backdafuckup.Storage;
 using Backdafuckup.Testing.Arrays;
 using Backdafuckup.Testing.Proxy;
+using Backdafuckup.Vhdx;
 
 namespace Backdafuckup.Proxy.Tests;
 
 /// <summary>
 /// Backups on the proxy that holds the repository from sources it reads itself (spec 2026-11-24-1246, stage 4): disks of a
 /// VMFS datastore on an array snapshot LUN open there (one volume per LUN, shared and closed again), the check of unchanged
-/// regions, and refusals that leave the disk to the server.
+/// regions, a Hyper-V checkpoint's frozen VHDX file on the host (spec 2026-12-13-2014, Task 5), and refusals that leave
+/// the disk to the server.
 /// </summary>
 public sealed class ProxyDirectDiskBackupTests : IAsyncDisposable
 {
@@ -73,7 +75,11 @@ public sealed class ProxyDirectDiskBackupTests : IAsyncDisposable
     private async Task<LocalDirectoryRepository> RepositoryAsync() => _repository ??= await LocalDirectoryRepository.CreateAsync(Path.Combine(_root.FullName, "repo"), Ct, ChunkSize);
 
     /// <summary>Backs the disks up through <see cref="ProxyDirectDiskBackup"/> at once and commits the restore point.</summary>
-    private async Task<(Guid Id, DirectDiskAnswer[] Answers)> BackupAsync(ProxyDirectDiskBackup direct, ChangedExtents changes, Guid? baseId, params (string Key, string Path)[] disks)
+    private Task<(Guid Id, DirectDiskAnswer[] Answers)> BackupAsync(ProxyDirectDiskBackup direct, ChangedExtents changes, Guid? baseId, params (string Key, string Path)[] disks) =>
+        BackupAsync(direct, changes, baseId, (key, path) => Request(key, path, baseId, baseId is null ? 0 : 8), disks);
+
+    private async Task<(Guid Id, DirectDiskAnswer[] Answers)> BackupAsync(
+        ProxyDirectDiskBackup direct, ChangedExtents changes, Guid? baseId, Func<string, string, DirectDiskRequest> request, params (string Key, string Path)[] disks)
     {
         var repository = await RepositoryAsync();
         var id = Guid.CreateVersion7();
@@ -82,7 +88,7 @@ public sealed class ProxyDirectDiskBackupTests : IAsyncDisposable
         var json = JsonSerializer.SerializeToUtf8Bytes(changes, HostedDiskBackup.Json);
         var answers = await Task.WhenAll(disks.Select(async d =>
         {
-            var answer = await direct.BackupAsync(Request(d.Key, d.Path, baseId, baseId is null ? 0 : 8), json, repository, writer, new Progress<string>(), Ct);
+            var answer = await direct.BackupAsync(request(d.Key, d.Path), json, repository, writer, new Progress<string>(), Ct);
             return JsonSerializer.Deserialize<DirectDiskAnswer>(answer.Span, HostedDiskBackup.Json)!;
         }));
         await writer.CommitAsync(
@@ -169,5 +175,77 @@ public sealed class ProxyDirectDiskBackupTests : IAsyncDisposable
         Assert.Equal("This proxy agent does not read sources of kind 'iscsi-raw'.",
             (await Assert.ThrowsAsync<DirectSourceUnavailableException>(() => Direct().BackupAsync(other, changes, repository, writer, new Progress<string>(), Ct))).Message);
         Assert.Equal(0, _devices["lun-1"].ReadBytes - FakeVmfsReader.Magic.Length);
+    }
+
+    /// <summary>A frozen VHDX file as a Hyper-V checkpoint leaves it: 3 MiB of data, then what <paramref name="change"/> writes.</summary>
+    private async Task<(string Path, byte[] Content)> FrozenVhdxAsync(string name, Guid diskId, Action<byte[]>? change = null)
+    {
+        var content = new byte[DiskBytes];
+        new Random(11).NextBytes(content.AsSpan(0, 3 << 20));
+        change?.Invoke(content);
+        var file = Path.Combine(_root.FullName, name);
+        var writer = VhdxWriter.Create(FileVhdxTarget.Create(file), new VhdxCreateOptions(DiskBytes, diskId));
+        await using (writer)
+        {
+            await writer.WriteAsync(0, content, Ct);
+            await writer.CompleteAsync(Ct);
+        }
+
+        return (file, content);
+    }
+
+    private static DirectDiskRequest VhdxRequest(string key, string file, Guid? diskId, Guid? baseId = null, long capacity = DiskBytes) =>
+        new(key, string.Empty, capacity, ChunkSize, baseId, baseId is null ? null : key, 4)
+        {
+            Source = new DirectDiskSource { Kind = DirectSourceKinds.HyperVVhdx, Path = file, Chain = [file], DiskId = diskId, Where = "host HV01" },
+        };
+
+    [Fact]
+    public async Task A_hyperv_checkpoints_frozen_vhdx_file_is_backed_up_on_its_host_in_full_and_then_only_where_rct_reports_changes()
+    {
+        var diskId = Guid.NewGuid();
+        var (first, firstContent) = await FrozenVhdxAsync("app01-0_00000002.frozen.vhdx", diskId);
+        var direct = Direct();
+
+        var (full, answers) = await BackupAsync(direct, ChangedExtents.Full("first backup"), null, (key, file) => VhdxRequest(key, file, diskId), ("scsi0:0", first));
+        Assert.Equal("vhdx-direct", answers[0].Stats.Transport);
+        Assert.Equal(firstContent, await RestoreAsync(full, "scsi0:0"));
+        Assert.Contains(_log, l => l == $"Backing up disk scsi0:0 from {first} on host HV01 ({Environment.MachineName}) directly into {_repository!.Info.Location}.");
+
+        // The next checkpoint's file; RCT reports one changed range: only that is read.
+        var (second, secondContent) = await FrozenVhdxAsync("app01-0_00000003.frozen.vhdx", diskId, c => new Random(13).NextBytes(c.AsSpan(5 << 20, 64 << 10)));
+        var (incremental, changed) = await BackupAsync(
+            direct, new ChangedExtents(false, null, [new DiskExtent(5L << 20, 64 << 10)]), full, (key, file) => VhdxRequest(key, file, diskId, full), ("scsi0:0", second));
+        Assert.Equal(secondContent, await RestoreAsync(incremental, "scsi0:0"));
+        Assert.InRange(changed[0].Stats.ReadBytes, 64 << 10, ChunkSize);
+    }
+
+    [Fact]
+    public async Task A_frozen_vhdx_file_that_does_not_match_the_checkpoint_or_cannot_be_read_is_refused_before_anything_is_written()
+    {
+        var diskId = Guid.NewGuid();
+        var (file, _) = await FrozenVhdxAsync("app01-0_00000002.frozen.vhdx", diskId);
+        var repository = await RepositoryAsync();
+        await using var writer = repository.BeginWrite(Guid.CreateVersion7(), "vm1", null);
+        var changes = JsonSerializer.SerializeToUtf8Bytes(ChangedExtents.Full("first backup"), HostedDiskBackup.Json);
+        async Task<string> RefusedAsync(DirectDiskRequest request) =>
+            (await Assert.ThrowsAsync<DirectSourceUnavailableException>(() => Direct().BackupAsync(request, changes, repository, writer, new Progress<string>(), Ct))).Message;
+        var where = $"host HV01 ({Environment.MachineName})";
+
+        Assert.Equal($"Disk scsi0:0 is {16L << 20} bytes at the checkpoint, {file} on {where} {DiskBytes}.", await RefusedAsync(VhdxRequest("scsi0:0", file, diskId, capacity: 16L << 20)));
+        var other = Guid.NewGuid();
+        Assert.Equal($"{file} on {where} is the virtual disk {diskId:D}, disk scsi0:0 the virtual disk {other:D}.", await RefusedAsync(VhdxRequest("scsi0:0", file, other)));
+        var missing = Path.Combine(_root.FullName, "gone.frozen.vhdx");
+        Assert.StartsWith($"The frozen file {missing} of disk scsi0:0 cannot be read on {where}: ", await RefusedAsync(VhdxRequest("scsi0:0", missing, diskId)), StringComparison.Ordinal);
+        var garbage = Path.Combine(_root.FullName, "garbage.vhdx");
+        await File.WriteAllBytesAsync(garbage, new byte[1 << 20], Ct);
+        Assert.StartsWith($"The frozen file {garbage} of disk scsi0:0 cannot be read on {where}: ", await RefusedAsync(VhdxRequest("scsi0:0", garbage, diskId)), StringComparison.Ordinal);
+
+        // Only VHDX files, by their full path: no other file of the host.
+        var vmdk = Path.Combine(_root.FullName, "app01.vmdk");
+        Assert.Equal($"{vmdk} (disk scsi0:0) is not the full path of a VHDX file on {where}.", await RefusedAsync(VhdxRequest("scsi0:0", vmdk, diskId)));
+        Assert.Equal($"app01.vhdx (disk scsi0:0) is not the full path of a VHDX file on {where}.", await RefusedAsync(VhdxRequest("scsi0:0", "app01.vhdx", diskId)));
+        Assert.Equal("The request for disk scsi0:0 names no VHDX file.", await RefusedAsync(VhdxRequest("scsi0:0", string.Empty, diskId)));
+        Assert.Empty(_log);
     }
 }

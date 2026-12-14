@@ -32,6 +32,12 @@ public static class DirectSourceKinds
 
     /// <summary>The hypervisor's NBD export of the snapshot disk, which the proxy connects to itself.</summary>
     public const string Nbd = "nbd";
+
+    /// <summary>
+    /// A Hyper-V recovery checkpoint's frozen VHDX with its differencing parents, read by the host agent of the node that
+    /// has the VM with its own VHDX reader (spec 2026-12-13-2014, C).
+    /// </summary>
+    public const string HyperVVhdx = "hyperv-vhdx";
 }
 
 /// <summary>How a proxy reads a disk itself for a backup there (spec 2026-11-24-1246, stage 4).</summary>
@@ -47,7 +53,17 @@ public sealed record DirectDiskSource
     public ArrayDiskFacts? Array { get; init; }
 
     /// <summary>LVHD, VMFS: the LUN, for messages ("array snapshot bdfu-1a2b3c4d on proxy01 /dev/sdc").</summary>
+    /// <remarks>Hyper-V: the host whose files are read ("host HV01").</remarks>
     public string? Where { get; init; }
+
+    /// <summary>Hyper-V: the checkpoint's frozen file, the leaf of the chain the host agent reads (its parents through their locators).</summary>
+    public string? Path { get; init; }
+
+    /// <summary>Hyper-V: the chain's files as the host reported them at the checkpoint, leaf first (for messages).</summary>
+    public IReadOnlyList<string>? Chain { get; init; }
+
+    /// <summary>Hyper-V: the virtual disk id the frozen file must carry (the disk's id, which stays over checkpoints); null: not checked.</summary>
+    public Guid? DiskId { get; init; }
 
     /// <summary>NBD: the endpoints the platform offers, tried in this order.</summary>
     public IReadOnlyList<DirectNbdEndpoint>? Endpoints { get; init; }

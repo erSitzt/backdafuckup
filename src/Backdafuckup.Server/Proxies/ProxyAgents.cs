@@ -1109,7 +1109,7 @@ public sealed class ProxyAgents(
     public IReadOnlyList<Core.HyperV.HyperVHostAgent> Hosts() =>
         [.. _connections.Values
             .Where(c => c.Hello.HyperVHost is not null && (c.Hello.Capabilities ?? []).Contains(ProxyCapabilities.HyperV))
-            .Select(c => new Core.HyperV.HyperVHostAgent(c.ProxyId, c.Name, c.Hello.HyperVHost!))];
+            .Select(c => new Core.HyperV.HyperVHostAgent(c.ProxyId, c.Name, c.Hello.HyperVHost!) { Capabilities = c.Hello.Capabilities ?? [] })];
 
     public async Task<Core.HyperV.HyperVResult> RunAsync(Guid proxyId, Core.HyperV.HyperVCommand command, TimeSpan timeout, CancellationToken cancellationToken)
     {

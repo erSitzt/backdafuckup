@@ -383,7 +383,13 @@ public sealed record HyperVNicDefinition(string Name, string? Mac, string? Switc
 public sealed record VhdxCreateRequest(long VirtualSize, Guid DiskId, int LogicalSectorSize = 512, int PhysicalSectorSize = 4096);
 
 /// <summary>A connected host agent with the Hyper-V capability.</summary>
-public sealed record HyperVHostAgent(Guid ProxyId, string ProxyName, HyperVHostFacts Host);
+public sealed record HyperVHostAgent(Guid ProxyId, string ProxyName, HyperVHostFacts Host)
+{
+    /// <summary>What its agent can do besides (<see cref="Proxies.ProxyCapabilities"/>), as its hello named it.</summary>
+    public IReadOnlyList<string> Capabilities { get; init; } = [];
+
+    public bool Can(string capability) => Capabilities.Contains(capability, StringComparer.Ordinal);
+}
 
 /// <summary>
 /// The host agents as the Hyper-V provider uses them: which hosts are connected, their Hyper-V module, and VHDX files
@@ -416,9 +422,12 @@ public interface IHyperVHosts
 public sealed record HyperVTunnel(Guid StreamId, string Token, Task<Stream> Stream, Action Forget);
 
 /// <summary>
-/// The change token of a Hyper-V disk: its RCT id at the backup and its size then (<c>"{rctId}|{size}"</c>). The
-/// reference point the backup left behind carries the same RCT id, which is how a released token finds it: the token is
-/// written before the checkpoint becomes a reference point.
+/// The change token of a Hyper-V disk: its RCT id at the backup, its size then and the reference point its checkpoint
+/// became (<c>"{rctId}|{size}|{referencePointId}"</c>). Changes are asked by the RCT id; a released token removes the
+/// reference point it names. A disk nobody wrote to keeps its RCT id over backups (a VM that is off), so the RCT id
+/// alone does not tell its reference points apart. The checkpoint becomes a reference point only after the restore point
+/// is committed: the restore point's manifest keeps the token without it, and so do tokens of older versions and of a
+/// conversion that was put off (<c>"{rctId}|{size}"</c>); those find their reference points by the RCT id.
 /// </summary>
 public static class HyperVTokens
 {
@@ -427,14 +436,19 @@ public static class HyperVTokens
     /// <summary>The parts of a token; null for a value that is not one.</summary>
     public static ChangeTokenValue? Parse(string value)
     {
-        var parts = (value ?? string.Empty).Split('|');
-        return parts.Length == 2 && parts[0].StartsWith("rct", StringComparison.OrdinalIgnoreCase)
+        var parts = (value ?? string.Empty).Split('|', 3);
+        return parts.Length is 2 or 3 && parts[0].StartsWith("rct", StringComparison.OrdinalIgnoreCase)
                && long.TryParse(parts[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var size)
-            ? new ChangeTokenValue(parts[0], size)
+               && (parts.Length == 2 || parts[2].Length > 0)
+            ? new ChangeTokenValue(parts[0], size, parts.Length == 3 ? parts[2] : null)
             : null;
     }
 
-    public static string Format(string rctId, long size) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{rctId}|{size}");
+    /// <param name="referencePointId">The reference point the checkpoint became; null before the conversion.</param>
+    public static string Format(string rctId, long size, string? referencePointId = null) =>
+        referencePointId is { Length: > 0 }
+            ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{rctId}|{size}|{referencePointId}")
+            : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{rctId}|{size}");
 
     /// <summary>
     /// The change-tracking file an RCT id belongs to (<c>rctX:&lt;guid&gt;</c> without the sequence number): ids of different
@@ -446,5 +460,6 @@ public static class HyperVTokens
         return colon > 0 ? rctId[..colon] : null;
     }
 
-    public sealed record ChangeTokenValue(string RctId, long Size);
+    /// <param name="ReferencePointId">The reference point the backup's checkpoint became; null in a token written before the conversion.</param>
+    public sealed record ChangeTokenValue(string RctId, long Size, string? ReferencePointId = null);
 }

@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Globalization;
 using System.Text.Json;
 using Backdafuckup.Contracts;
@@ -725,6 +726,7 @@ internal sealed class VmBackupTask(
                     metrics.RecordRelease(Pool, snapshotFacts, release);
                 }
 
+                manifestDisks = await CommittedTokensAsync(backup, restorePointId, manifestDisks).ConfigureAwait(false);
                 await ReleaseBaseTokensAsync(baseline ?? previousHead ?? supersededByActiveFull, manifestDisks).ConfigureAwait(false);
             }
             catch (SnapshotCleanupDeferredException ex)
@@ -1512,6 +1514,8 @@ internal sealed class VmBackupTask(
             {
                 null => $"{DiskNoun} {disk.Name}: backed up on {where}, into the repository it holds: its data does not pass this server.",
                 DirectSourceKinds.Nbd => $"{DiskNoun} {disk.Name}: backed up on {where}, which reads it over NBD itself, into the repository it holds: its data does not pass this server.",
+                DirectSourceKinds.HyperVVhdx => $"{DiskNoun} {disk.Name}: backed up on {where}, which reads it from the checkpoint's files on its Hyper-V host itself, into the repository it holds: " +
+                                                "its data does not pass this server.",
                 _ => $"{DiskNoun} {disk.Name}: backed up on {where}, which reads it from the array snapshot LUN itself, into the repository it holds: its data does not pass this server.",
             });
             var holderFlow = OnProxy(hosted.HostProxyId, onProxy.Location?.ProxyName ?? ProxyName(hosted), onProxy.Direct?.Kind is { } directKind ? DirectTransport(directKind, onHolder: true) : reader.TransportName, "local");
@@ -1770,6 +1774,7 @@ internal sealed class VmBackupTask(
     {
         DirectSourceKinds.Lvhd => "array-lvhd",
         DirectSourceKinds.Vmfs => "array-vmfs",
+        DirectSourceKinds.HyperVVhdx => "vhdx",
         _ => kind,
     }) + (onHolder ? "-direct" : string.Empty);
 
@@ -1899,6 +1904,52 @@ internal sealed class VmBackupTask(
             .Where(r => r.JobId == job.Id && others.Contains(r.RepositoryId) && r.VmNativeId == vm.NativeId && r.State == RestorePointState.Available)
             .OrderByDescending(r => r.CreatedUtc)
             .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Change tokens that name what the commit made of the snapshot (Hyper-V: the reference point the checkpoint became),
+    /// which the platform knows only now: the restore point's disks get them. Its manifest keeps the tokens of the backup,
+    /// which the platform still understands.
+    /// </summary>
+    private async Task<List<ManifestDisk>> CommittedTokensAsync(IVmBackupSession backup, Guid restorePointId, List<ManifestDisk> disks)
+    {
+        var changed = new List<ManifestDisk>();
+        var result = disks.Select(d =>
+        {
+            if (d.ChangeToken is null || backup.Disks.FirstOrDefault(s => s.Key == d.Key) is not { } snapshotDisk
+                || (_arrayLease?.GetNewChangeToken(snapshotDisk) ?? backup.GetNewChangeToken(snapshotDisk)) is not { } now || now == d.ChangeToken)
+            {
+                return d;
+            }
+
+            var updated = d with { ChangeToken = now };
+            changed.Add(updated);
+            return updated;
+        }).ToList();
+        if (changed.Count == 0)
+        {
+            return disks;
+        }
+
+        try
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false);
+            foreach (var disk in changed)
+            {
+                var token = disk.ChangeToken!;
+                await db.RestorePointDisks.Where(r => r.RestorePointId == restorePointId && r.DiskKey == disk.Key)
+                    .ExecuteUpdateAsync(s => s.SetProperty(r => r.ChangeTokenKind, token.Kind).SetProperty(r => r.ChangeTokenValue, token.Value), CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is DbException or InvalidOperationException)
+        {
+            // The restore point keeps the tokens of the backup: they still work (a Hyper-V token then finds its reference point by its RCT ids).
+            _log.Warning($"The change tokens of restore point {restorePointId} could not be completed in the database ({ex.Message.TrimEnd('.')}); " +
+                         "it keeps those of the backup, which still work.");
+        }
+
+        return result;
     }
 
     /// <summary>The previous restore point's change tokens are superseded by the new ones and can be released.</summary>

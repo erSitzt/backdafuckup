@@ -167,8 +167,22 @@ Status 2026-12-13:
 - **Done 2026-12-14, Y8:** our guest agent in a Hyper-V guest, matched by BIOS GUID: application-consistent through the
   agent's VSS. Fixed on the way: among VMs with the agent's UUID the running one wins (a replaced original keeps it),
   and a VM restore reads the target's inventory when it is done (it was stale until a rescan).
-- **Open:** SQL Server in a Hyper-V guest (none in the lab guest), the repository on a proxy (direct source kind
-  `hyperv-vhdx` for the movers), and several VMs per host at once (limit per host).
+- **Done 2026-12-14, repository on a proxy:** direct source kind `hyperv-vhdx`, offered by host agents with a repository
+  role (capability `hyperv-vhdx-v1`). The VM's host agent reads the frozen chain itself (transport `vhdx-direct`) into
+  the repository it holds, or sends it through the data port of the proxy that holds it (proxy-to-proxy movers). The
+  server still computes the RCT changes and full-read reasons. Falls back to the server path with a log line when the
+  host agent lacks the capability, refuses the files, or cannot reach the holder's data port (that pair is then not tried
+  for a while). Tests: `ApiIntegrationTests.HyperVRepositoryOnProxy.cs`, `ProxyDirectDiskBackupTests` (vhdx cases).
+- **Done 2026-12-14, several VMs per host:** three VMs of one host with `MaxParallelVms` 3, through the server and by the
+  host agent, overlap on the host (fake host latency) without trouble. No limit per host: checkpoints, conversions and
+  change queries are per VM, the host agent runs commands concurrently, and nothing on the host is shared between them.
+- **Done 2026-12-14, reference points of unchanged disks (lab finding):** a disk nobody writes to keeps its RCT id, so
+  the token `rctId|size` did not tell two backups apart: the old reference point was never released, and releasing it
+  later also destroyed the newest one. The token is now `rctId|size|referencePointId` (stored after the commit; the
+  manifest keeps the 2-part token), and a release destroys only the reference point it names. 2-part tokens (older
+  versions, deferred conversions) still match by RCT id but never destroy the VM's newest reference point. Tests:
+  `ApiIntegrationTests.HyperVReferencePoints.cs`, `HyperVTopologyTests`.
+- **Open:** SQL Server in a Hyper-V guest (none in the lab guest); the three items above on the lab cluster.
 
 ### Task 6: Restore, quick rollback, P2V
 - The restore session and rollback (D), and the guards for computers to Hyper-V.

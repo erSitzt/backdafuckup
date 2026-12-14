@@ -7,6 +7,7 @@ using Backdafuckup.Core.HyperV;
 using Backdafuckup.Core.Hypervisor;
 using Backdafuckup.Core.Operations;
 using Backdafuckup.Core.Proxies;
+using Backdafuckup.Core.Repository;
 
 namespace Backdafuckup.HyperV;
 
@@ -32,6 +33,9 @@ internal sealed class HyperVBackupSession : IVmBackupSession
     private readonly Dictionary<string, HyperVFrozenDisk> _frozen;
     private readonly List<HostFileReader> _readers = [];
     private bool _finished;
+
+    /// <summary>The reference point the checkpoint became (<see cref="CommitAsync"/>); null before.</summary>
+    private string? _referencePoint;
 
     private HyperVBackupSession(
         HyperVHypervisorSession owner, HyperVHostAgent agent, IArtifactLedger ledger, IOperationLog log, HyperVCheckpoint checkpoint, Guid artifact, VmDescriptor vm,
@@ -261,37 +265,75 @@ internal sealed class HyperVBackupSession : IVmBackupSession
         ArgumentNullException.ThrowIfNull(disk);
         ArgumentNullException.ThrowIfNull(options);
         var frozen = _frozen[disk.Key];
-        var file = await _owner.Hosts.OpenFileAsync(_agent.ProxyId, frozen.Chain[0], null, cancellationToken).ConfigureAwait(false);
-        try
+        var host = _agent.Host.ComputerName;
+        var parents = frozen.Chain.Count > 1 ? $" with its {frozen.Chain.Count - 1} parent file(s)" : string.Empty;
+        var (connections, inFlight) = (Math.Clamp(options.Connections, 1, 16), Math.Max(1, options.MaxInFlightPerConnection));
+
+        // The repository on a proxy (spec 2026-12-13-2014, C): the host agent reads the files itself, into the repository it
+        // holds or through the data port of the proxy that holds it. Nothing is opened here unless the server has to read after all.
+        if (options.DirectProxyId is { } holder)
         {
-            // On the host whose agent holds the repository the disk is backed up there; with the repository on another proxy the
-            // disk may go there from the host directly: the tunnel to the server is opened only if the server reads.
-            var direct = options.DirectProxyId == _agent.ProxyId && file.Location is not null;
-            var deferred = !direct && options.DirectProxyId is not null && file.Location is not null;
-            var (connections, inFlight) = (Math.Clamp(options.Connections, 1, 16), Math.Max(1, options.MaxInFlightPerConnection));
-            var reader = direct || deferred ? null : await file.OpenReaderAsync(connections, inFlight, cancellationToken).ConfigureAwait(false);
-            Func<CancellationToken, Task<IDiskReader>>? tunnel = deferred ? ct => file.OpenReaderAsync(connections, inFlight, ct) : null;
-            _log.Info($"{disk.Name} of {Vm.Name}: {(direct ? "backed up on its host " + _agent.Host.ComputerName + ", into the repository its agent holds" : "reading " + file.Description)}" +
-                      $"{(frozen.Chain.Count > 1 ? $" with its {frozen.Chain.Count - 1} parent file(s)" : string.Empty)}.");
-            var opened = new HostFileReader(this, reader, tunnel, file, frozen.VirtualSize);
-            lock (_readers)
+            if (_agent.Can(ProxyCapabilities.HyperVVhdx))
             {
-                _readers.Add(opened);
+                _log.Info($"{disk.Name} of {Vm.Name}: {frozen.Chain[0]}{parents} is read on {host} by its host agent (proxy {_agent.ProxyName}) itself, " +
+                          (holder == _agent.ProxyId ? "into the repository it holds." : "for the repository on another proxy."));
+                return Track(new HostFileReader(this, frozen, connections, inFlight, new DirectDiskSource
+                {
+                    Kind = DirectSourceKinds.HyperVVhdx,
+                    Path = frozen.Chain[0],
+                    Chain = frozen.Chain,
+                    DiskId = Guid.TryParse(frozen.DiskId, out var diskId) ? diskId : null,
+                    Where = $"host {host}",
+                }));
             }
 
-            return opened;
+            _log.Info($"{disk.Name} of {Vm.Name}: the host agent on {host} (proxy {_agent.ProxyName}) cannot read its VHDX files into a repository itself " +
+                      $"(its agent does not offer {ProxyCapabilities.HyperVVhdx}; an older version?): this server reads {frozen.Chain[0]}{parents} through it, " +
+                      "and its data passes this server.");
+            return new ThroughServer(await OpenNowAsync(new HostFileReader(this, frozen, connections, inFlight, null), cancellationToken).ConfigureAwait(false));
+        }
+
+        var reader = await OpenNowAsync(new HostFileReader(this, frozen, connections, inFlight, null), cancellationToken).ConfigureAwait(false);
+        _log.Info($"{disk.Name} of {Vm.Name}: reading {reader.Description}{parents}.");
+        return reader;
+    }
+
+    private HostFileReader Track(HostFileReader reader)
+    {
+        lock (_readers)
+        {
+            _readers.Add(reader);
+        }
+
+        return reader;
+    }
+
+    /// <summary>The file opened on the host and read through the agent's tunnel from now on.</summary>
+    private async Task<HostFileReader> OpenNowAsync(HostFileReader reader, CancellationToken cancellationToken)
+    {
+        Track(reader);
+        try
+        {
+            await reader.OpenHereAsync(cancellationToken).ConfigureAwait(false);
+            return reader;
         }
         catch
         {
-            await file.DisposeAsync().ConfigureAwait(false);
+            await reader.DisposeAsync().ConfigureAwait(false);
             throw;
         }
     }
 
+    /// <summary>
+    /// The disk's RCT id and size; once <see cref="CommitAsync"/> turned the checkpoint into a reference point, also that
+    /// reference point (the engine asks again after the commit), so that releasing the token removes only it.
+    /// </summary>
     public ChangeToken? GetNewChangeToken(SnapshotDisk disk)
     {
         ArgumentNullException.ThrowIfNull(disk);
-        return _frozen[disk.Key] is { Tracking: true, RctId: { } rct } frozen ? new ChangeToken(HyperVTokens.Kind, HyperVTokens.Format(rct, frozen.VirtualSize)) : null;
+        return _frozen[disk.Key] is { Tracking: true, RctId: { } rct } frozen
+            ? new ChangeToken(HyperVTokens.Kind, HyperVTokens.Format(rct, frozen.VirtualSize, Volatile.Read(ref _referencePoint)))
+            : null;
     }
 
     /// <summary>The restore point is committed: the checkpoint becomes the reference point the next backup asks RCT from.</summary>
@@ -315,6 +357,7 @@ internal sealed class HyperVBackupSession : IVmBackupSession
         }
 
         _finished = true;
+        Volatile.Write(ref _referencePoint, reference.Id);
         ReleaseDuration = watch.Elapsed;
         await _ledger.UpdateAsync(_artifact, ArtifactState.Done, null, CancellationToken.None).ConfigureAwait(false);
         var lost = _frozen.Values.Where(d => d.RctId is { } id && !reference.RctIds.Contains(id, StringComparer.OrdinalIgnoreCase)).Select(d => d.Key).ToList();
@@ -389,22 +432,30 @@ internal sealed class HyperVBackupSession : IVmBackupSession
             : (bytes / (double)(1L << 20)).ToString("0.#", CultureInfo.CurrentCulture) + " MiB";
 
     /// <summary>
-    /// A frozen VHDX open on its host: read through the agent's tunnels (opened now, or only when the server reads), or
-    /// (both null) backed up on the host itself. Closing it closes the file on the host.
+    /// The frozen VHDX of one disk on its host. Read through the server: opened on the host and read through the agent's
+    /// tunnel. Read by the host agent itself (<see cref="Direct"/>: a repository on a proxy): nothing is open on the host
+    /// until the server has to read it after all (<see cref="OpenHereAsync"/>). Closing it closes the file on the host.
     /// </summary>
-    private sealed class HostFileReader(HyperVBackupSession session, IDiskSource? inner, Func<CancellationToken, Task<IDiskReader>>? tunnel, IProxyDisk file, long capacity)
+    private sealed class HostFileReader(HyperVBackupSession session, HyperVFrozenDisk frozen, int connections, int inFlight, DirectDiskSource? direct)
         : IDiskReader, IProxyDiskSource
     {
         private readonly SemaphoreSlim _opening = new(1, 1);
-        private IDiskSource? _inner = inner;
+        private IProxyDisk? _file;
+        private IDiskReader? _inner;
         private int _closed;
 
-        public long Capacity => capacity;
+        public long Capacity => frozen.VirtualSize;
 
         /// <summary>"vhdx": the frozen file read by the host agent on its host (local there, like a HotAdd disk on its proxy).</summary>
         public string TransportName => HyperVArtifactKinds.Transport;
 
-        public ProxyDiskLocation Location => file.Location ?? throw new InvalidOperationException($"{file.Description} cannot say where it is open.");
+        /// <summary>The host agent that reads it itself, or where the file is open for the server.</summary>
+        public ProxyDiskLocation? Location => direct is not null ? new ProxyDiskLocation(session._agent.ProxyId, session._agent.ProxyName, string.Empty) : _file?.Location;
+
+        public DirectDiskSource? Direct => direct;
+
+        /// <summary>"proxy hv01 (host hv01.example.local) C:\ClusterStorage\Volume1\app01\app01.vhdx" once open, for messages.</summary>
+        public string Description => _file?.Description ?? $"{frozen.Chain[0]} on {session._agent.Host.ComputerName}";
 
         public int MaxRequestBytes => Opened().MaxRequestBytes;
 
@@ -419,21 +470,28 @@ internal sealed class HyperVBackupSession : IVmBackupSession
         public async ValueTask ReadAsync(long offset, Memory<byte> destination, CancellationToken cancellationToken) =>
             await (await OpenAsync(cancellationToken).ConfigureAwait(false)).ReadAsync(offset, destination, cancellationToken).ConfigureAwait(false);
 
-        private IDiskReader Opened() => (IDiskReader?)_inner ?? OpenAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult();
+        private IDiskReader Opened() => Volatile.Read(ref _inner) ?? OpenAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult();
 
+        /// <summary>Opens the file on the host and the tunnel to it, once.</summary>
         private async ValueTask<IDiskReader> OpenAsync(CancellationToken cancellationToken)
         {
-            if (_inner is IDiskReader opened)
+            if (Volatile.Read(ref _inner) is { } opened)
             {
                 return opened;
             }
 
-            var open = tunnel ?? throw new InvalidOperationException($"{file.Description} was opened for a backup on its host itself, not for reading through the server.");
             await _opening.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                _inner ??= await open(cancellationToken).ConfigureAwait(false);
-                return (IDiskReader)_inner;
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed) != 0, this);
+                if (_inner is not null)
+                {
+                    return _inner;
+                }
+
+                _file ??= await session._owner.Hosts.OpenFileAsync(session._agent.ProxyId, frozen.Chain[0], null, cancellationToken).ConfigureAwait(false);
+                _inner = await _file.OpenReaderAsync(connections, inFlight, cancellationToken).ConfigureAwait(false);
+                return _inner;
             }
             finally
             {
@@ -448,6 +506,8 @@ internal sealed class HyperVBackupSession : IVmBackupSession
                 return;
             }
 
+            // An open that is under way finishes first, so that what it opened is closed too.
+            await _opening.WaitAsync().ConfigureAwait(false);
             try
             {
                 if (_inner is not null)
@@ -459,11 +519,14 @@ internal sealed class HyperVBackupSession : IVmBackupSession
             {
                 try
                 {
-                    await file.DisposeAsync().ConfigureAwait(false);
+                    if (_file is not null)
+                    {
+                        await _file.DisposeAsync().ConfigureAwait(false);
+                    }
                 }
                 catch (Exception ex) when (ex is IOException or TimeoutException or InvalidOperationException)
                 {
-                    session._log.Warning($"{file.Description}: closing it on the host failed ({ex.Message}).");
+                    session._log.Warning($"{_file!.Description}: closing it on the host failed ({ex.Message}).");
                 }
 
                 lock (session._readers)
@@ -471,8 +534,27 @@ internal sealed class HyperVBackupSession : IVmBackupSession
                     session._readers.Remove(this);
                 }
 
-                _opening.Dispose();
+                _opening.Release();
             }
         }
+    }
+
+    /// <summary>
+    /// A disk the server reads although the repository is on a proxy (the host agent cannot read it into one itself): not
+    /// offered to the proxies.
+    /// </summary>
+    private sealed class ThroughServer(HostFileReader inner) : IDiskReader
+    {
+        public long Capacity => inner.Capacity;
+
+        public string TransportName => inner.TransportName;
+
+        public int MaxRequestBytes => inner.MaxRequestBytes;
+
+        public int MaxConcurrentRequests => inner.MaxConcurrentRequests;
+
+        public ValueTask ReadAsync(long offset, Memory<byte> destination, CancellationToken cancellationToken) => inner.ReadAsync(offset, destination, cancellationToken);
+
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
     }
 }

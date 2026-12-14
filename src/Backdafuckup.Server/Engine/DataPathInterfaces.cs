@@ -39,9 +39,9 @@ public sealed class DataPathInterfaces(IProxyPool proxies, TimeProvider time)
     public const string IscsiLoopback = "iscsi loopback";
 
     /// <summary>
-    /// Whether a hop goes over the network at all (not within one machine): data except local disks, tape drives, HotAdd and
-    /// an array snapshot hot-added by an ESXi host; an array snapshot LUN is read over the storage network (iSCSI). Metadata
-    /// between a proxy and this server goes over its control connection.
+    /// Whether a hop goes over the network at all (not within one machine): data except local disks, tape drives, HotAdd, a
+    /// Hyper-V host's files read by its agent and an array snapshot hot-added by an ESXi host; an array snapshot LUN is read
+    /// over the storage network (iSCSI). Metadata between a proxy and this server goes over its control connection.
     /// </summary>
     public static bool OverNetwork(DataPathLeg leg)
     {
@@ -51,7 +51,7 @@ public sealed class DataPathInterfaces(IProxyPool proxies, TimeProvider time)
             : leg.Kind == DataPathEdgeKinds.Data
               && leg.Transport is not ("local" or "tape" or IscsiLoopback)
               && !leg.Transport.StartsWith("hotadd", StringComparison.Ordinal)
-              && leg.Transport != Backdafuckup.HyperV.HyperVArtifactKinds.Transport
+              && !leg.Transport.StartsWith(Backdafuckup.HyperV.HyperVArtifactKinds.Transport, StringComparison.Ordinal)
               && !leg.Transport.StartsWith("array-esxi", StringComparison.Ordinal);
     }
 
