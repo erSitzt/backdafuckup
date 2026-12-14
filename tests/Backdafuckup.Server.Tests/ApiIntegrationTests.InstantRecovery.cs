@@ -28,10 +28,11 @@ public sealed partial class ApiIntegrationTests
         var client = await SignedInClientAsync();
         await _factory!.Services.GetRequiredService<AgentSettingsStore>().SetServerUrlAsync("https://localhost/", Ct);
         var lab = Vsphere;
-        var (_, _, disks) = lab.AddVm("app03", 24L << 20, 8L << 20);
+        var (source, _, disks) = lab.AddVm("app03", 24L << 20, 8L << 20);
         lab.Write(disks[0], 0, RandomNumberGenerator.GetBytes(2 << 20));
         lab.Write(disks[1], 1L << 20, RandomNumberGenerator.GetBytes(1 << 20));
         var content = disks.Select(lab.Content).ToList();
+        var nvram = lab.Nvram(source)!;
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var (vcenter, repository, running) = await StartVsphereAsync(client, stop.Token);
@@ -67,6 +68,10 @@ public sealed partial class ApiIntegrationTests
             var flat1 = await ReadFileAsync(export, "app03 (instant)", "disk1-flat.vmdk");
             Assert.True(content[0].AsSpan().SequenceEqual(flat0), "disk0-flat.vmdk is the restore point's first disk");
             Assert.True(content[1].AsSpan().SequenceEqual(flat1), "disk1-flat.vmdk is the restore point's second disk");
+            // The backed-up UEFI variables beside them: the VM's nvram option names the file, so it starts with them.
+            var firmware = await ReadFileAsync(export, "app03 (instant)", "firmware.nvram");
+            Assert.True(nvram.AsSpan().SequenceEqual(firmware), "firmware.nvram is the VM's backed-up .nvram");
+            Assert.Equal($"[{recovery.DatastoreName}] app03 (instant)/firmware.nvram", lab.NvramPath(vm));
             var flat = await LookupPathAsync(export, "app03 (instant)", "disk0-flat.vmdk");
             await export.FileSystem.WriteAsync(EsxCaller, flat, 4096, new byte[4096], NfsStable.FileSync, Ct);
             Assert.True(Directory.Exists(recovery.OverlayDirectory));
@@ -94,6 +99,9 @@ public sealed partial class ApiIntegrationTests
             var detail = await WaitForSessionAsync(client, sessionId);
             var log = await SessionLogAsync(client, sessionId);
             Assert.True(detail.Session.State == "Succeeded", $"{detail.Session.State}: {string.Join(" | ", log)}");
+            Assert.Contains(log, l => l.Contains(
+                $"UEFI variables (Secure Boot keys, boot entries) restored: VM app03 (instant) starts with the backed-up ones, [{recovery.DatastoreName}] app03 (instant)/firmware.nvram (8,192 bytes).",
+                StringComparison.Ordinal));
             Assert.Contains(log, l => l.Contains("Moving VM app03 (instant) to datastore ds-shared-01 (thin disks) by Storage vMotion", StringComparison.Ordinal));
             Assert.Contains(log, l => l.Contains("VM app03 (instant) now runs from datastore ds-shared-01.", StringComparison.Ordinal));
             Assert.Contains(log, l => l.Contains($"Migrated: app03 (instant) runs from production storage; datastore {recovery.DatastoreName} is gone", StringComparison.Ordinal));

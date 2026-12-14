@@ -22,6 +22,12 @@ internal sealed class VSphereInstantRecovery(VSphereHypervisorSession owner)
     /// <summary>The layout's swap files are on the host's swap datastore, if it has one; they are not the VM's data.</summary>
     private static readonly string[] SwapFileTypes = ["swap", "uwswap"];
 
+    /// <summary>
+    /// The backed-up UEFI variables in the VM's directory of the export (<see cref="InstantRecoveryVmLayout.Files"/>): the
+    /// VM's <c>extraConfig["nvram"]</c> names this file, so it starts with them.
+    /// </summary>
+    internal const string NvramFile = "firmware.nvram";
+
     private VimSession Vim => owner.Vim;
 
     public async Task<InstantRecoveryHost> GetHostAsync(string hostId, CancellationToken cancellationToken)
@@ -162,8 +168,23 @@ internal sealed class VSphereInstantRecovery(VSphereHypervisorSession owner)
             problems.Add($"The restore point of {config.Name} has no disk to run the VM from.");
         }
 
-        return new InstantRecoveryVmLayout(disks, problems, warnings, config.MemoryMb * 1024 * 1024);
+        Dictionary<string, byte[]>? files = null;
+        if (Nvram(config) is { } nvram)
+        {
+            files = new Dictionary<string, byte[]>(StringComparer.Ordinal) { [NvramFile] = nvram };
+        }
+        else if (config.Firmware == "efi" && config.FirmwareState is { Encrypted: true } && !builder.Devices.Any(d => d.Type == "VirtualTPM"))
+        {
+            // With a vTPM, its warning above says what is lost.
+            warnings.Add($"The UEFI variables of {config.Name} were saved encrypted with its VM home; the instant recovery VM is not encrypted and starts with fresh ones, the ESXi defaults.");
+        }
+
+        return new InstantRecoveryVmLayout(disks, problems, warnings, config.MemoryMb * 1024 * 1024, Files: files);
     }
+
+    /// <summary>The backed-up <c>.nvram</c> an instant recovery VM starts with: an EFI VM's, saved unencrypted; null otherwise.</summary>
+    private static byte[]? Nvram(VSphereConfig config) =>
+        config.Firmware == "efi" && config.FirmwareState is { Kind: VmFirmwareKinds.VmwareNvram, Encrypted: false } state ? state.Content : null;
 
     public async Task<string> MountDatastoreAsync(string hostId, InstantRecoveryDatastore datastore, IArtifactLedger ledger, IOperationLog log, CancellationToken cancellationToken)
     {
@@ -232,7 +253,9 @@ internal sealed class VSphereInstantRecovery(VSphereHypervisorSession owner)
         var vmx = $"[{spec.DatastoreName}] {spec.Directory}/{VSphereRestoreSession.SafeName(spec.Name)}.vmx";
         var annotation = $"Instant recovery of {config.Name} from its restore point of {spec.Manifest.CreatedUtc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC, " +
                          $"running from datastore {spec.DatastoreName} that the backup server serves. Migrate it to production storage or stop it in the backup console.";
-        var configSpec = builder.ConfigSpec(spec.Name, vmx, changes, biosUuid: null, hostLocalSwap: true, annotation);
+        var nvram = Nvram(config);
+        var configSpec = builder.ConfigSpec(spec.Name, vmx, changes, biosUuid: null, hostLocalSwap: true, annotation,
+            nvram is null ? null : [new KeyValuePair<string, string>("nvram", NvramFile)]);
 
         var artifact = await ledger.RecordAsync(VSphereArtifactKinds.InstantRecoveryVm, string.Empty, spec.DatastoreId,
             JsonSerializer.Serialize(new InstantRecoveryVmRecord(spec.Name, spec.DatastoreName)), cancellationToken).ConfigureAwait(false);
@@ -250,10 +273,25 @@ internal sealed class VSphereInstantRecovery(VSphereHypervisorSession owner)
         }
 
         await ledger.UpdateAsync(artifact, ArtifactState.Active, vm.Value, cancellationToken).ConfigureAwait(false);
-        var row = await PropertiesAsync(vm, ["config.instanceUuid"], cancellationToken).ConfigureAwait(false);
+        var row = await PropertiesAsync(vm, ["config.instanceUuid", "config.extraConfig"], cancellationToken).ConfigureAwait(false);
         var instanceUuid = row?.Str("config.instanceUuid") ?? throw new InvalidDataException($"vCenter {Vim.Endpoint}: the new VM {vm.Value} has no instance UUID.");
         log.Info($"Created VM {spec.Name} ({vm.Value}) on ESXi host {hostName} from {(spec.Machine is null ? "the backed-up configuration" : "the facts of the computer")} {config.Name}: {spec.Disks.Count} disk(s) and its files in " +
                  $"[{spec.DatastoreName}] {spec.Directory}; NICs start {(spec.ConnectNics ? "connected" : "disconnected")}, with new MAC addresses.");
+        if (nvram is not null)
+        {
+            var used = VSphereFirmware.ExtraConfig(row["config.extraConfig"], "nvram");
+            if (string.Equals(used, NvramFile, StringComparison.Ordinal))
+            {
+                log.Info($"UEFI variables (Secure Boot keys, boot entries) restored: VM {spec.Name} starts with the backed-up ones, [{spec.DatastoreName}] {spec.Directory}/{NvramFile} " +
+                         $"({VSphereFirmware.Size(nvram.LongLength)}).");
+            }
+            else
+            {
+                log.Warning($"vCenter {Vim.Endpoint} gave VM {spec.Name} the UEFI variables file {used ?? "(none)"} instead of {NvramFile}: it starts with fresh UEFI variables, " +
+                            "the ESXi defaults, not the backed-up ones.");
+            }
+        }
+
         return new InstantRecoveryVm(vm.Value, instanceUuid, spec.Name);
     }
 

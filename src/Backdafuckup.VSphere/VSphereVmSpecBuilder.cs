@@ -143,7 +143,10 @@ internal sealed class VSphereVmSpecBuilder(VimSession vim, VSphereConfig config,
     /// <param name="biosUuid">The BIOS UUID to keep (original location), or null for a new one.</param>
     /// <param name="hostLocalSwap">Put the swap file on the host's swap datastore, where the host has one (not next to the .vmx).</param>
     /// <param name="annotation">The VM's notes; null keeps the backed-up VM's.</param>
-    public XElement ConfigSpec(string name, string vmxPath, IReadOnlyList<XElement> deviceChanges, string? biosUuid, bool hostLocalSwap = false, string? annotation = null) =>
+    /// <param name="extraConfig">Options for the <c>.vmx</c> (e.g. <c>nvram</c>, the UEFI variables' file).</param>
+    public XElement ConfigSpec(
+        string name, string vmxPath, IReadOnlyList<XElement> deviceChanges, string? biosUuid, bool hostLocalSwap = false, string? annotation = null,
+        IReadOnlyList<KeyValuePair<string, string>>? extraConfig = null) =>
         VimXml.E(
             "config",
             VimXml.E("name", name),
@@ -156,6 +159,7 @@ internal sealed class VSphereVmSpecBuilder(VimSession vim, VSphereConfig config,
             config.CoresPerSocket is { } cores ? VimXml.E("numCoresPerSocket", cores) : null,
             VimXml.E("memoryMB", config.MemoryMb),
             deviceChanges,
+            extraConfig?.Select(o => VimXml.E("extraConfig", VimXml.E("key", o.Key), VimXml.AnyString("value", o.Value))),
             hostLocalSwap ? VimXml.E("swapPlacement", "hostLocal") : null,
             config.EfiSecureBoot == true ? VimXml.E("bootOptions", VimXml.E("efiSecureBootEnabled", "true")) : null,
             VimXml.E("firmware", config.Firmware ?? "bios"));
