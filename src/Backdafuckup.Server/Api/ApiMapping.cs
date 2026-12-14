@@ -153,8 +153,14 @@ internal static class ApiMapping
     /// The firmware state of a VM's or computer's restore point, from the catalog's description of the VM (the summary the
     /// backup recorded), so the details need no read of the metadata in the repository; null for other restore points.
     /// </summary>
-    public static RestorePointFirmwareStateDto? FirmwareStateDto(this RestorePointEntity r) =>
+    /// <param name="metadataCarriesNvram">
+    /// The VM's metadata carries its UEFI variables whether or not the catalog names them (XCP-ng: VM.NVRAM is part of every
+    /// restore point's metadata, also of those from before the catalog recorded it): without a summary, null (not known
+    /// here) instead of "not saved".
+    /// </param>
+    public static RestorePointFirmwareStateDto? FirmwareStateDto(this RestorePointEntity r, bool metadataCarriesNvram = false) =>
         r.ObjectKind is not (RestorePointObjectKinds.Vm or RestorePointObjectKinds.Computer) || r.Vm is not { } vm ? null
         : vm.FirmwareState is { } saved ? new RestorePointFirmwareStateDto(true, saved.Kind, saved.SizeBytes, saved.Encrypted, saved.HasVtpm || vm.HasVtpm, saved.KeyProviderId)
+        : metadataCarriesNvram && r.ObjectKind == RestorePointObjectKinds.Vm ? null
         : new RestorePointFirmwareStateDto(false, null, 0, false, vm.HasVtpm, null);
 }

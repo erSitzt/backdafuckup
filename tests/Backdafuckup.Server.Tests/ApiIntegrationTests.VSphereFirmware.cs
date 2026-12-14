@@ -181,6 +181,7 @@ public sealed partial class ApiIntegrationTests
             // Without the Cryptographer privileges on the folder: no vTPM, the VM stays unencrypted.
             lab.MissingPrivileges.Add($"{lab.TestFolder.Value}:Cryptographer.RegisterVM");
             lab.MissingPrivileges.Add($"{lab.TestFolder.Value}:Cryptographer.Encrypt");
+            lab.MissingPrivileges.Add($"{lab.TestFolder.Value}:VirtualMachine.Inventory.Unregister");
             var bare = await RestoreVsphereAsync(client, new RestoreRequestDto
             {
                 RestorePointId = point.Id, Mode = RestoreModeDto.AlternateLocation, VmName = "enc02-bare", PowerOn = true,
@@ -192,7 +193,8 @@ public sealed partial class ApiIntegrationTests
             Assert.DoesNotContain(lab.Vcenter.Get(bareVm, "config.hardware.device")!.Elements(), d => d.Attribute(FakeVcenter.Xsi + "type")?.Value == "VirtualTPM");
             Assert.Equal("poweredOn", lab.Vcenter.Get(bareVm, "runtime.powerState")?.Value);
             Assert.DoesNotContain(lab.Events, e => e is "unregister enc02-bare" or "encrypt enc02-bare");
-            Assert.Contains(bare.Log, l => l.Contains("the account lacks Cryptographer.RegisterVM on VM folder backdafuckup-test, which registering an encrypted VM needs. " +
+            Assert.Contains(bare.Log, l => l.Contains("the account lacks Cryptographer.RegisterVM, VirtualMachine.Inventory.Unregister on VM folder backdafuckup-test, " +
+                                                      "which registering an encrypted VM anew needs. " +
                                                       "enc02-bare gets no vTPM and stays unencrypted: the account lacks Cryptographer.Encrypt on it.", StringComparison.Ordinal));
         }
         finally
@@ -208,7 +210,7 @@ public sealed partial class ApiIntegrationTests
         var client = await SignedInClientAsync();
         await _factory!.Services.GetRequiredService<AgentSettingsStore>().SetServerUrlAsync("https://localhost/", Ct);
         var lab = Vsphere;
-        var (_, vmId, _) = lab.AddVm("fw03", 8L << 20);
+        var (vmRef, vmId, _) = lab.AddVm("fw03", 8L << 20);
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var (vcenter, repository, running) = await StartVsphereAsync(client, stop.Token);
@@ -236,6 +238,23 @@ public sealed partial class ApiIntegrationTests
             Assert.DoesNotContain(lab.Events, e => e.StartsWith("put [ds-shared-01] fw03-copy/", StringComparison.Ordinal) || e.StartsWith("unregister fw03-copy", StringComparison.Ordinal));
             Assert.Contains(copy.Log, l => l.Contains("The restore point holds no UEFI variables (it is older than their backup, or they could not be read then): " +
                                                       "fw03-copy starts with fresh ones, the ESXi defaults.", StringComparison.Ordinal));
+
+            // A VM with a vTPM whose restore point holds no key: it comes back without one, and the log warns.
+            lab.EncryptVm(vmRef);
+            lab.NvramReadFails = true;
+            await RunVsphereJobAsync(client, job, "Warning");
+            lab.NvramReadFails = false;
+            point = (await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job}", Ct))!.OrderByDescending(p => p.CreatedUtc).First();
+            Assert.Equal(new RestorePointFirmwareStateDto(false, null, 0, false, true, null), (await client.GetFromJsonAsync<RestorePointDto>($"/api/restore-points/{point.Id}", Ct))!.FirmwareState);
+            var bare = await RestoreVsphereAsync(client, new RestoreRequestDto
+            {
+                RestorePointId = point.Id, Mode = RestoreModeDto.AlternateLocation, VmName = "fw03-tpm", PowerOn = true,
+                TargetFolderId = lab.TestFolder.Value, TargetResourcePoolId = lab.ResourcePool.Value,
+            }, "Warning");
+            Assert.DoesNotContain(lab.Vcenter.Get(lab.FindVm("fw03-tpm")!.Value, "config.hardware.device")!.Elements(), d => d.Attribute(FakeVcenter.Xsi + "type")?.Value == "VirtualTPM");
+            Assert.Contains(bare.Log, l => l.StartsWith("Warning: ", StringComparison.Ordinal) && l.EndsWith(
+                "fw03 had a vTPM, but the restore point holds neither its UEFI variables nor its key: fw03-tpm comes back without a vTPM. " +
+                "BitLocker in the guest may ask for its recovery key at the first start.", StringComparison.Ordinal));
         }
         finally
         {
@@ -271,8 +290,10 @@ public sealed partial class ApiIntegrationTests
                 TargetFolderId = lab.TestFolder.Value, TargetResourcePoolId = lab.ResourcePool.Value,
             }, "Warning");
             var vm = lab.FindVm("fw04-copy")!.Value;
-            Assert.Equal("false", lab.Vcenter.Get(vm, "config.bootOptions.efiSecureBootEnabled")?.Value);
-            Assert.Equal(["createvm fw04-copy", "secure boot off fw04-copy", "power on fw04-copy"],
+            // Created with Secure Boot off: no reconfigure, so no privilege of its own.
+            Assert.NotEqual("true", lab.Vcenter.Get(vm, "config.bootOptions.efiSecureBootEnabled")?.Value);
+            Assert.Null(lab.CreatedConfigs["fw04-copy"].Element(FakeVcenter.Ns + "bootOptions"));
+            Assert.Equal(["createvm fw04-copy", "power on fw04-copy"],
                 lab.Events.Where(e => e.EndsWith(" fw04-copy", StringComparison.Ordinal) && (e.StartsWith("createvm", StringComparison.Ordinal) ||
                     e.StartsWith("secure boot", StringComparison.Ordinal) || e.StartsWith("power on", StringComparison.Ordinal))));
             Assert.Contains(copy.Log, l => l.Contains(@"The UEFI boot manager of the restore point, \EFI\Microsoft\Boot\bootmgfw.efi on disk Hard disk 1, is signed by Windows UEFI CA 2023.", StringComparison.Ordinal));

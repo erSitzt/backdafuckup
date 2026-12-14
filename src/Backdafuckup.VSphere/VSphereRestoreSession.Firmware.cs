@@ -74,6 +74,11 @@ internal sealed partial class VSphereRestoreSession
             {
                 _log.Info("The restore point holds no UEFI variables (it is older than their backup, or they could not be read then): " +
                           $"{_plan.VmName} starts with fresh ones, the ESXi defaults.");
+                if (_plan.Manifest.Vm.HasVtpm)
+                {
+                    _log.Warning($"{_plan.Manifest.Vm.Name} had a vTPM, but the restore point holds neither its UEFI variables nor its key: {_plan.VmName} comes back " +
+                                 "without a vTPM. BitLocker in the guest may ask for its recovery key at the first start.");
+                }
             }
 
             return;
@@ -98,10 +103,11 @@ internal sealed partial class VSphereRestoreSession
         {
             reason = "the restore point holds no wrapped key (encryption.keySafe) for its VM home";
         }
-        else if (await MissingPrivilegesAsync(folder, ["Cryptographer.RegisterVM"], cancellationToken).ConfigureAwait(false) is { Count: > 0 } missing)
+        else if (await MissingPrivilegesAsync(folder, ["Cryptographer.RegisterVM", "VirtualMachine.Inventory.Register", "VirtualMachine.Inventory.Unregister"], cancellationToken)
+                     .ConfigureAwait(false) is { Count: > 0 } missing)
         {
             reason = $"the account lacks {string.Join(", ", missing)} on VM folder {(await NamesAsync([folder], cancellationToken).ConfigureAwait(false))[0]}, " +
-                     "which registering an encrypted VM needs";
+                     "which registering an encrypted VM anew needs";
         }
         else if (await OriginalKeyAsync(state, files, folder, pool, cancellationToken).ConfigureAwait(false) is { } failed)
         {
@@ -132,9 +138,37 @@ internal sealed partial class VSphereRestoreSession
         }
 
         var spec = VimXml.E("spec", VimXml.E("bootOptions", VimXml.E("efiSecureBootEnabled", "false")));
-        await Vim.WaitForTaskAsync(await Vim.StartTaskAsync("ReconfigVM_Task", _vm!, cancellationToken, spec).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await Vim.WaitForTaskAsync(await Vim.StartTaskAsync("ReconfigVM_Task", _vm!, cancellationToken, spec).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is VimFaultException or VimTaskException)
+        {
+            _log.Warning($"{_plan.VmName} starts with the default Secure Boot keys of a new ESXi VM, which lack the {BootManagerSigner.WindowsUefiCa2023} its boot manager " +
+                         $"{boot.Path} is signed by, and vCenter {Vim.Endpoint} refused to turn Secure Boot off ({ex.Message}): with Secure Boot on it will not start. " +
+                         $"Turn Secure Boot off in its VM options before starting it; see {SecureBootFallback.ManualSection}.");
+            return;
+        }
+
         SecureBootTurnedOff = true;
         _log.Warning(SecureBootFallback.Warning(_plan.VmName, boot, "the default Secure Boot keys of a new ESXi VM"));
+    }
+
+    /// <summary>
+    /// A VM whose restore point holds no UEFI variables (or a computer's) starts with the ESXi defaults for sure: if its boot
+    /// manager needs the Windows UEFI CA 2023, it is created with Secure Boot off (no reconfigure, no privilege of its own).
+    /// </summary>
+    private VSphereConfig SecureBootOffAtCreation(VSphereConfig config)
+    {
+        if (config.Firmware != "efi" || config.EfiSecureBoot != true || config.FirmwareState is { Kind: VmFirmwareKinds.VmwareNvram }
+            || _plan.BootManager is not { NeedsWindowsUefiCa2023: true } boot)
+        {
+            return config;
+        }
+
+        SecureBootTurnedOff = true;
+        _log.Warning(SecureBootFallback.Warning(_plan.VmName, boot, "the default Secure Boot keys of a new ESXi VM"));
+        return config with { EfiSecureBoot = null };
     }
 
     /// <summary>The new VM's <c>.vmx</c> and <c>.nvram</c> (<c>extraConfig["nvram"]</c>, spike V1) and its host; null if vCenter names none.</summary>

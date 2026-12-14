@@ -72,11 +72,12 @@ well, on the VM folders and the VMs the restores create:
 | Area | Privileges |
 |---|---|
 | Cryptographic operations | Register VM · Encrypt |
-| Virtual machine → Edit Inventory | Register |
+| Virtual machine → Edit Inventory | Register · Unregister |
 | Virtual machine → Change Configuration | Add or remove device |
 
-- **Register VM** brings the VM back with its original key, so that the vTPM keeps its contents. The restore checks it
-  on the VM folder first; without it, the VM gets a new vTPM as below.
+- **Register VM** brings the VM back with its original key, so that the vTPM keeps its contents: the restore
+  unregisters the new VM and registers it again with that key. It checks Register VM, Register and Unregister on the VM
+  folder first; without one of them, the VM gets a new vTPM as below.
 - **Encrypt** gives the VM a new, empty vTPM and encrypts its VM home when the original key cannot be used. Without it,
   the restore warns and creates no vTPM; the VM stays unencrypted.
 

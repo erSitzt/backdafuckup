@@ -2,7 +2,7 @@
 audience: [administrator]
 group: reference
 order: 30
-translated-from: 1109c935361a
+translated-from: f3a904216022
 ---
 # Konten und Berechtigungen
 
@@ -75,11 +75,12 @@ braucht die Rolle zusätzlich diese Rechte, auf den VM-Ordnern und den VMs, die 
 | Bereich | Rechte |
 |---|---|
 | Cryptographic operations | Register VM · Encrypt |
-| Virtual machine → Edit Inventory | Register |
+| Virtual machine → Edit Inventory | Register · Unregister |
 | Virtual machine → Change Configuration | Add or remove device |
 
-- **Register VM** bringt die VM mit ihrem ursprünglichen Schlüssel zurück, sodass der vTPM seinen Inhalt behält. Der
-  Restore prüft das Recht zuerst auf dem VM-Ordner; ohne es bekommt die VM einen neuen vTPM wie unten.
+- **Register VM** bringt die VM mit ihrem ursprünglichen Schlüssel zurück, sodass der vTPM seinen Inhalt behält: Der
+  Restore entfernt die neue VM aus dem Inventar und registriert sie mit diesem Schlüssel neu. Er prüft Register VM,
+  Register und Unregister zuerst auf dem VM-Ordner; fehlt eines davon, bekommt die VM einen neuen vTPM wie unten.
 - **Encrypt** gibt der VM einen neuen, leeren vTPM und verschlüsselt ihr VM-Verzeichnis, wenn der ursprüngliche
   Schlüssel nicht nutzbar ist. Ohne das Recht warnt der Restore und legt keinen vTPM an; die VM bleibt unverschlüsselt.
 

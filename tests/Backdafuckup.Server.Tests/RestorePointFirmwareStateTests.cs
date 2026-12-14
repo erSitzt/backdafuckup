@@ -32,6 +32,23 @@ public sealed class RestorePointFirmwareStateTests
             Point(new VmDescriptor { VmId = "pc-1", Name = "PC-07" }, RestorePointObjectKinds.Computer).FirmwareStateDto());
     }
 
+    /// <summary>
+    /// An XCP-ng VM's metadata carries its UEFI variables in every restore point, also in those from before the catalog
+    /// named them: without a summary the details say nothing rather than "not saved". A computer's never holds them.
+    /// </summary>
+    [Fact]
+    public void An_xcpng_vm_without_a_summary_shows_none_rather_than_not_saved()
+    {
+        Assert.Null(Point(new VmDescriptor { VmId = "vm-1", Name = "app01", HasVtpm = true }).FirmwareStateDto(metadataCarriesNvram: true));
+        Assert.Equal(
+            new RestorePointFirmwareStateDto(false, null, 0, false, false, null),
+            Point(new VmDescriptor { VmId = "pc-1", Name = "PC-07" }, RestorePointObjectKinds.Computer).FirmwareStateDto(metadataCarriesNvram: true));
+        var summary = new VmFirmwareState { Kind = VmFirmwareKinds.XenNvram, Content = new byte[4096] }.Summary();
+        Assert.Equal(
+            new RestorePointFirmwareStateDto(true, VmFirmwareKinds.XenNvram, 4096, false, false, null),
+            Point(new VmDescriptor { VmId = "vm-1", Name = "app01", FirmwareState = summary }).FirmwareStateDto(metadataCarriesNvram: true));
+    }
+
     [Fact]
     public void Restore_points_of_other_objects_and_without_a_description_show_none()
     {

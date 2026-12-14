@@ -127,6 +127,11 @@ public sealed partial class FakeVsphereLab
                 throw new VimFault("InvalidArgument", "A specified parameter was not correct: asTemplate");
             }
 
+            if (Lacks(folder, "VirtualMachine.Inventory.Register"))
+            {
+                throw new VimFault("NoPermission", "Permission to perform this operation was denied: VirtualMachine.Inventory.Register");
+            }
+
             if (Lacks(folder, "Cryptographer.RegisterVM") && VmxOptions(path).ContainsKey("encryption.keySafe"))
             {
                 throw new VimFault("NoPermission", "Permission to perform this operation was denied: Cryptographer.RegisterVM");

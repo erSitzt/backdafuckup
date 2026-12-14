@@ -253,6 +253,7 @@ internal sealed partial class VSphereRestoreSession : IVmRestoreSession
 
         var first = _created.FirstOrDefault() ?? throw new InvalidOperationException($"No disk of {config.Name} was restored, so there is no folder for the VM.");
         var vmx = first.FileName[..(first.FileName.LastIndexOf('/') + 1)] + SafeName(_plan.VmName) + ".vmx";
+        config = SecureBootOffAtCreation(config);
         var builder = new VSphereVmSpecBuilder(Vim, config, _log);
         var connect = await ConnectNicsAsync(cancellationToken).ConfigureAwait(false);
         var leftOut = _plan.LeaveOutExcludedDisks ? _plan.Manifest.ExcludedDisks.Select(d => d.SourceDiskId).ToList() : [];

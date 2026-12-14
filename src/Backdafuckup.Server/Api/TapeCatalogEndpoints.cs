@@ -125,7 +125,9 @@ public static class TapeCatalogEndpoints
             };
             VmBackupTask.ApplyManifest(point, manifest, null);
             point.NewStoredBytes = copy.StoredBytes; // What the cache takes: every chunk of the restore point.
-            return Results.Ok(point.ToDto());
+            var xen = point.ConnectionId is { } connectionId
+                      && await db.Connections.AsNoTracking().AnyAsync(c => c.Id == connectionId && c.Kind == Backdafuckup.Core.Hypervisor.HypervisorKind.XenServer, ct);
+            return Results.Ok(point.ToDto() with { FirmwareState = point.FirmwareStateDto(metadataCarriesNvram: xen) });
         }));
         tape.MapPost("/copies/{id:guid}/restore-vm", (Guid id, RestoreRequestDto request, AppDbContext db, SessionQueue queue, HttpContext http, CancellationToken ct) => Run(async () =>
         {
