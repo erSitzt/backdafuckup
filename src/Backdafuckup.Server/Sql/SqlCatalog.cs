@@ -5,7 +5,6 @@ using Backdafuckup.FileLevel;
 using Backdafuckup.FileLevel.Zip;
 using Backdafuckup.Server.FileRestore;
 using DiscUtils.Registry;
-using DiscUtils.Streams;
 using FileLevelVolume = Backdafuckup.FileLevel.GuestVolume;
 
 namespace Backdafuckup.Server.Sql;
@@ -334,8 +333,7 @@ public sealed class SqlCatalog(FileLevelWorkers workers)
         try
         {
             var fs = image.OpenFileSystem(system.Id);
-            using var softwareStream = fs.OpenRead(GuestPath.Parse(SoftwareHive));
-            using var software = new RegistryHive(softwareStream, Ownership.None);
+            using var software = GuestRegistry.Open(fs, SoftwareHive);
             var names = software.Root.OpenSubKey(SqlRoot + @"\Instance Names\SQL");
             if (names is null)
             {
@@ -345,8 +343,7 @@ public sealed class SqlCatalog(FileLevelWorkers workers)
             Dictionary<string, string?> accounts = [];
             if (Exists(image, system, SystemHive))
             {
-                using var systemStream = fs.OpenRead(GuestPath.Parse(SystemHive));
-                using var systemHive = new RegistryHive(systemStream, Ownership.None);
+                using var systemHive = GuestRegistry.Open(fs, SystemHive);
                 var current = systemHive.Root.OpenSubKey("Select")?.GetValue("Current") is int set ? set : 1;
                 var services = systemHive.Root.OpenSubKey($@"ControlSet{current:000}\Services");
                 foreach (var name in names.GetValueNames())
@@ -376,7 +373,7 @@ public sealed class SqlCatalog(FileLevelWorkers workers)
                     server?.GetValue("BackupDirectory") as string));
             }
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or NotSupportedException or IndexOutOfRangeException or InvalidCastException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or NotSupportedException or IndexOutOfRangeException or InvalidCastException or RegistryCorruptException)
         {
             warnings.Add($"The SQL Server instances could not be read from the registry in the backup ({SoftwareHive} on volume {system.MountPoint ?? system.Id}): {ex.Message}");
         }

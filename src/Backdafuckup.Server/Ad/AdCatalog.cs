@@ -1,7 +1,6 @@
 using Backdafuckup.FileLevel;
 using Backdafuckup.Server.Sql;
 using DiscUtils.Registry;
-using DiscUtils.Streams;
 
 namespace Backdafuckup.Server.Ad;
 
@@ -175,8 +174,7 @@ public static class AdCatalog
             try
             {
                 var fs = image.OpenFileSystem(volume.Id);
-                using var stream = fs.OpenRead(GuestPath.Parse(SystemHive));
-                using var hive = new RegistryHive(stream, Ownership.None);
+                using var hive = GuestRegistry.Open(fs, SystemHive);
                 var current = hive.Root.OpenSubKey("Select")?.GetValue("Current") is int set ? set : 1;
                 var parameters = hive.Root.OpenSubKey($@"ControlSet{current:000}\Services\NTDS\Parameters");
                 if (parameters?.GetValue("DSA Database file") is string dit && dit.Length > 0)
@@ -184,7 +182,7 @@ public static class AdCatalog
                     return (dit, parameters.GetValue("Database log files path") as string is { Length: > 0 } logs ? logs : Folder(dit));
                 }
             }
-            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException or RegistryCorruptException)
             {
             }
         }

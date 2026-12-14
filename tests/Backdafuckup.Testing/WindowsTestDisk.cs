@@ -17,7 +17,8 @@ public static class WindowsTestDisk
     /// <param name="Files">Paths with "/" separators, e.g. "SQL/shop.mdf".</param>
     public sealed record Volume(char Letter, int SizeMiB, IReadOnlyDictionary<string, byte[]> Files);
 
-    public static byte[] Create(IReadOnlyList<Volume> volumes, Action<RegistryKey>? software = null, Action<RegistryKey>? system = null)
+    /// <param name="systemHive">Changes the SYSTEM hive's bytes before they are written (to make it not clean or corrupt).</param>
+    public static byte[] Create(IReadOnlyList<Volume> volumes, Action<RegistryKey>? software = null, Action<RegistryKey>? system = null, Func<byte[], byte[]>? systemHive = null)
     {
         var size = (volumes.Sum(v => (long)v.SizeMiB) + 2) * 1024 * 1024;
         using var stream = new MemoryStream();
@@ -32,7 +33,7 @@ public static class WindowsTestDisk
             partitions.Add((volume, (GuidPartitionInfo)gpt.Partitions[index]));
         }
 
-        var systemHive = Hive(root =>
+        var systemBytes = Hive(root =>
         {
             var devices = root.CreateSubKey("MountedDevices");
             foreach (var (volume, partition) in partitions)
@@ -46,6 +47,7 @@ public static class WindowsTestDisk
             root.CreateSubKey("Select").SetValue("Current", 1, RegistryValueType.Dword);
             system?.Invoke(root);
         });
+        systemBytes = systemHive?.Invoke(systemBytes) ?? systemBytes;
         var softwareHive = software is null ? null : Hive(software);
 
         for (var i = 0; i < partitions.Count; i++)
@@ -55,7 +57,7 @@ public static class WindowsTestDisk
             var files = new Dictionary<string, byte[]>(volume.Files, StringComparer.OrdinalIgnoreCase);
             if (i == 0)
             {
-                files["Windows/System32/config/SYSTEM"] = systemHive;
+                files["Windows/System32/config/SYSTEM"] = systemBytes;
                 if (softwareHive is not null)
                 {
                     files["Windows/System32/config/SOFTWARE"] = softwareHive;

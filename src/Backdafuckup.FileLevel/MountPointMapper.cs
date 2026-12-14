@@ -1,6 +1,5 @@
 using System.Text;
 using DiscUtils.Registry;
-using DiscUtils.Streams;
 
 namespace Backdafuckup.FileLevel;
 
@@ -53,8 +52,7 @@ internal static class MountPointMapper
 
         try
         {
-            using var stream = fs.OpenRead(hivePath);
-            using var hive = new RegistryHive(stream, Ownership.None);
+            using var hive = GuestRegistry.Open(fs, WindowsSystemHive);
             var devices = hive.Root.OpenSubKey("MountedDevices");
             if (devices is null)
             {
@@ -95,7 +93,7 @@ internal static class MountPointMapper
 
             return true;
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or NotSupportedException or IndexOutOfRangeException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or NotSupportedException or IndexOutOfRangeException or RegistryCorruptException)
         {
             warnings.Add($"The drive letters could not be read from {WindowsSystemHive} on volume {GuestImage.Describe(system)}: {ex.Message}");
             return false;

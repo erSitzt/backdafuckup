@@ -194,7 +194,10 @@ Status 2026-12-13:
 - **Done 2026-12-14:** a restore onto the fake cluster's CSV (HA role, the cluster's warnings in the log), and the
   first live run on the lab cluster: push install, inventory, full and RCT backups before and after a live migration,
   restores onto a node's volume and onto the CSV (runbook Y1–Y6, with the fixes of `973c51b`).
-- **Open:** runbook Y7–Y10 (in place, guest agent, file restore, copy and tape, a server restart).
+- **Done 2026-12-14, later:** runbook Y7 (in place on the CSV, the original kept) and the file restore of Y9, after a
+  fix: a SYSTEM hive that is not clean (a backup of a running Windows) is read with its logs replayed in memory.
+- **Open:** runbook Y8, the copy and tape parts of Y9, and Y10. The replaced VM keeps its reference point until it is
+  deleted.
 
 ### Task 8: Instant recovery
 - The interface generalisation (F) with vSphere and Xen unchanged; their tests stay green.
