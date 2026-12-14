@@ -191,7 +191,10 @@ Status 2026-12-13:
 - **Done:** a cluster connection needs an agent on every node; a backup runs on the node that owns the VM at that
   moment, and RCT continues after a live migration (test). Disks are placed by CSV, restores onto CSVs become HA
   roles, and the inventory shows nodes, VM owners and CSVs.
-- **Open:** a restore test into the fake cluster, and the live rows of runbook section Y.
+- **Done 2026-12-14:** a restore onto the fake cluster's CSV (HA role, the cluster's warnings in the log), and the
+  first live run on the lab cluster: push install, inventory, full and RCT backups before and after a live migration,
+  restores onto a node's volume and onto the CSV (runbook Y1–Y6, with the fixes of `973c51b`).
+- **Open:** runbook Y7–Y10 (in place, guest agent, file restore, copy and tape, a server restart).
 
 ### Task 8: Instant recovery
 - The interface generalisation (F) with vSphere and Xen unchanged; their tests stay green.
