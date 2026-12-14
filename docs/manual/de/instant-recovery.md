@@ -2,7 +2,7 @@
 audience: [restore-operator]
 group: restore
 order: 30
-translated-from: 6a73a7c54750
+translated-from: b4893efb5e67
 ---
 # Instant Recovery
 
@@ -149,9 +149,10 @@ Recovery entfernt und das Overlay gelöscht. Nehmen Sie die VM in einen Backup-J
   läuft (ein gemeinsames SR oder eines dieses Hosts), und die VM muss laufen.
 - Unter Hyper-V kopiert der Host-Agent die Datenträger im laufenden Betrieb in dynamische VHDX-Dateien in einem Ordner
   mit dem Namen der VM auf dem Speicher. Dann wird die VM über ihre Integrationsdienste sauber heruntergefahren, bekommt
-  die Dateien anstelle ihrer Pass-through-Datenträger und startet wieder: Sie ist etwa eine Minute aus. Auf einem
-  Cluster Shared Volume wird die VM eine Rolle des Clusters. Eine VM, die gespeichert oder angehalten ist oder nicht
-  sauber herunterfährt, wird nicht umgestellt und läuft weiter wie bisher.
+  die Dateien anstelle ihrer Pass-through-Datenträger und startet wieder: Sie ist etwa eine Minute aus. Ihre
+  Konfiguration zieht aus dem Ordner der Instant Recovery in denselben Ordner; gelingt das nicht, warnt das Log und
+  nennt, wo sie geblieben ist. Auf einem Cluster Shared Volume wird die VM eine Rolle des Clusters. Eine VM, die
+  gespeichert oder angehalten ist oder nicht sauber herunterfährt, wird nicht umgestellt und läuft weiter wie bisher.
 - Eine fehlgeschlagene Migration lässt die VM vom Backup-Server aus weiterlaufen und sagt, warum.
 
 ## Eine Instant Recovery stoppen {#stop-an-instant-recovery}
@@ -179,8 +180,9 @@ endet, sobald keine VM mehr auf ihrem Datastore liegt.
 - Der Backup-Dienst startet neu: Die Datenträgerzugriffe der VM warten, bis der Dienst zurück ist, und gehen dann weiter.
   Gäste vertragen Pausen bis zu ihrem Datenträger-Timeout. Aktualisieren Sie den Backup-Server erst nach dem Migrieren.
 - Der Host-Agent startet neu (Hyper-V): Er stellt die Datenträger mit dem, was die VM geschrieben hat, wieder bereit und
-  verbindet sie mit dem Backup-Server, sobald dieser erreichbar ist. Der Agent aktualisiert sich nicht, solange auf
-  seinem Host eine Instant Recovery läuft.
+  verbindet sie mit dem Backup-Server, sobald dieser erreichbar ist. Solange warten die Datenträgerzugriffe der VM, wie
+  bei einem Neustart des Backup-Dienstes. Der Agent aktualisiert sich nicht, solange auf seinem Host eine Instant
+  Recovery läuft.
 - Das Schreiblimit ist erreicht (vSphere): ESXi pausiert die VM mit der Frage "There is no more space for virtual
   disk …". Die VM kann mit dieser Instant Recovery nicht weiterlaufen. Stoppen Sie sie (was sie geschrieben hat, geht
   verloren) und starten Sie neu mit einem höheren Limit oder ohne Limit.

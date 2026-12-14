@@ -29,7 +29,7 @@ public sealed class InstantTarget : IDisposable
             e.Accept = authorize(e.InitiatorEndPoint, e.InitiatorName);
             if (!e.Accept)
             {
-                log($"Refused an iSCSI login to {targetName} from {e.InitiatorName} at {e.InitiatorEndPoint}: not this host's iSCSI initiator service.");
+                log($"Refused an iSCSI login to {targetName} from {e.InitiatorName} at {e.InitiatorEndPoint}: only this host's iSCSI initiator may log in.");
             }
         };
         target.OnUnitSerialNumberInquiry += (_, e) => e.Page.ProductSerialNumber = Serial(serialPrefix, e.LUN);

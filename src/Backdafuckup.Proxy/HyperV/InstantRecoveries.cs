@@ -204,6 +204,15 @@ public sealed class InstantRecoveries(IHyperVHost host, string stateFolder, Func
         return Status(presented);
     }
 
+    /// <summary>The VM's folder on the target: the folder above "Virtual Hard Disks" (as the server makes it), else the files' folder.</summary>
+    internal static string ConfigurationFolder(string vhdx)
+    {
+        var cut = vhdx.LastIndexOfAny(['\\', '/']);
+        var folder = cut > 0 ? vhdx[..cut] : vhdx;
+        var up = folder.LastIndexOfAny(['\\', '/']);
+        return up > 0 && string.Equals(folder[(up + 1)..], "Virtual Hard Disks", StringComparison.OrdinalIgnoreCase) ? folder[..up] : folder;
+    }
+
     private static int Index(Presented presented, string key)
     {
         for (var i = 0; i < presented.State.Disks.Count; i++)
@@ -417,7 +426,7 @@ public sealed class InstantRecoveries(IHyperVHost host, string stateFolder, Func
 
             // The VM gets its files while it is off (the host's script puts the pass-through disks back if a step fails).
             var numbers = presented.Numbers.Select((n, i) => n ?? throw new InvalidOperationException($"The host's number of disk {presented.State.Disks[i].Key} is not known.")).ToList();
-            warnings = await host.SwapToVhdxAsync(vmId, [.. numbers.Zip(move.Paths)], clustered, cancellationToken).ConfigureAwait(false);
+            warnings = await host.SwapToVhdxAsync(vmId, [.. numbers.Zip(move.Paths)], clustered, ConfigurationFolder(move.Paths[0]), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {

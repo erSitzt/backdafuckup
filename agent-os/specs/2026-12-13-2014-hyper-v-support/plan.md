@@ -258,7 +258,15 @@ Detailed design (2026-12-14, from spike H4 and the code that exists):
 Status 2026-12-14: built and tested (agent: `InstantDisk`, `InstantTarget`, `InstantRecoveries`; server:
 `InstantRecoverySessionRunner.HyperV`; API: `StorageId` for the start, Hyper-V storage as the migrate target; console:
 host, storage, migrate and stop on the Instant Recovery page; manual en+de). A tunnel's end now gets a WebSocket close
-from the server, and the agent bounds its wait for it. Open: runbook Y13 on the lab cluster.
+from the server, and the agent bounds its wait for it.
+
+Status 2026-12-14, Y13 passed on the lab cluster after these fixes: a reconnect login from the System process (the
+kernel's initiator after a broken connection) is accepted when the initiator name matches; the agent's disk list gives
+each disk 5 s and leaves out one that hangs (its hello waited 162 s on the instant disk) and times its hello steps; the
+server's watch reconnects the disks before it asks Hyper-V for the VM, and an agent connecting wakes the session; an
+instant recovery needs only its own host's agent; removing a VM that is gone already succeeds and the detach fails only
+if sessions or the portal are left; the switch moves the VM's configuration into its folder on the target storage
+(`Move-VMStorage`) before the cluster role is made. Open: the crash cleanup of a running instant recovery, live.
 
 ### Task 9: Console
 - `AddPoolWizard` gets a Hyper-V toggle with address, Windows account and the agent install on the nodes.

@@ -39,6 +39,7 @@ public sealed partial class InstantRecoverySessionRunner(
     SessionEventWriter events,
     ConnectionManager connections,
     InstantRecoveryControl control,
+    Proxies.ProxyAgents proxies,
     Telemetry.InstantRecoveryMetrics metrics,
     IHostApplicationLifetime lifetime,
     IOptions<InstantRecoveryOptions> options,

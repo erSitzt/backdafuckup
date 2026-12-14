@@ -106,7 +106,21 @@ public sealed class ProxyAgentClient(
         using var socket = await connect(new Uri(settings.ServerUrl, ProxyAgentProtocol.ControlPath(settings.ProxyId)), settings.AgentKey, cancellationToken).ConfigureAwait(false);
         using var send = new SemaphoreSlim(1, 1);
         using var session = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        // The server waits 30 s for the hello: a step that takes long is named in the log.
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var slow = new List<string>();
+        void Took(string step)
+        {
+            if (clock.Elapsed > TimeSpan.FromSeconds(2))
+            {
+                slow.Add($"{step} {clock.Elapsed.TotalSeconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)} s");
+            }
+
+            clock.Restart();
+        }
+
         var (initiator, sanRefusal) = await EnsureSanAsync(cancellationToken).ConfigureAwait(false);
+        Took("SAN check");
         if (sanRefusal is not null && iscsi is not null)
         {
             log($"No SAN access: {sanRefusal.Replace("\n", "; ", StringComparison.Ordinal)}" +
@@ -114,7 +128,18 @@ public sealed class ProxyAgentClient(
         }
 
         var network = Network();
+        Took("network");
         var hyperVHost = await HyperVFactsAsync(cancellationToken).ConfigureAwait(false);
+        Took("Hyper-V facts");
+        var repositoryDisks = disks?.List();
+        Took("repository disks");
+        var deviceList = await devices.ListAsync(cancellationToken).ConfigureAwait(false);
+        Took("disks");
+        if (slow.Count > 0)
+        {
+            log($"The hello to the server took long: {string.Join(", ", slow)}.");
+        }
+
         await ProxyAgentProtocol.SendAsync(socket, send, new ProxyAgentMessage
         {
             Type = ProxyMessageTypes.Hello,
@@ -143,8 +168,8 @@ public sealed class ProxyAgentClient(
                 .. hyperVHost is not null ? [ProxyAgentProtocol.CapabilityHyperV] : Array.Empty<string>(),
             ],
             HyperVHost = hyperVHost,
-            RepositoryDisks = disks?.List(),
-            Devices = await devices.ListAsync(cancellationToken).ConfigureAwait(false),
+            RepositoryDisks = repositoryDisks,
+            Devices = deviceList,
             InitiatorName = initiator,
             SanRefusal = sanRefusal,
             OpenHandles = _handles.IsEmpty ? null : [.. _handles.Keys],

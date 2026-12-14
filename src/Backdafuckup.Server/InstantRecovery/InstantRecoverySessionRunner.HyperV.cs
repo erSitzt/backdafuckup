@@ -65,30 +65,41 @@ public sealed partial class InstantRecoverySessionRunner
                 return await FailAsync(sessionId, log, Reason).ConfigureAwait(false);
         }
 
-        await using var handle = new PlatformHandle(connections, recovery.ConnectionId);
-        HyperVServed served;
-        if (recovery.State == InstantRecoveryState.Starting)
+        // A host agent back after a restart serves the disks again at once: until the sources are connected, the VM's reads
+        // of blocks it has not written wait. So the session wakes when one connects (while it waits for it after a resume too).
+        void Wake() => control.Wake(sessionId);
+        proxies.HyperVHostConnected += Wake;
+        try
         {
-            var (failed, started) = await StartHyperVAsync(sessionId, recovery, handle, log, cancellationToken).ConfigureAwait(false);
-            if (started is null)
+            await using var handle = new PlatformHandle(connections, recovery.ConnectionId);
+            HyperVServed served;
+            if (recovery.State == InstantRecoveryState.Starting)
             {
-                return failed;
+                var (failed, started) = await StartHyperVAsync(sessionId, recovery, handle, log, cancellationToken).ConfigureAwait(false);
+                if (started is null)
+                {
+                    return failed;
+                }
+
+                served = started;
+            }
+            else
+            {
+                // A resume: the restore points are served again; the watch connects the agent's disks to them as soon as it answers.
+                var (platform, host) = await HostAgentAsync(sessionId, recovery, handle, log, cancellationToken).ConfigureAwait(false);
+                served = await OpenHyperVAsync(recovery, platform, host, log, cancellationToken).ConfigureAwait(false);
+                log.Info($"Instant recovery resumed: the disks of {string.Join(", ", recovery.Vms.Where(v => v.InstanceUuid != Moved).Select(v => v.Name))} are served again " +
+                         $"to {recovery.HostName ?? recovery.HostId}.");
             }
 
-            served = started;
+            await using (served.ConfigureAwait(false))
+            {
+                return await LiveHyperVAsync(sessionId, served, handle, log, cancellationToken).ConfigureAwait(false);
+            }
         }
-        else
+        finally
         {
-            // A resume: the restore points are served again; the watch connects the agent's disks to them as soon as it answers.
-            var (platform, host) = await HostAgentAsync(sessionId, recovery, handle, log, cancellationToken).ConfigureAwait(false);
-            served = await OpenHyperVAsync(recovery, platform, host, log, cancellationToken).ConfigureAwait(false);
-            log.Info($"Instant recovery resumed: the disks of {string.Join(", ", recovery.Vms.Where(v => v.InstanceUuid != Moved).Select(v => v.Name))} are served again " +
-                     $"to {recovery.HostName ?? recovery.HostId}.");
-        }
-
-        await using (served.ConfigureAwait(false))
-        {
-            return await LiveHyperVAsync(sessionId, served, handle, log, cancellationToken).ConfigureAwait(false);
+            proxies.HyperVHostConnected -= Wake;
         }
     }
 
@@ -358,20 +369,14 @@ public sealed partial class InstantRecoverySessionRunner
                     continue;
                 }
 
-                if (vm.VmId is { } vmId && await platform.GetVmAsync(host, vmId, cancellationToken).ConfigureAwait(false) is null)
+                if (watch.Gone.Contains(vm.Id))
                 {
                     settled++;
-                    if (!watch.Gone.Contains(vm.Id))
-                    {
-                        await platform.InstantAsync(host, new HyperVCommand { Op = HyperVOps.InstantRemove, Instant = new HyperVInstant(served.Vms[vm.Id].InstantId) }, cancellationToken)
-                            .ConfigureAwait(false);
-                        watch.Gone.Add(vm.Id);
-                        log.Warning($"VM {vm.Name} ({vmId}) was removed from {host.Agent.Host.ComputerName} outside the backup server; its disks are no longer presented, its overlays deleted.");
-                    }
-
                     continue;
                 }
 
+                // The sources first: until they are connected (after a restart of the agent), the VM's disk waits, and so does
+                // whatever on the host looks at it, the VM's own settings included.
                 var plan = served.Vms[vm.Id];
                 var status = await platform.InstantAsync(host, new HyperVCommand { Op = HyperVOps.InstantStatus, Instant = new HyperVInstant(plan.InstantId) }, cancellationToken)
                     .ConfigureAwait(false);
@@ -379,6 +384,16 @@ public sealed partial class InstantRecoverySessionRunner
                 {
                     await served.PresentAsync(platform, plan, null, cancellationToken).ConfigureAwait(false);
                     log.Info($"The disks of {vm.Name} read from this server again (the host agent or this server had restarted).");
+                }
+
+                if (vm.VmId is { } vmId && await platform.GetVmAsync(host, vmId, cancellationToken).ConfigureAwait(false) is null)
+                {
+                    settled++;
+                    await platform.InstantAsync(host, new HyperVCommand { Op = HyperVOps.InstantRemove, Instant = new HyperVInstant(plan.InstantId) }, cancellationToken)
+                        .ConfigureAwait(false);
+                    watch.Gone.Add(vm.Id);
+                    log.Warning($"VM {vm.Name} ({vmId}) was removed from {host.Agent.Host.ComputerName} outside the backup server; its disks are no longer presented, its overlays deleted.");
+                    continue;
                 }
 
                 overlay += (status.Disks ?? []).Sum(d => d.OverlayBytes ?? 0);
@@ -440,7 +455,8 @@ public sealed partial class InstantRecoverySessionRunner
             var host = Current(platform, served);
             foreach (var vm in running)
             {
-                if (vm.VmId is { } vmId)
+                // A try before may have removed the VM already.
+                if (vm.VmId is { } vmId && await platform.GetVmAsync(host, vmId, cancellationToken).ConfigureAwait(false) is not null)
                 {
                     await platform.SetStateAsync(host, vmId, HyperVStates.Remove, cancellationToken).ConfigureAwait(false);
                 }

@@ -74,10 +74,12 @@ public interface IHyperVHost
 
     /// <summary>
     /// The end of an instant recovery's move: the VM (off) gets each VHDX file in place of the pass-through disk with the
-    /// number given, on the same slot; the first disk is its first boot device (generation 2); with
+    /// number given, on the same slot; the first disk is its first boot device (generation 2); its configuration moves to
+    /// <paramref name="configurationFolder"/> (the folder of its files, out of the instant recovery's folder); with
     /// <paramref name="clustered"/> it becomes a role of the cluster.
     /// </summary>
-    Task<IReadOnlyList<string>> SwapToVhdxAsync(string vmId, IReadOnlyList<(int DiskNumber, string Path)> disks, bool clustered, CancellationToken cancellationToken);
+    Task<IReadOnlyList<string>> SwapToVhdxAsync(
+        string vmId, IReadOnlyList<(int DiskNumber, string Path)> disks, bool clustered, string configurationFolder, CancellationToken cancellationToken);
 }
 
 /// <summary>Runs a <see cref="HyperVCommand"/> of the server on the host.</summary>

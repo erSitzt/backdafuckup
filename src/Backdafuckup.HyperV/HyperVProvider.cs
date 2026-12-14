@@ -122,6 +122,12 @@ internal sealed record HyperVTopology(IReadOnlyList<HyperVHostAgent> Agents, Hyp
     /// <summary>Throws with <see cref="Refusal"/> when the connection cannot be used.</summary>
     public HyperVTopology Usable() => Refusal is { } refusal ? throw new InvalidOperationException(refusal) : this;
 
+    /// <summary>
+    /// Like <see cref="Usable"/>, but other nodes of a cluster may be without their agent for a while (one updating): for
+    /// what runs on one host only, such as an instant recovery.
+    /// </summary>
+    public HyperVTopology Answering() => MissingNodes.Count == 0 && Refusal is { } refusal ? throw new InvalidOperationException(refusal) : this;
+
     private static bool NamesCluster(HyperVClusterFacts cluster, string address)
     {
         var a = address.Trim().TrimEnd('.');

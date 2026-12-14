@@ -45,6 +45,22 @@ public sealed class HyperVTopologyTests
     }
 
     [Fact]
+    public async Task An_instant_recovery_needs_only_the_agent_of_the_host_it_runs_on()
+    {
+        var provider = new HyperVProvider(new AgentList(Agent("HV-NODE1", Cluster)));
+        await using var session = await provider.OpenAsync(Settings("hvc"), TestContext.Current.CancellationToken);
+        var instant = (IHyperVInstantPlatform)session;
+        var host = instant.Resolve("HV-NODE1", null);
+        Assert.Equal(("HV-NODE1", "hvc"), (host.Agent.Host.ComputerName, host.Cluster));
+
+        var away = Assert.Throws<InvalidOperationException>(() => instant.Resolve("HV-NODE2", null));
+        Assert.Equal("HV-NODE2 is not a host of hvc with a connected host agent (connected: HV-NODE1).", away.Message);
+
+        await using var none = await new HyperVProvider(new AgentList()).OpenAsync(Settings("hvc"), TestContext.Current.CancellationToken);
+        Assert.StartsWith("No host agent answers for hvc", Assert.Throws<InvalidOperationException>(() => ((IHyperVInstantPlatform)none).Resolve("HV-NODE1", null)).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task There_is_no_certificate_to_probe()
     {
         var provider = new HyperVProvider(new AgentList());

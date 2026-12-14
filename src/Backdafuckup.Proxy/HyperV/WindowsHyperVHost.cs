@@ -256,7 +256,8 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
     internal const string SetStateScript = """
         Import-Module Hyper-V
         $vm = Get-VM -Id $VmId -ErrorAction SilentlyContinue
-        if (-not $vm) { if ($State -in 'remove', 'delete') { return }; throw "No VM $VmId on $env:COMPUTERNAME." }
+        # Gone already: done (exit 0, since the failed Get-VM would make the script's exit code 1).
+        if (-not $vm) { if ($State -in 'remove', 'delete') { exit 0 }; throw "No VM $VmId on $env:COMPUTERNAME." }
         function Unregister {
             if ($vm.IsClustered) {
                 Get-ClusterResource | Where-Object { $_.ResourceType -eq 'Virtual Machine' -and (Get-ClusterParameter -InputObject $_ -Name VmID).Value -eq $vm.Id.ToString() } |
@@ -390,15 +391,22 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
 
     /// <summary>Instant recovery: the initiator logs out of the agent's target and forgets its portal.</summary>
     internal const string DetachInstantScript = """
-        if ((Get-Service MSiSCSI).Status -ne 'Running') { return }
+        if ((Get-Service MSiSCSI).Status -ne 'Running') { exit 0 }
         $errors = @()
         foreach ($s in @(Get-IscsiSession -ErrorAction SilentlyContinue | Where-Object TargetNodeAddress -eq $Target)) {
             try { Disconnect-IscsiTarget -SessionIdentifier $s.SessionIdentifier -Confirm:$false } catch { $errors += $_.Exception.Message }
         }
-        if (Get-IscsiTargetPortal -ErrorAction SilentlyContinue | Where-Object { $_.TargetPortalAddress -eq '127.0.0.1' -and $_.TargetPortalPortNumber -eq $Port }) {
-            iscsicli RemoveTargetPortal 127.0.0.1 $Port | Out-Null
+        function Portal { Get-IscsiTargetPortal -ErrorAction SilentlyContinue | Where-Object { $_.TargetPortalAddress -eq '127.0.0.1' -and $_.TargetPortalPortNumber -eq $Port } }
+        if (Portal) {
+            $out = iscsicli RemoveTargetPortal 127.0.0.1 $Port 2>&1
+            if ($LASTEXITCODE -ne 0) { $errors += "iscsicli RemoveTargetPortal 127.0.0.1 $($Port): $(($out | Out-String).Trim())" }
         }
-        if ($errors.Count -gt 0) { throw ("Logging out of $Target on $env:COMPUTERNAME failed: " + ($errors -join '; ')) }
+        # A session that broke and was replaced by a new login can refuse its logout; it is fine once none is left.
+        $left = @(Get-IscsiSession -ErrorAction SilentlyContinue | Where-Object TargetNodeAddress -eq $Target).Count
+        if ($left -gt 0 -or (Portal)) {
+            throw ("Logging out of $Target on $env:COMPUTERNAME failed ($left session(s) left, portal 127.0.0.1:$Port " + $(if (Portal) { 'still there' } else { 'removed' }) + "): " + ($errors -join '; '))
+        }
+        exit 0
         """;
 
     /// <summary>
@@ -431,6 +439,11 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
         if ($vm.Generation -eq 2) {
             $first = Get-VMHardDiskDrive -VM $vm | Sort-Object ControllerNumber, ControllerLocation | Select-Object -First 1
             if ($first) { Set-VMFirmware -VM $vm -FirstBootDevice $first }
+        }
+        # Its configuration leaves the instant recovery's folder for the folder of its files (on a cluster: a place every node reaches).
+        if ($Folder -and ([string]$vm.ConfigurationLocation).TrimEnd('\') -ne $Folder.TrimEnd('\')) {
+            try { Move-VMStorage -VM $vm -VirtualMachinePath $Folder -SnapshotFilePath $Folder -SmartPagingFilePath $Folder -ErrorAction Stop }
+            catch { "warning: the VM runs from its files, but its configuration stays in $($vm.ConfigurationLocation): " + ([string]$_.Exception.Message -replace '\s+', ' ') + " Move it with Move-VMStorage." }
         }
         if ($Clustered) {
             $roleWarnings = @()
@@ -557,18 +570,44 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
         var pid = TcpOwner.Pid(initiator, port);
         if (pid <= 0)
         {
+            log($"Hyper-V: the iSCSI login from {initiator} to 127.0.0.1:{port} was refused: its connection's process was not found.");
             return false;
         }
 
         var known = _initiator;
-        if (known is null || known.Pid != pid || !string.Equals(known.Name, initiatorName, StringComparison.OrdinalIgnoreCase))
+        if (known is null || (known.Pid != pid && pid != SystemProcess) || !string.Equals(known.Name, initiatorName, StringComparison.OrdinalIgnoreCase))
         {
             // The initiator service may have restarted (new process) since it was last looked up.
             known = LookUpInitiator();
         }
 
-        return known is not null && known.Pid == pid && string.Equals(known.Name, initiatorName, StringComparison.OrdinalIgnoreCase);
+        if (known is null || !string.Equals(known.Name, initiatorName, StringComparison.OrdinalIgnoreCase))
+        {
+            log($"Hyper-V: the iSCSI login of {initiatorName} from {initiator} to 127.0.0.1:{port} was refused: " +
+                (known is null ? "the iSCSI initiator of this host could not be looked up." : $"this host's iSCSI initiator is {known.Name}."));
+            return false;
+        }
+
+        if (pid == known.Pid)
+        {
+            return true;
+        }
+
+        // When a session's connection breaks (the agent restarted), the initiator's driver logs in again from the kernel:
+        // that connection belongs to the System process. Only that driver speaks iSCSI from there.
+        if (pid == SystemProcess)
+        {
+            log($"Hyper-V: the iSCSI initiator of this host logs in again to 127.0.0.1:{port} (a session reconnecting).");
+            return true;
+        }
+
+        log($"Hyper-V: the iSCSI login of {initiatorName} from {initiator} to 127.0.0.1:{port} was refused: it came from process {pid}, " +
+            $"not from the iSCSI initiator service (process {known.Pid}) or its driver.");
+        return false;
     }
+
+    /// <summary>The process that owns connections made by drivers in the kernel.</summary>
+    private const int SystemProcess = 4;
 
     private sealed record Initiator(int Pid, string Name);
 
@@ -581,6 +620,7 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
                 return fresh;
             }
 
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 var lines = RunLinesAsync(
@@ -590,6 +630,10 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
                     CancellationToken.None).GetAwaiter().GetResult();
                 _initiatorRead = DateTime.UtcNow;
                 _initiator = lines.Count >= 2 && int.TryParse(lines[0], NumberStyles.None, CultureInfo.InvariantCulture, out var pid) && pid > 0 ? new Initiator(pid, lines[1]) : null;
+                if (clock.Elapsed > TimeSpan.FromSeconds(2))
+                {
+                    log($"Hyper-V: looking up this host's iSCSI initiator for a login took {clock.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s.");
+                }
             }
             catch (InvalidOperationException ex)
             {
@@ -627,11 +671,13 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
     public Task DetachInstantAsync(int port, string targetName, CancellationToken cancellationToken) =>
         RunAsync($"$Port = {port}; $Target = {PowerShell.Quote(targetName)}\n" + DetachInstantScript, cancellationToken);
 
-    public async Task<IReadOnlyList<string>> SwapToVhdxAsync(string vmId, IReadOnlyList<(int DiskNumber, string Path)> disks, bool clustered, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<string>> SwapToVhdxAsync(
+        string vmId, IReadOnlyList<(int DiskNumber, string Path)> disks, bool clustered, string configurationFolder, CancellationToken cancellationToken)
     {
         var swaps = JsonSerializer.Serialize(disks.Select(d => new { d.DiskNumber, d.Path }));
         var lines = await RunLinesAsync(
-            $"$VmId = {PowerShell.Quote(vmId)}; $Swaps = {PowerShell.Quote(swaps)}; $Clustered = {(clustered ? "$true" : "$false")}\n" + SwapScript, cancellationToken).ConfigureAwait(false);
+            $"$VmId = {PowerShell.Quote(vmId)}; $Swaps = {PowerShell.Quote(swaps)}; $Clustered = {(clustered ? "$true" : "$false")}; $Folder = {PowerShell.Quote(configurationFolder)}\n" +
+            SwapScript, cancellationToken).ConfigureAwait(false);
         return [.. lines.Where(l => l.StartsWith("warning: ", StringComparison.Ordinal)).Select(l => l["warning: ".Length..])];
     }
 

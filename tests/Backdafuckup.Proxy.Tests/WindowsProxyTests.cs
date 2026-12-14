@@ -75,6 +75,40 @@ public sealed class WindowsProxyTests
     }
 
     [Fact]
+    public void A_disk_that_does_not_answer_is_left_out_of_the_list_and_asked_again_once_its_query_came_back()
+    {
+        using var hang = new ManualResetEventSlim();
+        var asked = new int[3];
+        var lines = new List<string>();
+        var listing = new DiskListing(
+            () => [0, 1, 2],
+            number =>
+            {
+                Interlocked.Increment(ref asked[number]);
+                if (number == 1)
+                {
+                    hang.Wait(TimeSpan.FromSeconds(30));
+                }
+
+                return new WindowsDisk(number, $@"\\.\PhysicalDrive{number}", 1L << 30, 512, null, "disk");
+            },
+            lines.Add,
+            TimeSpan.FromMilliseconds(300));
+
+        Assert.Equal([0, 2], listing.List().Select(d => d.Number));
+        Assert.Equal("Disk 1 did not answer within 0.3 s; it is left out of this agent's disk list until it does.", Assert.Single(lines));
+
+        // Still hanging: not asked again (no second thread waits on it).
+        Assert.Equal([0, 2], listing.List().Select(d => d.Number));
+        Assert.Equal(1, asked[1]);
+
+        hang.Set();
+        Assert.True(SpinWait.SpinUntil(() => listing.List().Count == 3, TimeSpan.FromSeconds(10)));
+        Assert.Contains("Disk 1 answers again.", lines);
+        Assert.Equal(2, asked[1]);
+    }
+
+    [Fact]
     public void The_wwn_is_the_device_naa_identifier_of_page_0x83_the_longest_when_there_are_several()
     {
         var naa16 = Convert.FromHexString(Naa);

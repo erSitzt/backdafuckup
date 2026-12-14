@@ -34,7 +34,9 @@ public sealed partial class ApiIntegrationTests
         var storage = $"HV01|{volume}";
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         await _factory!.Services.GetRequiredService<Backdafuckup.Server.Agents.AgentSettingsStore>().SetServerUrlAsync("https://localhost/", Ct);
-        var (running, instant) = await StartInstantHostAgentAsync(client, host, Path.Combine(_root, "hv01-agent"), stop.Token);
+        var agentState = Path.Combine(_root, "hv01-agent");
+        var first = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        var (running, instant, proxyId, agentKey) = await StartInstantHostAgentAsync(client, host, agentState, first.Token);
         try
         {
             var connection = await Read<ConnectionDto>(client.PostAsJsonAsync("/api/connections", new CreateConnectionDto
@@ -81,6 +83,20 @@ public sealed partial class ApiIntegrationTests
             Assert.Contains(log, l => l.Contains("web01-instant: 2 disk(s) presented on HV01", StringComparison.Ordinal));
             Assert.Contains(log, l => l.Contains("they take no checkpoints, so they are not backed up until they are migrated", StringComparison.Ordinal));
 
+            // The agent restarts: it serves the overlays on the same port again, the host's initiator logs in again, and the server
+            // connects the disks to their sources again as soon as the agent is back; what the VM wrote is still there.
+            await first.CancelAsync();
+            await running;
+            await instant.DisposeAsync();
+            first.Dispose();
+            (running, instant) = await RunInstantHostAgentAsync(host, agentState, proxyId, agentKey, stop.Token);
+            await Until(async () => (await SessionLogAsync(client, started.SessionId)).Any(l => l.Contains("The disks of web01-instant read from this server again", StringComparison.Ordinal)));
+            var before = backedUp[0].ToArray();
+            written.CopyTo(before, 5L << 20);
+            Assert.True(ReadAll(copy.Disk("scsi0:0")).AsSpan().SequenceEqual(before), "disk 0 of the instant VM differs after the agent restarted");
+            Assert.True(ReadAll(copy.Disk("scsi0:1")).AsSpan().SequenceEqual(backedUp[1]), "disk 1 of the instant VM differs after the agent restarted");
+            Assert.Equal("running", copy.State);
+
             // The move: the disks go into VHDX files in a folder of the VM on the storage while it runs, then it is shut down and started from them.
             (await client.PostAsJsonAsync($"/api/instant-recoveries/{started.SessionId}/migrate", new MigrateInstantRecoveryDto(storage), Ct)).EnsureSuccessStatusCode();
             await WaitForRecoveryAsync(started.SessionId, InstantRecoveryState.Migrated);
@@ -93,6 +109,9 @@ public sealed partial class ApiIntegrationTests
             Assert.True(copy.Disk("scsi0:0").Read(0, 24 << 20).AsSpan().SequenceEqual(expected), "disk 0 after the move differs");
             Assert.True(copy.Disk("scsi0:1").Read(0, 8 << 20).AsSpan().SequenceEqual(backedUp[1]), "disk 1 after the move differs");
             Assert.Contains($"shutdown {copy.Id}", host.Calls);
+            // Its configuration left the instant recovery's folder for the folder of its files.
+            Assert.Equal(moved, copy.Folder);
+            Assert.True(File.Exists(FakeHyperVHost.ConfigurationFile(moved, copy.Id)), "the moved VM's configuration is not in its folder");
             Assert.Empty(host.Presented);
             Assert.Equal(0, instant.Count);
             Assert.False(Directory.Exists(recovery.RemoteHost), "the instant recovery's folder is left");
@@ -107,8 +126,11 @@ public sealed partial class ApiIntegrationTests
             }, Ct));
             var trying = await WaitForRecoveryAsync(second.SessionId, InstantRecoveryState.Running);
             host.Vm("web01-try").Disk("scsi0:1").Write(0, RandomNumberGenerator.GetBytes(4096));
+            // The first logout fails after the VM is removed: the stop tries again (the VM gone already) and ends.
+            host.FailNext["instant-detach"] = new InvalidOperationException("Logging out of the target failed: The parameter is incorrect.");
             (await client.PostAsync($"/api/instant-recoveries/{second.SessionId}/stop", null, Ct)).EnsureSuccessStatusCode();
             await WaitForRecoveryAsync(second.SessionId, InstantRecoveryState.Stopped);
+            Assert.Contains(await SessionLogAsync(client, second.SessionId), l => l.Contains("Stopping is held up", StringComparison.Ordinal) && l.Contains("The parameter is incorrect", StringComparison.Ordinal));
             Assert.Throws<InvalidOperationException>(() => host.Vm("web01-try"));
             Assert.Empty(host.Presented);
             Assert.False(Directory.Exists(trying.RemoteHost), "the stopped instant recovery's folder is left");
@@ -161,23 +183,32 @@ public sealed partial class ApiIntegrationTests
     }
 
     /// <summary>A host agent with instant recoveries: it opens the tunnels the server names in its commands.</summary>
-    private async Task<(Task Running, InstantRecoveries Instant)> StartInstantHostAgentAsync(HttpClient client, FakeHyperVHost host, string state, CancellationToken stop)
+    private async Task<(Task Running, InstantRecoveries Instant, Guid ProxyId, string Key)> StartInstantHostAgentAsync(HttpClient client, FakeHyperVHost host, string state, CancellationToken stop)
     {
         var name = host.ComputerName.ToLowerInvariant();
         var proxy = await Read<ProxyInstallDto>(client.PostAsJsonAsync("/api/proxies", new CreateProxyDto(name), Ct));
         var key = (await Read<EnrollProxyResponseDto>(client.PostAsJsonAsync("/api/agent/proxies/enroll", new EnrollProxyRequestDto(proxy.Proxy.Id, proxy.InstallToken, name), Ct))).AgentKey;
+        var (running, instant) = await RunInstantHostAgentAsync(host, state, proxy.Proxy.Id, key, stop);
+        return (running, instant, proxy.Proxy.Id, key);
+    }
+
+    /// <summary>The agent (again, after a restart: it serves the overlays of its instant recoveries on their ports before it connects).</summary>
+    private async Task<(Task Running, InstantRecoveries Instant)> RunInstantHostAgentAsync(FakeHyperVHost host, string state, Guid proxyId, string key, CancellationToken stop)
+    {
+        var name = host.ComputerName.ToLowerInvariant();
         var server = _factory!.Server.BaseAddress;
         var instant = new InstantRecoveries(host, state,
             async (stream, token, ct) => WebSocketStream.Create(
-                await ConnectAgentSocketAsync(new Uri(server, ProxyAgentProtocol.TunnelPath(proxy.Proxy.Id, stream)), token, ct), WebSocketMessageType.Binary, TimeSpan.FromSeconds(5)),
+                await ConnectAgentSocketAsync(new Uri(server, ProxyAgentProtocol.TunnelPath(proxyId, stream)), token, ct), WebSocketMessageType.Binary, TimeSpan.FromSeconds(5)),
             _ => { });
+        instant.Resume();
         var agent = new ProxyAgentClient(
-            new ProxyAgentSettings(server, proxy.Proxy.Id, key),
+            new ProxyAgentSettings(server, proxyId, key),
             new ProxyHostInfo($"{name}.lab.example", null, null, ["10.26.16.97"], "test", null),
             new FileBlockDevices(), ConnectAgentSocketAsync, _ => { }, hyperV: host, instant: instant);
         var running = agent.RunAsync(stop);
         var hosts = _factory.Services.GetRequiredService<IHyperVHosts>();
-        await Until(() => Task.FromResult(hosts.Hosts().Any(h => h.ProxyId == proxy.Proxy.Id)));
+        await Until(() => Task.FromResult(hosts.Hosts().Any(h => h.ProxyId == proxyId)));
         return (running, instant);
     }
 }

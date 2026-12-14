@@ -77,9 +77,10 @@ public sealed partial class HyperVHypervisorSession
 
     public HyperVInstantHost Resolve(string hostName, string? storageId)
     {
-        var topology = Topology();
+        // Only this host's agent is needed: another node's may be away meanwhile (restarting after an update).
+        var topology = HyperVTopology.Resolve(Hosts, Address).Answering();
         var agent = topology.Agents.FirstOrDefault(a => string.Equals(a.Host.ComputerName, hostName, StringComparison.OrdinalIgnoreCase))
-            ?? throw new InvalidOperationException($"{hostName} is not a host of {Address} with a connected host agent ({string.Join(", ", topology.Agents.Select(a => a.Host.ComputerName))}).");
+            ?? throw new InvalidOperationException($"{hostName} is not a host of {Address} with a connected host agent (connected: {string.Join(", ", topology.Agents.Select(a => a.Host.ComputerName))}).");
         if (string.IsNullOrEmpty(storageId))
         {
             return new HyperVInstantHost(agent, string.Empty, string.Empty, false, topology.Cluster?.Name);

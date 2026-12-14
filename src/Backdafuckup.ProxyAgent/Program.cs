@@ -417,7 +417,7 @@ internal static class Program
                 new ProxyAgentSettings(server, config.ProxyId, config.AgentKey),
                 new ProxyHostInfo(Environment.MachineName, uuid, serial, Addresses(), version, hash, ProxyPlatforms.Windows, HotAdd: false, Interfaces: HostInterfaces.Current(),
                     ReadNetwork: () => new ProxyHostNetwork(Addresses(), HostInterfaces.Current())),
-                new WindowsBlockDevices(new Win32Disks(), powershell),
+                new WindowsBlockDevices(new Win32Disks(AgentLog.Write), powershell),
                 (uri, bearer, ct) => ConnectAsync(uri, bearer, config.ServerPins, ct),
                 AgentLog.Write,
                 new WindowsIscsiInitiator(powershell),

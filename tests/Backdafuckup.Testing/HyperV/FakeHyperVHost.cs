@@ -278,6 +278,14 @@ public sealed class FakeHyperVHost : IHyperVHost
             vm.Nics.Add(new HyperVNic(n.Name, n.Mac ?? "00155D000000", definition.ConnectNics ? n.SwitchName : null, n.VlanId));
         }
 
+        // An instant recovery's VM keeps its configuration in its folder, as on a real host (its move takes it along).
+        if (vm.Disks.Any(d => d.PassThrough is not null))
+        {
+            var configuration = ConfigurationFile(vm.Folder, id);
+            Directory.CreateDirectory(Path.GetDirectoryName(configuration)!);
+            await File.WriteAllTextAsync(configuration, vm.Name, cancellationToken).ConfigureAwait(false);
+        }
+
         lock (_gate)
         {
             if (definition.Clustered && _cluster is not null)
@@ -320,12 +328,15 @@ public sealed class FakeHyperVHost : IHyperVHost
                     vm.State = "off";
                     break;
                 case HyperVStates.Remove:
+                    // Remove-VM deletes the configuration (the files of its disks stay).
                     _vms.TryRemove(vm.Id, out _);
                     _cluster?.Vms.TryRemove(vm.Id, out _);
+                    File.Delete(ConfigurationFile(vm.Folder, vm.Id));
                     break;
                 case HyperVStates.Delete:
                     _vms.TryRemove(vm.Id, out _);
                     _cluster?.Vms.TryRemove(vm.Id, out _);
+                    File.Delete(ConfigurationFile(vm.Folder, vm.Id));
                     foreach (var disk in vm.Disks)
                     {
                         File.Delete(disk.Path);
@@ -520,8 +531,12 @@ public sealed class FakeHyperVHost : IHyperVHost
         return Task.CompletedTask;
     }
 
+    /// <summary>Where Hyper-V keeps a VM's configuration in its folder.</summary>
+    public static string ConfigurationFile(string folder, string vmId) => Path.Combine(folder, "Virtual Machines", vmId + ".vmcx");
+
     /// <summary>The VM's pass-through disks become the VHDX files (their content is read from the files).</summary>
-    public async Task<IReadOnlyList<string>> SwapToVhdxAsync(string vmId, IReadOnlyList<(int DiskNumber, string Path)> disks, bool clustered, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<string>> SwapToVhdxAsync(
+        string vmId, IReadOnlyList<(int DiskNumber, string Path)> disks, bool clustered, string configurationFolder, CancellationToken cancellationToken)
     {
         Fail("instant-swap");
         Calls.Enqueue($"instant-swap {vmId}");
@@ -543,6 +558,21 @@ public sealed class FakeHyperVHost : IHyperVHost
                 disk.Path = file;
                 disk.Replace(content);
             }
+        }
+
+        // The configuration moves along (Move-VMStorage).
+        if (!string.Equals(vm.Folder, configurationFolder, StringComparison.Ordinal))
+        {
+            var from = ConfigurationFile(vm.Folder, vm.Id);
+            if (File.Exists(from))
+            {
+                var to = ConfigurationFile(configurationFolder, vm.Id);
+                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+                File.Move(from, to);
+                Directory.Delete(Path.GetDirectoryName(from)!);
+            }
+
+            vm.Folder = configurationFolder;
         }
 
         if (clustered && _cluster is not null)
@@ -605,7 +635,8 @@ public sealed class FakeVm(string id, string name, string folder)
 
     public string Name { get; set; } = name;
 
-    public string Folder { get; } = folder;
+    /// <summary>Where its configuration is (the instant recovery's move takes it to the folder of its files).</summary>
+    public string Folder { get; set; } = folder;
 
     public required FakeHyperVHost Owner { get; set; }
 

@@ -138,9 +138,10 @@ and the overlay is deleted. Add the VM to a backup job (see [Create a backup job
   of that host), and the VM must be running.
 - On Hyper-V the host agent copies the disks into dynamic VHDX files in a folder named after the VM on the storage,
   while the VM runs. Then the VM is shut down cleanly through its integration services, gets the files in place of its
-  pass-through disks, and starts again: it is down for about a minute. On a cluster shared volume the VM becomes a role
-  of the cluster. A VM that is saved or paused, or that does not shut down cleanly, is not switched and keeps running
-  as it was.
+  pass-through disks, and starts again: it is down for about a minute. Its configuration moves into the same folder, out
+  of the instant recovery's folder; if that fails, the log warns and names where it stayed. On a cluster shared volume
+  the VM becomes a role of the cluster. A VM that is saved or paused, or that does not shut down cleanly, is not
+  switched and keeps running as it was.
 - A migration that fails leaves the VM running from the backup server and says why.
 
 ## Stop an instant recovery
@@ -166,7 +167,8 @@ is left on its datastore.
 - The backup service restarts: the VM's disk access waits until the service is back, then goes on. Guests tolerate
   pauses up to their disk timeout. Update the backup server only after migrating.
 - The host agent restarts (Hyper-V): it presents the disks again with what the VM wrote, and connects them to the
-  backup server as soon as it is back. The agent does not update itself while an instant recovery runs on its host.
+  backup server as soon as it is back. Meanwhile the VM's disk access waits, as for a restart of the backup service.
+  The agent does not update itself while an instant recovery runs on its host.
 - The write limit is reached (vSphere): ESXi pauses the VM with the question "There is no more space for virtual
   disk …". The VM cannot go on with this instant recovery. Stop it (what it wrote is lost) and start again with a higher
   limit, or none.
