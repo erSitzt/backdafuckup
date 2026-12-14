@@ -196,7 +196,10 @@ Status 2026-12-13:
   restores onto a node's volume and onto the CSV (runbook Y1–Y6, with the fixes of `973c51b`).
 - **Done 2026-12-14, later:** runbook Y7 (in place on the CSV, the original kept) and the file restore of Y9, after a
   fix: a SYSTEM hive that is not clean (a backup of a running Windows) is read with its logs replayed in memory.
-- **Open:** runbook Y8, the copy and tape parts of Y9, and Y10. The replaced VM keeps its reference point until it is
+- **Done 2026-12-14, Y10:** a server restart during a backup; the checkpoint removed by the periodic retry. An active
+  full now releases the previous point's change tokens (engine, all platforms).
+- **Open:** runbook Y8 and the tape part of Y9 (the copy part passed). Possible: the leftover cleanup could run again
+  when a host agent connects instead of waiting for the 10-minute retry. The replaced VM keeps its reference point until it is
   deleted.
 
 ### Task 8: Instant recovery

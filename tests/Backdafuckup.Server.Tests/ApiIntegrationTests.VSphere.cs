@@ -458,9 +458,9 @@ public sealed partial class ApiIntegrationTests
         return (vcenter, repository, running);
     }
 
-    private async Task<(string State, List<string> Log)> RunVsphereJobAsync(HttpClient client, Guid jobId, string expected = "Succeeded")
+    private async Task<(string State, List<string> Log)> RunVsphereJobAsync(HttpClient client, Guid jobId, string expected = "Succeeded", bool activeFull = false)
     {
-        var started = await Read<StartedDto>(client.PostAsJsonAsync($"/api/jobs/{jobId}/run", new RunJobDto(), Ct));
+        var started = await Read<StartedDto>(client.PostAsJsonAsync($"/api/jobs/{jobId}/run", new RunJobDto(activeFull), Ct));
         var detail = await WaitForSessionAsync(client, started.SessionId);
         var log = (await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{started.SessionId}/log", Ct))!.Select(l => $"{l.Severity}: {l.Message}").ToList();
         Assert.True(detail.Session.State == expected, $"{detail.Session.State}: {string.Join(" | ", log)}");

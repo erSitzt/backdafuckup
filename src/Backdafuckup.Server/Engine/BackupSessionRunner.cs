@@ -411,6 +411,10 @@ internal sealed class VmBackupTask(
 
             var previousHead = chain.Target.NewChain ? await FindHeadElsewhereAsync(cancellationToken).ConfigureAwait(false) : null;
             var baseline = session.RunMode == SessionRunMode.ActiveFull ? null : await FindBaseAsync(cancellationToken).ConfigureAwait(false);
+
+            // An active full does not build on the previous point, but supersedes its change tokens all the same (a
+            // reference point or a metadata snapshot on the platform would otherwise stay until retention removes it).
+            var supersededByActiveFull = session.RunMode == SessionRunMode.ActiveFull ? await FindBaseAsync(cancellationToken).ConfigureAwait(false) : null;
             if (baseline is not null)
             {
                 try
@@ -721,13 +725,13 @@ internal sealed class VmBackupTask(
                     metrics.RecordRelease(Pool, snapshotFacts, release);
                 }
 
-                await ReleaseBaseTokensAsync(baseline ?? previousHead, manifestDisks).ConfigureAwait(false);
+                await ReleaseBaseTokensAsync(baseline ?? previousHead ?? supersededByActiveFull, manifestDisks).ConfigureAwait(false);
             }
             catch (SnapshotCleanupDeferredException ex)
             {
                 warnings = true;
                 _log.Warning(ex.Message);
-                await ReleaseBaseTokensAsync(baseline ?? previousHead, manifestDisks).ConfigureAwait(false);
+                await ReleaseBaseTokensAsync(baseline ?? previousHead ?? supersededByActiveFull, manifestDisks).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

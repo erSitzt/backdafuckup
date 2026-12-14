@@ -65,6 +65,15 @@ public sealed partial class ApiIntegrationTests
             var reference = Assert.Single(artifacts, a => a.Kind == HyperVArtifact.ReferencePoint);
             Assert.All(vm.Disks, d => Assert.Contains(d.RctId(3), reference.RctIds!));
             Assert.Contains(host.Calls, c => c.StartsWith("destroy-reference-point", StringComparison.Ordinal));
+
+            // An active full reads everything anew and supersedes the previous point's reference point as well.
+            var activeFull = await RunVsphereJobAsync(client, job.Id, activeFull: true);
+            Assert.Contains(activeFull.Log, l => l.Contains("Job started (active full)", StringComparison.Ordinal));
+            Assert.Contains(activeFull.Log, l => l.Contains($"Removed the reference point {reference.Id}", StringComparison.Ordinal));
+            var newest = Assert.Single(await host.ArtifactsAsync(Ct), a => a.Kind == HyperVArtifact.ReferencePoint);
+            Assert.NotEqual(reference.Id, newest.Id);
+            var points = (await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!;
+            Assert.Equal(3, points.Count);
         }
         finally
         {
