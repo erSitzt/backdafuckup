@@ -63,6 +63,9 @@ public sealed record HyperVInstantPlan(
 {
     /// <summary>The VM is built from a computer's facts (P2V), not from a VM's own configuration: it has no guest state to restore.</summary>
     public bool FromComputer { get; init; }
+
+    /// <summary>The restore point's UEFI boot manager, for the Secure Boot fallback (spec 2026-12-14-1553, E); null: not looked at.</summary>
+    public RestoreBootManager? BootManager { get; init; }
 }
 
 /// <param name="Empty">Left out of the backup: it starts empty (zeros).</param>
@@ -240,6 +243,13 @@ public sealed partial class HyperVHypervisorSession
             MemoryMinimumBytes = config.Vm.MemoryMinimumBytes,
             MemoryMaximumBytes = config.Vm.MemoryMaximumBytes,
         };
+        var state = HyperVGuestStateTransfer.Usable(config, plan.FromComputer, host.Agent, name, log);
+        if (state is null)
+        {
+            // It starts with the host's Secure Boot template, which may lack the CA its boot manager needs (spec 2026-12-14-1553, E).
+            definition = HyperVSecureBoot.Apply(definition, host.Agent.Host, plan.BootManager, log);
+        }
+
         HyperVResult defined;
         try
         {
@@ -257,7 +267,7 @@ public sealed partial class HyperVHypervisorSession
 
         // The backed-up UEFI variables before the first start (the vTPM's contents would need the import a restore does: the
         // instant VM is defined around the presented disks, so a vTPM comes back new and empty, with a warning).
-        if (HyperVGuestStateTransfer.Usable(config, plan.FromComputer, host.Agent, name, log) is { } state)
+        if (state is not null)
         {
             await HyperVGuestStateTransfer.RestoreLoggedAsync(this, host.Agent, vmId, name, folder, state,
                 "an instant recovery creates the VM around the presented disks instead of importing the backed-up configuration (a full restore keeps them on hosts " +

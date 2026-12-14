@@ -257,8 +257,6 @@ internal sealed partial class HyperVRestoreSession : IVmRestoreSession
         var folder = _folders.Values.FirstOrDefault() ?? throw new InvalidOperationException($"No disk of {config.Vm.Name} was restored, so there is no folder for the VM.");
         var shared = _plan.DiskStorage.Values.Where(s => s.Length > 0).All(s => HyperVStorage.Parse(s).Host is null);
         var clustered = topology.Cluster is not null && shared;
-        // Secure Boot as backed up. Where no guest state comes back, the Secure Boot fallback of spec 2026-12-14-1553 (E,
-        // Task 7) decides here; the template of a Windows Server 2025 host holds the Windows UEFI CA 2023 already (spike H6).
         var definition = new HyperVVmDefinition(
             _plan.VmName, ConfigFolder(folder), config.Vm.Generation, config.Vm.ProcessorCount, config.Vm.MemoryBytes, config.Vm.SecureBoot, config.Vm.SecureBootTemplateId,
             disks, nics, clustered, config.Vm.Notes)
@@ -271,6 +269,11 @@ internal sealed partial class HyperVRestoreSession : IVmRestoreSession
         };
 
         var guestState = HyperVGuestStateTransfer.Usable(config, _plan.Machine is not null, target, _plan.VmName, _log);
+        if (guestState is null)
+        {
+            // It starts with the host's Secure Boot template, which may lack the CA its boot manager needs (spec 2026-12-14-1553, E).
+            definition = HyperVSecureBoot.Apply(definition, target.Host, _plan.BootManager, _log);
+        }
         _vmArtifact = await _ledger.RecordAsync(HyperVArtifactKinds.RestoredVm, string.Empty, target.ProxyId.ToString("D"),
             HyperVHypervisorSession.Json(new { host = target.Host.ComputerName, name = _plan.VmName }), cancellationToken).ConfigureAwait(false);
         string id;

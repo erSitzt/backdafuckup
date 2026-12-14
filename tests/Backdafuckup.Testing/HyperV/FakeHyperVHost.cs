@@ -147,8 +147,11 @@ public sealed class FakeHyperVHost : IHyperVHost
         }
     }
 
+    /// <summary>The host's Windows version (Win32_OperatingSystem.Version); by default Windows Server 2025's.</summary>
+    public string OsVersion { get; set; } = "10.0.26100";
+
     public Task<HyperVHostFacts> FactsAsync(CancellationToken cancellationToken) =>
-        Task.FromResult(new HyperVHostFacts(ComputerName, $"{ComputerName.ToLowerInvariant()}.lab.example", "10.0.26100", _cluster?.Facts(),
+        Task.FromResult(new HyperVHostFacts(ComputerName, $"{ComputerName.ToLowerInvariant()}.lab.example", OsVersion, _cluster?.Facts(),
             [new HyperVSharedVolume("D:", _folder, 128L << 30, 100L << 30)], ["LAN", "Isolated"]));
 
     public Task<IReadOnlyList<HyperVVm>> VmsAsync(string? vmId, CancellationToken cancellationToken)
@@ -808,8 +811,9 @@ public sealed class FakeHyperVHost : IHyperVHost
             throw new InvalidOperationException($"Compare-VM: the guest state or runtime state file of {stagedConfiguration} is missing.");
         }
 
-        // The test start of a copy without disks: the key protector unwraps only where its guardian is.
-        if (configuration.Tpm && !Unwraps(configuration.KeyProtector))
+        // The test start of a copy without disks: the key protector unwraps only where its guardian is. Another failure of it
+        // (TestStartFailure) checks nothing: the VM is imported.
+        if (TestStartFailure is null && configuration.Tpm && !Unwraps(configuration.KeyProtector))
         {
             Calls.Enqueue($"import-refused {definition.Name}");
             return new HyperVImported(null, [], $"'{configuration.Name} (key protector test)' failed to start. {UnwrapRefusal}");
@@ -826,8 +830,11 @@ public sealed class FakeHyperVHost : IHyperVHost
             vm.EndorsementKey = configuration.EndorsementKey;
             vm.SecureBoot = definition.SecureBoot && configuration.SecureBoot;
         }).ConfigureAwait(false);
-        return new HyperVImported(id, warnings);
+        return new HyperVImported(id, warnings, TestStartFailed: TestStartFailure);
     }
+
+    /// <summary>The test start of an import fails for another reason than the key protector (e.g. too little memory).</summary>
+    public string? TestStartFailure { get; set; }
 
     private void Fail(string op)
     {

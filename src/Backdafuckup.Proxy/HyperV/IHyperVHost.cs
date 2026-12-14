@@ -275,7 +275,11 @@ public static class HyperVModule
 
                 return imported.Refused is { } refused
                     ? new HyperVResult { Refused = refused, Warnings = notes.Count > 0 ? notes : null }
-                    : new HyperVResult { VmId = imported.VmId ?? throw new InvalidDataException("The host imported no VM."), Warnings = notes.Count > 0 ? notes : null };
+                    : new HyperVResult
+                    {
+                        VmId = imported.VmId ?? throw new InvalidDataException("The host imported no VM."), Warnings = notes.Count > 0 ? notes : null,
+                        TestStartFailed = imported.TestStartFailed,
+                    };
             case HyperVOps.DropStaging:
                 GuestStateFileIo.DropStaging(Need(command.Path, "path"));
                 return new HyperVResult();

@@ -386,12 +386,17 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
         $probeFolder = Join-Path (Split-Path (Split-Path $Configuration)) 'key-protector-test'
         $probe = $null
         $refused = $null
+        $startFailed = $null
         try {
             $r = Plan $probeFolder
             Set-VMMemory -VM $r.VM -DynamicMemoryEnabled $false -StartupBytes 512MB
             $probe = Import-VM -CompatibilityReport $r
             Rename-VM -VM $probe -NewName "$($d.Name) (key protector test)"
-            try { Start-VM -VM $probe } catch { $refused = ([string]$_.Exception.Message -replace '\s+', ' ').Trim() }
+            # Only a key protector that does not unwrap refuses the import; another failure (too little memory) checks nothing.
+            try { Start-VM -VM $probe } catch {
+                $message = ([string]$_.Exception.Message -replace '\s+', ' ').Trim()
+                if ($message -match 'key protector|unwrap|guardian') { $refused = $message } else { $startFailed = $message }
+            }
         } finally {
             if ($probe) {
                 Stop-VM -VM $probe -TurnOff -Force -ErrorAction SilentlyContinue
@@ -413,7 +418,7 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
 
         """ + UndoScript + """
             }
-            ConvertTo-Json -Compress -InputObject @{ VmId = $vm.Id.ToString().ToUpperInvariant(); Warnings = @($warnings) }
+            ConvertTo-Json -Compress -InputObject @{ VmId = $vm.Id.ToString().ToUpperInvariant(); Warnings = @($warnings); TestStartFailed = $startFailed }
         }
         """;
 
@@ -878,7 +883,7 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
         }
 
         var id = reply.VmId is { } vm && Guid.TryParse(vm, out _) ? vm : throw new InvalidDataException($"Import-VM on this host answered no VM id for {definition.Name}.");
-        return new HyperVImported(id, reply.Warnings ?? []);
+        return new HyperVImported(id, reply.Warnings ?? [], TestStartFailed: reply.TestStartFailed is { Length: > 0 } failed ? failed : null);
     }
 
     /// <summary>The process that owns the client end of a loopback TCP connection (IPv4).</summary>
@@ -1004,5 +1009,5 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
 
     private sealed record FrozenReply(string Key, List<string> Chain, long VirtualSize, string? DiskId, string? Current = null);
 
-    private sealed record ImportReply(string? VmId, List<string>? Warnings, string? Refused);
+    private sealed record ImportReply(string? VmId, List<string>? Warnings, string? Refused, string? TestStartFailed = null);
 }

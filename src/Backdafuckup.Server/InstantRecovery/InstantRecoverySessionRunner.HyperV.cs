@@ -145,7 +145,7 @@ public sealed partial class InstantRecoverySessionRunner
             foreach (var vm in recovery.Vms.Where(v => v.InstanceUuid != Moved))
             {
                 var (manifest, metadata, machine, fixup, bootManager) = await ReadPointAsync(vm, log, xen: false, cancellationToken, hyperV: true).ConfigureAwait(false);
-                var plan = platform.PlanVm(manifest, metadata, machine, host, vm.NetworkMap, recovery.LeaveOutDisksNotBackedUp);
+                var plan = platform.PlanVm(manifest, metadata, machine, host, vm.NetworkMap, recovery.LeaveOutDisksNotBackedUp) with { BootManager = bootManager };
                 RestorePointEntity point;
                 await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
                 {

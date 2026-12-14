@@ -266,6 +266,12 @@ public sealed record HyperVResult
     /// own message from the test start); null when it was imported.
     /// </summary>
     public string? Refused { get; init; }
+
+    /// <summary>
+    /// import-vm: the test start of the copy failed for another reason than its key protector (Hyper-V's message, e.g. too
+    /// little memory). The VM was imported anyway, without the key protector having been checked.
+    /// </summary>
+    public string? TestStartFailed { get; init; }
 }
 
 /// <summary>
@@ -286,7 +292,7 @@ public sealed record HyperVGuestState(string Configuration, string GuestState, s
 public sealed record HyperVHostFile(string Path, long SizeBytes, string Sha256);
 
 /// <summary>The answer of an import: the new VM and what Hyper-V warned about, or why the host refused to start it.</summary>
-public sealed record HyperVImported(string? VmId, IReadOnlyList<string> Warnings, string? Refused = null);
+public sealed record HyperVImported(string? VmId, IReadOnlyList<string> Warnings, string? Refused = null, string? TestStartFailed = null);
 
 /// <summary>
 /// The guest state files a host agent reads and writes (spec 2026-12-14-1553, D): which files, where staged files go,

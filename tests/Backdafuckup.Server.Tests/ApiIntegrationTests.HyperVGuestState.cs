@@ -2,8 +2,10 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using Backdafuckup.Contracts;
 using Backdafuckup.Core.HyperV;
+using Backdafuckup.Core.Hypervisor;
 using Backdafuckup.Proxy;
 using Backdafuckup.Server.Data;
+using Backdafuckup.Testing;
 using Backdafuckup.Testing.HyperV;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -132,6 +134,72 @@ public sealed partial class ApiIntegrationTests
 
             await using var db = await _factory!.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync(Ct);
             Assert.Empty(db.Artifacts.Where(a => a.Kind.StartsWith("hyperv-") && a.State != Backdafuckup.Core.Operations.ArtifactState.Done).ToList());
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await running;
+        }
+    }
+
+    [Fact]
+    public async Task Without_its_guest_state_a_hyperv_vm_whose_boot_manager_needs_the_2023_ca_comes_back_with_secure_boot_off_on_a_host_before_2025()
+    {
+        var client = await SignedInClientAsync();
+        var volume = Path.Combine(_root, "hyperv", "hv01");
+        // Windows Server 2022: its Secure Boot templates are taken to lack the Windows UEFI CA 2023.
+        var host = new FakeHyperVHost("HV01", volume) { OsVersion = "10.0.20348" };
+        const long Size = 64L << 20;
+        var vm = host.AddVm("app05", Size);
+        host.Write(vm.Id, "scsi0:0", 0, TestBootManagers.EfiDisk(Size, ("EFI/Microsoft/Boot/bootmgfw.efi", TestBootManagers.Signed(BootManagerSigner.WindowsUefiCa2023))));
+        // A vTPM sealed by a guardian this host does not hold.
+        var sealedVm = host.AddVm("app06", 8L << 20);
+        sealedVm.EnableTpm();
+        sealedVm.KeyProtector = "local guardian of HV09";
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var (connection, repository, running) = await StartHyperVAsync(client, [host], "hv01", stop.Token);
+        try
+        {
+            async Task<RestorePointDto> BackUpAsync(string name, FakeVm source, string expected)
+            {
+                var job = await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", new SaveJobDto
+                {
+                    Name = $"Hyper-V {name}", ConnectionId = connection.Id, RepositoryId = repository.Id, RetentionPoints = 7, Schedule = new ScheduleDto("None", "22:00", [], "Europe/Berlin"),
+                    Objects = [new JobObjectDto(Guid.Parse(source.Id).ToString("D"), source.Name)], RetryCount = 0,
+                }, Ct));
+                await RunVsphereJobAsync(client, job.Id, expected);
+                return Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!);
+            }
+
+            // A restore point without the guest state: the new VM starts with the host's template, so Secure Boot goes off.
+            host.FailNext[HyperVOps.GuestState] = new InvalidOperationException("The process cannot access the file because it is being used by another process.");
+            var point = await BackUpAsync("without guest state", vm, "Warning");
+            var copy = await RestoreVsphereAsync(client, new RestoreRequestDto { RestorePointId = point.Id, Mode = RestoreModeDto.AlternateLocation, VmName = "app05-copy", PowerOn = true },
+                "Warning");
+            Assert.False(host.Vm("app05-copy").Defined!.SecureBoot);
+            Assert.Contains(copy.Log, l => l.Contains(@"The UEFI boot manager of the restore point, \EFI\Microsoft\Boot\bootmgfw.efi on disk ", StringComparison.Ordinal) &&
+                                           l.Contains("is signed by Windows UEFI CA 2023.", StringComparison.Ordinal));
+            Assert.Contains(copy.Log, l => l.StartsWith("Warning: ", StringComparison.Ordinal) && l.Contains(
+                @"app05-copy gets Secure Boot off: its boot manager \EFI\Microsoft\Boot\bootmgfw.efi (disk ", StringComparison.Ordinal) && l.Contains(
+                "is signed by the Windows UEFI CA 2023, which the Secure Boot templates of HV01 (Windows 10.0.20348, older than Windows Server 2025) lack.", StringComparison.Ordinal));
+
+            // A boot manager signed by the 2011 CA starts with any template: Secure Boot stays on.
+            host.Write(vm.Id, "scsi0:0", 0, TestBootManagers.EfiDisk(Size, ("EFI/Microsoft/Boot/bootmgfw.efi", TestBootManagers.Signed(BootManagerSigner.WindowsProductionPca2011))));
+            host.FailNext[HyperVOps.GuestState] = new InvalidOperationException("The process cannot access the file because it is being used by another process.");
+            point = await BackUpAsync("signed by 2011", vm, "Warning");
+            var second = await RestoreVsphereAsync(client, new RestoreRequestDto { RestorePointId = point.Id, Mode = RestoreModeDto.AlternateLocation, VmName = "app05-second" });
+            Assert.True(host.Vm("app05-second").Defined!.SecureBoot);
+            Assert.DoesNotContain(second.Log, l => l.Contains("gets Secure Boot off", StringComparison.Ordinal));
+
+            // The test start of the import fails for another reason than the key protector: the VM is imported with its vTPM, with a warning.
+            var sealedPoint = await BackUpAsync("vTPM", sealedVm, "Succeeded");
+            host.TestStartFailure = "'app06-copy (key protector test)' failed to start. Not enough memory in the system to start the virtual machine.";
+            var imported = await RestoreVsphereAsync(client, new RestoreRequestDto { RestorePointId = sealedPoint.Id, Mode = RestoreModeDto.AlternateLocation, VmName = "app06-copy" },
+                "Warning");
+            Assert.True(host.Vm("app06-copy").Imported);
+            Assert.Contains(imported.Log, l => l.StartsWith("Warning: ", StringComparison.Ordinal) && l.Contains(
+                "The test start of a copy of app06-copy without disks on HV01 failed for another reason than its key protector ('app06-copy (key protector test)' failed to start. " +
+                "Not enough memory in the system to start the virtual machine.): the VM is imported with its vTPM anyway", StringComparison.Ordinal));
         }
         finally
         {

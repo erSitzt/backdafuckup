@@ -34,6 +34,12 @@ internal sealed partial class HyperVRestoreSession
                 return (null, $"the original's key protector does not unwrap on {host}, which does not hold its guardian (Hyper-V refused a test start of a copy without disks: {refused})");
             }
 
+            if (result.TestStartFailed is { } failed)
+            {
+                _log.Warning($"The test start of a copy of {_plan.VmName} without disks on {host} failed for another reason than its key protector ({failed}): " +
+                             "the VM is imported with its vTPM anyway, but whether the original's key protector unwraps on this host is not checked.");
+            }
+
             return ((result.VmId ?? throw new InvalidDataException($"The host agent on {host} imported no VM {_plan.VmName}."), result.Warnings ?? []), null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
