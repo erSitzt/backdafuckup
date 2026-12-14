@@ -70,6 +70,29 @@ public sealed class ConnectionKindsTests
     }
 
     [Fact]
+    public void An_agent_belongs_to_the_running_vm_when_a_replaced_original_has_the_same_bios_uuid()
+    {
+        // A restore to the original location keeps the BIOS UUID; the original stays, switched off, as "… (replaced …)".
+        const string bios = "c8a167fd-dd6b-4cbd-afaa-b8469dc85c46";
+        var candidates = AgentService.VmIdCandidates(new AgentHostInfo { SmbiosUuid = bios.ToUpperInvariant() });
+        Backdafuckup.Server.Data.InventoryEntry Vm(string id, string state, int minutesAgo) => new()
+        {
+            Kind = InventoryKind.Vm, NativeId = id, Name = id, GuestUuid = bios, Properties = new() { ["powerState"] = state },
+            RefreshedUtc = DateTimeOffset.UnixEpoch.AddMinutes(100 - minutesAgo),
+        };
+
+        var replaced = Vm("ad3ba25f-25ca-45e3-a975-312268a864da", "off", 0);
+        var restored = Vm("cd59955d-2bdc-4145-8d1f-8b4fd5b35ef4", "running", 5);
+        Assert.Same(restored, AgentService.PickVm([replaced, restored], candidates));
+        Assert.Same(restored, AgentService.PickVm([restored, replaced], candidates));
+
+        // Neither runs: the latest seen; a VM whose id is the UUID itself (XCP-ng) comes first anyway.
+        Assert.Same(replaced, AgentService.PickVm([Vm("a", "off", 9), replaced], candidates));
+        var xen = Vm(bios, "Halted", 50);
+        Assert.Same(xen, AgentService.PickVm([restored, xen], candidates));
+    }
+
+    [Fact]
     public void Disks_captured_at_one_moment_get_no_warning_about_their_order()
     {
         var apart = new FakeSession(new SnapshotFacts(TimeSpan.FromSeconds(4), TimeSpan.Zero, 2, ["ds1"], TimeSpan.FromSeconds(3)));

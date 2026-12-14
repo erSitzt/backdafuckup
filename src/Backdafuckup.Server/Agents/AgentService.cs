@@ -224,16 +224,31 @@ public sealed class AgentService(
         {
             // Prefer a VM the inventory knows; before the first inventory refresh, the BIOS serial number (on XCP-ng
             // exactly the VM UUID) is taken as it is.
-            knownVm = await db.Inventory.AsNoTracking()
+            var known = await db.Inventory.AsNoTracking()
                 .Where(i => i.Kind == InventoryKind.Vm && (candidates.Contains(i.NativeId) || (i.GuestUuid != null && candidates.Contains(i.GuestUuid))))
-                .OrderBy(i => candidates.Contains(i.NativeId) ? 0 : 1)
-                .Select(i => i.NativeId).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+                .ToListAsync(cancellationToken).ConfigureAwait(false);
+            knownVm = PickVm(known, candidates)?.NativeId;
             agent.VmNativeId = knownVm ?? (Guid.TryParse(host.BiosSerial?.Trim(), out var serial) ? serial.ToString("D", CultureInfo.InvariantCulture) : agent.VmNativeId);
         }
 
         // An agent in no VM we know is a computer of its own (backed up by itself); agents added by hand stay computers.
         await Computers.ComputerCatalog.BindAsync(db, agent, host, knownVm is not null, agent.LastContactUtc, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// The VM an agent runs in among the inventory's VMs with its UUID: one whose id is the UUID first; then a running one, as
+    /// a restore to the original location keeps the BIOS UUID and the replaced VM, switched off, has it too; then the latest
+    /// seen.
+    /// </summary>
+    internal static InventoryEntry? PickVm(IReadOnlyList<InventoryEntry> known, IReadOnlyList<string> candidates) =>
+        known.OrderBy(i => candidates.Contains(i.NativeId) ? 0 : 1)
+            .ThenBy(i => i.Properties.TryGetValue("powerState", out var state) && Running(state) ? 0 : 1)
+            .ThenByDescending(i => i.RefreshedUtc)
+            .FirstOrDefault();
+
+    /// <summary>vSphere's "poweredOn", XCP-ng's "Running", Hyper-V's "running".</summary>
+    private static bool Running(string state) =>
+        state.Equals("running", StringComparison.OrdinalIgnoreCase) || state.Equals("poweredOn", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// VM UUIDs the agent may run in: the BIOS serial number (XCP-ng puts the VM UUID there; vSphere puts its BIOS UUID
