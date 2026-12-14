@@ -40,8 +40,14 @@ public sealed class VSphereConfigTests
             Encrypted = true,
             KeyProviderId = "native-provider",
             KeyId = "",
-            VmxEncryptionKeySafe = "vmware:key/list/(pair/(fqid/<VMWARE-NULL>/native-provider/1,HMAC-SHA-256,data))",
-            VmxEncryptionData = "AAAAAQAAAA",
+            VmxLines =
+            [
+                new("encryption.keySafe", "vmware:key/list/(pair/(fqid/<VMWARE-NULL>/native-provider/1,HMAC-SHA-256,data))"),
+                new("encryption.data", "AAAAAQAAAA"),
+                new("vtpm.present", "TRUE"),
+                new("vtpm.ekCSR", "MIICijCCAXICAQAwADANBg"),
+                new("vtpm.ekCRT", "MIIDnzCCAoegAwIBAgIUQ"),
+            ],
             HasVtpm = true,
         };
         var config = JsonSerializer.Deserialize<VSphereConfig>(OldConfig)! with { FirmwareState = state };
@@ -51,8 +57,9 @@ public sealed class VSphereConfigTests
         var firmware = read.FirmwareState!;
         Assert.Equal(nvram, firmware.Content);
         Assert.Equal(
-            (VmFirmwareKinds.VmwareNvram, true, "native-provider", "", state.VmxEncryptionKeySafe, "AAAAAQAAAA", true),
-            (firmware.Kind, firmware.Encrypted, firmware.KeyProviderId, firmware.KeyId, firmware.VmxEncryptionKeySafe, firmware.VmxEncryptionData, firmware.HasVtpm));
+            (VmFirmwareKinds.VmwareNvram, true, "native-provider", "", true),
+            (firmware.Kind, firmware.Encrypted, firmware.KeyProviderId, firmware.KeyId, firmware.HasVtpm));
+        Assert.Equal(state.VmxLines, firmware.VmxLines);
         Assert.Equal(new VmFirmwareSummary(VmFirmwareKinds.VmwareNvram, 300 * 1024, true, true, "native-provider"), firmware.Summary());
         Assert.Equal(config.DevicesXml, read.DevicesXml);
     }
@@ -67,8 +74,7 @@ public sealed class VSphereConfigTests
             Encrypted = true,
             KeyProviderId = "kms-1",
             KeyId = "key-7",
-            VmxEncryptionKeySafe = "wrapped-key",
-            VmxEncryptionData = "encrypted-data",
+            VmxLines = [new("encryption.keySafe", "wrapped-key"), new("encryption.data", "encrypted-data")],
         };
 
         var text = state.ToString();

@@ -37,7 +37,7 @@ public sealed class HyperVVmConfigTests
         var firmware = read.FirmwareState!;
         Assert.Equal(vmgs, firmware.Content);
         Assert.Equal((VmFirmwareKinds.HyperVVmgs, false, null, null, true), (firmware.Kind, firmware.Encrypted, firmware.KeyProviderId, firmware.KeyId, firmware.HasVtpm));
-        Assert.Null(firmware.VmxEncryptionKeySafe);
+        Assert.Null(firmware.VmxLines);
         Assert.Equal(new VmFirmwareSummary(VmFirmwareKinds.HyperVVmgs, 1 << 20, false, true, null), firmware.Summary());
     }
 

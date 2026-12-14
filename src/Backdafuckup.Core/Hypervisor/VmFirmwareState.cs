@@ -40,13 +40,12 @@ public sealed record VmFirmwareState
     public string? KeyId { get; init; }
 
     /// <summary>
-    /// vSphere, encrypted VM home: the value of the <c>.vmx</c> line <c>encryption.keySafe</c> (the wrapped key), as it
-    /// stands between the quotes, so a restore can write the line back unchanged; null otherwise.
+    /// vSphere, encrypted VM home: the <c>.vmx</c> lines that carry the wrapped key and the vTPM's identity
+    /// (<c>encryption.keySafe</c>, <c>encryption.data</c>, <c>vtpm.present</c>, <c>vtpm.ekCSR</c>, <c>vtpm.ekCRT</c>, those
+    /// the file has), in the file's order: each key as the file spells it and its value as it stands between the quotes,
+    /// so a restore writes them back unchanged. Null otherwise.
     /// </summary>
-    public string? VmxEncryptionKeySafe { get; init; }
-
-    /// <summary>vSphere, encrypted VM home: the value of the <c>.vmx</c> line <c>encryption.data</c>, as for <see cref="VmxEncryptionKeySafe"/>.</summary>
-    public string? VmxEncryptionData { get; init; }
+    public IReadOnlyList<KeyValuePair<string, string>>? VmxLines { get; init; }
 
     /// <summary>The VM had a virtual TPM.</summary>
     public bool HasVtpm { get; init; }
@@ -54,7 +53,7 @@ public sealed record VmFirmwareState
     /// <summary>The short form without the content, for the restore point's description (<see cref="VmDescriptor.FirmwareState"/>).</summary>
     public VmFirmwareSummary Summary() => new(Kind, Content.LongLength, Encrypted, HasVtpm, KeyProviderId);
 
-    /// <summary>Kind, size and flags only: neither the content nor the wrapped key end up in a log.</summary>
+    /// <summary>Kind, size and flags only: neither the content, the key id nor the <c>.vmx</c> lines end up in a log.</summary>
     private bool PrintMembers(StringBuilder builder)
     {
         builder.Append($"Kind = {Kind}, SizeBytes = {Content.LongLength}, Encrypted = {Encrypted}, HasVtpm = {HasVtpm}, KeyProviderId = {KeyProviderId}");
