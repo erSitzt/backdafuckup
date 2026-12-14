@@ -2,7 +2,7 @@
 audience: [administrator]
 group: back-up
 order: 13
-translated-from: 8f537a96c9b0
+translated-from: 05e01f931916
 ---
 # Microsoft Hyper-V
 
@@ -78,8 +78,8 @@ dem Host einen Windows-Proxy hinzu, wie in [Einen Windows-Proxy hinzufügen](pro
 - Eine VM im Cluster wird auf dem Knoten gesichert, dem sie in dem Moment gehört. Nach einer Livemigration setzt das
   Backup mit den geänderten Blöcken fort.
 - Nach einem Absturz oder Neustart des Backup-Servers entfernt das Aufräumen einen Checkpoint, den ein unterbrochenes
-  Backup hinterlassen hat, sobald die Host-Agenten wieder verbunden sind (innerhalb von etwa 10 Minuten). Backups
-  dazwischen laufen inkrementell weiter.
+  Backup hinterlassen hat, sobald die Host-Agenten wieder verbunden sind. Backups dazwischen laufen inkrementell
+  weiter.
 
 Die Einstellungen eines Jobs stehen unter [Backup-Jobs](backup-jobs.md).
 

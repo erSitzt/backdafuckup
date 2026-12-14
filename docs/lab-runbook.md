@@ -340,7 +340,7 @@ CSV as a clustered role. A local administrator account with the same password on
 | Y7 | Restore to the original location (replace, keep the original). | The guest is shut down and kept, off, as "… (replaced …)"; the restored VM is again a highly available role and running; the job backs it up from now on (a full read). |
 | Y8 | Guest processing with the guest agent (and SQL Server in the guest). | Application-consistent; SQL log backups as with other platforms. |
 | Y9 | File restore, a copy job and a tape job of a Hyper-V point. | As for other platforms. |
-| Y10 | Restart the backup server while a backup reads a disk; run the job again before the cleanup. | The session failed ("restarted while this session was running"); the recovery checkpoint is removed once the host agents are back (the periodic retry, within about 10 minutes); a backup in between continues incrementally. |
+| Y10 | Restart the backup server while a backup reads a disk; run the job again before the cleanup. | The session failed ("restarted while this session was running"); the recovery checkpoint is removed once the host agents are back (shortly after they connect); a backup in between continues incrementally. |
 
 ### N. Backup from storage snapshots (XCP-ng on an HPE Alletra MP)
 

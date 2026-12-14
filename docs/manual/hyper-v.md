@@ -73,8 +73,8 @@ described in [Add a Windows proxy](proxies.md#add-a-windows-proxy).
 - Pass-through disks are left out, with a warning: Hyper-V does not take them into a checkpoint.
 - A clustered VM is backed up on the node that owns it at that moment. After a live migration, the backup continues with
   the changed blocks.
-- After a crash or restart of the backup server, the cleanup removes a checkpoint an interrupted backup left behind,
-  once the host agents are connected again (within about 10 minutes). Backups in between continue incrementally.
+- After a crash or restart of the backup server, the cleanup removes a checkpoint an interrupted backup left behind
+  as soon as the host agents are connected again. Backups in between continue incrementally.
 
 The settings of a job are described in [Backup jobs](backup-jobs.md).
 

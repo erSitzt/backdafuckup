@@ -570,6 +570,26 @@ public sealed class StartupRecovery(
             .ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Right after a Hyper-V host agent connected: tries again the leftovers on Hyper-V whose cleanup already failed (at a
+    /// server start the host agents are back only after the startup cleanup), instead of waiting for the periodic retry.
+    /// </summary>
+    public async Task RetryFailedHyperVArtifactsAsync(RunningSessions running, CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var hyperV = (await db.Connections.Where(c => c.Kind == HypervisorKind.HyperV).Select(c => c.Id).ToListAsync(cancellationToken).ConfigureAwait(false)).ToHashSet();
+        if (hyperV.Count == 0)
+        {
+            return;
+        }
+
+        // A failed attempt means the startup cleanup or the periodic retry already found it left over.
+        var instantRecoveries = await InstantRecovery.InstantRecoveryCatalog.ActiveSessionIds(db).ToListAsync(cancellationToken).ConfigureAwait(false);
+        await CleanupArtifactsAsync(
+            db, a => a.Attempts > 0 && hyperV.Contains(a.ConnectionId) && (a.SessionId is not { } session || (!running.IsRunning(session) && !instantRecoveries.Contains(session))),
+            cancellationToken).ConfigureAwait(false);
+    }
+
     private async Task CleanupArtifactsAsync(AppDbContext db, Func<ProviderArtifactEntity, bool> filter, CancellationToken cancellationToken)
     {
         var open = (await db.Artifacts.Where(a => a.State != ArtifactState.Done).ToListAsync(cancellationToken).ConfigureAwait(false)).Where(filter).ToList();
@@ -887,11 +907,55 @@ public static class EngineServiceCollectionExtensions
     }
 }
 
-/// <summary>Every 10 minutes: finishes snapshot cleanups that could not be completed during a backup.</summary>
-public sealed class PendingArtifactRetryService(StartupRecovery recovery, RunningSessions running, Arrays.StorageSystems storageSystems, ILogger<PendingArtifactRetryService> logger)
+/// <summary>
+/// Every 10 minutes: finishes snapshot cleanups that could not be completed during a backup. And shortly after a Hyper-V
+/// host agent connects, the ones on Hyper-V that failed because no host agent was there.
+/// </summary>
+public sealed class PendingArtifactRetryService(
+    StartupRecovery recovery, RunningSessions running, Arrays.StorageSystems storageSystems, Proxies.ProxyAgents proxies, ILogger<PendingArtifactRetryService> logger)
     : BackgroundService
 {
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    /// <summary>How long after a host agent connects the retry waits, so that the other nodes of a cluster are back too.</summary>
+    public static TimeSpan HostAgentSettle { get; set; } = TimeSpan.FromSeconds(15);
+
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        Task.WhenAll(RetryPeriodicallyAsync(stoppingToken), RetryWhenHostAgentsConnectAsync(stoppingToken));
+
+    private async Task RetryWhenHostAgentsConnectAsync(CancellationToken stoppingToken)
+    {
+        var connected = System.Threading.Channels.Channel.CreateBounded<bool>(new System.Threading.Channels.BoundedChannelOptions(1)
+        {
+            FullMode = System.Threading.Channels.BoundedChannelFullMode.DropWrite,
+        });
+        void Signal() => connected.Writer.TryWrite(true);
+        proxies.HyperVHostConnected += Signal;
+        try
+        {
+            while (await connected.Reader.WaitToReadAsync(stoppingToken).ConfigureAwait(false))
+            {
+                await Task.Delay(HostAgentSettle, stoppingToken).ConfigureAwait(false);
+                connected.Reader.TryRead(out _);
+                try
+                {
+                    await recovery.RetryFailedHyperVArtifactsAsync(running, stoppingToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "Retrying Hyper-V cleanups after a host agent connected failed.");
+                }
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // Stopping.
+        }
+        finally
+        {
+            proxies.HyperVHostConnected -= Signal;
+        }
+    }
+
+    private async Task RetryPeriodicallyAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(10));
         while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))

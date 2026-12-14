@@ -436,6 +436,51 @@ public sealed partial class ApiIntegrationTests
     }
 
     [Fact]
+    public async Task A_checkpoint_whose_cleanup_failed_without_a_host_agent_is_removed_as_soon_as_one_connects()
+    {
+        var client = await SignedInClientAsync();
+        var host = new FakeHyperVHost("HV01", Path.Combine(_root, "hyperv", "hv01"));
+        var vm = host.AddVm("app01", 8L << 20);
+        var settle = Backdafuckup.Server.Engine.PendingArtifactRetryService.HostAgentSettle;
+        Backdafuckup.Server.Engine.PendingArtifactRetryService.HostAgentSettle = TimeSpan.FromMilliseconds(200);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var (connection, _, running) = await StartHyperVAsync(client, [host], "hv01.lab.example", stop.Token);
+        try
+        {
+            // A backup that a server restart cut off: its checkpoint stayed, and the cleanup at the start found no host agent.
+            var checkpoint = await host.CheckpointAsync(vm.Id, 2, $"{Backdafuckup.HyperV.HyperVArtifactKinds.CheckpointPrefix} {Guid.NewGuid():D}", Ct);
+            var dbFactory = _factory!.Services.GetRequiredService<Microsoft.EntityFrameworkCore.IDbContextFactory<Backdafuckup.Server.Data.AppDbContext>>();
+            var row = new Backdafuckup.Server.Data.ProviderArtifactEntity
+            {
+                ConnectionId = connection.Id, Kind = Backdafuckup.HyperV.HyperVArtifactKinds.Checkpoint, NativeId = checkpoint.SnapshotId, NativeRef = vm.Id,
+                SessionId = Guid.NewGuid(), State = Backdafuckup.Core.Operations.ArtifactState.Active, Attempts = 1, LastError = "No host agent is connected.",
+                CreatedUtc = DateTimeOffset.UtcNow, UpdatedUtc = DateTimeOffset.UtcNow,
+            };
+            await using (var db = await dbFactory.CreateDbContextAsync(Ct))
+            {
+                db.Artifacts.Add(row);
+                await db.SaveChangesAsync(Ct);
+            }
+
+            // The host agent connects again: the checkpoint goes within moments, not at the next periodic retry.
+            var agents = _factory.Services.GetRequiredService<Backdafuckup.Server.Proxies.ProxyAgents>();
+            await agents.DropAsync(agents.Connected().Single().Id);
+            await Until(async () =>
+            {
+                await using var db = await dbFactory.CreateDbContextAsync(Ct);
+                return (await db.Artifacts.FindAsync([row.Id], Ct))!.State == Backdafuckup.Core.Operations.ArtifactState.Done;
+            });
+            Assert.DoesNotContain(await host.ArtifactsAsync(Ct), a => a.Id == checkpoint.SnapshotId);
+        }
+        finally
+        {
+            Backdafuckup.Server.Engine.PendingArtifactRetryService.HostAgentSettle = settle;
+            await stop.CancelAsync();
+            await running;
+        }
+    }
+
+    [Fact]
     public async Task Disks_an_agent_holds_for_no_session_of_the_server_are_released_when_it_connects_and_a_sessions_disk_survives_a_reconnect()
     {
         var client = await SignedInClientAsync();

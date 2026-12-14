@@ -123,6 +123,9 @@ public sealed class ProxyAgents(
     /// </summary>
     private readonly ConcurrentDictionary<string, Guid> _liveHandles = new(StringComparer.Ordinal);
 
+    /// <summary>Raised after a proxy with the Hyper-V module connected (its leftovers can be cleaned up now).</summary>
+    public event Action? HyperVHostConnected;
+
     /// <summary>Forgets a handle as a restart of the server does (tests).</summary>
     internal bool ForgetHandle(string handle) => _liveHandles.TryRemove(handle, out _);
 
@@ -313,6 +316,11 @@ public sealed class ProxyAgents(
             proxy.Name, remote, hello.HostName, hello.AgentVersion, hello.Devices?.Count ?? 0);
         // Replies arrive once the connection runs (below): the release and the offer go alongside it, the release first.
         var offer = ReleaseThenOfferUpdateAsync(connection, stop.Token);
+        if (hello.Capabilities?.Contains(ProxyAgentProtocol.CapabilityHyperV) == true)
+        {
+            HyperVHostConnected?.Invoke();
+        }
+
         // Tape on or off after every hello: an agent that missed a change while away follows it now. The same for the
         // repository connection, on while the proxy holds repositories.
         var tape = SendTapeAsync(connection, proxy.TapeEnabled, stop.Token);

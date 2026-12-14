@@ -200,9 +200,10 @@ Status 2026-12-13:
   full now releases the previous point's change tokens (engine, all platforms). Proxy agents name the disks they still
   hold in their hello, and the server releases those no session of its own holds (all proxies: a stale disk blocked
   updates and restarts). Restores keep dynamic memory (minimum and maximum), checked live.
-- **Open:** runbook Y8 and the tape part of Y9 (the copy part passed). Possible: the leftover cleanup could run again
-  when a host agent connects instead of waiting for the 10-minute retry. The replaced VM keeps its reference point until it is
-  deleted.
+- **Done 2026-12-14, later:** leftovers on Hyper-V whose cleanup failed (no host agent yet at a server start) are
+  tried again about 15 s after a host agent connects, not only by the 10-minute retry.
+- **Open:** runbook Y8 and the tape part of Y9 (the copy part passed). The replaced VM keeps its reference point until
+  it is deleted.
 
 ### Task 8: Instant recovery
 - The interface generalisation (F) with vSphere and Xen unchanged; their tests stay green.
