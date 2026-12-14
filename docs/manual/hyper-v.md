@@ -73,7 +73,8 @@ described in [Add a Windows proxy](proxies.md#add-a-windows-proxy).
 - Pass-through disks are left out, with a warning: Hyper-V does not take them into a checkpoint.
 - A clustered VM is backed up on the node that owns it at that moment. After a live migration, the backup continues with
   the changed blocks.
-- After a crash of the backup server, the cleanup removes leftover checkpoints.
+- After a crash or restart of the backup server, the cleanup removes a checkpoint an interrupted backup left behind,
+  once the host agents are connected again (within about 10 minutes). Backups in between continue incrementally.
 
 The settings of a job are described in [Backup jobs](backup-jobs.md).
 
@@ -88,5 +89,8 @@ At the original location, the existing VM is shut down and renamed with `(replac
 files when you choose so. The restored VM keeps the original's BIOS GUID and MAC addresses. A failed restore removes
 what it created and gives the original its name back.
 
+What a Hyper-V restore leaves out, such as the contents of a virtual TPM, is listed in
+[Restore an entire VM](restore-vm.md#what-a-hyper-v-restore-leaves-out).
+
 How to restore: [Restore an entire VM](restore-vm.md) and [Files and folders](file-restore.md). Quick rollback and
-instant recovery are not available for Hyper-V VMs.
+instant recovery are not available for Hyper-V VMs yet.

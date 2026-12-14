@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 40
-translated-from: 40814c9a7341
+translated-from: 2980164473d5
 ---
 # Benutzer, Rollen und Anmeldung
 
@@ -168,7 +168,7 @@ Entwickler stellen Datenbanken auf ihren Testinstanzen bereit.
 | **Name matches** | VMs und Computer, deren Name zu einem Muster mit `*` und `?` passt, ohne Beachtung der Groß- und Kleinschreibung, zum Beispiel `dev-sql-*`. |
 | **XCP-ng tag** | XCP-ng-VMs mit diesem Tag, wie Xen Orchestra es zeigt. |
 | **vSphere folder** | vSphere-VMs in diesem Ordner und seinen Unterordnern, als Pfad wie `Datacenter/vm/dev`. |
-| **Every VM of a connection** | Jede VM eines Pools oder vCenters. |
+| **Every VM of a connection** | Jede VM eines Pools, vCenters oder einer Hyper-V-Verbindung. |
 | **Every computer** | Jeder physische Computer. |
 
 - **Ein Objekt ist in der Gruppe**, wenn ein Mitglied es nennt oder eine Regel auf es zutrifft. Regeln prüfen das

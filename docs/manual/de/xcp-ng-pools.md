@@ -2,7 +2,7 @@
 audience: [administrator]
 group: back-up
 order: 10
-translated-from: 3dadbaa94faa
+translated-from: 04edcad179cf
 ---
 # XCP-ng- und XenServer-Pools
 
@@ -23,7 +23,7 @@ Der Pool braucht:
 
 ## Einen XCP-ng-Pool hinzufügen {#add-an-xcp-ng-pool}
 
-1. Öffnen Sie **Sources → Virtualization** und wählen Sie **Add pool or vCenter**.
+1. Öffnen Sie **Sources → Virtualization** und wählen Sie **Add pool, vCenter or Hyper-V**.
 2. Lassen Sie **XCP-ng / XenServer pool** gewählt.
 3. Geben Sie unter **Host name or IP address** einen beliebigen Host des Pools ein, zum Beispiel
    `xcp-host-1.example.com`. Lassen Sie **Port** auf 443.

@@ -2,7 +2,7 @@
 audience: [restore-operator]
 group: restore
 order: 20
-translated-from: b89c34f96d12
+translated-from: 0088dc5bfaad
 ---
 # Eine ganze VM wiederherstellen
 
@@ -12,12 +12,13 @@ Tape wiederhergestellt werden.
 
 Sie brauchen:
 - die Rolle Restore operator, global oder auf einer Objektgruppe, die die VM enthält;
-- den XCP-ng-Pool oder das vCenter, aus dem die VM gesichert wurde, verbunden unter **Sources → Virtualization**. Ist er
-  nicht mehr verbunden, lässt sich die VM nur als neue VM in einen anderen Pool oder ein anderes vCenter wiederherstellen.
+- den XCP-ng-Pool, das vCenter oder den Hyper-V-Host oder -Cluster, aus dem die VM gesichert wurde, verbunden unter
+  **Sources → Virtualization**. Ist er nicht mehr verbunden, lässt sich die VM nur als neue VM in einen anderen derselben
+  Art wiederherstellen.
 
 Eine VM kehrt auf die Art von Plattform zurück, von der sie gesichert wurde: eine XCP-ng-VM in einen XCP-ng-Pool, eine
-vSphere-VM in ein vCenter. Mit einer Rolle auf einer Objektgruppe geht sie nur in den Pool oder das vCenter, aus dem sie
-gesichert wurde.
+vSphere-VM in ein vCenter, eine Hyper-V-VM in einen Hyper-V-Host oder -Cluster. Mit einer Rolle auf einer Objektgruppe
+geht sie nur in den Pool, das vCenter oder die Hyper-V-Verbindung, aus dem sie gesichert wurde.
 
 > [!TIP]
 > Die VM soll in wenigen Minuten laufen? [Instant Recovery](instant-recovery.md) startet sie direkt aus dem Backup und
@@ -34,19 +35,22 @@ um in einen anderen Pool oder ein anderes vCenter wiederherzustellen oder um Spe
 2. Wählen Sie **Entire VM**. Der Assistent **Restore Entire VM** öffnet sich.
 3. Wählen Sie im Schritt **Mode** **Restore to a new location or with different settings**.
 4. Wählen Sie **Next**.
-5. Wählen Sie den **Target pool** (für eine vSphere-VM das **Target vCenter**).
+5. Wählen Sie den **Target pool** (für eine vSphere-VM das **Target vCenter**, für eine Hyper-V-VM den **Target Hyper-V
+   host or cluster**).
 6. Prüfen Sie den **VM name**. Es ist der ursprüngliche Name mit angehängtem `_restored`.
-7. Wählen Sie optional einen **Host**, auf dem die VM laufen soll.
+7. Wählen Sie optional einen **Host**, auf dem die VM laufen soll. Unter Hyper-V heißt leer: der Host, auf dem die VM
+   lief, oder der Host des unten gewählten Volumes.
 8. Wählen Sie für eine vSphere-VM den **VM folder** und den **Resource pool**. Es sind die der ursprünglichen VM, wenn
    sie in diesem vCenter ist.
-9. Wählen Sie unter **Storage per disk** (vSphere: **Datastore per disk (new disks are thin)**), wohin jeder Datenträger
-   kommt.
+9. Wählen Sie unter **Storage per disk** (vSphere: **Datastore per disk (new disks are thin)**; Hyper-V: **Volume per
+   disk (new disks are dynamic VHDX files)**), wohin jeder Datenträger kommt. Unter Hyper-V ist das ein Cluster Shared
+   Volume oder ein Volume des Hosts.
 10. Wählen Sie **Next**.
-11. Wählen Sie im Schritt **Network** ein Netzwerk für jede NIC. Eine NIC behält ihr Netzwerk, wenn das Ziel eines mit
-    demselben Namen hat.
+11. Wählen Sie im Schritt **Network** ein Netzwerk für jede NIC (unter Hyper-V einen virtuellen Switch). Eine NIC behält
+    ihr Netzwerk, wenn das Ziel eines mit demselben Namen hat.
 12. Lassen Sie **Generate new MAC addresses** eingeschaltet, solange das Original existiert.
-13. Wählen Sie für eine vSphere-VM die **Network connection at the first start**: **Automatic** lässt die NICs getrennt,
-    solange die ursprüngliche VM existiert.
+13. Wählen Sie für eine vSphere- oder Hyper-V-VM die **Network connection at the first start**: **Automatic** lässt die
+    NICs getrennt, solange die ursprüngliche VM existiert (unter Hyper-V sind sie dann mit keinem Switch verbunden).
 14. Haken Sie optional **Power on the VM after the restore** an.
 15. Wählen Sie **Next** und prüfen Sie die **Summary**.
 16. Wählen Sie **Restore**.
@@ -60,6 +64,10 @@ Die Session-Seite öffnet sich und zeigt den Fortschritt. Fehlt einem Schritt et
 
 Unter vSphere bekommt die neue VM eine neue BIOS-UUID. Ihre Datenträger werden als neue Thin-Datenträger in einem Ordner
 mit dem Namen der VM angelegt.
+
+Unter Hyper-V bekommt die neue VM eine neue BIOS-GUID. Ihre Datenträger werden dynamische VHDX-Dateien in einem Ordner
+mit dem Namen der VM, die nur die Daten enthalten. Eine VM, deren Datenträger alle auf Cluster Shared Volumes liegen,
+wird eine hochverfügbare Rolle des Clusters; das Session-Log zeigt, was der Cluster zur neuen Rolle meldet.
 
 ## Am ursprünglichen Ort wiederherstellen {#restore-to-the-original-location}
 
@@ -88,6 +96,10 @@ Was mit der vorhandenen VM geschieht:
   beginnend mit einem Vollbackup; das Session-Log nennt jeden Job.
 
 Existiert die VM dort nicht mehr, wird sie mit ihrem Namen, ihrer BIOS-UUID und ihren MAC-Adressen neu angelegt.
+
+Unter Hyper-V kommen die Datenträger der wiederhergestellten VM in einen neuen Ordner neben dem des Originals, und eine
+geclusterte VM wird wieder eine Rolle des Clusters. Die ersetzte VM bleibt ebenfalls eine Rolle, offline, unter ihrem
+neuen Namen.
 
 Ein späterer Restore aus einem älteren Restore-Point behandelt die jetzt genutzte VM als Original, nicht die umbenannte.
 
@@ -237,6 +249,20 @@ von denen sich kein Snapshot machen lässt. Der Schritt **Target** nennt sie unt
 Der Assistent warnt, wenn dem Restore-Point der Datenträger fehlt, von dem die VM startet: Die wiederhergestellte VM
 startet nicht. Er warnt auch, wenn ein Restore am ursprünglichen Ort die VM ersetzt: Die Daten der Datenträger, die
 nicht im Restore-Point sind, liegen dann nur noch auf der ersetzten VM, bis Sie sie löschen.
+
+## Was ein Hyper-V-Restore auslässt {#what-a-hyper-v-restore-leaves-out}
+
+Diese Dinge werden unter Hyper-V nicht wiederhergestellt:
+- Pass-through-Datenträger (sie sind nicht im Backup; das Log nennt sie);
+- der Inhalt eines virtuellen TPM: Ein Gast, dessen BitLocker-Schlüssel im TPM liegen, fragt nach seinem
+  Wiederherstellungsschlüssel;
+- DVD-Laufwerke, Fibre-Channel-Adapter und der VM zugewiesene Geräte;
+- die eigenen Checkpoints der VM, ihre automatischen Start- und Stopp-Aktionen und die Einstellungen ihrer
+  Integrationsdienste.
+
+Die wiederhergestellte VM bekommt die gesicherte Generation, die Secure-Boot-Vorlage, die Zahl der Prozessoren, den
+Arbeitsspeicher (mit dynamischem Arbeitsspeicher und seinen Grenzen), die Datenträger an ihren Controllern, die
+Netzwerkadapter mit ihrem VLAN und die Startreihenfolge mit dem ersten Datenträger zuerst.
 
 ## Was ein vSphere-Restore auslässt {#what-a-vsphere-restore-leaves-out}
 

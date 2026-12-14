@@ -1,11 +1,12 @@
 ---
 routes: [/inventory]
 manual: inventory#the-vm-list
-translated-from: d244fbed46e6
+translated-from: 255aca5dc47f
 ---
 # Inventory
 
-Die VMs, Hosts, Speicher und Netzwerke der Pools und vCenter und ob jede VM ein Backup hat.
+Die VMs, Hosts, Speicher und Netzwerke der Pools, vCenter und Hyper-V-Hosts und -Cluster und ob jede VM ein Backup
+hat.
 
 ## Alle {#everyone}
 - **Without backup** zeigt die VMs, die kein Job sichert und die keinen Restore-Point haben.

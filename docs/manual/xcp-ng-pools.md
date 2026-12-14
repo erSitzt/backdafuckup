@@ -20,7 +20,7 @@ The pool needs:
 
 ## Add an XCP-ng pool
 
-1. Open **Sources → Virtualization** and select **Add pool or vCenter**.
+1. Open **Sources → Virtualization** and select **Add pool, vCenter or Hyper-V**.
 2. Keep **XCP-ng / XenServer pool** selected.
 3. Enter the **Host name or IP address** of any host of the pool, for example `xcp-host-1.example.com`. Keep **Port** 443.
 4. Select **Next**. backdafuckup connects and shows the host's certificate.

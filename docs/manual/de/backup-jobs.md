@@ -2,19 +2,20 @@
 audience: [administrator, operator]
 group: back-up
 order: 20
-translated-from: 3e2b2cee31c6
+translated-from: 38ae2e41ee1c
 ---
 # Backup-Jobs
 
-Ein [Backup-Job](glossary.md#backup-job) legt fest, was gesichert wird, wohin und wann: VMs eines Pools oder vCenters,
-Namespaces eines Kubernetes-Clusters oder Computer; ein Repository; und ein Zeitplan. Administratoren legen Jobs an und
-ändern sie. Operatoren starten sie, pausieren sie und verfolgen ihre Sessions.
+Ein [Backup-Job](glossary.md#backup-job) legt fest, was gesichert wird, wohin und wann: VMs eines Pools, vCenters oder
+Hyper-V-Hosts oder -Clusters, Namespaces eines Kubernetes-Clusters oder Computer; ein Repository; und ein Zeitplan.
+Administratoren legen Jobs an und ändern sie. Operatoren starten sie, pausieren sie und verfolgen ihre Sessions.
 
 ![Backup Jobs: die Jobs eines Pools, eines vCenters und eines Kubernetes-Clusters mit ihren Zeitplänen und Ergebnissen, darunter die Copy- und Tape-Jobs](images/jobs.png)
 
 Sie brauchen:
-- eine Quelle: einen Pool oder ein vCenter (siehe [XCP-ng- und XenServer-Pools](xcp-ng-pools.md) und
-  [VMware vSphere](vsphere.md)), einen Kubernetes-Cluster (siehe [Kubernetes-Cluster](kubernetes.md)) oder Computer mit
+- eine Quelle: einen Pool, ein vCenter oder einen Hyper-V-Host oder -Cluster (siehe
+  [XCP-ng- und XenServer-Pools](xcp-ng-pools.md), [VMware vSphere](vsphere.md) und [Microsoft Hyper-V](hyper-v.md)),
+  einen Kubernetes-Cluster (siehe [Kubernetes-Cluster](kubernetes.md)) oder Computer mit
   dem Agenten (siehe [Physische Computer](computers.md));
 - ein Repository unter **Backup Infrastructure → Repositories** (siehe [Repositories](repositories.md)).
 
@@ -55,14 +56,16 @@ Restore-Point ist trotzdem für sich vollständig.
 
 ### Virtuelle Maschinen {#virtual-machines}
 
-1. Wählen Sie den **Pool or vCenter**. Ein Job sichert VMs eines Pools oder vCenters.
+1. Wählen Sie den **Pool, vCenter or Hyper-V**. Ein Job sichert VMs eines Pools, vCenters oder Hyper-V-Hosts oder
+   -Clusters.
 2. Wählen Sie die VMs. **Filter VMs** schränkt die Liste ein. Die Liste zeigt den Betriebszustand jeder VM und ihre
    Datenträger mit ihrer Größe. **Selected (N)** oben wechselt zu den gewählten VMs in der Reihenfolge, in der der Job
    sie startet (siehe [Startreihenfolge](#start-order)), mit den **Settings** jeder VM (siehe
    [Einstellungen je VM](#settings-per-vm)).
 3. Schalten Sie unter XCP-ng für eine gewählte VM **With memory** ein, um ihren Snapshot mit RAM zu machen. Die VM
    pausiert während des Snapshots, bekommt keine Gastverarbeitung, und jeder Restore-Point enthält ihren RAM; siehe
-   [Snapshots mit Arbeitsspeicher](xcp-ng-pools.md#snapshots-with-memory). vSphere-VMs haben keinen solchen Schalter.
+   [Snapshots mit Arbeitsspeicher](xcp-ng-pools.md#snapshots-with-memory). vSphere- und Hyper-V-VMs haben keinen
+   solchen Schalter.
 
 ![Der Job-Editor im zweiten Schritt: die VMs des Pools, vier davon für den Job gewählt](images/job-editor.png)
 
@@ -80,8 +83,8 @@ nächsten in der Liste. Es ist die Reihenfolge, in der sie starten: Eine VM weit
 
 **Settings** in der Ansicht **Selected** öffnet, was für eine VM vom Job abweicht. Jedes Feld beginnt wie im Job, und
 nur was Sie ändern, wird behalten. Die Liste zeigt es als Chips, zum Beispiel *Fails if not frozen* oder
-*Logs every 15 min*, und **Reset to the job** entfernt es. Nur VMs von Pools und vCentern haben eigene Einstellungen;
-Namespaces und Computer folgen ihrem Job.
+*Logs every 15 min*, und **Reset to the job** entfernt es. Nur VMs haben eigene Einstellungen; Namespaces und Computer
+folgen ihrem Job.
 
 - **Gastverarbeitung:**
   - **Guest processing:** aus für diese VM. Der Schalter des Jobs schaltet die Gastverarbeitung für alle seine VMs ein,
@@ -98,9 +101,9 @@ Namespaces und Computer folgen ihrem Job.
 - **Datenträger:** welche Datenträger dieser VM das Backup liest. Der Job hat dafür keine eigene Einstellung.
   - **All disks:** die Voreinstellung.
   - **Only the system disk:** der Datenträger, von dem die VM startet, markiert mit *System disk*. Unter vSphere ist das
-    der Datenträger im Slot `scsi0:0`, sonst der erste. Unter XCP-ng ist es der erste Datenträger (Device 0) einer VM im
-    HVM-Modus, so laufen Windows und die meisten Linux-VMs; nur eine PV-VM startet von dem als bootfähig markierten
-    Datenträger.
+    der Datenträger im Slot `scsi0:0`, sonst der erste; unter Hyper-V der erste nach Controller und Slot. Unter XCP-ng
+    ist es der erste Datenträger (Device 0) einer VM im HVM-Modus, so laufen Windows und die meisten Linux-VMs; nur eine
+    PV-VM startet von dem als bootfähig markierten Datenträger.
   - **Leave out selected disks:** Haken Sie die auszulassenden Datenträger an. Die Liste kommt vom Pool oder vCenter,
     wenn Sie den Reiter öffnen. Ein später zur VM hinzugefügter Datenträger wird gesichert. Datenträger, die kein Backup
     liest (markiert mit `[NOBAK]`, unabhängige Datenträger), lassen sich nicht anhaken.
@@ -182,7 +185,11 @@ Für vCenter werden die Datenträger über einen Backup-Proxy gelesen (siehe [VM
   das Repository des Jobs hält. Gewählte Proxys: Nur diese lesen die Datenträger. Siehe
   [Wie ein Job seinen Proxy wählt](vsphere.md#how-a-job-chooses-its-proxy).
 
-Für beide:
+Für Hyper-V-Hosts und -Cluster liest der Host-Agent des Hosts, auf dem die VM läuft, die Datenträger (siehe
+[Microsoft Hyper-V](hyper-v.md)): **VMs in parallel**, **Disks per VM in parallel** und **Retries for failed VMs** wie
+oben. Ein Transport ist nicht zu wählen.
+
+Für XCP-ng-Pools und vCenter:
 - **Backup from storage snapshots:** VMs, deren Datenträger auf eingeschalteten Volumes eines Storage-Systems liegen,
   werden aus einem Snapshot des Arrays gelesen. Dazu gehören **Limit VMs per array snapshot to** und
   **Failover to standard backup**. Siehe [In einem Job einschalten](storage-snapshots.md#turn-it-on-in-a-job).
@@ -211,7 +218,10 @@ Agent braucht: [Gast-Agenten](guest-agents.md).
   während des Laufs über SMB. Lassen Sie das Feld leer, um Agenten selbst zu installieren.
 
 In vSphere-VMs ohne den Agenten stellen stattdessen die VMware Tools den Snapshot still: VSS unter Windows, eingefrorene
-Dateisysteme unter Linux (nur dateisystemkonsistent). VMs mit **With memory** bekommen keine Gastverarbeitung. Eine VM
+Dateisysteme unter Linux (nur dateisystemkonsistent). In Hyper-V-VMs ohne den Agenten führt stattdessen der
+Hyper-V-Integrationsdienst für Backups VSS im Gast aus (siehe
+[Was ein Hyper-V-Backup tut](hyper-v.md#what-a-hyper-v-backup-does)). VMs mit **With memory** bekommen keine
+Gastverarbeitung. Eine VM
 kann von diesen Einstellungen abweichen oder die Gastverarbeitung ausschalten: siehe
 [Einstellungen je VM](#settings-per-vm).
 

@@ -122,7 +122,7 @@ else
                         </MudAlert>
                     }
                     <div class="field-toolbar">
-                        <MudSelect T="Guid" Value="_connectionId" ValueChanged="OnPoolChangedAsync" Label="@(IsCluster ? "Cluster" : "Pool or vCenter")" Variant="Variant.Outlined" Margin="Margin.Dense"
+                        <MudSelect T="Guid" Value="_connectionId" ValueChanged="OnPoolChangedAsync" Label="@(IsCluster ? "Cluster" : "Pool, vCenter or Hyper-V")" Variant="Variant.Outlined" Margin="Margin.Dense"
                                    ToStringFunc="@(id => _pools.FirstOrDefault(p => p.Id == id)?.DisplayName ?? string.Empty)">
                             @foreach (var pool in Connections)
                             {

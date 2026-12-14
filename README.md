@@ -2,8 +2,8 @@
 
 <img src="src/Backdafuckup.Web/wwwroot/img/backdafuckup-banner-512x128.png" alt="backdafuckup" width="512" />
 
-**Open-source, self-hosted backup for XCP-ng / XenServer, VMware vSphere, Kubernetes and Windows computers, with a web
-console that admins coming from other backup products can use without relearning their workflows.**
+**Open-source, self-hosted backup for XCP-ng / XenServer, VMware vSphere, Microsoft Hyper-V, Kubernetes and Windows
+computers, with a web console that admins coming from other backup products can use without relearning their workflows.**
 
 backdafuckup makes application-aware backups of Windows servers, SQL Server and domain controllers. It stores them
 deduplicated and compressed on a local volume, on backup proxies, in S3 buckets or on tape. From these backups it
@@ -52,6 +52,8 @@ The pictures show a demo instance with made-up data; `scripts/screenshots.sh` ma
 - **XCP-ng / XenServer:** VM snapshots read over NBD, with incremental backups from changed block tracking. Every restore
   point is complete on its own, so no full backup ever has to be taken again. Snapshots can include the VM's memory.
 - **VMware vSphere:** through backup proxy VMs (HotAdd or NBD) with changed block tracking. No VDDK is needed.
+- **Microsoft Hyper-V:** standalone hosts and failover clusters with cluster shared volumes, through a host agent the
+  server installs on each host. Incremental backups from resilient change tracking (RCT).
 - **Kubernetes:** namespaces with their objects and the data of their volumes, or a whole cluster.
 - **Windows computers:** physical machines, or VMs on platforms it does not back up directly. The agent backs up whole
   disks or chosen folders.
@@ -72,8 +74,8 @@ The pictures show a demo instance with made-up data; `scripts/screenshots.sh` ma
   S3 object storage, Object Lock keeps restore points from being deleted or overwritten for a chosen number of days.
 
 **Restore**
-- **Entire VMs:** to the original or a new location. **Instant recovery** runs a VM straight from the backup within
-  minutes, then moves it to production storage while it runs.
+- **Entire VMs:** to the original or a new location. **Instant recovery** (XCP-ng and vSphere) runs a VM straight from
+  the backup within minutes, then moves it to production storage while it runs.
 - **Files and folders:** as a download, back into the VM through the agent or over SSH, or onto an SMB share.
 - **SQL Server databases:** to any second, as a new database, over the original, published without copying, or
   exported as a `.bak` file.
@@ -89,13 +91,13 @@ The pictures show a demo instance with made-up data; `scripts/screenshots.sh` ma
 - **Monitoring:** Prometheus metrics, with alert rules and a Grafana dashboard in `deploy/monitoring/`.
 - **Help:** the manual in the console, help on every page, and a guided tour.
 
-Planned: Hyper-V, Linux computers, and mail and webhook notifications.
+Planned: quick rollback and instant recovery for Hyper-V, Linux computers, and mail and webhook notifications.
 
 ## Requirements
 
 - **Backup server:** Linux with systemd, or Windows Server, x64. It needs PostgreSQL 15 or later for its catalog.
-- **Sources:** XCP-ng 8.3 or XenServer 8; vCenter 7.0 or later; Kubernetes; Windows 10/11 or Windows Server 2016 or later
-  for the agent.
+- **Sources:** XCP-ng 8.3 or XenServer 8; vCenter 7.0 or later; Hyper-V on Windows Server 2016 or later; Kubernetes;
+  Windows 10/11 or Windows Server 2016 or later for the agent.
 
 The details are in [Requirements](docs/manual/requirements.md) and [Installation](docs/manual/installation.md).
 

@@ -18,4 +18,5 @@ summary. For a physical computer the first step is its hardware.
 - **Restore to the original location** replaces a VM that still exists only if you tick the option to replace it; the
   old VM is shut down and renamed, and its jobs then back up the restored VM.
 - Need it running at once? The link **Instant recovery** in the first step runs the VM straight from the backup.
-- With the role on an object group, the VM goes back only into the pool or vCenter it was backed up from.
+- With the role on an object group, the VM goes back only into the pool, vCenter or Hyper-V connection it was backed up
+  from.

@@ -4,7 +4,8 @@ manual: inventory#the-vm-list
 ---
 # Inventory
 
-The VMs, hosts, storage and networks of the pools and vCenters, and whether each VM has a backup.
+The VMs, hosts, storage and networks of the pools, vCenters and Hyper-V hosts and clusters, and whether each VM has a
+backup.
 
 ## Everyone
 - **Without backup** shows the VMs that no job backs up and that have no restore point.

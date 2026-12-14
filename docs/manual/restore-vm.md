@@ -10,11 +10,13 @@ covers physical computers restored as VMs and VMs restored straight from tape.
 
 You need:
 - the Restore operator role, or Restore operator on an object group that holds the VM;
-- the XCP-ng pool or vCenter the VM was backed up from, connected under **Sources → Virtualization**. If it is no longer
-  connected, the VM can only be restored as a new VM into another pool or vCenter.
+- the XCP-ng pool, vCenter or Hyper-V host or cluster the VM was backed up from, connected under **Sources →
+  Virtualization**. If it is no longer connected, the VM can only be restored as a new VM into another one of the same
+  kind.
 
 A VM goes back to the kind of platform it was backed up from: an XCP-ng VM into an XCP-ng pool, a vSphere VM into a
-vCenter. With a role on an object group, it goes only into the pool or vCenter it was backed up from.
+vCenter, a Hyper-V VM into a Hyper-V host or cluster. With a role on an object group, it goes only into the pool,
+vCenter or Hyper-V connection it was backed up from.
 
 > [!TIP]
 > Need the VM running within minutes? [Instant recovery](instant-recovery.md) runs it straight from the backup and moves
@@ -31,18 +33,22 @@ pool or vCenter, or to change the storage and networks.
 2. Select **Entire VM**. The wizard **Restore Entire VM** opens.
 3. In the step **Mode**, select **Restore to a new location or with different settings**.
 4. Select **Next**.
-5. Choose the **Target pool** (for a vSphere VM, the **Target vCenter**).
+5. Choose the **Target pool** (for a vSphere VM, the **Target vCenter**; for a Hyper-V VM, the **Target Hyper-V host or
+   cluster**).
 6. Check the **VM name**. It is the original name with `_restored` added.
-7. Optionally choose a **Host** to run the VM on.
+7. Optionally choose a **Host** to run the VM on. On Hyper-V, empty means the host the VM ran on, or the host of the
+   volume chosen below.
 8. For a vSphere VM, choose the **VM folder** and the **Resource pool**. They are those of the original VM if it is in
    this vCenter.
-9. Under **Storage per disk** (vSphere: **Datastore per disk (new disks are thin)**), choose where each disk goes.
+9. Under **Storage per disk** (vSphere: **Datastore per disk (new disks are thin)**; Hyper-V: **Volume per disk (new
+   disks are dynamic VHDX files)**), choose where each disk goes. On Hyper-V that is a cluster shared volume or a volume
+   of the host.
 10. Select **Next**.
-11. In the step **Network**, choose a network for each NIC. A NIC keeps its network if the target has one of the same
-    name.
+11. In the step **Network**, choose a network for each NIC (on Hyper-V, a virtual switch). A NIC keeps its network if
+    the target has one of the same name.
 12. Leave **Generate new MAC addresses** on while the original exists.
-13. For a vSphere VM, choose the **Network connection at the first start**: **Automatic** keeps the NICs disconnected
-    while the original VM exists.
+13. For a vSphere or Hyper-V VM, choose the **Network connection at the first start**: **Automatic** keeps the NICs
+    disconnected while the original VM exists (on Hyper-V they are then not connected to a switch).
 14. Optionally tick **Power on the VM after the restore**.
 15. Select **Next** and check the **Summary**.
 16. Select **Restore**.
@@ -55,6 +61,10 @@ The session page opens and shows the progress. If a step is missing something, a
 > network, or on an isolated one, while the original runs.
 
 On vSphere the new VM gets a new BIOS UUID. Its disks are created as new thin disks in a folder named after the VM.
+
+On Hyper-V the new VM gets a new BIOS GUID. Its disks become dynamic VHDX files in a folder named after the VM, holding
+only the data. A VM whose disks are all on cluster shared volumes becomes a highly available role of the cluster; the
+session log shows what the cluster reports about the new role.
 
 ## Restore to the original location
 
@@ -81,6 +91,9 @@ What happens to the existing VM:
   session log names each job.
 
 If the VM no longer exists there, it is created again with its name, BIOS UUID and MAC addresses.
+
+On Hyper-V the restored VM's disks go into a new folder next to the original's, and a clustered VM becomes a role of the
+cluster again. The replaced VM stays a role as well, offline, under its new name.
 
 A later restore from an older restore point treats the VM in use now as the original, not the renamed one.
 
@@ -218,6 +231,17 @@ snapshotted. The step **Target** names them under **Disks not in the restore poi
 The wizard warns when the restore point lacks the disk the VM boots from: the restored VM does not start. It also warns
 when a restore to the original location replaces the VM: the data of the disks not in the restore point is then only on
 the replaced VM, until you delete it.
+
+## What a Hyper-V restore leaves out
+
+These are not restored on Hyper-V:
+- pass-through disks (they are not in the backup; the log names them);
+- the contents of a virtual TPM: a guest whose BitLocker keys are in the TPM asks for its recovery key;
+- DVD drives, Fibre Channel adapters and devices assigned to the VM;
+- the VM's own checkpoints, its automatic start and stop actions and its integration service settings.
+
+The restored VM gets the backed-up generation, Secure Boot template, processor count, memory (with dynamic memory and its
+bounds), disks on their controllers, network adapters with their VLAN and the boot order with the first disk first.
 
 ## What a vSphere restore leaves out
 

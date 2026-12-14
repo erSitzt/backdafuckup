@@ -2,7 +2,7 @@
 audience: [administrator]
 group: back-up
 order: 12
-translated-from: aedf14cc1d48
+translated-from: 5b51cdbf8885
 ---
 # VMware vSphere
 
@@ -25,7 +25,7 @@ Sie brauchen die Rolle Administrator und:
 
 ## Ein vCenter hinzufügen {#add-a-vcenter}
 
-1. Öffnen Sie **Sources → Virtualization** und wählen Sie **Add pool or vCenter**.
+1. Öffnen Sie **Sources → Virtualization** und wählen Sie **Add pool, vCenter or Hyper-V**.
 2. Wählen Sie **VMware vCenter**.
 3. Geben Sie unter **Host name or IP address** den vCenter Server ein, zum Beispiel `vcenter01.example.com`. Lassen Sie
    **Port** auf 443.

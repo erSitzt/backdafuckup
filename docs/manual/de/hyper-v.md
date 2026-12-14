@@ -2,7 +2,7 @@
 audience: [administrator]
 group: back-up
 order: 13
-translated-from: 7490627d69c0
+translated-from: 8f537a96c9b0
 ---
 # Microsoft Hyper-V
 
@@ -77,7 +77,9 @@ dem Host einen Windows-Proxy hinzu, wie in [Einen Windows-Proxy hinzufügen](pro
 - Pass-through-Datenträger bleiben außen vor, mit einer Warnung: Hyper-V nimmt sie nicht in einen Checkpoint auf.
 - Eine VM im Cluster wird auf dem Knoten gesichert, dem sie in dem Moment gehört. Nach einer Livemigration setzt das
   Backup mit den geänderten Blöcken fort.
-- Nach einem Absturz des Backup-Servers entfernt das Aufräumen übrig gebliebene Checkpoints.
+- Nach einem Absturz oder Neustart des Backup-Servers entfernt das Aufräumen einen Checkpoint, den ein unterbrochenes
+  Backup hinterlassen hat, sobald die Host-Agenten wieder verbunden sind (innerhalb von etwa 10 Minuten). Backups
+  dazwischen laufen inkrementell weiter.
 
 Die Einstellungen eines Jobs stehen unter [Backup-Jobs](backup-jobs.md).
 
@@ -92,5 +94,8 @@ Am ursprünglichen Ort wird die vorhandene VM heruntergefahren und mit `(replace
 ihren Dateien gelöscht, wenn Sie das wählen. Die wiederhergestellte VM behält die BIOS-GUID und die MAC-Adressen des
 Originals. Ein fehlgeschlagener Restore entfernt, was er angelegt hat, und gibt dem Original seinen Namen zurück.
 
+Was ein Hyper-V-Restore auslässt, etwa den Inhalt eines virtuellen TPM, steht in
+[Eine ganze VM wiederherstellen](restore-vm.md#what-a-hyper-v-restore-leaves-out).
+
 Wie Sie wiederherstellen: [Eine ganze VM wiederherstellen](restore-vm.md) und [Dateien und Ordner](file-restore.md).
-Quick Rollback und Instant Recovery gibt es für Hyper-V-VMs nicht.
+Quick Rollback und Instant Recovery gibt es für Hyper-V-VMs noch nicht.

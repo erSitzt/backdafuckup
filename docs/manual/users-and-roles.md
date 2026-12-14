@@ -158,7 +158,7 @@ test instances.
 | **Name matches** | VMs and computers whose name matches a pattern with `*` and `?`, ignoring case, for example `dev-sql-*`. |
 | **XCP-ng tag** | XCP-ng VMs with this tag, as Xen Orchestra shows it. |
 | **vSphere folder** | vSphere VMs in this folder and its subfolders, as a path such as `Datacenter/vm/dev`. |
-| **Every VM of a connection** | Every VM of one pool or vCenter. |
+| **Every VM of a connection** | Every VM of one pool, vCenter or Hyper-V connection. |
 | **Every computer** | Every physical computer. |
 
 - **An object is in the group** when a member names it or a rule matches it. Rules match the inventory as the

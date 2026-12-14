@@ -2,7 +2,7 @@
 audience: [administrator]
 group: start
 order: 20
-translated-from: 0d713060095d
+translated-from: 6d7069919917
 ---
 # Erste Schritte
 
@@ -13,10 +13,10 @@ Administrator.
    und legt den ersten Administrator an. Siehe [Installation](installation.md).
 2. **Legen Sie ein Repository an**, in das die Backups gehen: **Backup Infrastructure → Repositories**,
    **Add repository**. Siehe [Repositories](repositories.md).
-3. **Verbinden Sie eine Quelle**: einen XCP-ng-Pool oder ein vCenter unter **Sources → Virtualization**, einen
-   Kubernetes-Cluster unter **Sources → Kubernetes Clusters** oder physische Computer unter **Sources → Computers**.
-   Siehe [XCP-ng- und XenServer-Pools](xcp-ng-pools.md), [VMware vSphere](vsphere.md),
-   [Kubernetes-Cluster](kubernetes.md) und [Physische Computer](computers.md).
+3. **Verbinden Sie eine Quelle**: einen XCP-ng-Pool, ein vCenter oder einen Hyper-V-Host oder -Cluster unter
+   **Sources → Virtualization**, einen Kubernetes-Cluster unter **Sources → Kubernetes Clusters** oder physische Computer
+   unter **Sources → Computers**. Siehe [XCP-ng- und XenServer-Pools](xcp-ng-pools.md), [VMware vSphere](vsphere.md),
+   [Microsoft Hyper-V](hyper-v.md), [Kubernetes-Cluster](kubernetes.md) und [Physische Computer](computers.md).
 4. **Hinterlegen Sie Zugangsdaten**, wenn Backups anwendungskonsistent sein oder SQL-Server-Logs gesichert werden
    sollen: **Administration → Credentials**. Siehe [Zugangsdaten](credentials.md) und [Gast-Agenten](guest-agents.md).
    Sie können diesen Schritt überspringen und später nachholen.

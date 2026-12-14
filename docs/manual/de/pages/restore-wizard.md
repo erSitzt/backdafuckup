@@ -1,7 +1,7 @@
 ---
 routes: [/restore/{Id:guid}]
 manual: restore-vm#restore-to-a-new-location
-translated-from: 95c4e0ebef18
+translated-from: a221bcae5997
 ---
 # Restore Entire VM
 
@@ -19,4 +19,5 @@ Ziel, Netzwerk und eine Zusammenfassung. Bei einem physischen Computer ist der e
 - **Restore to the original location** ersetzt eine VM, die noch existiert, nur wenn Sie die Option zum Ersetzen
   anhaken; die alte VM wird heruntergefahren und umbenannt, und ihre Jobs sichern danach die wiederhergestellte VM.
 - Muss sie sofort laufen? Der Link **Instant recovery** im ersten Schritt startet die VM direkt aus dem Backup.
-- Mit der Rolle auf einer Objektgruppe geht die VM nur in den Pool oder das vCenter zurück, aus dem sie gesichert wurde.
+- Mit der Rolle auf einer Objektgruppe geht die VM nur in den Pool, das vCenter oder die Hyper-V-Verbindung zurück, aus
+  dem sie gesichert wurde.

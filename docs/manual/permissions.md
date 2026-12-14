@@ -17,6 +17,7 @@ easy to find in the other system's logs.
 |---|---|---|---|
 | XCP-ng or XenServer pool account | Backups and restores of the pool's VMs | When you add the pool under **Sources → Virtualization** | [Pool Admin or Pool Operator](#xcp-ng-and-xenserver-pools) |
 | vCenter user | Backups and restores of vSphere VMs, instant recovery | When you add the vCenter under **Sources → Virtualization** | [A role with the listed privileges](#vcenter-account) |
+| Windows administrator of the Hyper-V hosts | Installing the host agents on Hyper-V hosts and cluster nodes | When you add the host or cluster under **Sources → Virtualization**; saved under **Administration → Credentials** | [Administrator on every host](#hyper-v-hosts) |
 | Kubernetes ServiceAccount | Backups and restores of namespaces | Created by the setup manifest under **Sources → Kubernetes Clusters** | [The roles of the setup manifest](#kubernetes-clusters) |
 | Windows administrator | Push installation of the guest agent | **Administration → Credentials** | [Local administrator in the guest](#windows-accounts-for-the-guest-agent) |
 | SQL Server account | SQL Server snapshot, log backups, restores, publishing | **Administration → Credentials** | [sysadmin or dbcreator](#sql-server-accounts) |
@@ -75,6 +76,21 @@ settings names any that are missing.
 | Virtual machine → Interaction | Power on · Power off · Configure CD media |
 | Virtual machine → Provisioning | Clone virtual machine · Deploy template · Mark as template |
 
+
+## Hyper-V hosts
+
+The Windows account of a [Hyper-V connection](hyper-v.md) is used only to install the host agents: it signs in over
+SMB, copies the agent to the share `C$` of each host and creates its service there. It must be an administrator on
+every host of the connection.
+
+- **A domain account** in the hosts' local Administrators group works directly.
+- **A local account:** as for the guest agent, only the built-in `.\Administrator` works without changes (see
+  [Windows accounts for the guest agent](#windows-accounts-for-the-guest-agent)). In a workgroup cluster, use an
+  account with the same name and password on every node.
+
+The host agent runs as the local system account of the host. It needs no account of its own: it works through the
+host's Hyper-V and failover cluster interfaces, and connects to the backup server with its own certificate. Without the
+account, install the host agents by hand (see [Host agents](hyper-v.md#host-agents)).
 ## Kubernetes clusters
 
 The server works in a cluster with a ServiceAccount that the setup manifest creates. Get the manifest under

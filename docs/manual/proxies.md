@@ -17,6 +17,7 @@ global role sees them under **Backup Infrastructure → Backup Proxies**.
 | Task | Proxy | Read more |
 |---|---|---|
 | Back up and restore vSphere VMs | A Linux VM in the vCenter. The server attaches each disk of a VM's snapshot to it ([HotAdd](glossary.md#hotadd)). vSphere backups need at least one, which you install, or which the server deploys itself as a [managed proxy VM](vsphere.md#managed-proxy-vms). | [VMware vSphere](vsphere.md) |
+| Back up and restore Hyper-V VMs | The Windows proxy agent on each Hyper-V host or cluster node, as its [host agent](glossary.md#host-agent). The server installs it when you add the host or cluster. | [Microsoft Hyper-V](hyper-v.md) |
 | Read array snapshots for backups from storage snapshots | A Linux or Windows machine with iSCSI access to the storage array | [SAN access for storage snapshots](#san-access-for-storage-snapshots) |
 | Hold repositories | A Linux or Windows machine with a volume for backups | [Repositories on a proxy](#repositories-on-a-proxy) |
 | Serve tape drives attached to it | A Linux or Windows machine with the library attached | [Tape drives on a proxy](#tape-drives-on-a-proxy) |
@@ -24,7 +25,8 @@ global role sees them under **Backup Infrastructure → Backup Proxies**.
 ![A vSphere backup session: the backup proxy reads the disks from the datastore by HotAdd and sends the data straight into the repository; only metadata goes to the backup server](images/session-vsphere.png)
 
 One proxy can do several of these. The **Can** column of the list shows what each proxy can do: **HotAdd**, **SAN**,
-**Repositories**, **Repository disks**, **Tape-capable** and others.
+**Repositories**, **Repository disks**, **Tape-capable**, **Hyper-V** and others. A host agent shows "Hyper-V host
+agent" after its host name.
 
 ## Requirements
 
@@ -188,6 +190,8 @@ in [Add a repository on a backup proxy](repositories.md#add-a-repository-on-a-ba
 A vSphere job uses a connected proxy whose VM is powered on, has a free SCSI place and sees all datastores of the VM. It
 prefers the proxy that holds the job's repository, then one on the VM's host, then one in its cluster, then the one with
 the fewest disks attached. The session log names the proxy and why others were not used.
+
+A Hyper-V job reads each VM through the host agent of the host that runs it; there is nothing to choose.
 
 An XCP-ng job reads through a proxy only when its repository is on one: that proxy reads the disks over NBD if it
 reaches the pool's NBD network (see [Repositories on a proxy](#repositories-on-a-proxy)); otherwise the server reads

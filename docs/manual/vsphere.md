@@ -22,7 +22,7 @@ You need the Administrator role, and:
 
 ## Add a vCenter
 
-1. Open **Sources → Virtualization** and select **Add pool or vCenter**.
+1. Open **Sources → Virtualization** and select **Add pool, vCenter or Hyper-V**.
 2. Select **VMware vCenter**.
 3. Enter the **Host name or IP address** of the vCenter Server, for example `vcenter01.example.com`. Keep **Port** 443.
 4. Select **Next**. backdafuckup connects and shows the vCenter's certificate.

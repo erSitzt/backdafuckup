@@ -5,15 +5,15 @@ order: 20
 ---
 # Backup jobs
 
-A [backup job](glossary.md#backup-job) says what is backed up, where to and when: VMs of one pool or vCenter,
-namespaces of one Kubernetes cluster, or computers; a repository; and a schedule. Administrators create and change jobs.
+A [backup job](glossary.md#backup-job) says what is backed up, where to and when: VMs of one pool, vCenter or Hyper-V
+host or cluster, namespaces of one Kubernetes cluster, or computers; a repository; and a schedule. Administrators create and change jobs.
 Operators run them, pause them and watch their sessions.
 
 ![Backup Jobs: the jobs of a pool, a vCenter and a Kubernetes cluster with their schedules and results, and below them the copy and tape jobs](images/jobs.png)
 
 You need:
-- a source: a pool or vCenter (see [XCP-ng and XenServer pools](xcp-ng-pools.md) and [VMware vSphere](vsphere.md)), a
-  Kubernetes cluster (see [Kubernetes clusters](kubernetes.md)), or computers with the agent (see
+- a source: a pool, vCenter or Hyper-V host or cluster (see [XCP-ng and XenServer pools](xcp-ng-pools.md),
+  [VMware vSphere](vsphere.md) and [Microsoft Hyper-V](hyper-v.md)), a Kubernetes cluster (see [Kubernetes clusters](kubernetes.md)), or computers with the agent (see
   [Physical computers](computers.md));
 - a repository under **Backup Infrastructure → Repositories** (see [Repositories](repositories.md)).
 
@@ -51,13 +51,13 @@ still complete on its own.
 
 ### Virtual machines
 
-1. Choose the **Pool or vCenter**. A job backs up VMs of one pool or vCenter.
+1. Choose the **Pool, vCenter or Hyper-V**. A job backs up VMs of one pool, vCenter or Hyper-V host or cluster.
 2. Select the VMs. **Filter VMs** narrows the list. The list shows each VM's power state and its disks with their size.
    **Selected (N)** at the top switches to the chosen VMs in the order the job starts them (see [Start order](#start-order)),
    with the **Settings** of each VM (see [Settings per VM](#settings-per-vm)).
 3. On XCP-ng, turn on **With memory** for a selected VM to take its snapshot with RAM. The VM pauses during the snapshot,
    gets no guest processing, and every restore point holds its RAM; see
-   [Snapshots with memory](xcp-ng-pools.md#snapshots-with-memory). vSphere VMs have no such switch.
+   [Snapshots with memory](xcp-ng-pools.md#snapshots-with-memory). vSphere and Hyper-V VMs have no such switch.
 
 ![The job editor at its second step: the pool's VMs, four of them chosen for the job](images/job-editor.png)
 
@@ -75,8 +75,7 @@ can finish first.
 
 **Settings** in the **Selected** view opens what differs from the job for one VM. Every field starts as in the job, and
 only what you change is kept. The list shows it as chips, for example *Fails if not frozen* or *Logs every 15 min*, and
-**Reset to the job** removes it. Only VMs of pools and vCenters have settings of their own; namespaces and computers
-follow their job.
+**Reset to the job** removes it. Only VMs have settings of their own; namespaces and computers follow their job.
 
 - **Guest processing:**
   - **Guest processing:** off for this VM. The job's switch turns guest processing on for all its VMs, so a VM cannot
@@ -92,7 +91,7 @@ follow their job.
 - **Disks:** which disks of this VM the backup reads. The job has no setting of its own for this.
   - **All disks:** the default.
   - **Only the system disk:** the disk the VM boots from, marked *System disk*. On vSphere this is the disk in slot
-    `scsi0:0`, otherwise the first disk. On XCP-ng it is the first disk (device 0) of a VM in HVM mode, which is how
+    `scsi0:0`, otherwise the first disk; on Hyper-V the first disk by controller and slot. On XCP-ng it is the first disk (device 0) of a VM in HVM mode, which is how
     Windows and most Linux VMs run; only a PV VM boots from the disk marked bootable.
   - **Leave out selected disks:** tick the disks to leave out. The list comes from the pool or vCenter when you open the
     tab. A disk added to the VM later is backed up. Disks that no backup reads (marked `[NOBAK]`, independent disks)
@@ -169,7 +168,11 @@ For vCenters, the disks are read through a backup proxy (see [VMware vSphere](vs
   job's repository first. Chosen proxies: only those read the disks. See
   [How a job chooses its proxy](vsphere.md#how-a-job-chooses-its-proxy).
 
-For both:
+For Hyper-V hosts and clusters, the disks are read by the host agent on the host that runs the VM (see
+[Microsoft Hyper-V](hyper-v.md)): **VMs in parallel**, **Disks per VM in parallel** and **Retries for failed VMs** as
+above. There is no transport to choose.
+
+For XCP-ng pools and vCenters:
 - **Backup from storage snapshots:** VMs whose disks lie on turned-on volumes of a storage system are read
   from a snapshot of the array. With it come **Limit VMs per array snapshot to** and **Failover to standard backup**. See
   [Turn it on in a job](storage-snapshots.md#turn-it-on-in-a-job).
@@ -198,7 +201,8 @@ Turn on **Application-consistent backups through the backdafuckup agent** for
   during the run. Leave it empty to install agents yourself.
 
 In vSphere VMs without the agent, VMware Tools quiesce the snapshot instead: VSS in Windows, frozen file systems in Linux
-(only file-system-consistent). VMs with **With memory** get no guest processing. A VM can differ from these settings, or
+(only file-system-consistent). In Hyper-V VMs without the agent, the Hyper-V backup integration service runs VSS in the
+guest instead (see [What a Hyper-V backup does](hyper-v.md#what-a-hyper-v-backup-does)). VMs with **With memory** get no guest processing. A VM can differ from these settings, or
 turn guest processing off: see [Settings per VM](#settings-per-vm).
 
 ### SQL Server backups (log chain)

@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 20
-translated-from: 3746a8f1668d
+translated-from: bee03d4b718b
 ---
 # Backup-Proxys
 
@@ -18,6 +18,7 @@ entfernen. Jeder mit einer globalen Rolle sieht sie unter **Backup Infrastructur
 | Aufgabe | Proxy | Mehr dazu |
 |---|---|---|
 | vSphere-VMs sichern und wiederherstellen | Eine Linux-VM im vCenter. Der Server hängt jeden Datenträger des Snapshots einer VM an sie an ([HotAdd](glossary.md#hotadd)). vSphere-Backups brauchen mindestens einen, den Sie installieren oder den der Server als [verwaltete Proxy-VM](vsphere.md#managed-proxy-vms) selbst bereitstellt. | [VMware vSphere](vsphere.md) |
+| Hyper-V-VMs sichern und wiederherstellen | Der Windows-Proxy-Agent auf jedem Hyper-V-Host oder Clusterknoten, als dessen [Host-Agent](glossary.md#host-agent). Der Server installiert ihn, wenn Sie den Host oder Cluster hinzufügen. | [Microsoft Hyper-V](hyper-v.md) |
 | Array-Snapshots für Backups aus Storage-Snapshots lesen | Eine Linux- oder Windows-Maschine mit iSCSI-Zugriff auf das Storage-Array | [SAN-Zugriff für Storage-Snapshots](#san-access-for-storage-snapshots) |
 | Repositories halten | Eine Linux- oder Windows-Maschine mit einem Volume für Backups | [Repositories auf einem Proxy](#repositories-on-a-proxy) |
 | Angeschlossene Tape-Laufwerke bedienen | Eine Linux- oder Windows-Maschine, an der die Library angeschlossen ist | [Tape-Laufwerke an einem Proxy](#tape-drives-on-a-proxy) |
@@ -25,7 +26,8 @@ entfernen. Jeder mit einer globalen Rolle sieht sie unter **Backup Infrastructur
 ![Eine vSphere-Backup-Session: Der Backup-Proxy liest die Datenträger per HotAdd aus dem Datastore und sendet die Daten direkt ins Repository; nur Metadaten gehen an den Backup-Server](images/session-vsphere.png)
 
 Ein Proxy kann mehreres davon. Die Spalte **Can** der Liste zeigt, was jeder Proxy kann: **HotAdd**, **SAN**,
-**Repositories**, **Repository disks**, **Tape-capable** und anderes.
+**Repositories**, **Repository disks**, **Tape-capable**, **Hyper-V** und anderes. Ein Host-Agent zeigt hinter seinem
+Hostnamen "Hyper-V host agent".
 
 ## Voraussetzungen {#requirements}
 
@@ -204,6 +206,8 @@ Ein vSphere-Job nutzt einen verbundenen Proxy, dessen VM eingeschaltet ist, eine
 Datastores der VM sieht. Er bevorzugt den Proxy, der das Repository des Jobs hält, dann einen auf dem Host der VM, dann
 einen in ihrem Cluster, dann den mit den wenigsten angehängten Datenträgern. Das Session-Log nennt den Proxy und warum
 andere nicht genutzt wurden.
+
+Ein Hyper-V-Job liest jede VM über den Host-Agenten des Hosts, auf dem sie läuft; zu wählen ist nichts.
 
 Ein XCP-ng-Job liest nur dann über einen Proxy, wenn sein Repository auf einem liegt: Dieser Proxy liest die Datenträger
 über NBD, wenn er das NBD-Netzwerk des Pools erreicht (siehe [Repositories auf einem Proxy](#repositories-on-a-proxy));
