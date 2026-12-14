@@ -133,6 +133,10 @@ public sealed partial class ApiIntegrationTests
             // The restore wizard learns which disks are missing, and a restore can leave them out of the new VM.
             var detail = (await client.GetFromJsonAsync<RestorePointDto>($"/api/restore-points/{point.Id}", Ct))!;
             Assert.Equal([new RestorePointLeftOutDiskDto("scsi0:1", "Hard disk 2", 8L << 20, false, Core.Hypervisor.DiskExclusions.Job)], detail.LeftOutDisks!);
+
+            // The firmware state (UEFI variables, vTPM) is on the details only.
+            Assert.NotNull(detail.FirmwareState);
+            Assert.Null(point.FirmwareState);
             var lean = await RestoreVsphereAsync(client, new RestoreRequestDto
             {
                 RestorePointId = point.Id, Mode = RestoreModeDto.AlternateLocation, VmName = "app02-lean", LeaveOutDisksNotBackedUp = true,

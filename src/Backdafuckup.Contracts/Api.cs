@@ -591,6 +591,10 @@ public sealed record RestorePointNicDto(string Device, string Mac, string Networ
 /// Only from <c>GET /api/restore-points/{id}</c>: the VM's disks the restore point does not contain; null when not known
 /// (the restore point could not be read).
 /// </param>
+/// <param name="FirmwareState">
+/// Only from <c>GET /api/restore-points/{id}</c>, for a VM or computer: whether the restore point holds the VM's UEFI
+/// variables (and vTPM), in short; null for other restore points.
+/// </param>
 public sealed record RestorePointDto(
     Guid Id,
     Guid RepositoryId,
@@ -625,11 +629,27 @@ public sealed record RestorePointDto(
     IReadOnlyList<string>? OnTape = null,
     Guid? CopyJobId = null,
     Guid? CopiedFromId = null,
-    IReadOnlyList<RestorePointLeftOutDiskDto>? LeftOutDisks = null)
+    IReadOnlyList<RestorePointLeftOutDiskDto>? LeftOutDisks = null,
+    RestorePointFirmwareStateDto? FirmwareState = null)
 {
     /// <summary>In a repository with S3 Object Lock: it cannot be deleted before this; null otherwise.</summary>
     public DateTimeOffset? ImmutableUntilUtc { get; init; }
 }
+
+/// <summary>
+/// The firmware state a VM's restore point holds: its UEFI variables (Secure Boot keys, boot entries) and, with them, its
+/// vTPM, which a restore writes back before the first start. Never the data itself.
+/// </summary>
+/// <param name="Saved">
+/// The restore point holds the UEFI variables; false for older restore points, BIOS VMs, computers, and when the backup
+/// could not read them.
+/// </param>
+/// <param name="Kind">What was saved: "vmware-nvram", "xen-nvram" or "hyperv-vmgs"; null when nothing was.</param>
+/// <param name="SizeBytes">The size of what was saved; 0 when nothing was.</param>
+/// <param name="Encrypted">The platform encrypted what was saved (an encrypted VM home); a restore needs the original key.</param>
+/// <param name="HasVtpm">The VM had a virtual TPM.</param>
+/// <param name="KeyProvider">The key provider of the VM's encryption; null without encryption.</param>
+public sealed record RestorePointFirmwareStateDto(bool Saved, string? Kind, long SizeBytes, bool Encrypted, bool HasVtpm, string? KeyProvider);
 
 /// <summary>A disk of the VM that its restore point does not contain; a restore creates it empty or leaves it out.</summary>
 /// <param name="Bootable">The VM boots from it: without it, the restored VM does not start.</param>

@@ -148,4 +148,13 @@ internal static class ApiMapping
     {
         ImmutableUntilUtc = r.ImmutableUntilUtc,
     };
+
+    /// <summary>
+    /// The firmware state of a VM's or computer's restore point, from the catalog's description of the VM (the summary the
+    /// backup recorded), so the details need no read of the metadata in the repository; null for other restore points.
+    /// </summary>
+    public static RestorePointFirmwareStateDto? FirmwareStateDto(this RestorePointEntity r) =>
+        r.ObjectKind is not (RestorePointObjectKinds.Vm or RestorePointObjectKinds.Computer) || r.Vm is not { } vm ? null
+        : vm.FirmwareState is { } saved ? new RestorePointFirmwareStateDto(true, saved.Kind, saved.SizeBytes, saved.Encrypted, saved.HasVtpm || vm.HasVtpm, saved.KeyProviderId)
+        : new RestorePointFirmwareStateDto(false, null, 0, false, vm.HasVtpm, null);
 }

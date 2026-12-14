@@ -142,6 +142,13 @@ public sealed record VmDescriptor
 
     public bool HasVtpm { get; init; }
 
+    /// <summary>
+    /// The firmware state saved with the restore point, in short; the content itself is in the provider's metadata
+    /// (<see cref="VmMetadataBlob"/>). Null when none was saved: older restore points, BIOS VMs, or a read that failed at
+    /// the backup. The catalog keeps it with the rest of this description, so restore point details need no repository read.
+    /// </summary>
+    public VmFirmwareSummary? FirmwareState { get; init; }
+
     public string? OsName { get; init; }
 
     public IReadOnlyList<VmNic> Nics { get; init => field = value ?? []; } = [];

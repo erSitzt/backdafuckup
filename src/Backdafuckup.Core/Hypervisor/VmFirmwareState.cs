@@ -1,0 +1,71 @@
+using System.Text;
+
+namespace Backdafuckup.Core.Hypervisor;
+
+/// <summary>What the bytes of a <see cref="VmFirmwareState"/> are: which platform file or store.</summary>
+public static class VmFirmwareKinds
+{
+    /// <summary>A vSphere VM's <c>.nvram</c> file (UEFI variables), as the datastore serves it: ciphertext for an encrypted VM home.</summary>
+    public const string VmwareNvram = "vmware-nvram";
+
+    /// <summary>An XCP-ng VM's UEFI variables (<c>VM.NVRAM</c>).</summary>
+    public const string XenNvram = "xen-nvram";
+
+    /// <summary>A Hyper-V VM's guest state file (<c>.vmgs</c>): its UEFI variables and its vTPM.</summary>
+    public const string HyperVVmgs = "hyperv-vmgs";
+}
+
+/// <summary>
+/// A VM's firmware state at backup time (spec 2026-12-14-1553, A): its UEFI variables (the Secure Boot keys PK, KEK, db,
+/// dbx and the boot entries) and, where the platform keeps it there, its vTPM. It is an optional member of the VM
+/// metadata a provider stores (<see cref="VmMetadataBlob"/>), so copy jobs, tape, object storage and repository
+/// encryption carry it unchanged; older restore points have none. A restore writes it back before the VM's first start,
+/// so the copy boots the way the original did. <see cref="Summary"/> is what the restore point's description keeps.
+/// </summary>
+public sealed record VmFirmwareState
+{
+    /// <summary>One of <see cref="VmFirmwareKinds"/>.</summary>
+    public required string Kind { get; init; }
+
+    /// <summary>The file or store as the platform handed it out (base64 in JSON); ciphertext when <see cref="Encrypted"/>.</summary>
+    public required byte[] Content { get; init; }
+
+    /// <summary>The platform encrypted <see cref="Content"/> (vSphere: an encrypted VM home); only the original key opens it.</summary>
+    public bool Encrypted { get; init; }
+
+    /// <summary>The key provider the VM's encryption uses (vSphere: <c>config.keyId.providerId.id</c>); null without encryption.</summary>
+    public string? KeyProviderId { get; init; }
+
+    /// <summary>The key's id at <see cref="KeyProviderId"/> (vSphere: <c>config.keyId.keyId</c>); null without encryption.</summary>
+    public string? KeyId { get; init; }
+
+    /// <summary>
+    /// vSphere, encrypted VM home: the value of the <c>.vmx</c> line <c>encryption.keySafe</c> (the wrapped key), as it
+    /// stands between the quotes, so a restore can write the line back unchanged; null otherwise.
+    /// </summary>
+    public string? VmxEncryptionKeySafe { get; init; }
+
+    /// <summary>vSphere, encrypted VM home: the value of the <c>.vmx</c> line <c>encryption.data</c>, as for <see cref="VmxEncryptionKeySafe"/>.</summary>
+    public string? VmxEncryptionData { get; init; }
+
+    /// <summary>The VM had a virtual TPM.</summary>
+    public bool HasVtpm { get; init; }
+
+    /// <summary>The short form without the content, for the restore point's description (<see cref="VmDescriptor.FirmwareState"/>).</summary>
+    public VmFirmwareSummary Summary() => new(Kind, Content.LongLength, Encrypted, HasVtpm, KeyProviderId);
+
+    /// <summary>Kind, size and flags only: neither the content nor the wrapped key end up in a log.</summary>
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append($"Kind = {Kind}, SizeBytes = {Content.LongLength}, Encrypted = {Encrypted}, HasVtpm = {HasVtpm}, KeyProviderId = {KeyProviderId}");
+        return true;
+    }
+}
+
+/// <summary>What a restore point holds of a VM's firmware state, without the content (<see cref="VmFirmwareState.Summary"/>).</summary>
+/// <param name="Kind">One of <see cref="VmFirmwareKinds"/>.</param>
+/// <param name="SizeBytes">The size of the saved file or store.</param>
+/// <param name="Encrypted">The platform encrypted it (vSphere: an encrypted VM home).</param>
+/// <param name="HasVtpm">The VM had a virtual TPM.</param>
+/// <param name="KeyProviderId">The key provider of the VM's encryption; null without encryption.</param>
+public sealed record VmFirmwareSummary(string Kind, long SizeBytes, bool Encrypted, bool HasVtpm, string? KeyProviderId);

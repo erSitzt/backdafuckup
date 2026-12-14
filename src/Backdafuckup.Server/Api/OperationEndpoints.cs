@@ -777,7 +777,11 @@ public static class OperationEndpoints
             var dto = point.MemoryImageBytes is > 0 && point.DomainController != true
                 ? point.ToDto() with { DomainControllerEvidence = await DomainControllerEvidence.FindAsync(db, point, ct) }
                 : point.ToDto();
-            return Results.Ok(dto with { LeftOutDisks = await LeftOutDisksAsync(point, access, loggers.CreateLogger("Backdafuckup.Server.RestorePoints"), ct) });
+            return Results.Ok(dto with
+            {
+                LeftOutDisks = await LeftOutDisksAsync(point, access, loggers.CreateLogger("Backdafuckup.Server.RestorePoints"), ct),
+                FirmwareState = point.FirmwareStateDto(),
+            });
         });
 
         points.MapPost("/{id:guid}/verify", async (Guid id, bool? full, AppDbContext db, RestorePointAccess access, HttpContext http, CancellationToken ct) =>

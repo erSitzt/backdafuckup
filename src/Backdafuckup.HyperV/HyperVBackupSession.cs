@@ -15,7 +15,11 @@ namespace Backdafuckup.HyperV;
 /// The VM configuration stored with a Hyper-V restore point (<see cref="HyperVArtifactKinds.MetadataFormat"/>): the VM as
 /// its host reported it at the backup, and where it ran.
 /// </summary>
-public sealed record HyperVVmConfig(HyperVVm Vm, string Host, string? Cluster);
+/// <param name="FirmwareState">
+/// The VM's guest state file (<see cref="VmFirmwareKinds.HyperVVmgs"/>: UEFI variables and vTPM); null in restore points
+/// from before it was saved, and when it could not be read.
+/// </param>
+public sealed record HyperVVmConfig(HyperVVm Vm, string Host, string? Cluster, VmFirmwareState? FirmwareState = null);
 
 /// <summary>
 /// One backup of a Hyper-V VM (spec 2026-12-13-2014, C): a recovery checkpoint on the node that owns the VM, its frozen

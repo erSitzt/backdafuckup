@@ -875,6 +875,11 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
 /// <param name="DevicesXml">config.hardware.device as vCenter sent it, for the restore.</param>
 /// <param name="FolderId">The VM folder the VM was in (restore puts it back there by default).</param>
 /// <param name="ResourcePoolId">The VM's resource pool.</param>
+/// <param name="FirmwareState">
+/// The VM's <c>.nvram</c> (<see cref="VmFirmwareKinds.VmwareNvram"/>) with, for an encrypted VM home, its key and the
+/// <c>.vmx</c> encryption lines; null in restore points from before it was saved, and when it could not be read.
+/// </param>
 internal sealed record VSphereConfig(
     string Name, string InstanceUuid, string? BiosUuid, string? GuestId, string? GuestFullName, string? HardwareVersion, string? Firmware, int NumCpu, int? CoresPerSocket,
-    long MemoryMb, string? Annotation, string DevicesXml, string? FolderId = null, string? ResourcePoolId = null, bool? EfiSecureBoot = null);
+    long MemoryMb, string? Annotation, string DevicesXml, string? FolderId = null, string? ResourcePoolId = null, bool? EfiSecureBoot = null,
+    VmFirmwareState? FirmwareState = null);
