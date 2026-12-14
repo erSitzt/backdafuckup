@@ -121,7 +121,7 @@ else
                         else if (OriginalExists)
                         {
                             <span> <b>The VM still exists there.</b> Tick "Replace the existing VM" (it is shut down and renamed "@_point.VmName (replaced …)", or deleted afterwards if chosen),
-                                @(SourceIsVsphere ? "use quick rollback, " : string.Empty)or restore to a new location.</span>
+                                @(RollbackPlatform ? "use quick rollback, " : string.Empty)or restore to a new location.</span>
                         }
                         else
                         {
@@ -143,7 +143,7 @@ else
                         from a @(SourceIsVsphere ? "datastore" : "storage repository (SR)") this backup server serves, and moves it to production storage later while it runs.
                     </MudAlert>
                 }
-                @if (_mode == RestoreModeDto.OriginalLocation && SourceIsVsphere)
+                @if (_mode == RestoreModeDto.OriginalLocation && RollbackPlatform)
                 {
                     <MudCheckBox @bind-Value="_quickRollback" Label="Quick rollback: write back into the existing VM only what changed since the restore point" Class="mt-2"
                                  Disabled="@_point.DomainController" />
@@ -152,6 +152,16 @@ else
                         <MudText Typo="Typo.caption">
                             Not for a domain controller: it would keep its VM generation id, and Active Directory would not notice that it went back in time (USN rollback).
                         </MudText>
+                    }
+                    else if (_quickRollback && SourceIsHyperV)
+                    {
+                        <Hint Manual="restore-vm#quick-rollback-on-hyper-v" Class="mt-2">
+                            The VM is shut down and a safety checkpoint taken; <Term Key="rct">RCT</Term> tells which blocks changed since the restore point (or, without its data,
+                            the disks are compared with the restore point), and only those are written back. If anything fails, the VM goes back to the safety checkpoint.
+                            For damaged storage, restore the VM fully instead.
+                        </Hint>
+                        <MudCheckBox @bind-Value="_keepSafetySnapshot" Label="Keep the safety checkpoint instead of removing it" />
+                        <FieldNote>The checkpoint holds the VM as it was before the rollback.</FieldNote>
                     }
                     else if (_quickRollback)
                     {
@@ -343,7 +353,7 @@ else
                         <tr><td>Location</td><td>@(_mode == RestoreModeDto.OriginalLocation ? $"where it was backed up: {SourceName}" : _pools.FirstOrDefault(p => p.Id == _targetPool)?.DisplayName)@(_mode == RestoreModeDto.AlternateLocation && _host is not null ? $", host {InventoryName(_host)}" : null)</td></tr>
                         @if (QuickRollback)
                         {
-                            <tr><td>Quick rollback</td><td>only the blocks changed since the restore point, under a safety snapshot@(_keepSafetySnapshot ? " that is kept" : null)</td></tr>
+                            <tr><td>Quick rollback</td><td>only the blocks changed since the restore point, under a safety @(SourceIsHyperV ? "checkpoint" : "snapshot")@(_keepSafetySnapshot ? " that is kept" : null)</td></tr>
                         }
                         else
                         {
@@ -496,7 +506,7 @@ else
             }
             else if (!alternate && !QuickRollback && OriginalExists && !_replace)
             {
-                yield return (0, $"{_point.VmName} still exists in {SourceName}: tick 'Replace the existing VM'{(SourceIsVsphere ? ", use quick rollback" : string.Empty)}, or restore to a new location.");
+                yield return (0, $"{_point.VmName} still exists in {SourceName}: tick 'Replace the existing VM'{(RollbackPlatform ? ", use quick rollback" : string.Empty)}, or restore to a new location.");
             }
 
             if (alternate && _targetPool == Guid.Empty)
@@ -537,7 +547,10 @@ else
             : id;
     }
 
-    private bool QuickRollback => _quickRollback && _mode == RestoreModeDto.OriginalLocation && SourceIsVsphere && _point is { DomainController: false };
+    private bool QuickRollback => _quickRollback && _mode == RestoreModeDto.OriginalLocation && RollbackPlatform && _point is { DomainController: false };
+
+    /// <summary>Quick rollback writes into the VM through the platform's change tracking: vSphere (CBT) and Hyper-V (RCT) VMs, not computers.</summary>
+    private bool RollbackPlatform => (SourceIsVsphere || SourceIsHyperV) && !IsComputer;
 
     private static string? Path(InventoryItemDto? item) => item is null ? null : item.Properties.GetValueOrDefault("path") ?? item.Name;
 

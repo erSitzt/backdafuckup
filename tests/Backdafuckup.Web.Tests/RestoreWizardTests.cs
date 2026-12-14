@@ -71,6 +71,34 @@ public sealed class RestoreWizardTests : BunitContext
     }
 
     [Fact]
+    public async Task A_hyperv_vm_is_rolled_back_under_a_safety_checkpoint()
+    {
+        var hostId = Guid.Parse("01a1f31e-0000-7000-8000-0000000000c1");
+        _api.Connections.Add(Connection(hostId, "HyperV", "Lab Hyper-V"));
+        _api.Inventory[hostId] = [Item("Vm", "9a1c0e52-original", "app-hv"), Item("Storage", "csv-1", "C:\\ClusterStorage\\Volume1")];
+        var cut = RenderWizard(p => p with { ConnectionId = hostId, VmNativeId = "9a1c0e52-original", VmName = "app-hv", Disks = [p.Disks[0] with { StorageId = "csv-1", StorageName = "Volume1" }] });
+        cut.WaitForAssertion(() => Assert.Contains("app-hv", cut.Markup, StringComparison.Ordinal));
+        cut.FindAll("input[type=radio]")[0].Click();
+        cut.WaitForAssertion(() => Assert.Contains("app-hv still exists in Lab Hyper-V: tick 'Replace the existing VM', use quick rollback, or restore to a new location.", cut.Markup, StringComparison.Ordinal));
+
+        cut.FindAll("label").First(l => l.TextContent.Contains("Quick rollback", StringComparison.Ordinal)).QuerySelector("input[type=checkbox]")!.Change(true);
+        cut.WaitForAssertion(() => Assert.Contains("The VM is shut down and a safety checkpoint taken;", cut.Markup, StringComparison.Ordinal));
+        Assert.Contains("Keep the safety checkpoint instead of removing it", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("The existing VM keeps its name and identity; only its disks are written back.", cut.Markup, StringComparison.Ordinal);
+        Assert.False(NextButton(cut).HasAttribute("disabled"));
+        for (var step = 0; step < 3; step++)
+        {
+            cut.WaitForAssertion(() => Assert.False(NextButton(cut).HasAttribute("disabled")));
+            NextButton(cut).Click();
+        }
+
+        cut.WaitForAssertion(() => Assert.Contains("under a safety checkpoint", cut.Markup, StringComparison.Ordinal));
+        await cut.InvokeAsync(() => cut.FindAll("button").Single(b => b.TextContent.Trim() == "Restore").Click());
+        cut.WaitForAssertion(() => Assert.NotNull(_api.Posted));
+        Assert.Equal((RestoreModeDto.OriginalLocation, true, false), (_api.Posted!.Mode, _api.Posted.QuickRollback, _api.Posted.KeepSafetySnapshot));
+    }
+
+    [Fact]
     public void Disks_the_restore_point_lacks_are_created_empty_or_left_out_as_chosen()
     {
         var cut = RenderWizard(p => p with { LeftOutDisks = [new RestorePointLeftOutDiskDto("scsi0:1", "Hard disk 2", 50L << 30, false, "Job")] });

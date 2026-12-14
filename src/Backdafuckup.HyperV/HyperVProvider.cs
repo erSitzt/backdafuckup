@@ -25,6 +25,9 @@ public static class HyperVArtifactKinds
     /// <summary>A VM a restore created (native id: its id; reference: the host agent's proxy id).</summary>
     public const string RestoredVm = "hyperv-restored-vm";
 
+    /// <summary>The safety checkpoint of a quick rollback (native id: its id; reference: the VM id).</summary>
+    public const string RollbackCheckpoint = "hyperv-rollback-checkpoint";
+
     /// <summary>The format of the VM configuration stored with a restore point (<see cref="HyperVVmConfig"/>).</summary>
     public const string MetadataFormat = "hyperv-vm-v1";
 

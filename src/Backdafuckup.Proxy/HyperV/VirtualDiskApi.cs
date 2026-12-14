@@ -14,6 +14,12 @@ public interface IVirtualDiskApi
 
     /// <summary>The ranges changed since <paramref name="rctId"/>; <see cref="HyperVChanges.NoData"/> when the id is unknown to the file's tracking.</summary>
     HyperVChanges QueryChanges(string path, string rctId, long length);
+
+    /// <summary>
+    /// Turns change tracking of a file no VM uses off and on (<c>SetVirtualDiskInformation</c>, CHANGE_TRACKING_STATE) and
+    /// answers the new most recent RCT id: ids from before are refused afterwards.
+    /// </summary>
+    string? ResetTracking(string path);
 }
 
 /// <summary>
@@ -30,6 +36,7 @@ public sealed class VirtualDiskApi : IVirtualDiskApi
     private const uint ErrorSharingViolation = 32;
     private const uint AccessGetInfo = 0x00080000;
     private const int InfoChangeTrackingState = 15;
+    private const int SetInfoChangeTrackingState = 6;
 
     public (bool Enabled, string? MostRecentId) TrackingState(string path)
     {
@@ -92,6 +99,52 @@ public sealed class VirtualDiskApi : IVirtualDiskApi
         }
 
         return new HyperVChanges(ranges, NoData: false);
+    }
+
+    public string? ResetTracking(string path)
+    {
+        // Spike 2026-12-14 (VM off): off and on gives the file a new tracking GUID; the parent of a merged differencing file takes the child's.
+        using (var handle = OpenWritableV2(path))
+        {
+            var info = Marshal.AllocHGlobal(16);
+            try
+            {
+                foreach (var enabled in new[] { false, true })
+                {
+                    // SET_VIRTUAL_DISK_INFO: Version (4), padding (4), ChangeTrackingEnabled (BOOL) in the union at 8.
+                    Marshal.Copy(new byte[16], 0, info, 16);
+                    Marshal.WriteInt32(info, 0, SetInfoChangeTrackingState);
+                    Marshal.WriteInt32(info, 8, enabled ? 1 : 0);
+                    var result = SetVirtualDiskInformation(handle, info);
+                    if (result != 0)
+                    {
+                        throw new Win32Exception((int)result, $"SetVirtualDiskInformation({path}, change tracking {(enabled ? "on" : "off")}) failed: {result}");
+                    }
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(info);
+            }
+        }
+
+        return TrackingState(path).MostRecentId;
+    }
+
+    /// <summary>OPEN_VIRTUAL_DISK_VERSION_2, writable, access mask NONE: only for a file no VM has open.</summary>
+    private static SafeFileHandle OpenWritableV2(string path)
+    {
+        var type = default(VirtualStorageType);
+        var parameters = new byte[64];
+        BitConverter.TryWriteBytes(parameters.AsSpan(0), 2);
+        var result = OpenVirtualDisk(ref type, path, 0, 0, parameters, out var handle);
+        if (result != 0)
+        {
+            handle.Dispose();
+            throw new Win32Exception((int)result, $"OpenVirtualDisk({path}, writable) failed: {result}");
+        }
+
+        return handle;
     }
 
     /// <summary>GET_INFO access; a disk the VM has open (sharing violation) through version 2 with GetInfoOnly.</summary>
@@ -161,4 +214,8 @@ public sealed class VirtualDiskApi : IVirtualDiskApi
     [DllImport("virtdisk.dll", CharSet = CharSet.Unicode)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern uint GetVirtualDiskInformation(SafeFileHandle handle, ref uint size, IntPtr info, out uint used);
+
+    [DllImport("virtdisk.dll", CharSet = CharSet.Unicode)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern uint SetVirtualDiskInformation(SafeFileHandle handle, IntPtr info);
 }

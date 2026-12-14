@@ -17,7 +17,7 @@ namespace Backdafuckup.HyperV;
 /// without <see cref="CompleteAsync"/> removes only what this restore created: its VM and its disk files, and gives a
 /// replaced original its name back.
 /// </summary>
-internal sealed class HyperVRestoreSession : IVmRestoreSession
+internal sealed partial class HyperVRestoreSession : IVmRestoreSession
 {
     private readonly HyperVHypervisorSession _owner;
     private readonly VmRestorePlan _plan;
@@ -63,16 +63,16 @@ internal sealed class HyperVRestoreSession : IVmRestoreSession
             return new RestoreValidation(errors, warnings);
         }
 
+        if (_plan.QuickRollback)
+        {
+            return await ValidateRollbackAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         if (_plan.Machine is { } machine)
         {
             var (machineErrors, machineWarnings) = HyperVMachineConfig.Check(machine);
             errors.AddRange(machineErrors);
             warnings.AddRange(machineWarnings);
-        }
-
-        if (_plan.QuickRollback)
-        {
-            errors.Add("A quick rollback of Hyper-V VMs is not available yet: restore the whole VM.");
         }
 
         if (_plan.Resume)
@@ -163,6 +163,10 @@ internal sealed class HyperVRestoreSession : IVmRestoreSession
     public async Task<IDiskWriter> CreateDiskAsync(RestoreDiskTarget target, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(target);
+        if (_plan.QuickRollback)
+        {
+            return await RollbackDiskAsync(target, cancellationToken).ConfigureAwait(false);
+        }
         var (agent, path, artifact) = await CreateFileAsync(target, cancellationToken).ConfigureAwait(false);
         IProxyDisk? file = null;
         try
@@ -188,6 +192,10 @@ internal sealed class HyperVRestoreSession : IVmRestoreSession
     public async Task<string> CreateEmptyDiskAsync(RestoreDiskTarget target, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(target);
+        if (_plan.QuickRollback)
+        {
+            return await LeaveDiskAsync(target, cancellationToken).ConfigureAwait(false);
+        }
         var (agent, path, artifact) = await CreateFileAsync(target, cancellationToken).ConfigureAwait(false);
         try
         {
@@ -207,6 +215,10 @@ internal sealed class HyperVRestoreSession : IVmRestoreSession
     public async Task<RestoredVm> CreateVmAsync(IReadOnlyDictionary<string, string> sourceToNewDiskId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(sourceToNewDiskId);
+        if (_plan.QuickRollback)
+        {
+            return await FinishRollbackAsync(cancellationToken).ConfigureAwait(false);
+        }
         var config = Config;
         var topology = _owner.Topology();
         var target = Target(topology, out var problem) ?? throw new InvalidOperationException(problem);
@@ -286,6 +298,11 @@ internal sealed class HyperVRestoreSession : IVmRestoreSession
 
     public async Task<RestoredVm> CompleteAsync(CancellationToken cancellationToken)
     {
+        if (_plan.QuickRollback)
+        {
+            return await CompleteRollbackAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         var id = _vmId ?? throw new InvalidOperationException("CreateVmAsync must be called first.");
         var target = _target!;
         if (_replaced is { } replaced && _plan.DeleteReplaced)
@@ -333,6 +350,17 @@ internal sealed class HyperVRestoreSession : IVmRestoreSession
 
     public async ValueTask DisposeAsync()
     {
+        if (_plan.QuickRollback)
+        {
+            if (!_completed)
+            {
+                await UndoRollbackAsync().ConfigureAwait(false);
+            }
+
+            _lock.Dispose();
+            return;
+        }
+
         if (!_completed && (_created.Count > 0 || _vmId is not null || _replaced is not null))
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(10));

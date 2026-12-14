@@ -2,7 +2,7 @@
 audience: [restore-operator]
 group: restore
 order: 60
-translated-from: cbe7394197f7
+translated-from: 19e039139b0d
 ---
 # Active Directory
 
@@ -193,8 +193,8 @@ diese Punkte:
   `xe vm-param-get uuid=<vm> param-name=generation_id`.
 - Eine Kopie neben dem Original hat denselben Namen, dieselben Adressen und dasselbe Computerkonto. Verbinden Sie sie
   nur mit einem isolierten Netzwerk; der Assistent und die Session warnen, wenn sie eingeschaltet wird.
-- Nicht für Domain Controller: schnelles Zurücksetzen unter vSphere und Fortsetzen mit Arbeitsspeicher. Beides ließe
-  den Domain Controller in der Zeit zurückgehen, ohne dass Active Directory es bemerkt.
+- Nicht für Domain Controller: schnelles Zurücksetzen (vSphere und Hyper-V) und Fortsetzen mit Arbeitsspeicher. Beides
+  ließe den Domain Controller in der Zeit zurückgehen, ohne dass Active Directory es bemerkt.
 
 Was backdafuckup nicht übernimmt:
 - Einen autoritativen Restore, zum Beispiel einer gelöschten OU mit allem darunter auf allen Domain Controllern. Machen

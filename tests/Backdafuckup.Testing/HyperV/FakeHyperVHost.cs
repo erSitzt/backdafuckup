@@ -343,6 +343,125 @@ public sealed class FakeHyperVHost : IHyperVHost
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// A standard checkpoint of a VM that is off: each disk's content goes into a frozen VHDX (change tracking can be asked
+    /// on it) and the VM goes on with a copy of it, the file the rollback writes into. The disk's content follows that file
+    /// when its change tracking is reset (the last step of a rollback); applying the checkpoint drops the copy.
+    /// </summary>
+    public Task<HyperVCheckpoint> SafetyCheckpointAsync(string vmId, string name, CancellationToken cancellationToken)
+    {
+        Fail(HyperVOps.SafetyCheckpoint);
+        Calls.Enqueue($"safety-checkpoint {vmId}");
+        lock (_gate)
+        {
+            var vm = Owned(vmId);
+            if (vm.State != "off")
+            {
+                throw new InvalidOperationException($"{vm.Name} is {vm.State}: the safety checkpoint is taken only when it is off.");
+            }
+
+            var snapshotId = Guid.NewGuid().ToString("D");
+            var disks = new List<HyperVFrozenDisk>();
+            foreach (var disk in vm.Disks)
+            {
+                disk.Generation++;
+                var frozen = Path.Combine(vm.Folder, $"{Path.GetFileNameWithoutExtension(disk.Path)}_{disk.Generation:x8}.frozen.vhdx");
+                disk.WriteVhdx(frozen);
+                disk.Frozen[frozen] = disk.Generation;
+                var current = Path.Combine(vm.Folder, $"{Path.GetFileNameWithoutExtension(disk.Path)}_{snapshotId}.avhdx");
+                File.Copy(frozen, current);
+                disk.Current = current;
+                disks.Add(new HyperVFrozenDisk(disk.Key, [frozen], disk.Size, disk.DiskId.ToString("D"), false, null) { Current = current });
+            }
+
+            vm.Checkpoints[snapshotId] = name;
+            _snapshots[snapshotId] = new FakeSnapshot(snapshotId, vm, name, disks);
+            return Task.FromResult(new HyperVCheckpoint(snapshotId, 2, null, disks));
+        }
+    }
+
+    public Task ApplyCheckpointAsync(string vmId, string snapshotId, CancellationToken cancellationToken)
+    {
+        Fail(HyperVOps.ApplyCheckpoint);
+        Calls.Enqueue($"apply-checkpoint {vmId}");
+        lock (_gate)
+        {
+            var vm = Owned(vmId);
+            if (!_snapshots.TryRemove(snapshotId, out var snapshot) || !vm.Checkpoints.TryRemove(snapshotId, out _))
+            {
+                throw new InvalidOperationException($"{vm.Name} has no checkpoint {snapshotId} (any more).");
+            }
+
+            // The disks keep the content they had at the checkpoint; what was written into the files after it is gone.
+            vm.State = "off";
+            foreach (var disk in vm.Disks)
+            {
+                DropCurrent(disk);
+            }
+
+            DropFrozen(snapshot);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> RemoveCheckpointAsync(string vmId, string snapshotId, CancellationToken cancellationToken)
+    {
+        Fail(HyperVOps.RemoveCheckpoint);
+        Calls.Enqueue($"remove-checkpoint {vmId}");
+        lock (_gate)
+        {
+            var vm = Owned(vmId);
+            if (_snapshots.TryRemove(snapshotId, out var snapshot) && vm.Checkpoints.TryRemove(snapshotId, out _))
+            {
+                foreach (var disk in vm.Disks)
+                {
+                    DropCurrent(disk);
+                }
+
+                DropFrozen(snapshot);
+            }
+        }
+
+        return Task.FromResult(false);
+    }
+
+    /// <summary>New change tracking (ids from before are refused); the disk takes the content of its file after a safety checkpoint.</summary>
+    public async Task ResetTrackingAsync(string vmId, string path, CancellationToken cancellationToken)
+    {
+        Fail(HyperVOps.ResetTracking);
+        Calls.Enqueue($"reset-tracking {Path.GetFileName(path)}");
+        FakeVmDisk disk;
+        lock (_gate)
+        {
+            var vm = Owned(vmId);
+            if (vm.State != "off")
+            {
+                throw new InvalidOperationException($"{vm.Name} is {vm.State}; the change tracking of its disks is reset only while it is off.");
+            }
+
+            disk = vm.Disks.FirstOrDefault(d => d.Current == path || d.Path == path) ?? throw new InvalidOperationException($"{path} is not a disk file of {vm.Name}.");
+        }
+
+        await using var chain = await VhdxChain.OpenFilesAsync(path, cancellationToken).ConfigureAwait(false);
+        var content = new byte[chain.Capacity];
+        await chain.ReadAsync(0, content, cancellationToken).ConfigureAwait(false);
+        lock (_gate)
+        {
+            disk.Replace(content);
+            disk.ResetTracking();
+        }
+    }
+
+    private static void DropCurrent(FakeVmDisk disk)
+    {
+        if (disk.Current is { } current)
+        {
+            File.Delete(current);
+            disk.Current = null;
+        }
+    }
+
     private FakeVm Owned(string vmId)
     {
         var vm = Vm(vmId);
@@ -410,6 +529,9 @@ public sealed class FakeVm(string id, string name, string folder)
 
     public ConcurrentDictionary<string, FakeReferencePoint> ReferencePoints { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Standard checkpoints (a rollback's safety checkpoint) by id → name.</summary>
+    public ConcurrentDictionary<string, string> Checkpoints { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     public FakeVmDisk Disk(string key) => Disks.First(d => d.Key == key);
 
     internal HyperVVm Describe(bool clustered) => new(
@@ -447,7 +569,36 @@ public sealed class FakeVmDisk(string key, int controller, int location, long si
     /// <summary>Frozen files of open checkpoints → the generation they froze.</summary>
     public Dictionary<string, long> Frozen { get; } = new(StringComparer.Ordinal);
 
-    public string RctId(long generation) => $"rctX:{DiskId.ToString("D").Replace('-', ':')}:{generation:x8}";
+    /// <summary>The GUID of the disk's change tracking; a new one after a reset, which refuses the ids from before.</summary>
+    public Guid TrackingId { get; private set; } = diskId;
+
+    /// <summary>The file the VM writes to under a safety checkpoint, or null.</summary>
+    public string? Current { get; set; }
+
+    public string RctId(long generation) => $"rctX:{TrackingId.ToString("D").Replace('-', ':')}:{generation:x8}";
+
+    /// <summary>Change tracking turned off and on: a new GUID, and nothing known from before.</summary>
+    public void ResetTracking()
+    {
+        TrackingId = Guid.NewGuid();
+        ForgottenBefore = Generation;
+    }
+
+    /// <summary>The disk holds <paramref name="content"/> now (written past change tracking).</summary>
+    public void Replace(byte[] content)
+    {
+        _chunks.Clear();
+        for (long offset = 0; offset < content.LongLength; offset += Chunk)
+        {
+            var piece = content.AsSpan((int)offset, (int)Math.Min(Chunk, content.LongLength - offset));
+            if (piece.ContainsAnyExcept((byte)0))
+            {
+                var chunk = new byte[Chunk];
+                piece.CopyTo(chunk);
+                _chunks[offset / Chunk] = chunk;
+            }
+        }
+    }
 
     public bool TryParse(string rctId, out long generation)
     {

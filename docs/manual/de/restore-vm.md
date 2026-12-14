@@ -2,7 +2,7 @@
 audience: [restore-operator]
 group: restore
 order: 20
-translated-from: 94f81663d3bf
+translated-from: d24d082e54d9
 ---
 # Eine ganze VM wiederherstellen
 
@@ -132,6 +132,39 @@ Datenträger vollständig liest.
 > [!WARNING]
 > Für Domain Controller wird das schnelle Zurücksetzen nicht angeboten: Active Directory würde nicht bemerken, dass der
 > Domain Controller in der Zeit zurückgegangen ist. Stellen Sie ihn stattdessen vollständig wieder her.
+
+## Schnelles Zurücksetzen unter Hyper-V {#quick-rollback-on-hyper-v}
+
+Für eine Hyper-V-VM, die noch existiert, funktioniert das schnelle Zurücksetzen wie unter vSphere: Nur was sich seit dem
+Restore-Point geändert hat, wird in dieselbe VM zurückgeschrieben.
+
+1. Wählen Sie im Schritt **Mode** **Restore to the original location**.
+2. Haken Sie **Quick rollback: write back into the existing VM only what changed since the restore point** an.
+3. Haken Sie optional **Keep the safety checkpoint instead of removing it** an.
+4. Wählen Sie **Next**, bis Sie die **Summary** erreichen.
+5. Wählen Sie **Restore**.
+
+Die VM wird heruntergefahren (ausgeschaltet, wenn sie sich nicht herunterfahren lässt) und ein Standard-Prüfpunkt namens
+`backdafuckup rollback safety checkpoint` wird erstellt. [RCT](glossary.md#rct) sagt, welche Bereiche sich seit dem
+Restore-Point geändert haben, und nur diese werden aus dem Restore-Point in die Dateien geschrieben, die die VM nach dem
+Prüfpunkt nutzt.
+
+Gibt es seit dem Restore-Point keine Änderungsdaten, werden die Datenträger stattdessen mit ihm verglichen, und nur was
+abweicht, wird geschrieben. Das ist nach einem früheren schnellen Zurücksetzen der Fall oder wenn die
+Änderungsverfolgung der VM zurückgesetzt wurde. Die Datenträger werden dann einmal auf dem Host gelesen, es dauert also
+länger.
+
+Danach wird die Änderungsverfolgung zurückgesetzt, sodass das nächste Backup die Datenträger vollständig liest. Dann
+wird der Sicherheits-Prüfpunkt entfernt: Hyper-V führt das Zurücksetzen in die Datenträger zusammen. Lief die VM vorher,
+wird sie wieder gestartet.
+
+Schlägt vorher etwas fehl, wird der Sicherheits-Prüfpunkt angewendet: Die VM ist wie vor dem Zurücksetzen und bleibt
+ausgeschaltet.
+
+Das schnelle Zurücksetzen braucht die VM mit denselben VHDX-Datenträgern in derselben Größe. Prüfpunkte, die die VM
+schon hatte, bleiben; ein gespeicherter Zustand wird verworfen. Behalten Sie den Sicherheits-Prüfpunkt, löschen Sie ihn
+im Hyper-V-Manager, sobald Sie ihn nicht mehr brauchen: Bis dahin läuft die VM auf ihm. Wie unter vSphere wird das
+schnelle Zurücksetzen für Domain Controller nicht angeboten.
 
 ## Eine VM mit ihrem Arbeitsspeicher fortsetzen {#resume-a-vm-with-its-memory}
 

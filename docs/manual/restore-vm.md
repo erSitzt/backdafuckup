@@ -125,6 +125,34 @@ Afterwards change tracking is reset, so the next backup reads the disks complete
 > Quick rollback is not offered for domain controllers: Active Directory would not notice that the domain controller
 > went back in time. Restore it fully instead.
 
+## Quick rollback on Hyper-V
+
+For a Hyper-V VM that still exists, quick rollback works as on vSphere: only what changed since the restore point is
+written back, into the same VM.
+
+1. In the step **Mode**, select **Restore to the original location**.
+2. Tick **Quick rollback: write back into the existing VM only what changed since the restore point**.
+3. Optionally tick **Keep the safety checkpoint instead of removing it**.
+4. Select **Next** until you reach the **Summary**.
+5. Select **Restore**.
+
+The VM is shut down (turned off if it does not shut down) and a standard checkpoint named
+`backdafuckup rollback safety checkpoint` is taken. [RCT](glossary.md#rct) tells which areas changed since the restore
+point, and only these are written from the restore point into the files the VM uses after the checkpoint.
+
+Without change data since the restore point, the disks are compared with it instead, and only what differs is written.
+That is the case after an earlier quick rollback, or when the VM's change tracking was reset. The disks are then read
+once on the host, so it takes longer.
+
+Afterwards change tracking is reset, so the next backup reads the disks completely. Then the safety checkpoint is
+removed: Hyper-V merges the rollback into the disks. The VM is started again if it was running.
+
+If anything fails before, the safety checkpoint is applied: the VM is as it was before the rollback, and it stays off.
+
+Quick rollback needs the VM with the same VHDX disks of the same size. Checkpoints the VM already had stay; a saved state
+is discarded. If you keep the safety checkpoint, delete it in Hyper-V Manager once you no longer need it: until then the
+VM runs on it. As on vSphere, quick rollback is not offered for domain controllers.
+
 ## Resume a VM with its memory
 
 XCP-ng restore points with the chip **RAM** hold the VM's memory as well. The VM can then continue where it was at the

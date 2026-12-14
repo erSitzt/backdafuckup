@@ -290,6 +290,69 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
         }
         """;
 
+    /// <summary>
+    /// The safety checkpoint of a quick rollback: a standard checkpoint of a VM that is off. Its frozen files are the parents
+    /// of the files the VM uses afterwards, which the rollback writes into; a mismatch removes it again.
+    /// </summary>
+    internal const string SafetyCheckpointScript = """
+        Import-Module Hyper-V
+        $vm = Get-VM -Id $VmId -ErrorAction SilentlyContinue
+        if (-not $vm) { throw "No VM $VmId on $env:COMPUTERNAME." }
+        if ([string]$vm.State -ne 'Off') { throw "$($vm.Name) is $($vm.State): the safety checkpoint is taken only when it is off." }
+        $snap = Checkpoint-VM -VM $vm -SnapshotName $Name -Passthru
+        $frozen = @($snap.HardDrives | Where-Object { $_.Path } | ForEach-Object { $_.Path })
+        $disks = @(Get-VMHardDiskDrive -VM $vm | Where-Object { $null -eq $_.DiskNumber -and $_.Path } | ForEach-Object {
+            $current = $_.Path
+            $parent = (Get-VHD -Path $current).ParentPath
+            if ($parent -and $frozen -contains $parent) {
+                $chain = @(); $p = $parent
+                while ($p) { $chain += $p; $p = (Get-VHD -Path $p).ParentPath }
+                $top = Get-VHD -Path $parent
+                @{ Key = "$(([string]$_.ControllerType).ToLowerInvariant())$($_.ControllerNumber):$($_.ControllerLocation)"; Chain = $chain; VirtualSize = [long]$top.Size
+                   DiskId = [string]$top.DiskIdentifier; Current = $current }
+            }
+        })
+        if ($disks.Count -ne $frozen.Count) {
+            Remove-VMSnapshot -VMSnapshot $snap
+            throw "The safety checkpoint of $($vm.Name) froze $($frozen -join ', '), but only $($disks.Count) of them are the parents of the VM's disks now; it was removed again."
+        }
+        ConvertTo-Json -Depth 6 -Compress -InputObject @{ SnapshotId = $snap.Id.ToString(); Consistency = 2; Warning = $null; Named = $true; Disks = $disks }
+        """;
+
+    /// <summary>
+    /// Applies (<c>$Apply</c>) and removes a checkpoint of a VM, or only removes it, and waits up to an hour for the merge of
+    /// the files written after it; answers "pending" when it still runs.
+    /// </summary>
+    internal const string EndCheckpointScript = """
+        Import-Module Hyper-V
+        $vm = Get-VM -Id $VmId -ErrorAction SilentlyContinue
+        if (-not $vm) { throw "No VM $VmId on $env:COMPUTERNAME." }
+        $snap = Get-VMSnapshot -VM $vm | Where-Object { $_.Id.ToString() -eq $SnapshotId } | Select-Object -First 1
+        if (-not $snap) { if ($Apply) { throw "$($vm.Name) has no checkpoint $SnapshotId (any more)." }; return 'done' }
+        if ($Apply) {
+            if ([string]$vm.State -ne 'Off') { Stop-VM -VM $vm -TurnOff -Force }
+            Restore-VMSnapshot -VMSnapshot $snap -Confirm:$false
+        }
+        $after = @(Get-VMHardDiskDrive -VM $vm | Where-Object { $null -eq $_.DiskNumber -and $_.Path } | ForEach-Object { $_.Path })
+        Remove-VMSnapshot -VMSnapshot $snap
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        while ($watch.Elapsed.TotalSeconds -lt 3600) {
+            $now = @(Get-VMHardDiskDrive -VM $vm | Where-Object { $null -eq $_.DiskNumber -and $_.Path } | ForEach-Object { $_.Path })
+            if (@($after | Where-Object { $now -contains $_ -or (Test-Path -LiteralPath $_) }).Count -eq 0) { return 'done' }
+            Start-Sleep -Seconds 1
+        }
+        'pending'
+        """;
+
+    /// <summary>Refuses unless the VM is off and the file is one of its disks: a write-capable open of a disk a running VM uses stopped the lab host (spike H1).</summary>
+    internal const string OffDiskScript = """
+        Import-Module Hyper-V
+        $vm = Get-VM -Id $VmId -ErrorAction SilentlyContinue
+        if (-not $vm) { throw "No VM $VmId on $env:COMPUTERNAME." }
+        if ([string]$vm.State -ne 'Off') { throw "$($vm.Name) is $($vm.State); the change tracking of its disks is reset only while it is off." }
+        if (-not (@(Get-VMHardDiskDrive -VM $vm | ForEach-Object { $_.Path }) -contains $Path)) { throw "$Path is not a disk file of $($vm.Name)." }
+        """;
+
     public async Task<HyperVHostFacts> FactsAsync(CancellationToken cancellationToken)
     {
         if (Interlocked.Exchange(ref _prepared, 1) == 0)
@@ -373,6 +436,28 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
     public Task RenameVmAsync(string vmId, string name, CancellationToken cancellationToken) =>
         RunAsync($"$VmId = {PowerShell.Quote(vmId)}; $Name = {PowerShell.Quote(name)}\n" + RenameScript, cancellationToken);
 
+    public async Task<HyperVCheckpoint> SafetyCheckpointAsync(string vmId, string name, CancellationToken cancellationToken)
+    {
+        var reply = Parse<CheckpointReply>(await RunAsync($"$VmId = {PowerShell.Quote(vmId)}; $Name = {PowerShell.Quote(name)}\n" + SafetyCheckpointScript, cancellationToken)
+            .ConfigureAwait(false));
+        return new HyperVCheckpoint(reply.SnapshotId, reply.Consistency, null,
+            [.. reply.Disks.Select(d => new HyperVFrozenDisk(d.Key, d.Chain, d.VirtualSize, NormalizeGuid(d.DiskId) ?? string.Empty, false, null) { Current = d.Current })]);
+    }
+
+    public Task ApplyCheckpointAsync(string vmId, string snapshotId, CancellationToken cancellationToken) =>
+        RunAsync($"$VmId = {PowerShell.Quote(vmId)}; $SnapshotId = {PowerShell.Quote(snapshotId)}; $Apply = $true\n" + EndCheckpointScript, cancellationToken);
+
+    public async Task<bool> RemoveCheckpointAsync(string vmId, string snapshotId, CancellationToken cancellationToken) =>
+        (await RunAsync($"$VmId = {PowerShell.Quote(vmId)}; $SnapshotId = {PowerShell.Quote(snapshotId)}; $Apply = $false\n" + EndCheckpointScript, cancellationToken)
+            .ConfigureAwait(false)).Trim() == "pending";
+
+    public async Task ResetTrackingAsync(string vmId, string path, CancellationToken cancellationToken)
+    {
+        await RunAsync($"$VmId = {PowerShell.Quote(vmId)}; $Path = {PowerShell.Quote(path)}\n" + OffDiskScript, cancellationToken).ConfigureAwait(false);
+        var id = await Task.Run(() => virtualDisks.ResetTracking(path), cancellationToken).ConfigureAwait(false);
+        log($"Hyper-V: change tracking of {path} reset; its RCT id is now {id}.");
+    }
+
     /// <summary>The RCT state of a frozen file; a disk without change tracking (configuration version below 6.2) is read in full each time.</summary>
     private (bool Tracking, string? RctId) Tracking(string path)
     {
@@ -434,5 +519,5 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
 
     private sealed record CheckpointReply(string SnapshotId, int Consistency, string? Warning, bool Named, List<FrozenReply> Disks);
 
-    private sealed record FrozenReply(string Key, List<string> Chain, long VirtualSize, string? DiskId);
+    private sealed record FrozenReply(string Key, List<string> Chain, long VirtualSize, string? DiskId, string? Current = null);
 }

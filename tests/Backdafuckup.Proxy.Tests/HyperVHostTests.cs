@@ -49,6 +49,14 @@ public sealed class HyperVHostTests
             Queries.Add($"{path} {rctId} {length}");
             return new HyperVChanges([new HyperVRange(0, 4096)], NoData: false);
         }
+
+        public List<string> Resets { get; } = [];
+
+        public string ResetTracking(string path)
+        {
+            Resets.Add(path);
+            return "rctX:9f2c:00000001";
+        }
     }
 
     [Fact]
@@ -216,12 +224,12 @@ public sealed class HyperVHostTests
         var folder = Directory.CreateTempSubdirectory("hv-open-").FullName;
         try
         {
-            await Assert.ThrowsAsync<InvalidOperationException>(() => VhdxDevices.OpenAsync(Path.Combine(folder, "boot.ini"), null, Ct));
-            await Assert.ThrowsAsync<InvalidOperationException>(() => VhdxDevices.OpenAsync("relative.vhdx", null, Ct));
-            await Assert.ThrowsAsync<InvalidOperationException>(() => VhdxDevices.OpenAsync(Path.Combine(folder, "new.avhdx"), new VhdxCreateRequest(1 << 20, Guid.NewGuid()), Ct));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => VhdxDevices.OpenAsync(Path.Combine(folder, "boot.ini"), null, false, Ct));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => VhdxDevices.OpenAsync("relative.vhdx", null, false, Ct));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => VhdxDevices.OpenAsync(Path.Combine(folder, "new.avhdx"), new VhdxCreateRequest(1 << 20, Guid.NewGuid()), false, Ct));
 
             var path = Path.Combine(folder, "sub", "new.vhdx");
-            using (var device = await VhdxDevices.OpenAsync(path, new VhdxCreateRequest(8 << 20, Guid.NewGuid()), Ct))
+            using (var device = await VhdxDevices.OpenAsync(path, new VhdxCreateRequest(8 << 20, Guid.NewGuid()), false, Ct))
             {
                 Assert.False(device.ReadOnly);
                 await device.WriteZeroesAsync(0, 3 << 20, Ct);
@@ -229,16 +237,61 @@ public sealed class HyperVHostTests
                 await ((ICompletingDevice)device).CompleteAsync(Ct);
             }
 
-            await Assert.ThrowsAsync<IOException>(() => VhdxDevices.OpenAsync(path, new VhdxCreateRequest(8 << 20, Guid.NewGuid()), Ct));
-            using var reader = await VhdxDevices.OpenAsync(path, null, Ct);
+            await Assert.ThrowsAsync<IOException>(() => VhdxDevices.OpenAsync(path, new VhdxCreateRequest(8 << 20, Guid.NewGuid()), false, Ct));
+
+            // In place (a quick rollback): writes go into the file as it is, zeros as data; nothing is read through it.
+            using (var update = await VhdxDevices.OpenAsync(path, null, true, Ct))
+            {
+                Assert.False(update.ReadOnly);
+                await update.WriteAsync(6 << 20, new byte[512].AsMemory(), Ct);
+                await update.WriteAsync(4 << 20, Enumerable.Repeat((byte)9, 512).ToArray().AsMemory(), Ct);
+                await update.WriteZeroesAsync(4 << 20, 512, Ct);
+                await update.WriteAsync(5 << 20, Enumerable.Repeat((byte)7, 512).ToArray().AsMemory(), Ct);
+                await Assert.ThrowsAsync<InvalidOperationException>(() => update.ReadAsync(0, new byte[512], Ct).AsTask());
+                await ((ICompletingDevice)update).CompleteAsync(Ct);
+            }
+
+            using var reader = await VhdxDevices.OpenAsync(path, null, false, Ct);
             Assert.True(reader.ReadOnly);
             var back = new byte[4];
             await reader.ReadAsync(4 << 20, back, Ct);
-            Assert.Equal(new byte[] { 1, 2, 3, 4 }, back);
+            Assert.Equal(new byte[4], back);
+            await reader.ReadAsync(5 << 20, back, Ct);
+            Assert.Equal(new byte[] { 7, 7, 7, 7 }, back);
         }
         finally
         {
             Directory.Delete(folder, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task A_safety_checkpoint_names_the_files_the_vm_goes_on_with_and_tracking_is_reset_only_on_a_disk_of_the_vm()
+    {
+        var shell = new FakePowerShell()
+            .On("Checkpoint-VM", """{"SnapshotId":"5c1e7a90-0d2b-4c55-9b0e-2f7a3c1d4e01","Consistency":2,"Warning":null,"Named":true,"Disks":[{"Key":"scsi0:0","Chain":["D:\\vm\\app.vhdx"],"VirtualSize":1073741824,"DiskId":"{6B4D0C2A-1111-4C3E-9C55-0A1B2C3D4E5F}","Current":"D:\\vm\\app_5C1E7A90-0D2B-4C55-9B0E-2F7A3C1D4E01.avhdx"}]}""")
+            .On("$Apply = $false", "pending");
+        var disks = new FakeVirtualDisks();
+        var log = new List<string>();
+        var host = new WindowsHyperVHost(shell.Runner, disks, log.Add);
+
+        var checkpoint = await host.SafetyCheckpointAsync("vm-1", "backdafuckup rollback safety checkpoint", Ct);
+        var disk = Assert.Single(checkpoint.Disks);
+        Assert.Equal(("5c1e7a90-0d2b-4c55-9b0e-2f7a3c1d4e01", @"D:\vm\app.vhdx", "6b4d0c2a-1111-4c3e-9c55-0a1b2c3d4e5f"), (checkpoint.SnapshotId, disk.Chain[0], disk.DiskId));
+        Assert.Equal(@"D:\vm\app_5C1E7A90-0D2B-4C55-9B0E-2F7A3C1D4E01.avhdx", disk.Current);
+        Assert.Contains("$Name = 'backdafuckup rollback safety checkpoint'", shell.Scripts[^1], StringComparison.Ordinal);
+
+        // Removing waits for the merge; "pending" means Hyper-V still merges in the background.
+        Assert.True(await host.RemoveCheckpointAsync("vm-1", checkpoint.SnapshotId, Ct));
+
+        // The reset runs only after the script confirmed the VM is off and the file is one of its disks.
+        await host.ResetTrackingAsync("vm-1", disk.Current!, Ct);
+        Assert.Contains("$Path = 'D:\\vm\\app_5C1E7A90-0D2B-4C55-9B0E-2F7A3C1D4E01.avhdx'", shell.Scripts[^1], StringComparison.Ordinal);
+        Assert.Equal([disk.Current!], disks.Resets);
+        Assert.Contains(log, l => l.Contains("its RCT id is now rctX:9f2c:00000001", StringComparison.Ordinal));
+
+        shell.Rules.Insert(0, ("$Path = 'D:\\other.vhdx'", 1, "D:\\other.vhdx is not a disk of app."));
+        await Assert.ThrowsAnyAsync<Exception>(() => host.ResetTrackingAsync("vm-1", @"D:\other.vhdx", Ct));
+        Assert.Single(disks.Resets);
     }
 }

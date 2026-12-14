@@ -506,14 +506,15 @@ public sealed class ProxyAgentClient(
         }
 
         var path = command.Path ?? throw new InvalidOperationException("open without a path");
-        var opened = await HyperV.VhdxDevices.OpenAsync(path, command.Create, cancellationToken).ConfigureAwait(false);
+        var update = command.Update == true;
+        var opened = await HyperV.VhdxDevices.OpenAsync(path, command.Create, update, cancellationToken).ConfigureAwait(false);
         if (!_handles.TryAdd(handle, new OpenHandle(opened) { File = true }))
         {
             opened.Dispose();
             throw new InvalidOperationException($"handle {handle} is open already");
         }
 
-        log($"Opened {path} ({opened.Size} bytes) {(command.Create is null ? "read-only" : "as a new disk to write")} as {handle}.");
+        log($"Opened {path} ({opened.Size} bytes) {(update ? "to write into in place" : command.Create is null ? "read-only" : "as a new disk to write")} as {handle}.");
         return Reply(command) with { Device = opened.Device };
     }
 

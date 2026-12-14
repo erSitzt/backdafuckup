@@ -92,5 +92,6 @@ what it created and gives the original its name back.
 What a Hyper-V restore leaves out, such as the contents of a virtual TPM, is listed in
 [Restore an entire VM](restore-vm.md#what-a-hyper-v-restore-leaves-out).
 
-How to restore: [Restore an entire VM](restore-vm.md) and [Files and folders](file-restore.md). Quick rollback and
-instant recovery are not available for Hyper-V VMs yet.
+How to restore: [Restore an entire VM](restore-vm.md),
+[Quick rollback on Hyper-V](restore-vm.md#quick-rollback-on-hyper-v) and [Files and folders](file-restore.md). Instant
+recovery is not available for Hyper-V VMs yet.

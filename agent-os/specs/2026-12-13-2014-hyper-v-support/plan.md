@@ -191,7 +191,15 @@ Status 2026-12-14:
   without a switch unless asked. The boot fixup also starts `vmbus` and `storvsc` (harmless elsewhere: Plug and Play
   drivers load only with their device). The API, the runner and the wizard offer Hyper-V targets for computers. Not
   live-tested yet: needs an agent backup of a Windows computer on the live test server.
-- **Open:** quick rollback.
+- **Done:** quick rollback. The VM is shut down and a standard checkpoint taken (Checkpoint-VM on the off VM: its
+  frozen files keep the content, the VM goes on with new differencing files). Per disk the host agent lists the RCT
+  ranges between the restore point's RCT id and the frozen file; without change data (an earlier rollback reset RCT,
+  or no token) the frozen chain is read and compared with the restore point in 1 MiB pieces. The changed areas,
+  widened to 4 KiB, are written in place into the VM's current AVHDX by `VhdxUpdater` (MS-VHDX: new header first, new
+  blocks at the end, partial blocks of a differencing file with sector bitmaps). Then RCT is reset on each written file
+  (SetVirtualDiskInformation, change tracking off and on: a new RCT GUID, so the next backup reads fully) and the
+  checkpoint removed (merge) unless kept. Any failure before applies the checkpoint. Domain controllers are refused.
+  Integration test with the fake host; live test pending (runbook Y12).
 
 ### Task 7: Failover clusters
 - Owner routing, agents on every node, CSV paths, restore as an HA role, inventory.
@@ -231,7 +239,8 @@ Status 2026-12-14:
   Virtualization page (no certificates or account; **Install host agents**), Inventory (RCT column, host and switch
   columns), JobEditor (host agent section, no memory, consistency text), RestoreWizard (Hyper-V targets, volumes,
   NIC connection choice), Jobs and ObjectGroupsPanel kind lists, Proxies label. bUnit tests for the wizard and the page.
-- **Open:** InstantRecovery and quick rollback in the wizard, which wait for Tasks 6 and 8.
+- **Done since:** quick rollback in the RestoreWizard (safety checkpoint texts).
+- **Open:** InstantRecovery, which waits for Task 8.
 
 ### Task 10: Manual, README, demo
 - `docs/manual/hyper-v.md` plus `de/` (front matter group back-up).

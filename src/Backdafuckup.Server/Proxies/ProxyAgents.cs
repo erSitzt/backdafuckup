@@ -1119,13 +1119,23 @@ public sealed class ProxyAgents(
         return reply.HyperVResult ?? new Core.HyperV.HyperVResult();
     }
 
-    public async Task<IProxyDisk> OpenFileAsync(Guid proxyId, string path, Core.HyperV.VhdxCreateRequest? create, CancellationToken cancellationToken)
+    public Task<IProxyDisk> OpenFileAsync(Guid proxyId, string path, Core.HyperV.VhdxCreateRequest? create, CancellationToken cancellationToken) =>
+        OpenVhdxAsync(proxyId, path, create, update: false, cancellationToken);
+
+    public Task<IProxyDisk> UpdateFileAsync(Guid proxyId, string path, CancellationToken cancellationToken) =>
+        OpenVhdxAsync(proxyId, path, null, update: true, cancellationToken);
+
+    private async Task<IProxyDisk> OpenVhdxAsync(Guid proxyId, string path, Core.HyperV.VhdxCreateRequest? create, bool update, CancellationToken cancellationToken)
     {
         var connection = _connections.GetValueOrDefault(proxyId)
             ?? throw new InvalidOperationException($"Host agent {proxyId} is not connected.");
         var handle = Guid.NewGuid().ToString("N");
         var device = (await connection.CommandAsync(
-                new ProxyAgentMessage { Type = ProxyMessageTypes.Open, Handle = handle, Path = path, Format = ProxyAgentClient.VhdxFormat, Create = create, Writable = create is not null },
+                new ProxyAgentMessage
+                {
+                    Type = ProxyMessageTypes.Open, Handle = handle, Path = path, Format = ProxyAgentClient.VhdxFormat, Create = create, Update = update ? true : null,
+                    Writable = create is not null || update,
+                },
                 TimeSpan.FromSeconds(120), cancellationToken)
             .ConfigureAwait(false)).Device ?? throw new InvalidDataException($"{connection.Describe()} opened {path} without describing it.");
         _liveHandles[handle] = proxyId;

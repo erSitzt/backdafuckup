@@ -179,8 +179,8 @@ Restore the VM like any other ([Restore an entire VM](restore-vm.md)). Keep thes
   checks a VM with `xe vm-param-get uuid=<vm> param-name=generation_id`.
 - A copy next to the original has the same name, addresses and computer account. Connect it only to an isolated
   network; the wizard and the session warn when it is powered on.
-- Not for domain controllers: quick rollback on vSphere and resuming with memory. Both would let the domain
-  controller go back in time without Active Directory noticing.
+- Not for domain controllers: quick rollback (vSphere and Hyper-V) and resuming with memory. Both would let the
+  domain controller go back in time without Active Directory noticing.
 
 Not done by backdafuckup:
 - An authoritative restore, for example of a deleted OU with everything below it on all domain controllers. Do it with

@@ -342,6 +342,7 @@ CSV as a clustered role. A local administrator account with the same password on
 | Y9 | File restore, a copy job and a tape job of a Hyper-V point. | As for other platforms. |
 | Y10 | Restart the backup server while a backup reads a disk; run the job again before the cleanup. | The session failed ("restarted while this session was running"); the recovery checkpoint is removed once the host agents are back (shortly after they connect); a backup in between continues incrementally. |
 | Y11 | Restore a computer's restore point (agent backup of a UEFI Windows) as a new VM onto a Hyper-V host. | A generation 2 VM with the computer's CPUs and memory, its disks on SCSI (the boot disk first), Secure Boot with the Windows template, NICs without a switch; the log names the boot fixup (storvsc and vmbus start at boot); Windows boots. |
+| Y12 | Quick rollback of a running VM to its latest point after changing files in the guest; then again to an older point; then run the job. | Shut down, a safety checkpoint, only the RCT areas written (the second time: compared, as the first rollback reset RCT), the checkpoint merged (no `.avhdx` left), the VM starts with the old files; the next backup reads the disks fully. |
 
 ### N. Backup from storage snapshots (XCP-ng on an HPE Alletra MP)
 

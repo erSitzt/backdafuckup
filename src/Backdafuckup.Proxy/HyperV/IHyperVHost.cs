@@ -43,6 +43,18 @@ public interface IHyperVHost
 
     /// <summary>Renames a VM (and its cluster role).</summary>
     Task RenameVmAsync(string vmId, string name, CancellationToken cancellationToken);
+
+    /// <summary>A standard checkpoint of a VM that is off, with the files the VM uses after it (<see cref="HyperVFrozenDisk.Current"/>).</summary>
+    Task<HyperVCheckpoint> SafetyCheckpointAsync(string vmId, string name, CancellationToken cancellationToken);
+
+    /// <summary>Applies a checkpoint of the VM and removes it.</summary>
+    Task ApplyCheckpointAsync(string vmId, string snapshotId, CancellationToken cancellationToken);
+
+    /// <summary>Removes a checkpoint of the VM, merging the files after it; true when the merge still runs after an hour.</summary>
+    Task<bool> RemoveCheckpointAsync(string vmId, string snapshotId, CancellationToken cancellationToken);
+
+    /// <summary>Turns change tracking of a disk file of a VM that is off off and on again (new tracking, new RCT ids).</summary>
+    Task ResetTrackingAsync(string vmId, string path, CancellationToken cancellationToken);
 }
 
 /// <summary>Runs a <see cref="HyperVCommand"/> of the server on the host.</summary>
@@ -123,6 +135,29 @@ public static class HyperVModule
                 }
 
                 throw new InvalidOperationException($"{parent} has folders {leaf} to {leaf}_99 already; give the restored VM another name.");
+            case HyperVOps.SafetyCheckpoint:
+                return new HyperVResult
+                {
+                    Checkpoint = await host.SafetyCheckpointAsync(Need(command.VmId, "vmId"), command.Name ?? "backdafuckup rollback safety checkpoint", cancellationToken)
+                        .ConfigureAwait(false),
+                };
+            case HyperVOps.ApplyCheckpoint:
+                await host.ApplyCheckpointAsync(Need(command.VmId, "vmId"), Need(command.SnapshotId, "snapshotId"), cancellationToken).ConfigureAwait(false);
+                return new HyperVResult();
+            case HyperVOps.RemoveCheckpoint:
+                return new HyperVResult
+                {
+                    Pending = await host.RemoveCheckpointAsync(Need(command.VmId, "vmId"), Need(command.SnapshotId, "snapshotId"), cancellationToken).ConfigureAwait(false),
+                };
+            case HyperVOps.ResetTracking:
+                var tracked = Need(command.Path, "path");
+                if (!VhdxDevices.IsVirtualDisk(tracked) || !System.IO.Path.IsPathFullyQualified(tracked))
+                {
+                    throw new InvalidOperationException($"{tracked} is not the full path of a VHDX file.");
+                }
+
+                await host.ResetTrackingAsync(Need(command.VmId, "vmId"), tracked, cancellationToken).ConfigureAwait(false);
+                return new HyperVResult();
             case HyperVOps.DeleteFile:
                 // Only a virtual disk file, given in full; Windows refuses one a VM has open.
                 var file = Need(command.Path, "path");

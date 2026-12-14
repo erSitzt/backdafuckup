@@ -290,6 +290,95 @@ public sealed partial class ApiIntegrationTests
     }
 
     [Fact]
+    public async Task A_hyperv_vm_is_rolled_back_in_place_with_what_rct_reports_or_by_comparing_and_the_next_backup_reads_it_in_full()
+    {
+        var client = await SignedInClientAsync();
+        var host = new FakeHyperVHost("HV01", Path.Combine(_root, "hyperv", "hv01"));
+        var vm = host.AddVm("app03", 24L << 20, 8L << 20);
+        host.Write(vm.Id, "scsi0:0", 0, RandomNumberGenerator.GetBytes(2 << 20));
+        host.Write(vm.Id, "scsi0:1", 1L << 20, RandomNumberGenerator.GetBytes(1 << 20));
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var (connection, repository, running) = await StartHyperVAsync(client, [host], "hv01", stop.Token);
+        try
+        {
+            var job = await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", new SaveJobDto
+            {
+                Name = "Hyper-V rollback", ConnectionId = connection.Id, RepositoryId = repository.Id, RetentionPoints = 7, Schedule = new ScheduleDto("None", "22:00", [], "Europe/Berlin"),
+                Objects = [new JobObjectDto(Guid.Parse(vm.Id).ToString("D"), "app03")], RetryCount = 0,
+            }, Ct));
+            await RunVsphereJobAsync(client, job.Id);
+            var atFirst = vm.Disks.Select(d => d.Read(0, (int)d.Size)).ToList();
+            host.Write(vm.Id, "scsi0:0", 4L << 20, RandomNumberGenerator.GetBytes(1 << 20));
+            await RunVsphereJobAsync(client, job.Id);
+            var points = (await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!.OrderBy(p => p.CreatedUtc).ToList();
+            Assert.Equal(2, points.Count);
+            var atSecond = vm.Disks.Select(d => d.Read(0, (int)d.Size)).ToList();
+
+            // After the backup the guest changes two areas of disk 0, one of them to zeros.
+            host.Write(vm.Id, "scsi0:0", 0, RandomNumberGenerator.GetBytes(4096));
+            host.Write(vm.Id, "scsi0:0", 4L << 20, new byte[64 << 10]);
+            var vmId = vm.Id;
+
+            // Rolled back to the newer point: shut down, a safety checkpoint, exactly the two areas written into the file the VM uses
+            // after it, change tracking reset, the checkpoint merged, the VM started again. Same VM, nothing else touched.
+            var rolled = await RestoreVsphereAsync(client, new RestoreRequestDto { RestorePointId = points[1].Id, Mode = RestoreModeDto.OriginalLocation, QuickRollback = true });
+            var log = string.Join("\n", rolled.Log);
+            Assert.Contains("Quick rollback of app03 on HV01: only what changed since the restore point is written back, under a safety checkpoint.", log, StringComparison.Ordinal);
+            Assert.Contains("Shutting down app03 for the rollback.", log, StringComparison.Ordinal);
+            Assert.Contains("Safety checkpoint of app03 taken (\"backdafuckup rollback safety checkpoint\")", log, StringComparison.Ordinal);
+            Assert.Contains("changed since the restore point (2 area(s)); writing them back.", log, StringComparison.Ordinal);
+            Assert.Contains("0 MiB changed since the restore point (0 area(s)); writing them back.", log, StringComparison.Ordinal);
+            Assert.Contains("Change tracking was reset: the next backup reads the disks fully.", log, StringComparison.Ordinal);
+            Assert.Contains("Safety checkpoint of app03 removed (the rollback merged into its disks)", log, StringComparison.Ordinal);
+            Assert.Contains("Starting app03 again.", log, StringComparison.Ordinal);
+            Assert.Equal((vmId, "running"), (vm.Id, vm.State));
+            Assert.True(vm.Disk("scsi0:0").Read(0, 24 << 20).AsSpan().SequenceEqual(atSecond[0]), "disk 0 is not back at the restore point");
+            Assert.True(vm.Disk("scsi0:1").Read(0, 8 << 20).AsSpan().SequenceEqual(atSecond[1]), "disk 1 is not back at the restore point");
+            Assert.Empty(vm.Checkpoints);
+            Assert.Empty(Directory.GetFiles(vm.Folder, "*.avhdx"));
+            Assert.Equal(2, host.Calls.Count(c => c.StartsWith("reset-tracking ", StringComparison.Ordinal)));
+            Assert.Throws<InvalidOperationException>(() => host.Vm("app03 (replaced"));
+
+            // What the rollback wrote went past change tracking: the next backup reads the disks in full (with a warning, as after any tracking reset).
+            var after = await RunVsphereJobAsync(client, job.Id, "Warning");
+            Assert.Contains(after.Log, l => l.Contains("change tracking of", StringComparison.Ordinal) && l.Contains("started over since the last backup", StringComparison.Ordinal));
+
+            // A rollback that fails at the end: the safety checkpoint is applied, the VM is as it was before and stays off.
+            host.Write(vm.Id, "scsi0:1", 0, RandomNumberGenerator.GetBytes(8192));
+            var before = vm.Disks.Select(d => d.Read(0, (int)d.Size)).ToList();
+            host.FailNext[HyperVOps.ResetTracking] = new InvalidOperationException("SetVirtualDiskInformation failed: 5");
+            var failed = await RestoreVsphereAsync(client, new RestoreRequestDto { RestorePointId = points[1].Id, Mode = RestoreModeDto.OriginalLocation, QuickRollback = true }, "Failed");
+            Assert.Contains(failed.Log, l => l.Contains("The rollback failed; app03 is back as it was before it (the safety checkpoint was applied and removed). It was running before: start it again.", StringComparison.Ordinal));
+            Assert.Equal("off", vm.State);
+            Assert.True(vm.Disk("scsi0:1").Read(0, 8 << 20).AsSpan().SequenceEqual(before[1]), "the failed rollback changed disk 1");
+            Assert.Empty(vm.Checkpoints);
+
+            // Back to the first point, whose RCT ids the reset made unknown: the disks are compared with it. The checkpoint stays as asked.
+            var compared = await RestoreVsphereAsync(client, new RestoreRequestDto
+            {
+                RestorePointId = points[0].Id, Mode = RestoreModeDto.OriginalLocation, QuickRollback = true, KeepSafetySnapshot = true,
+            });
+            log = string.Join("\n", compared.Log);
+            Assert.Contains("since the restore point any more (RCT id rctX:", log, StringComparison.Ordinal);
+            Assert.Contains("so its content is compared with the restore point and only what differs is written back.", log, StringComparison.Ordinal);
+            Assert.Contains("The safety checkpoint of app03 stays (\"backdafuckup rollback safety checkpoint\")", log, StringComparison.Ordinal);
+            Assert.Matches(@"Quick rollback of app03: [0-9.,]+ MiB compared, [0-9.,]+ MiB changed since the restore point, [0-9.,]+ MiB written back", log);
+            Assert.True(vm.Disk("scsi0:0").Read(0, 24 << 20).AsSpan().SequenceEqual(atFirst[0]), "disk 0 is not back at the first restore point");
+            Assert.True(vm.Disk("scsi0:1").Read(0, 8 << 20).AsSpan().SequenceEqual(atFirst[1]), "disk 1 is not back at the first restore point");
+            Assert.Single(vm.Checkpoints);
+            Assert.Equal("off", vm.State);
+
+            await using var db = await _factory!.Services.GetRequiredService<Microsoft.EntityFrameworkCore.IDbContextFactory<Backdafuckup.Server.Data.AppDbContext>>().CreateDbContextAsync(Ct);
+            Assert.Empty(db.Artifacts.Where(a => a.Kind.StartsWith("hyperv-") && a.State != Backdafuckup.Core.Operations.ArtifactState.Done).ToList());
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await running;
+        }
+    }
+
+    [Fact]
     public async Task A_hyperv_connection_needs_a_host_agent_on_its_host_and_on_every_node_of_its_cluster()
     {
         var client = await SignedInClientAsync();

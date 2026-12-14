@@ -64,6 +64,33 @@ public static class HyperVOps
     /// uses is refused by the host).
     /// </summary>
     public const string DeleteFile = "delete-file";
+
+    /// <summary>
+    /// A standard checkpoint of <see cref="HyperVCommand.VmId"/>, which must be off, named <see cref="HyperVCommand.Name"/>
+    /// (<see cref="HyperVResult.Checkpoint"/>, with <see cref="HyperVFrozenDisk.Current"/>): the safety checkpoint of a quick
+    /// rollback, which writes into the files the VM uses after it.
+    /// </summary>
+    public const string SafetyCheckpoint = "safety-checkpoint";
+
+    /// <summary>
+    /// Applies the checkpoint <see cref="HyperVCommand.SnapshotId"/> of <see cref="HyperVCommand.VmId"/> and removes it: the
+    /// VM is as it was when it was taken (a quick rollback that failed).
+    /// </summary>
+    public const string ApplyCheckpoint = "apply-checkpoint";
+
+    /// <summary>
+    /// Removes the checkpoint <see cref="HyperVCommand.SnapshotId"/> of <see cref="HyperVCommand.VmId"/>, merging the files
+    /// written after it into its own (a quick rollback that finished); <see cref="HyperVResult.Pending"/> when the merge
+    /// still runs after an hour.
+    /// </summary>
+    public const string RemoveCheckpoint = "remove-checkpoint";
+
+    /// <summary>
+    /// Turns resilient change tracking of <see cref="HyperVCommand.Path"/>, a disk file of <see cref="HyperVCommand.VmId"/>
+    /// (which must be off), off and on again: what was written into it without Hyper-V is then not missed by an incremental,
+    /// because the next backup finds new tracking and reads the disk in full.
+    /// </summary>
+    public const string ResetTracking = "reset-tracking";
 }
 
 /// <summary>The states <see cref="HyperVOps.SetState"/> takes.</summary>
@@ -140,6 +167,9 @@ public sealed record HyperVResult
 
     /// <summary>make-folder: the folder created.</summary>
     public string? Path { get; init; }
+
+    /// <summary>remove-checkpoint: the merge into the checkpoint's files still runs (Hyper-V finishes it in the background).</summary>
+    public bool? Pending { get; init; }
 }
 
 /// <summary>A Hyper-V host as its agent reports it (in the hello and in the inventory).</summary>
@@ -202,7 +232,11 @@ public sealed record HyperVCheckpoint(string SnapshotId, int Consistency, string
 /// <summary>A disk of a checkpoint: its frozen file (read and queried while the checkpoint exists) and RCT state.</summary>
 /// <param name="Chain">The frozen file and its differencing parents, leaf first.</param>
 /// <param name="RctId">The most recent RCT id of the frozen file: the id the reference point will get.</param>
-public sealed record HyperVFrozenDisk(string Key, IReadOnlyList<string> Chain, long VirtualSize, string DiskId, bool Tracking, string? RctId);
+public sealed record HyperVFrozenDisk(string Key, IReadOnlyList<string> Chain, long VirtualSize, string DiskId, bool Tracking, string? RctId)
+{
+    /// <summary>safety-checkpoint: the file the VM uses after the checkpoint (the new differencing file a rollback writes into).</summary>
+    public string? Current { get; init; }
+}
 
 /// <summary>The answer of query-changes.</summary>
 /// <param name="NoData">The id is unknown to the disk's change tracking (0xC03A0030): read everything.</param>
@@ -275,6 +309,9 @@ public interface IHyperVHosts
     /// to write (it must not exist). Disposing closes it; a written file is completed first.
     /// </summary>
     Task<IProxyDisk> OpenFileAsync(Guid proxyId, string path, VhdxCreateRequest? create, CancellationToken cancellationToken);
+
+    /// <summary>Opens an existing VHDX on the host to write into in place (a quick rollback); disposing makes the writes durable.</summary>
+    Task<IProxyDisk> UpdateFileAsync(Guid proxyId, string path, CancellationToken cancellationToken);
 }
 
 /// <summary>

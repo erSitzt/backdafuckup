@@ -228,6 +228,18 @@ public sealed class HyperVHypervisorSession : IHypervisorSession, IVmDiskSource
             return;
         }
 
+        if (artifact.Kind == HyperVArtifactKinds.RollbackCheckpoint)
+        {
+            // Applying or removing it could undo a finished rollback or keep a half one: the administrator decides.
+            if (artifact.NativeId is { Length: > 0 } safety)
+            {
+                log.Warning($"A quick rollback of VM {artifact.NativeRef} was interrupted; its safety checkpoint {safety} (\"{HyperVRestoreSession.SafetyCheckpointName}\") is still there. " +
+                            "Apply it in Hyper-V Manager if the rollback did not finish, else delete it.");
+            }
+
+            return;
+        }
+
         if (artifact.Kind == HyperVArtifactKinds.Checkpoint && artifact.NativeId is { Length: > 0 } snapshot)
         {
             foreach (var agent in Topology().Agents)

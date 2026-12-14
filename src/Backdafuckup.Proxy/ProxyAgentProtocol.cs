@@ -292,6 +292,9 @@ public sealed record ProxyAgentMessage
     /// <summary>open with format vhdx: create the file with this size and id, writable.</summary>
     public Core.HyperV.VhdxCreateRequest? Create { get; init; }
 
+    /// <summary>open with format vhdx: write into the existing file in place (a quick rollback into the VM's current file).</summary>
+    public bool? Update { get; init; }
+
     public string? Path { get; init; }
 
     public bool? Writable { get; init; }

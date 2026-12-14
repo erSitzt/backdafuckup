@@ -80,5 +80,7 @@ public sealed class HyperVTopologyTests
 
         public Task<IProxyDisk> OpenFileAsync(Guid proxyId, string path, VhdxCreateRequest? create, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
+
+        public Task<IProxyDisk> UpdateFileAsync(Guid proxyId, string path, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 }

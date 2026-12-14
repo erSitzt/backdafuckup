@@ -2,7 +2,7 @@
 audience: [administrator]
 group: back-up
 order: 13
-translated-from: 05e01f931916
+translated-from: ea314fc082c2
 ---
 # Microsoft Hyper-V
 
@@ -97,5 +97,6 @@ Originals. Ein fehlgeschlagener Restore entfernt, was er angelegt hat, und gibt 
 Was ein Hyper-V-Restore auslässt, etwa den Inhalt eines virtuellen TPM, steht in
 [Eine ganze VM wiederherstellen](restore-vm.md#what-a-hyper-v-restore-leaves-out).
 
-Wie Sie wiederherstellen: [Eine ganze VM wiederherstellen](restore-vm.md) und [Dateien und Ordner](file-restore.md).
-Quick Rollback und Instant Recovery gibt es für Hyper-V-VMs noch nicht.
+Wie Sie wiederherstellen: [Eine ganze VM wiederherstellen](restore-vm.md),
+[Schnelles Zurücksetzen unter Hyper-V](restore-vm.md#quick-rollback-on-hyper-v) und [Dateien und Ordner](file-restore.md).
+Instant Recovery gibt es für Hyper-V-VMs noch nicht.
