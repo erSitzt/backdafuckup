@@ -603,6 +603,7 @@ public sealed partial class FakeVsphereLab
             Vcenter.Set(vm, "datastore", Val.Array("ArrayOfManagedObjectReference", [Val.Mor("ManagedObjectReference", store)]));
         }
 
+        SetSecureBoot(vm, config);
         lock (_lock)
         {
             _devices[vm.Value] = devices;
@@ -731,6 +732,19 @@ public sealed partial class FakeVsphereLab
         }
     }
 
+    /// <summary>A config spec's <c>bootOptions.efiSecureBootEnabled</c>, kept as the VM's property; null when the spec has none.</summary>
+    private bool? SetSecureBoot((string Type, string Value) vm, XElement spec)
+    {
+        if (spec.Element(FakeVcenter.Ns + "bootOptions")?.Element(FakeVcenter.Ns + "efiSecureBootEnabled")?.Value is not { } value)
+        {
+            return null;
+        }
+
+        var on = value == "true";
+        Vcenter.Set(vm, "config.bootOptions.efiSecureBootEnabled", Val.Bool(on));
+        return on;
+    }
+
     private XElement? Reconfigure(XElement request)
     {
         var vm = FakeVcenter.Ref(request.Element(FakeVcenter.Ns + "_this")!);
@@ -742,6 +756,14 @@ public sealed partial class FakeVsphereLab
 
         return Vcenter.StartTask(vm, "VirtualMachine.reconfigure", () =>
         {
+            if (SetSecureBoot(vm, spec) is { } secureBoot)
+            {
+                lock (_lock)
+                {
+                    Events.Add($"secure boot {(secureBoot ? "on" : "off")} {Vcenter.Name(vm)}");
+                }
+            }
+
             if (spec.Element(FakeVcenter.Ns + "changeTrackingEnabled")?.Value == "false")
             {
                 Vcenter.Set(vm, "config.changeTrackingEnabled", Val.Bool(false));

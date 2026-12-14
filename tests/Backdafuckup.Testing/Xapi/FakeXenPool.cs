@@ -449,6 +449,42 @@ public sealed class FakeXenPool : IAsyncDisposable
         }
     }
 
+    /// <summary>A VM's Secure Boot flag (<c>platform:secureboot</c>) and UEFI variables (<c>NVRAM["EFI-variables"]</c>; null: none).</summary>
+    public void SetVmFirmware(string vmUuid, bool secureBoot, string? efiVariables)
+    {
+        lock (_lock)
+        {
+            var vm = _tables["VM"].Values.Single(v => v["uuid"]!.GetValue<string>() == vmUuid);
+            vm["platform"]!.AsObject()["secureboot"] = secureBoot ? "true" : "false";
+            vm["NVRAM"] = efiVariables is null ? new JsonObject() : new JsonObject { ["EFI-variables"] = efiVariables };
+        }
+    }
+
+    /// <summary>
+    /// The base64 of a tar archive as <c>secureboot-certs install</c> leaves in the pool: <c>PK.auth</c>, <c>KEK.auth</c>,
+    /// <c>db.auth</c> (holding <paramref name="dbCertificateNames"/> as text) and <c>dbx.auth</c>.
+    /// </summary>
+    public static string UefiCertificates(params string[] dbCertificateNames)
+    {
+        using var archive = new MemoryStream();
+        using (var writer = new System.Formats.Tar.TarWriter(archive, System.Formats.Tar.TarEntryFormat.Pax, leaveOpen: true))
+        {
+            foreach (var (name, content) in new[]
+                     {
+                         ("PK.auth", "test platform key"), ("KEK.auth", "Microsoft Corporation KEK CA 2011"),
+                         ("db.auth", string.Join(", ", dbCertificateNames)), ("dbx.auth", "revoked hashes"),
+                     })
+            {
+                writer.WriteEntry(new System.Formats.Tar.PaxTarEntry(System.Formats.Tar.TarEntryType.RegularFile, name)
+                {
+                    DataStream = new MemoryStream(Encoding.ASCII.GetBytes(content)),
+                });
+            }
+        }
+
+        return Convert.ToBase64String(archive.ToArray());
+    }
+
     /// <summary>The pool's UEFI certificates (secureboot-certs install); empty: none.</summary>
     public void SetUefiCertificates(string value)
     {

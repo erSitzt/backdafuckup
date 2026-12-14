@@ -8,6 +8,7 @@
     <PackageReference Include="LTRData.DiscUtils.Core" />
     <PackageReference Include="LTRData.DiscUtils.Streams" />
     <PackageReference Include="LTRData.DiscUtils.Ntfs" />
+    <PackageReference Include="LTRData.DiscUtils.Fat" />
     <PackageReference Include="LTRData.DiscUtils.Registry" />
   </ItemGroup>
   <ItemGroup>

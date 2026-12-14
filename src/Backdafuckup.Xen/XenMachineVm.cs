@@ -75,7 +75,7 @@ internal static class XenMachineVm
             warnings.Add($"The pool has no template for {machine.Os.Name ?? "the computer's OS"}; the VM is made from '{FallbackTemplate}' (without Viridian, Windows runs slower).");
         }
 
-        if (machine.SecureBoot && string.Equals(machine.Firmware, "efi", StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(pool?.Str("uefi_certificates")))
+        if (machine.SecureBoot && string.Equals(machine.Firmware, "efi", StringComparison.OrdinalIgnoreCase) && XenSecureBoot.PoolCertificates(pool) is null)
         {
             warnings.Add("The computer booted with Secure Boot, but the pool has no UEFI certificates (secureboot-certs install): the VM starts without Secure Boot.");
         }
@@ -143,7 +143,7 @@ internal static class XenMachineVm
             await xapi.CallAsync("VM.set_VCPUs_max", cancellationToken, vmRef, cpus).ConfigureAwait(false);
         }
 
-        await SetPlatformAsync(xapi, vmRef, "cores-per-socket", cpus, cancellationToken).ConfigureAwait(false);
+        await XenSecureBoot.SetPlatformAsync(xapi, vmRef, "cores-per-socket", cpus, cancellationToken).ConfigureAwait(false);
         var memory = Math.Max(machine.MemoryBytes, 1L << 30);
         var staticMin = Math.Min(templateRecord.Long("memory_static_min") is > 0 and var min ? min : memory, memory);
         var bytes = memory.ToString(CultureInfo.InvariantCulture);
@@ -160,8 +160,11 @@ internal static class XenMachineVm
         boot["order"] = "cd";
         await xapi.CallAsync("VM.set_HVM_boot_params", cancellationToken, vmRef, boot).ConfigureAwait(false);
         var pool = (await xapi.GetAllRecordsAsync("pool", cancellationToken).ConfigureAwait(false)).Values.FirstOrDefault();
-        var secureBoot = efi && machine.SecureBoot && !string.IsNullOrEmpty(pool?.Str("uefi_certificates"));
-        await SetPlatformAsync(xapi, vmRef, "secureboot", secureBoot ? "true" : "false", cancellationToken).ConfigureAwait(false);
+        // The VM's UEFI variables start with the pool's certificates: a boot manager signed by the Windows UEFI CA 2023 needs
+        // them to hold it (spec 2026-12-14-1553, E).
+        var fallback = efi && machine.SecureBoot && XenSecureBoot.PoolCertificates(pool) is not null && XenSecureBoot.NeedsSecureBootOff(pool, plan.BootManager);
+        var secureBoot = efi && machine.SecureBoot && XenSecureBoot.PoolCertificates(pool) is not null && !fallback;
+        await XenSecureBoot.SetPlatformAsync(xapi, vmRef, "secureboot", secureBoot ? "true" : "false", cancellationToken).ConfigureAwait(false);
 
         // The boot disk at device 0; device 3 is the CD drive, as XCP-ng's own VMs have it.
         var device = 0;
@@ -203,6 +206,11 @@ internal static class XenMachineVm
 
         log.Info($"Created VM '{plan.VmName}' ({vm.Str("uuid")}) from the template '{template.Name}' with the facts of the computer {plan.Manifest.Vm.Name}: {cpus} CPUs, " +
                  $"{memory / (1L << 20)} MiB memory, {(efi ? "UEFI" : "BIOS")}{(secureBoot ? " with Secure Boot" : string.Empty)}, {machine.Disks.Count} disk(s), an empty CD drive for the guest tools.");
+        if (fallback)
+        {
+            log.Warning(SecureBootFallback.Warning(plan.VmName, plan.BootManager!, XenSecureBoot.PoolDefaults));
+        }
+
         if (machine.Nics.Count > 0 && !connect)
         {
             log.Info($"The NICs of {plan.VmName} pass no traffic (locking mode 'disabled'): the computer may still be on the network. " +
@@ -227,10 +235,4 @@ internal static class XenMachineVm
         ["qos_algorithm_params"] = new JsonObject(),
         ["device"] = string.Empty,
     };
-
-    private static async Task SetPlatformAsync(XapiSession xapi, string vmRef, string key, string value, CancellationToken cancellationToken)
-    {
-        await xapi.CallAsync("VM.remove_from_platform", cancellationToken, vmRef, key).ConfigureAwait(false);
-        await xapi.CallAsync("VM.add_to_platform", cancellationToken, vmRef, key, value).ConfigureAwait(false);
-    }
 }

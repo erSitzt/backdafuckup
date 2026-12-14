@@ -101,6 +101,10 @@ public sealed partial class RestoreSessionRunner(
                     ?? manifest.Disks.OrderBy(d => d.Key, StringComparer.Ordinal).Select(d => storage[d.Key]).FirstOrDefault(s => s.Length > 0) ?? string.Empty;
             }
 
+            var machineSpec = descriptor is null ? null : Computers.MachineRestore.Spec(manifest, descriptor, request.Machine);
+            var quickRollback = request.QuickRollback && request.Mode == RestoreModeDto.OriginalLocation;
+            // The Secure Boot fallback (spec 2026-12-14-1553, E) needs the signer of the restore point's boot manager; a quick rollback keeps the VM's own UEFI variables.
+            var bootManager = quickRollback ? null : await BootManagerProbe.ReadAsync(reader, cache, manifest, machineSpec, log, cancellationToken).ConfigureAwait(false);
             var plan = new VmRestorePlan
             {
                 Mode = originalLocation ? RestoreMode.OriginalLocation : RestoreMode.AlternateLocation,
@@ -109,7 +113,7 @@ public sealed partial class RestoreSessionRunner(
                 Metadata = new VmMetadataBlob(metadataBlob.Format, metadata),
                 VmName = string.IsNullOrWhiteSpace(request.VmName) ? manifest.Vm.Name : request.VmName,
                 TargetHostId = request.TargetHostId,
-                QuickRollback = request.QuickRollback && request.Mode == RestoreModeDto.OriginalLocation,
+                QuickRollback = quickRollback,
                 KeepSafetySnapshot = request.KeepSafetySnapshot,
                 ConnectNics = request.ConnectNics,
                 TargetFolderId = request.TargetFolderId,
@@ -119,7 +123,8 @@ public sealed partial class RestoreSessionRunner(
                 NetworkMap = request.NetworkMap,
                 RegenerateMacs = request.Mode == RestoreModeDto.AlternateLocation && request.RegenerateMacs,
                 PowerOn = request.PowerOn,
-                Machine = descriptor is null ? null : Computers.MachineRestore.Spec(manifest, descriptor, request.Machine),
+                Machine = machineSpec,
+                BootManager = bootManager,
                 ReplaceExisting = request.ReplaceExisting,
                 DeleteReplaced = request.DeleteReplaced,
                 OriginalVmIds = originalLocation && manifest.Kubernetes is null ? await OriginalVmIdsAsync(targetConnection, point.VmNativeId, cancellationToken).ConfigureAwait(false) : [],

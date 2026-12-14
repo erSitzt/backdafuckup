@@ -295,6 +295,7 @@ internal sealed class XenRestoreSession(XenHypervisorSession owner, XapiSession 
         else
         {
             log.Info($"Created VM '{plan.VmName}' ({vm.Str("uuid")}) from the backed-up configuration of {vm.Str("name_label")}.");
+            await XenSecureBoot.ApplyAsync(xapi, _vmRef, vm, plan.VmName, plan.BootManager, log, cancellationToken).ConfigureAwait(false);
         }
 
         return new RestoredVm(vm.Str("uuid"), plan.VmName, vm.Str("generation_id"));

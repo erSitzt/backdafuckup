@@ -116,6 +116,27 @@ internal sealed partial class VSphereRestoreSession
         await NewVtpmAsync(state, reason, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>Secure Boot was turned off by the fallback (spec 2026-12-14-1553, E).</summary>
+    internal bool SecureBootTurnedOff { get; private set; }
+
+    /// <summary>
+    /// The Secure Boot fallback (spec 2026-12-14-1553, E): a VM that starts with the ESXi default UEFI variables, whose
+    /// Secure Boot keys lack the Windows UEFI CA 2023, cannot start a boot manager signed by it. Secure Boot goes off, with
+    /// a warning that says how to turn it on again.
+    /// </summary>
+    private async Task SecureBootFallbackAsync(VSphereConfig config, CancellationToken cancellationToken)
+    {
+        if (config.EfiSecureBoot != true || !FreshUefiVariables || _plan.BootManager is not { NeedsWindowsUefiCa2023: true } boot)
+        {
+            return;
+        }
+
+        var spec = VimXml.E("spec", VimXml.E("bootOptions", VimXml.E("efiSecureBootEnabled", "false")));
+        await Vim.WaitForTaskAsync(await Vim.StartTaskAsync("ReconfigVM_Task", _vm!, cancellationToken, spec).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+        SecureBootTurnedOff = true;
+        _log.Warning(SecureBootFallback.Warning(_plan.VmName, boot, "the default Secure Boot keys of a new ESXi VM"));
+    }
+
     /// <summary>The new VM's <c>.vmx</c> and <c>.nvram</c> (<c>extraConfig["nvram"]</c>, spike V1) and its host; null if vCenter names none.</summary>
     private async Task<VmFiles?> VmFilesAsync(CancellationToken cancellationToken)
     {

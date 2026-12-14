@@ -167,3 +167,36 @@ public sealed record BootManagerSignature(string? IssuerCommonName, string? Subj
     /// <summary>Signed by the <see cref="BootManagerSigner.WindowsProductionPca2011"/>, which the default keys hold.</summary>
     public bool IsSignedByWindowsProductionPca2011 => string.Equals(IssuerCommonName, BootManagerSigner.WindowsProductionPca2011, StringComparison.Ordinal);
 }
+
+/// <summary>
+/// The UEFI boot manager of the restore point a restore comes from (spec 2026-12-14-1553, E), read from its EFI system
+/// partition before the VM is created. A restore that cannot give the VM its backed-up UEFI variables turns Secure Boot off
+/// when the target's default keys lack the certificate authority that signed it.
+/// </summary>
+/// <param name="Disk">The disk it is on, as the log names it; null when none was found.</param>
+/// <param name="Path">Its path on the EFI system partition; null when none was found.</param>
+/// <param name="Signature">Its signer; null when it is unsigned, or none was found or could be read.</param>
+/// <param name="Problem">Why the restore point's EFI system partition could not be read; null when it could.</param>
+public sealed record RestoreBootManager(string? Disk, string? Path, BootManagerSignature? Signature, string? Problem = null)
+{
+    /// <summary>Signed by the Windows UEFI CA 2023: default Secure Boot keys without that certificate refuse to start it.</summary>
+    public bool NeedsWindowsUefiCa2023 => Signature?.IsSignedByWindowsUefiCa2023 == true;
+}
+
+/// <summary>The Secure Boot fallback of restores (spec 2026-12-14-1553, E): its warning, the same on every platform.</summary>
+public static class SecureBootFallback
+{
+    /// <summary>The manual section that shows how to add the certificate and turn Secure Boot on again.</summary>
+    public const string ManualSection = "\"Secure Boot, UEFI variables and vTPM\" on the manual's page about restoring VMs";
+
+    /// <param name="vmName">The restored VM.</param>
+    /// <param name="boot">The restore point's boot manager, signed by the Windows UEFI CA 2023.</param>
+    /// <param name="defaults">The default Secure Boot keys the VM starts with, e.g. "the default Secure Boot keys of a new ESXi VM".</param>
+    public static string Warning(string vmName, RestoreBootManager boot, string defaults)
+    {
+        ArgumentNullException.ThrowIfNull(boot);
+        return $"{vmName} gets Secure Boot off: its boot manager {boot.Path} (disk {boot.Disk}) is signed by the {BootManagerSigner.WindowsUefiCa2023}, which " +
+               $"{defaults} lack. The VM starts with those keys, without UEFI variables of its own from the restore point, so with Secure Boot on it would " +
+               $"not start. To turn Secure Boot on again, first add the certificate to the VM's Secure Boot database (db): see {ManualSection}.";
+    }
+}

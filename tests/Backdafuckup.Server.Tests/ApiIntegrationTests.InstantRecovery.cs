@@ -9,6 +9,8 @@ using Backdafuckup.Nfs;
 using Backdafuckup.Server.Agents;
 using Backdafuckup.Server.Data;
 using Backdafuckup.Server.InstantRecovery;
+using Backdafuckup.Testing;
+using Backdafuckup.Testing.Vim;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -136,12 +138,17 @@ public sealed partial class ApiIntegrationTests
         var client = await SignedInClientAsync();
         await _factory!.Services.GetRequiredService<AgentSettingsStore>().SetServerUrlAsync("https://localhost/", Ct);
         var lab = Vsphere;
-        lab.AddVm("app04", 16L << 20);
+        // Secure Boot with a boot manager signed by the Windows UEFI CA 2023, and a restore point without the UEFI variables.
+        var (app04, _, app04Disks) = lab.AddVm("app04", 64L << 20);
+        lab.Vcenter.Set(app04, "config.bootOptions.efiSecureBootEnabled", Val.Bool(true));
+        lab.Write(app04Disks[0], 0, TestBootManagers.EfiDisk(64L << 20, ("EFI/Microsoft/Boot/bootmgfw.efi", TestBootManagers.Signed(BootManagerSigner.WindowsUefiCa2023))));
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var (vcenter, repository, running) = await StartVsphereAsync(client, stop.Token);
         try
         {
-            var point = await BackUpVsphereAsync(client, vcenter, repository, "app04");
+            lab.NvramReadFails = true;
+            var point = await BackUpVsphereAsync(client, vcenter, repository, "app04", "Warning");
+            lab.NvramReadFails = false;
             var control = _factory!.Services.GetRequiredService<InstantRecoveryControl>();
             var request = new InstantRecoveryRequest(vcenter.Id, lab.Host.Value, [new InstantRecoveryVmRequest(point.Id, "app04 (instant)")]) { FolderId = lab.TestFolder.Value };
 
@@ -181,6 +188,10 @@ public sealed partial class ApiIntegrationTests
             Assert.True(detail.Session.State == "Stopped", $"{detail.Session.State}: {string.Join(" | ", log)}");
             Assert.Contains(log, l => l.Contains("The session was stopped: the instant recovery stops", StringComparison.Ordinal));
             Assert.Contains(log, l => l.Contains($"Stopped: app04 (instant) removed, datastore {recovery.DatastoreName} unmounted", StringComparison.Ordinal));
+            // It started with the ESXi default UEFI variables: Secure Boot off from the start, with the warning.
+            Assert.Null(lab.CreatedConfigs["app04 (instant)"].Element(FakeVcenter.Ns + "bootOptions"));
+            Assert.Contains(log, l => l.StartsWith("Warning: ", StringComparison.Ordinal) && l.Contains(
+                @"app04 (instant) gets Secure Boot off: its boot manager \EFI\Microsoft\Boot\bootmgfw.efi (disk Hard disk 1) is signed by the Windows UEFI CA 2023", StringComparison.Ordinal));
             Assert.Equal(["power off app04 (instant)", "unregister app04 (instant)", $"unmount {recovery.DatastoreName}"],
                 lab.Events.SkipWhile(e => e != "power off app04 (instant)"));
             Assert.DoesNotContain(lab.Events, e => e.StartsWith("destroy", StringComparison.Ordinal) || e.StartsWith("delete", StringComparison.Ordinal));
@@ -282,7 +293,7 @@ public sealed partial class ApiIntegrationTests
     }
 
     /// <summary>A job for the VM, run once; its restore point.</summary>
-    private async Task<RestorePointDto> BackUpVsphereAsync(HttpClient client, ConnectionDto vcenter, RepositoryDto repository, string vmName)
+    private async Task<RestorePointDto> BackUpVsphereAsync(HttpClient client, ConnectionDto vcenter, RepositoryDto repository, string vmName, string expected = "Succeeded")
     {
         var vm = Vsphere.FindVm(vmName)!.Value;
         var job = await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", new SaveJobDto
@@ -290,7 +301,7 @@ public sealed partial class ApiIntegrationTests
             Name = $"IR {vmName}", ConnectionId = vcenter.Id, RepositoryId = repository.Id, RetentionPoints = 7, Schedule = new ScheduleDto("None", "22:00", [], "Europe/Berlin"),
             Objects = [new JobObjectDto(Vsphere.Vcenter.Get(vm, "config.instanceUuid")!.Value, vmName)], RetryCount = 0,
         }, Ct));
-        await RunVsphereJobAsync(client, job.Id);
+        await RunVsphereJobAsync(client, job.Id, expected);
         return Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!);
     }
 

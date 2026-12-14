@@ -269,6 +269,7 @@ internal sealed class XenInstantRecovery(XenHypervisorSession owner)
                     DiskStorage = new Dictionary<string, string>(),
                     NetworkMap = spec.NetworkMap,
                     ConnectNics = spec.ConnectNics,
+                    BootManager = spec.BootManager,
                 };
                 vmRef = await XenMachineVm.CreateAsync(Xapi, plan, machine, sourceToVdi, log,
                     async (created, uuid) =>
@@ -391,6 +392,7 @@ internal sealed class XenInstantRecovery(XenHypervisorSession owner)
 
         log.Info($"Created VM {spec.Name} ({vm.Str("uuid")}) from the backed-up configuration of {spec.Manifest.Vm.Name}: {spec.Disks.Count} disk(s) on SR {spec.DatastoreName}; " +
                  (spec.ConnectNics ? "NICs pass traffic, with new MAC addresses." : "NICs with new MAC addresses pass no traffic (locking mode 'disabled') until switched on in Xen Orchestra."));
+        await XenSecureBoot.ApplyAsync(Xapi, vmRef, vm, spec.Name, spec.BootManager, log, cancellationToken).ConfigureAwait(false);
         return vmRef;
     }
 

@@ -240,6 +240,14 @@ internal sealed class VSphereInstantRecovery(VSphereHypervisorSession owner)
             networkMap = networkMap.ToDictionary(p => VSphereMachineConfig.NicDeviceKey(p.Key), p => p.Value, StringComparer.Ordinal);
         }
 
+        // Without its backed-up UEFI variables the VM starts with the ESXi defaults, which lack the Windows UEFI CA 2023: a boot
+        // manager signed by it does not start with Secure Boot on (spec 2026-12-14-1553, E).
+        var secureBootOff = config.EfiSecureBoot == true && Nvram(config) is null && spec.BootManager is { NeedsWindowsUefiCa2023: true };
+        if (secureBootOff)
+        {
+            config = config with { EfiSecureBoot = null };
+        }
+
         var host = new ManagedObjectReference("HostSystem", spec.HostId);
         var hostRow = await PropertiesAsync(host, ["name", "parent"], cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"ESXi host {spec.HostId} does not exist in vCenter {Vim.Endpoint}.");
@@ -277,6 +285,11 @@ internal sealed class VSphereInstantRecovery(VSphereHypervisorSession owner)
         var instanceUuid = row?.Str("config.instanceUuid") ?? throw new InvalidDataException($"vCenter {Vim.Endpoint}: the new VM {vm.Value} has no instance UUID.");
         log.Info($"Created VM {spec.Name} ({vm.Value}) on ESXi host {hostName} from {(spec.Machine is null ? "the backed-up configuration" : "the facts of the computer")} {config.Name}: {spec.Disks.Count} disk(s) and its files in " +
                  $"[{spec.DatastoreName}] {spec.Directory}; NICs start {(spec.ConnectNics ? "connected" : "disconnected")}, with new MAC addresses.");
+        if (secureBootOff)
+        {
+            log.Warning(SecureBootFallback.Warning(spec.Name, spec.BootManager!, "the default Secure Boot keys of a new ESXi VM"));
+        }
+
         if (nvram is not null)
         {
             var used = VSphereFirmware.ExtraConfig(row["config.extraConfig"], "nvram");

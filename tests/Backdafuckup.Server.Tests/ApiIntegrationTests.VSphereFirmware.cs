@@ -1,6 +1,8 @@
 using System.Net.Http.Json;
 using Backdafuckup.Contracts;
+using Backdafuckup.Core.Hypervisor;
 using Backdafuckup.Server.Agents;
+using Backdafuckup.Testing;
 using Backdafuckup.Testing.Vim;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -237,6 +239,63 @@ public sealed partial class ApiIntegrationTests
         }
         finally
         {
+            await stop.CancelAsync();
+            await running;
+        }
+    }
+
+    [Fact]
+    public async Task Without_its_uefi_variables_a_vm_whose_boot_manager_needs_the_2023_ca_comes_back_with_secure_boot_off()
+    {
+        var client = await SignedInClientAsync();
+        await _factory!.Services.GetRequiredService<AgentSettingsStore>().SetServerUrlAsync("https://localhost/", Ct);
+        var lab = Vsphere;
+        const long Size = 64L << 20;
+        var (vmRef, vmId, disks) = lab.AddVm("fw04", Size);
+        lab.Vcenter.Set(vmRef, "config.bootOptions.efiSecureBootEnabled", Val.Bool(true));
+        lab.Write(disks[0], 0, TestBootManagers.EfiDisk(Size, ("EFI/Microsoft/Boot/bootmgfw.efi", TestBootManagers.Signed(BootManagerSigner.WindowsUefiCa2023))));
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var (vcenter, repository, running) = await StartVsphereAsync(client, stop.Token);
+        try
+        {
+            // A restore point without the UEFI variables (as before their backup): the new VM gets the ESXi defaults.
+            lab.NvramReadFails = true;
+            var job = await FirmwareJobAsync(client, vcenter, repository, vmId, "fw04");
+            await RunVsphereJobAsync(client, job, "Warning");
+            var point = (await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job}", Ct))!.OrderByDescending(p => p.CreatedUtc).First();
+
+            var copy = await RestoreVsphereAsync(client, new RestoreRequestDto
+            {
+                RestorePointId = point.Id, Mode = RestoreModeDto.AlternateLocation, VmName = "fw04-copy", PowerOn = true,
+                TargetFolderId = lab.TestFolder.Value, TargetResourcePoolId = lab.ResourcePool.Value,
+            }, "Warning");
+            var vm = lab.FindVm("fw04-copy")!.Value;
+            Assert.Equal("false", lab.Vcenter.Get(vm, "config.bootOptions.efiSecureBootEnabled")?.Value);
+            Assert.Equal(["createvm fw04-copy", "secure boot off fw04-copy", "power on fw04-copy"],
+                lab.Events.Where(e => e.EndsWith(" fw04-copy", StringComparison.Ordinal) && (e.StartsWith("createvm", StringComparison.Ordinal) ||
+                    e.StartsWith("secure boot", StringComparison.Ordinal) || e.StartsWith("power on", StringComparison.Ordinal))));
+            Assert.Contains(copy.Log, l => l.Contains(@"The UEFI boot manager of the restore point, \EFI\Microsoft\Boot\bootmgfw.efi on disk Hard disk 1, is signed by Windows UEFI CA 2023.", StringComparison.Ordinal));
+            Assert.Contains(copy.Log, l => l.StartsWith("Warning: ", StringComparison.Ordinal) && l.Contains(
+                @"fw04-copy gets Secure Boot off: its boot manager \EFI\Microsoft\Boot\bootmgfw.efi (disk Hard disk 1) is signed by the Windows UEFI CA 2023, " +
+                "which the default Secure Boot keys of a new ESXi VM lack", StringComparison.Ordinal));
+
+            // A boot manager signed by the 2011 CA starts with the ESXi defaults: Secure Boot stays on.
+            lab.Write(disks[0], 0, TestBootManagers.EfiDisk(Size, ("EFI/Microsoft/Boot/bootmgfw.efi", TestBootManagers.Signed(BootManagerSigner.WindowsProductionPca2011))));
+            await RunVsphereJobAsync(client, job, "Warning");
+            point = (await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job}", Ct))!.OrderByDescending(p => p.CreatedUtc).First();
+            var second = await RestoreVsphereAsync(client, new RestoreRequestDto
+            {
+                RestorePointId = point.Id, Mode = RestoreModeDto.AlternateLocation, VmName = "fw04-second", PowerOn = true,
+                TargetFolderId = lab.TestFolder.Value, TargetResourcePoolId = lab.ResourcePool.Value,
+            });
+            Assert.Equal("true", lab.Vcenter.Get(lab.FindVm("fw04-second")!.Value, "config.bootOptions.efiSecureBootEnabled")?.Value);
+            Assert.Contains(second.Log, l => l.Contains("is signed by Microsoft Windows Production PCA 2011.", StringComparison.Ordinal));
+            Assert.DoesNotContain(second.Log, l => l.Contains("gets Secure Boot off", StringComparison.Ordinal));
+        }
+        finally
+        {
+            lab.NvramReadFails = false;
             await stop.CancelAsync();
             await running;
         }

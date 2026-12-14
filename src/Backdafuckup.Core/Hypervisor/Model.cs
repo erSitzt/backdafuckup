@@ -348,6 +348,12 @@ public sealed record VmRestorePlan
     /// </summary>
     public MachineVmSpec? Machine { get; init; }
 
+    /// <summary>
+    /// The restore point's UEFI boot manager and its signer, read when the VM (or computer) has UEFI with Secure Boot; null
+    /// otherwise (BIOS, Secure Boot off, a quick rollback, a namespace).
+    /// </summary>
+    public RestoreBootManager? BootManager { get; init; }
+
     public Guid SessionId { get; init; }
 }
 

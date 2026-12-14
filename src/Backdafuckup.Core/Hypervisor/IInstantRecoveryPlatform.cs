@@ -137,6 +137,9 @@ public sealed record InstantRecoveryVmSpec
 
     /// <summary>A physical computer's restore point: the VM is built from this; <see cref="NetworkMap"/> is keyed by its NICs "0", "1", …</summary>
     public MachineVmSpec? Machine { get; init; }
+
+    /// <summary>The restore point's UEFI boot manager, for the Secure Boot fallback (spec 2026-12-14-1553, E); null: not looked at.</summary>
+    public RestoreBootManager? BootManager { get; init; }
 }
 
 public sealed record InstantRecoveryVm(string Id, string InstanceUuid, string Name);
