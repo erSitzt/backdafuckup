@@ -2,7 +2,7 @@
 audience: [administrator, operator]
 group: back-up
 order: 18
-translated-from: a82ba3d0fc4d
+translated-from: c2c2c36bb200
 ---
 # Gast-Agenten und anwendungskonsistente Backups
 
@@ -82,7 +82,9 @@ Softwareverteilung.
 3. Führen Sie `Install-Agent.cmd` als Administrator oder als Local System aus, zum Beispiel als Computer-Startskript.
 
 Auf einem Computer, der den Agenten schon hat, kehrt das Skript sofort zurück: Der Agent aktualisiert sich selbst. Um
-ihn neu zu installieren, führen Sie `Install-Agent.cmd --force` aus.
+ihn neu zu installieren, führen Sie `Install-Agent.cmd --force` aus. So ziehen Sie den Agenten auch auf einen anderen
+Backup-Server um: Führen Sie das Setup dieses Servers mit `--force` aus, dann meldet sich der Agent dort mit dessen
+Enrollment-Secret an.
 
 > [!WARNING]
 > Die ZIP-Datei enthält das Registrierungsgeheimnis, mit dem sich ein neuer Agent beim Server registriert. Geben Sie nur

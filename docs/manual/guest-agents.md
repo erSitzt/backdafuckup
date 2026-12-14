@@ -78,7 +78,8 @@ software distribution.
 3. Run `Install-Agent.cmd` as administrator or as Local System, for example as a computer startup script.
 
 On a computer that has the agent already, the script returns at once: the agent updates itself. To install it again,
-run `Install-Agent.cmd --force`.
+run `Install-Agent.cmd --force`. This also moves the agent to another backup server: run the setup of that server with
+`--force`, and the agent registers there with its enrollment secret.
 
 > [!WARNING]
 > The ZIP file contains the enrollment secret, with which a new agent registers with the server. Give only the computers

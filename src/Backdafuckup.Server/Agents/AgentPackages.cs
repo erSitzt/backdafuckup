@@ -109,21 +109,27 @@ public sealed class AgentPackages(IOptions<AgentOptions> options, IHostEnvironme
         await entry.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Runs as administrator or Local System. Returns at once if the agent is installed (it updates itself).</summary>
+    /// <summary>
+    /// Runs as administrator or Local System. Returns at once if the agent is installed (it updates itself); with
+    /// <c>--force</c> it installs again, for example with the setup of another server: the agent then finds its key unknown
+    /// there and enrolls with the new enrollment secret.
+    /// </summary>
     internal const string InstallScript = """
         @echo off
         rem backdafuckup agent setup: installs the agent service "BackdafuckupAgent" from this folder.
         rem Usage: Install-Agent.cmd [--force]   (as administrator or Local System, e.g. group policy startup script)
         setlocal
+        set FORCE=
+        if /i "%~1"=="--force" set FORCE=--force
         sc query BackdafuckupAgent >nul 2>&1
-        if %errorlevel%==0 if /i not "%~1"=="--force" (
+        if %errorlevel%==0 if not defined FORCE (
           echo backdafuckup agent is already installed; it updates itself from the server.
           exit /b 0
         )
-        "%~dp0net10\backdafuckup-agent.exe" install --source "%~dp0net10" --config "%~dp0agent.json"
+        "%~dp0net10\backdafuckup-agent.exe" install --source "%~dp0net10" --config "%~dp0agent.json" %FORCE%
         if %errorlevel%==0 exit /b 0
         echo The .NET 10 build could not be installed (exit code %errorlevel%); trying the .NET Framework 4.8 build.
-        "%~dp0net48\backdafuckup-agent.exe" install --source "%~dp0net48" --config "%~dp0agent.json"
+        "%~dp0net48\backdafuckup-agent.exe" install --source "%~dp0net48" --config "%~dp0agent.json" %FORCE%
         exit /b %errorlevel%
         """;
 }

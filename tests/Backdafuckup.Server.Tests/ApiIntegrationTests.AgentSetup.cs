@@ -45,5 +45,12 @@ public sealed partial class ApiIntegrationTests
 
         await using var config = await zip.GetEntry(AgentProtocol.ConfigFile)!.OpenAsync(Ct);
         Assert.Contains("https://backup.corp.example:9555/", await new StreamReader(config).ReadToEndAsync(Ct), StringComparison.Ordinal);
+
+        // "Install-Agent.cmd --force" installs again (another server's setup): the agent's installer gets --force too, or it
+        // keeps the installed agent with its old server.
+        await using var script = await zip.GetEntry("Install-Agent.cmd")!.OpenAsync(Ct);
+        var lines = (await new StreamReader(script).ReadToEndAsync(Ct)).Split("\r\n");
+        Assert.Equal(2, lines.Count(l => l.Contains("backdafuckup-agent.exe\" install ", StringComparison.Ordinal) && l.EndsWith(" %FORCE%", StringComparison.Ordinal)));
+        Assert.Contains("if /i \"%~1\"==\"--force\" set FORCE=--force", lines);
     }
 }
