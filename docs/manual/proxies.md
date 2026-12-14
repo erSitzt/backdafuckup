@@ -212,7 +212,8 @@ permission off again.
 A proxy that holds a repository writes the backups itself whenever it can read the disks: vSphere disks hot-added to it,
 disks on an array snapshot presented to it, and XCP-ng disks it reads over NBD. Their data does not pass the backup
 server; the session log says so. Otherwise the server reads the disks and sends only the data the repository lacks.
-Hyper-V disks always go this way: the host agent sends them to the server.
+The host agent on a Hyper-V host reads the disks of its VMs itself: it writes them into a repository it holds, or sends
+them to the proxy that holds it.
 
 Network ports for this:
 - XCP-ng disks over NBD: the proxy needs a route to the pool's NBD network, TCP 10809. If it reaches no host there,
@@ -224,6 +225,9 @@ Network ports for this:
 - From computers: the agent on a computer whose job writes into a repository on the proxy sends its data to the same
   port, TCP 9556 (see [Physical computers](computers.md#repository-on-a-backup-proxy)). If the computer cannot reach
   it, the data goes through the server.
+- From Hyper-V host agents: a host agent that reads a VM sends its disks to the data port of the proxy that holds the
+  repository, TCP 9556. That can be another node of the same cluster. If the port cannot be reached, the data goes
+  through the server.
 
 The proxy's agent updates itself only while none of its repositories is in use. Add repositories on a proxy as described
 in [Add a repository on a backup proxy](repositories.md#add-a-repository-on-a-backup-proxy).

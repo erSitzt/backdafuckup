@@ -143,15 +143,34 @@ lab pool (XCP-ng 8.3). The nested Hyper-V hosts `bdfu-hv01` and `bdfu-hv02` (Win
 - **Decisions:**
   - **No vTPM:** the backup keeps the checkpoint's `.vmgs`. The restore defines the VM as today and overwrites the new
     `.vmgs` before the first start. UEFI variables, boot entries and Secure Boot keys come back.
-  - **vTPM:** the backup also keeps the configuration needed to import the VM. That is an export of the recovery
-    checkpoint's definition without disks (`ExportSystemDefinition` with the checkpoint as source, no storage copy):
-    `.vmcx`, `.vmgs`, `.vmrs`.
-    - The restore imports it with a new id (`ImportSystemDefinition`, `GenerateNewSystemIdentifier`), then sets name,
-      disks, networks and memory as today.
+  - **vTPM:** the TPM contents need the VM's own configuration (`.vmcx`), not just its key protector. How the backup
+    gets it is decided by the export tests below.
+    - The restore imports the configuration with a new id (`Compare-VM`/`Import-VM -Copy -GenerateNewId`, in WMI
+      `ImportSystemDefinition` with `GenerateNewSystemIdentifier`). It removes the disks the report misses, then sets
+      name, disks, networks and memory as today.
     - That works on hosts that hold the original local guardian (the same host, or hosts that share the guardian
       certificates).
     - Elsewhere, the restore detects the unwrap failure before the start. It then falls back: a new key protector, the
       `.vmgs` replaced as without a vTPM (UEFI variables kept, TPM contents lost), and a warning naming BitLocker
       recovery.
+- **Export tests (how the backup gets the configuration):**
+  - **Checkpoint as the source** (`ExportSystemDefinition` with `SnapshotVirtualSystem`, `CopyVmStorage` false): it
+    still copied the whole disk (11.9 GB, 55 s). With `ExcludedVirtualHardDisks` set, the call returns 32773 (invalid
+    parameter). Not usable.
+  - **Powered-off VM, no disks, no checkpoints:** 0.7 s, giving `.vmcx` (41 KB), `.vmgs` and `.vmrs` (72 KB).
+  - **Combination:** the current definition plus the checkpoint's `.vmgs` (copied over the exported one), imported with
+    a new id. This booted with the TPM's endorsement key and the UEFI variables of the checkpoint. So the
+    configuration does not need to come from the same moment as the guest state.
+  - **Running VM:** the default export writes the memory state (`.vmrs` 1.1 GB). `CaptureLiveState` 0 or 2 avoids that
+    (49 KB, 6 to 9 s).
+  - **Do not export a running VM.** Each of those live exports left a differencing disk in the VM's chain that no
+    checkpoint owns. After that, deleting checkpoints no longer merged anything ("a disk merging is pending").
+    Repairing it took a shutdown, `Merge-VHD` into the base disk, and re-attaching the base disk. On a clustered VM,
+    `Update-ClusterVirtualMachineConfiguration` failed once and was run again by hand.
+  - **Decision:** the backup copies the VM's own `Virtual Machines\<id>.vmcx` read-only (like the `.vmgs`, without any
+    export call), together with the checkpoint's `.vmgs`. The restore puts both into a folder under the VM id's file
+    names and imports from there.
+  - **Open:** whether a `.vmcx` copied from a running VM imports. The test above used an exported one. This is
+    checked in the Task 6 live test with a running vTPM VM before the code relies on it.
   - **Secure Boot fallback:** not needed for Windows Server 2025 targets, whose template holds the CA 2023. For older
     hosts it stays on, with the template's certificates unknown. Treat them like vSphere: assume the CA 2023 is missing.

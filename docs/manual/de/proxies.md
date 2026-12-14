@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 20
-translated-from: 467be40afe9d
+translated-from: 934d8a00761a
 ---
 # Backup-Proxys
 
@@ -227,7 +227,8 @@ Ein Proxy, der ein Repository hält, schreibt die Backups selbst, wann immer er 
 vSphere-Datenträger, die ihm per HotAdd angehängt werden, Datenträger auf einem Array-Snapshot, der ihm bereitgestellt
 wird, und XCP-ng-Datenträger, die er über NBD liest. Ihre Daten laufen nicht über den Backup-Server; das Session-Log
 sagt das. Sonst liest der Server die Datenträger und sendet nur die Daten, die dem Repository fehlen.
-Hyper-V-Datenträger gehen immer diesen Weg: Der Host-Agent sendet sie an den Server.
+Der Host-Agent auf einem Hyper-V-Host liest die Datenträger seiner VMs selbst: Er schreibt sie in ein Repository, das
+er hält, oder sendet sie an den Proxy, der es hält.
 
 Netzwerk-Ports dafür:
 - XCP-ng-Datenträger über NBD: Der Proxy braucht eine Route ins NBD-Netzwerk des Pools, TCP 10809. Erreicht er dort
@@ -239,6 +240,9 @@ Netzwerk-Ports dafür:
 - Von Computern: Der Agent auf einem Computer, dessen Job in ein Repository auf dem Proxy schreibt, sendet seine Daten
   an denselben Port, TCP 9556 (siehe [Physische Computer](computers.md#repository-on-a-backup-proxy)). Erreicht der
   Computer ihn nicht, gehen die Daten über den Server.
+- Von Host-Agenten auf Hyper-V-Hosts: Ein Host-Agent, der eine VM liest, sendet ihre Datenträger an den Daten-Port des
+  Proxys, der das Repository hält, TCP 9556. Das kann auch ein anderer Knoten desselben Clusters sein. Ist der Port
+  nicht erreichbar, gehen die Daten über den Server.
 
 Der Agent des Proxys aktualisiert sich nur, solange keines seiner Repositories in Benutzung ist. Repositories auf einem
 Proxy legen Sie an, wie in
