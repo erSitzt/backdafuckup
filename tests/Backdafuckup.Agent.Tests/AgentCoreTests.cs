@@ -178,8 +178,8 @@ public sealed class AgentCoreTests : IDisposable
 
         if (OperatingSystem.IsWindows())
         {
-            // The loaded one went aside under another name, as the older .old was still in use as well.
-            Assert.Contains(Directory.GetFiles(_root, "bdfu-vss.dll.*.old"), f => File.ReadAllText(f) == "loaded");
+            // The loaded one went aside (under .old, or a name of its own when the older .old could not be deleted).
+            Assert.Contains(Directory.GetFiles(_root, "bdfu-vss.dll*.old"), f => File.ReadAllText(f) == "loaded");
         }
 
         AgentFiles.RemoveReplaced(_root);

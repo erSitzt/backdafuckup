@@ -223,47 +223,61 @@ public sealed class RpcListener : IAsyncDisposable
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _connected = connected;
         _datagram = datagram;
-        _tcp = new TcpListener(endpoint);
-        try
+        // Port 0 asks for any port: TCP gets a free one, but the same number for UDP can be held by another program or,
+        // on Windows, lie in a range reserved for UDP (excluded port ranges); then another number is tried.
+        var attempts = endpoint.Port == 0 && udp ? 20 : 1;
+        for (var attempt = 1; ; attempt++)
         {
-            if (OperatingSystem.IsWindows())
-            {
-                // On Windows SO_REUSEADDR would let us bind a port another program listens on; ask for the opposite.
-                _tcp.ExclusiveAddressUse = true;
-            }
-            else
-            {
-                // Rebind at once after a restart while old connections linger in TIME_WAIT.
-                _tcp.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-            }
-
-            _tcp.Start(backlog: 64);
-        }
-        catch (SocketException ex)
-        {
-            _tcp.Stop();
-            throw new RpcBindException(endpoint, ProtocolType.Tcp, ex);
-        }
-
-        if (udp)
-        {
-            var port = ((IPEndPoint)_tcp.LocalEndpoint).Port;
-            _udp = new Socket(endpoint.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+            _tcp = new TcpListener(endpoint);
             try
             {
                 if (OperatingSystem.IsWindows())
                 {
-                    _udp.ExclusiveAddressUse = true;
+                    // On Windows SO_REUSEADDR would let us bind a port another program listens on; ask for the opposite.
+                    _tcp.ExclusiveAddressUse = true;
+                }
+                else
+                {
+                    // Rebind at once after a restart while old connections linger in TIME_WAIT.
+                    _tcp.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
                 }
 
-                _udp.Bind(new IPEndPoint(endpoint.Address, port));
+                _tcp.Start(backlog: 64);
             }
             catch (SocketException ex)
             {
                 _tcp.Stop();
-                _udp.Dispose();
-                throw new RpcBindException(new IPEndPoint(endpoint.Address, port), ProtocolType.Udp, ex);
+                throw new RpcBindException(endpoint, ProtocolType.Tcp, ex);
             }
+
+            if (udp)
+            {
+                var port = ((IPEndPoint)_tcp.LocalEndpoint).Port;
+                _udp = new Socket(endpoint.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+                try
+                {
+                    if (OperatingSystem.IsWindows())
+                    {
+                        _udp.ExclusiveAddressUse = true;
+                    }
+
+                    _udp.Bind(new IPEndPoint(endpoint.Address, port));
+                }
+                catch (SocketException ex)
+                {
+                    _tcp.Stop();
+                    _udp.Dispose();
+                    _udp = null;
+                    if (attempt < attempts)
+                    {
+                        continue;
+                    }
+
+                    throw new RpcBindException(new IPEndPoint(endpoint.Address, port), ProtocolType.Udp, ex);
+                }
+            }
+
+            break;
         }
 
         Endpoint = (IPEndPoint)_tcp.LocalEndpoint;
