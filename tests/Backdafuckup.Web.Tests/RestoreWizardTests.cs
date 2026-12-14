@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.RegularExpressions;
 using Backdafuckup.Contracts;
 using Backdafuckup.Web.Pages;
 using Backdafuckup.Web.Services;
@@ -252,6 +253,106 @@ public sealed class RestoreWizardTests : BunitContext
         // The instant recovery link is greyed out with the reason as well.
         Assert.Equal(RoleNeeds.ComputerAsVmText, cut.Find("span.role-gate").GetAttribute("title"));
     }
+
+    [Fact]
+    public void A_vsphere_restore_point_names_its_saved_uefi_variables_and_vtpm_and_when_the_vtpm_keeps_its_contents()
+    {
+        var cut = RenderWizard(p => p with
+        {
+            FirmwareState = new RestorePointFirmwareStateDto(true, "vmware-nvram", 299_008, true, true, "kp-native"),
+        });
+        cut.WaitForAssertion(() => Assert.Contains("app-template", cut.Markup, StringComparison.Ordinal));
+
+        var text = Text(cut);
+        Shows(text, $"RAM · efi · UEFI variables: saved encrypted ({Fmt.Bytes(299_008)}) · "
+                    + "vTPM: yes, key provider kp-native");
+        Shows(text, "It keeps its contents only if key provider kp-native still has the VM's key; "
+                    + "otherwise it comes back empty or not at all.");
+        Shows(text, "BitLocker may then ask for its recovery key at the first start: have it at hand.");
+        Shows(text, "/help/restore-vm#secure-boot-uefi-variables-and-vtpm");
+        Assert.DoesNotContain("default Secure Boot keys", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_vsphere_restore_point_without_uefi_variables_says_the_vm_starts_with_the_default_keys()
+    {
+        var cut = RenderWizard(p => p with
+        {
+            FirmwareState = new RestorePointFirmwareStateDto(false, null, 0, false, false, null),
+        });
+        cut.WaitForAssertion(() => Assert.Contains("app-template", cut.Markup, StringComparison.Ordinal));
+
+        var text = Text(cut);
+        Shows(text, "RAM · efi · UEFI variables: not saved");
+        Shows(text, "of the VM, so it starts with the target's default Secure Boot keys and boot entries.");
+        Shows(text, "If its boot manager needs a certificate those keys lack, Secure Boot is turned off, "
+                    + "and the session log says why.");
+        Assert.DoesNotContain("vTPM", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_xcpng_restore_point_does_not_claim_missing_uefi_variables_and_says_tpm_contents_are_not_backed_up()
+    {
+        var cut = RenderWizard(p => p with
+        {
+            ConnectionId = PoolId,
+            Firmware = "uefi",
+            FirmwareState = new RestorePointFirmwareStateDto(false, null, 0, false, true, null),
+        });
+        cut.WaitForAssertion(() => Assert.Contains("app-template", cut.Markup, StringComparison.Ordinal));
+
+        // Older XCP-ng restore points carry their UEFI variables in the VM's metadata without recording it.
+        var text = Text(cut);
+        Assert.DoesNotContain("not saved", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("default Secure Boot keys", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("key provider", text, StringComparison.Ordinal);
+        Shows(text, "RAM · uefi · vTPM: yes");
+        Shows(text, "Its contents are not part of the backup.");
+    }
+
+    [Fact]
+    public void A_hyperv_restore_point_with_a_vtpm_names_the_key_protector_guardian()
+    {
+        var hostId = Guid.Parse("01a1f31e-0000-7000-8000-0000000000c1");
+        _api.Connections.Add(Connection(hostId, "HyperV", "Lab Hyper-V"));
+        _api.Inventory[hostId] = [Item("Storage", "csv-1", "C:\\ClusterStorage\\Volume1")];
+        var cut = RenderWizard(p => p with
+        {
+            ConnectionId = hostId,
+            VmNativeId = "9a1c0e52-original",
+            VmName = "app-hv",
+            Firmware = "uefi",
+            FirmwareState = new RestorePointFirmwareStateDto(true, "hyperv-vmgs", 4L << 20, false, true, null),
+        });
+        cut.WaitForAssertion(() => Assert.Contains("app-hv", cut.Markup, StringComparison.Ordinal));
+
+        var text = Text(cut);
+        Shows(text, $"RAM · uefi · UEFI variables: saved ({Fmt.Bytes(4L << 20)}) · vTPM: yes");
+        Shows(text, "It keeps its contents only on a host that holds the original's key protector guardian; "
+                    + "elsewhere it comes back empty or not at all.");
+    }
+
+    [Theory]
+    [InlineData("bios", true)]
+    [InlineData("efi", false)]
+    public void A_bios_vm_and_details_without_a_firmware_state_show_no_firmware_facts(string firmware, bool withState)
+    {
+        // Without a state: a copy on tape, whose details do not have it.
+        var cut = RenderWizard(p => p with
+        {
+            Firmware = firmware,
+            FirmwareState = withState ? new RestorePointFirmwareStateDto(false, null, 0, false, false, null) : null,
+        });
+        cut.WaitForAssertion(() => Assert.Contains("app-template", cut.Markup, StringComparison.Ordinal));
+        Assert.DoesNotContain("UEFI variables", cut.Markup, StringComparison.Ordinal);
+        Assert.DoesNotContain("Secure Boot", cut.Markup, StringComparison.Ordinal);
+    }
+
+    /// <summary>The markup with every run of white space as one blank, as the browser shows it.</summary>
+    private static string Text(IRenderedComponent<IComponent> cut) => Regex.Replace(cut.Markup, @"\s+", " ");
+
+    private static void Shows(string text, string expected) =>
+        Assert.Contains(expected, text, StringComparison.Ordinal);
 
     private IRenderedComponent<IComponent> RenderWizard(Func<RestorePointDto, RestorePointDto>? change = null)
     {

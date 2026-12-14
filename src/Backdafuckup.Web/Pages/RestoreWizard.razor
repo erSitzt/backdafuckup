@@ -20,7 +20,10 @@ else
         {
             case 0:
                 <MudText Typo="Typo.h6">@_point.VmName</MudText>
-                <MudText Typo="Typo.body2" Class="mb-3">Restore point from @Fmt.Time(_point.CreatedUtc) (@_point.Kind, job @_point.JobName) · @_point.VCpus vCPU · @Fmt.Bytes(_point.MemoryBytes) RAM · @_point.Firmware</MudText>
+                <MudText Typo="Typo.body2" Class="mb-3">
+                    Restore point from @Fmt.Time(_point.CreatedUtc) (@_point.Kind, job @_point.JobName) ·
+                    @_point.VCpus vCPU · @Fmt.Bytes(_point.MemoryBytes) RAM · @_point.Firmware@FirmwareFacts
+                </MudText>
                 @if (_point.DomainController && !_point.HasVmGenerationId)
                 {
                     <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
@@ -45,6 +48,11 @@ else
                         The <Term Key="restore-point">restore point</Term> is on tape. The server reads it into a cache on its own disk (up to @Fmt.Bytes(_point.NewStoredBytes)), frees the drive,
                         restores the VM from there, and deletes the cache. A tape that is not in the library is asked for.
                     </Hint>
+                }
+                @if (!QuickRollback)
+                {
+                    @* A quick rollback keeps the VM's own UEFI variables and vTPM. *@
+                    <FirmwareHints Point="_point" SourceKind="@SourceKind" />
                 }
                 @if (IsComputer)
                 {
@@ -473,6 +481,10 @@ else
     private string SourceName => _allPools?.FirstOrDefault(p => p.Id == _point?.ConnectionId)?.DisplayName ?? "its pool or vCenter";
 
     private bool SourceIsVsphere => SourceKind == "VSphere";
+
+    /// <summary>" · UEFI variables: saved (…) · vTPM: yes" after the restore point's other facts; or null.</summary>
+    private string? FirmwareFacts =>
+        _point is not null && RestorePointFirmware.Facts(_point, SourceKind) is { } facts ? $" · {facts}" : null;
 
     private bool SourceIsHyperV => SourceKind == "HyperV";
 

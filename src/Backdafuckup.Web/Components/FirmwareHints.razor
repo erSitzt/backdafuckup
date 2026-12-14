@@ -1,0 +1,70 @@
+@* What a restore or instant recovery does with a restore point's UEFI variables and vTPM (spec 2026-12-14-1553, F). *@
+@if (RestorePointFirmware.StartsWithDefaults(Point, SourceKind))
+{
+    <Hint Manual="restore-vm#secure-boot-uefi-variables-and-vtpm" Class="mb-3">
+        @if (Point.ObjectKind == RestorePointObjectKinds.Computer)
+        {
+            <span>
+                The VM starts with the target's default Secure Boot keys and boot entries: a computer's
+                <Term Key="uefi-variables">UEFI variables</Term> are not backed up.
+            </span>
+        }
+        else
+        {
+            <span>
+                The restore point holds no <Term Key="uefi-variables">UEFI variables</Term> of the VM, so it starts with
+                the target's default Secure Boot keys and boot entries.
+            </span>
+        }
+        If its boot manager needs a certificate those keys lack, Secure Boot is turned off, and the session log says
+        why.
+    </Hint>
+}
+@if (Point.FirmwareState is { HasVtpm: true } state && Point.ObjectKind != RestorePointObjectKinds.Computer)
+{
+    <Hint Manual="restore-vm#secure-boot-uefi-variables-and-vtpm" Class="mb-3">
+        The VM had a <Term Key="vtpm">vTPM</Term>.
+        @switch (RestorePointFirmware.Platform(Point, SourceKind))
+        {
+            case "XenServer":
+                <span>Its contents are not part of the backup.</span>
+                break;
+            case "VSphere" when InstantRecovery:
+                <span>The instant recovery VM has none.</span>
+                break;
+            case "HyperV" when InstantRecovery:
+                <span>The instant recovery VM gets a new, empty one.</span>
+                break;
+            case "VSphere":
+                <span>
+                    It keeps its contents only if @KeyProvider(state) still has the VM's key; otherwise it comes back
+                    empty or not at all.
+                </span>
+                break;
+            case "HyperV":
+                <span>
+                    It keeps its contents only on a host that holds the original's key protector guardian; elsewhere it
+                    comes back empty or not at all.
+                </span>
+                break;
+            default:
+                <span>Its contents may not come back.</span>
+                break;
+        }
+        BitLocker may then ask for its recovery key at the first start: have it at hand.
+    </Hint>
+}
+
+@code {
+    /// <summary>The restore point, with its firmware state from its details.</summary>
+    [Parameter, EditorRequired] public RestorePointDto Point { get; set; } = null!;
+
+    /// <summary>The kind of the connection the restore point was backed up from; null when that is gone.</summary>
+    [Parameter] public string? SourceKind { get; set; }
+
+    /// <summary>For an instant recovery rather than a restore.</summary>
+    [Parameter] public bool InstantRecovery { get; set; }
+
+    private static string KeyProvider(RestorePointFirmwareStateDto state) =>
+        state.KeyProvider is { } provider ? $"key provider {provider}" : "the key provider";
+}

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Backdafuckup.Contracts;
 using Backdafuckup.Web.Pages;
 using Backdafuckup.Web.Services;
@@ -140,6 +141,26 @@ public sealed class InstantRecoveryPageTests : BunitContext
         var cut = RenderPage();
         cut.WaitForAssertion(() => Assert.Contains("<b>app-template (instant)</b> starts on esx02.corp.example", cut.Markup, StringComparison.Ordinal));
         Assert.DoesNotContain("Choose the ESXi host", cut.Markup, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_vsphere_vm_with_saved_uefi_variables_and_a_vtpm_runs_with_them_but_without_its_vtpm()
+    {
+        _api.Point = _api.Point! with
+        {
+            FirmwareState = new RestorePointFirmwareStateDto(true, "vmware-nvram", 270_840, false, true, null),
+        };
+        Services.GetRequiredService<NavigationManager>().NavigateTo($"/instant-recovery?point={PointId}");
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => Assert.Contains("Run app-template now", cut.Markup, StringComparison.Ordinal));
+
+        var text = Regex.Replace(cut.Markup, @"\s+", " ");
+        var facts = $"1 disk(s), {Fmt.Bytes(100L << 30)} · UEFI variables: saved ({Fmt.Bytes(270_840)}) · vTPM: yes.";
+        Assert.Contains(facts, text, StringComparison.Ordinal);
+        Assert.Contains("The instant recovery VM has none.", text, StringComparison.Ordinal);
+        var bitLocker = "BitLocker may then ask for its recovery key at the first start: have it at hand.";
+        Assert.Contains(bitLocker, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("default Secure Boot keys", text, StringComparison.Ordinal);
     }
 
     [Fact]

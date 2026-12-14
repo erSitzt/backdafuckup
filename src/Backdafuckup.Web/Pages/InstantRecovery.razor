@@ -39,9 +39,11 @@ else if (_server is { Listening: false })
             <MudText Typo="Typo.h6">Run @_point.VmName now</MudText>
             <MudText Typo="Typo.body2" Class="mb-3">
                 From its restore point of @Fmt.Time(_point.CreatedUtc) (@_point.Kind, job @_point.JobName) · @_point.VCpus vCPU · @Fmt.Bytes(_point.MemoryBytes) RAM ·
-                @_point.Disks.Count disk(s), @Fmt.Bytes(_point.Disks.Sum(d => d.CapacityBytes)). Nothing is copied first: the VM reads its disks from the backup and
-                writes into this server's overlay until it is migrated.
+                @_point.Disks.Count disk(s), @Fmt.Bytes(_point.Disks.Sum(d => d.CapacityBytes))@FirmwareFacts.
+                Nothing is copied first: the VM reads its disks from the backup and writes into this server's overlay
+                until it is migrated.
             </MudText>
+            <FirmwareHints Point="_point" SourceKind="@SourceKind" InstantRecovery="true" />
             @if (IsComputer)
             {
                 <Hint Manual="instant-recovery#start-an-instant-recovery" Class="mb-3">
@@ -451,6 +453,17 @@ else
     private bool HyperV => KindOf(_connection) == "HyperV";
 
     private string? KindOf(Guid connectionId) => _allConnections.FirstOrDefault(c => c.Id == connectionId)?.Kind;
+
+    /// <summary>
+    /// The kind of the connection the restore point was backed up from; for a VM whose connection is gone, the chosen
+    /// target's (the same kind).
+    /// </summary>
+    private string? SourceKind =>
+        (_point?.ConnectionId is { } source ? KindOf(source) : null) ?? (IsComputer ? null : KindOf(_connection));
+
+    /// <summary>" · UEFI variables: saved (…) · vTPM: yes" after the restore point's other facts; or null.</summary>
+    private string? FirmwareFacts =>
+        _point is not null && RestorePointFirmware.Facts(_point, SourceKind) is { } facts ? $" · {facts}" : null;
 
     /// <summary>The restore point is a physical computer's.</summary>
     private bool IsComputer => _point?.ObjectKind == RestorePointObjectKinds.Computer;
