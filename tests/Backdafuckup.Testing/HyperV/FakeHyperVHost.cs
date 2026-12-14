@@ -110,6 +110,12 @@ public sealed class FakeHyperVHost : IHyperVHost
     public Task<IReadOnlyList<HyperVVm>> VmsAsync(string? vmId, CancellationToken cancellationToken)
     {
         Fail(HyperVOps.Inventory);
+        if (vmId is not null && !Guid.TryParse(vmId, out _))
+        {
+            // As Get-VM -Id does: a parameter binding error, which -ErrorAction does not turn into "not found".
+            throw new InvalidOperationException($"Cannot bind parameter 'Id'. Cannot convert value \"{vmId}\" to type \"System.Guid\".");
+        }
+
         lock (_gate)
         {
             // In a cluster a node reports the clustered VMs it owns, as Get-VM does.

@@ -43,6 +43,12 @@ public sealed partial class HyperVHypervisorSession : IHypervisorSession, IVmDis
     /// <summary>The VM and the host that has it registered (in a cluster: its owner node now), or null.</summary>
     internal async Task<(HyperVHostAgent Agent, HyperVVm Vm)?> FindVmAsync(string vmId, CancellationToken cancellationToken)
     {
+        if (!Guid.TryParse(vmId, out _))
+        {
+            // Hyper-V VM ids are GUIDs; a computer's id or a vSphere moref (a computer or VM restored here) names none.
+            return null;
+        }
+
         var topology = Topology();
         var answers = await Task.WhenAll(topology.Agents.Select(async agent =>
             (Agent: agent, Vms: (await RunAsync(agent, new HyperVCommand { Op = HyperVOps.Inventory, VmId = vmId }, cancellationToken).ConfigureAwait(false)).Vms ?? []))).ConfigureAwait(false);

@@ -83,7 +83,8 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
                 if ($n) { $owners[([string]$_.PrivateProperties.VmID).ToUpperInvariant()] = $n.Name }
             }
         } catch { }
-        $list = if ($VmId) { @(Get-VM -Id $VmId -ErrorAction SilentlyContinue) } else { @(Get-VM) }
+        $guid = [guid]::Empty
+        $list = if (-not $VmId) { @(Get-VM) } elseif ([guid]::TryParse($VmId, [ref]$guid)) { @(Get-VM -Id $guid -ErrorAction SilentlyContinue) } else { @() }
         $vms = @($list | ForEach-Object {
             $vm = $_
             $id = $vm.Id.ToString().ToUpperInvariant()
