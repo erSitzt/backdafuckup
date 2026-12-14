@@ -114,7 +114,69 @@ public sealed class ProxyAgents(
     }
 
     /// <summary>Disk handles a running session holds on the proxy.</summary>
-    internal int OpenHandles(Guid proxyId) => _connections.TryGetValue(proxyId, out var connection) ? connection.OpenHandles : 0;
+    internal int OpenHandles(Guid proxyId) => _liveHandles.Count(h => h.Value == proxyId);
+
+    /// <summary>
+    /// The handles sessions of this server hold open on proxies, by proxy. They outlive a reconnect of the proxy (the
+    /// agent keeps them open), but not a restart of the server: an agent that reports others in its hello is told to
+    /// release them.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, Guid> _liveHandles = new(StringComparer.Ordinal);
+
+    /// <summary>Forgets a handle as a restart of the server does (tests).</summary>
+    internal bool ForgetHandle(string handle) => _liveHandles.TryRemove(handle, out _);
+
+    /// <summary>Ends the proxy's control connection as a network failure does (tests); the agent connects again.</summary>
+    internal async Task DropAsync(Guid proxyId)
+    {
+        if (_connections.TryGetValue(proxyId, out var connection))
+        {
+            await connection.Stop.CancelAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The proxy's connection now (a disk opened before a reconnect is released through the new one).</summary>
+    private ProxyConnection Current(ProxyConnection connection) => _connections.GetValueOrDefault(connection.ProxyId) ?? connection;
+
+    /// <summary>An update is offered only after what the agent held for ended sessions is released (it refuses while disks are open).</summary>
+    private async Task ReleaseThenOfferUpdateAsync(ProxyConnection connection, CancellationToken cancellationToken)
+    {
+        await ReleaseStaleHandlesAsync(connection, cancellationToken).ConfigureAwait(false);
+        await OfferUpdateAsync(connection, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Releases what the agent holds open for no session of this server (disks of sessions a server restart ended).</summary>
+    private async Task ReleaseStaleHandlesAsync(ProxyConnection connection, CancellationToken cancellationToken)
+    {
+        var stale = (connection.Hello.OpenHandles ?? []).Where(h => !_liveHandles.ContainsKey(h)).ToList();
+        if (stale.Count == 0)
+        {
+            return;
+        }
+
+        var released = 0;
+        foreach (var handle in stale)
+        {
+            try
+            {
+                await connection.CommandAsync(new ProxyAgentMessage { Type = ProxyMessageTypes.Release, Handle = handle, DeleteDevice = false }, TimeSpan.FromSeconds(60), cancellationToken)
+                    .ConfigureAwait(false);
+                released++;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return; // the connection ended; the next hello names them again
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning("Proxy {Proxy}: releasing the disk {Handle} left open by an ended session failed: {Error}", connection.Name, handle, ex.Message);
+            }
+        }
+
+        logger.LogInformation(
+            "Proxy {Proxy}: released {Released} of {Count} disk(s) its agent still had open for sessions that ended (the server restarted while they ran).",
+            connection.Name, released, stale.Count);
+    }
 
     /// <summary>A new install token: the proxy enrolls again (e.g. after its machine was rebuilt); its old key stops working.</summary>
     public async Task<ProxyInstallDto> RenewInstallAsync(Guid proxyId, CancellationToken cancellationToken)
@@ -142,9 +204,9 @@ public sealed class ProxyAgents(
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         var proxy = await db.Proxies.FirstOrDefaultAsync(p => p.Id == proxyId, cancellationToken).ConfigureAwait(false)
             ?? throw new ProxyRequestException($"Proxy {proxyId} does not exist.", StatusCodes.Status404NotFound);
-        if (_connections.TryGetValue(proxyId, out var connection) && connection.OpenHandles > 0)
+        if (OpenHandles(proxyId) is var open && open > 0)
         {
-            throw new ProxyRequestException($"Proxy {proxy.Name} has {connection.OpenHandles} disk(s) open for a running session; remove it after the session.", StatusCodes.Status409Conflict);
+            throw new ProxyRequestException($"Proxy {proxy.Name} has {open} disk(s) open for a running session; remove it after the session.", StatusCodes.Status409Conflict);
         }
 
         var host = TapeHostIds.Proxy(proxyId);
@@ -249,7 +311,8 @@ public sealed class ProxyAgents(
         logger.LogInformation(
             "Proxy {Proxy} connected from {Remote} (host {Host}, version {Version}) with {Devices} device(s).",
             proxy.Name, remote, hello.HostName, hello.AgentVersion, hello.Devices?.Count ?? 0);
-        var offer = OfferUpdateAsync(connection, stop.Token);
+        // Replies arrive once the connection runs (below): the release and the offer go alongside it, the release first.
+        var offer = ReleaseThenOfferUpdateAsync(connection, stop.Token);
         // Tape on or off after every hello: an agent that missed a change while away follows it now. The same for the
         // repository connection, on while the proxy holds repositories.
         var tape = SendTapeAsync(connection, proxy.TapeEnabled, stop.Token);
@@ -404,10 +467,10 @@ public sealed class ProxyAgents(
             throw new ProxyRequestException($"Proxy {proxy.Name} is not connected: its agent can only be restarted on the machine.", StatusCodes.Status409Conflict);
         }
 
-        if (connection.OpenHandles > 0)
+        if (OpenHandles(connection.ProxyId) is var open && open > 0)
         {
             throw new ProxyRequestException(
-                $"Proxy {proxy.Name} has {connection.OpenHandles} disk(s) open for sessions; restart its agent when they have ended.", StatusCodes.Status409Conflict);
+                $"Proxy {proxy.Name} has {open} disk(s) open for sessions; restart its agent when they have ended.", StatusCodes.Status409Conflict);
         }
 
         try
@@ -1012,7 +1075,7 @@ public sealed class ProxyAgents(
         _meter.CreateObservableGauge(
             "bdfu_proxy_open_disks",
             () => _seen.Select(p => new System.Diagnostics.Metrics.Measurement<int>(
-                _connections.TryGetValue(p.Key, out var connection) ? connection.OpenHandles : 0, new KeyValuePair<string, object?>("proxy", p.Value))),
+                OpenHandles(p.Key), new KeyValuePair<string, object?>("proxy", p.Value))),
             description: "Disks the server has open on a backup proxy now (hot-added disks being read or written).");
     }
 
@@ -1057,7 +1120,7 @@ public sealed class ProxyAgents(
                 new ProxyAgentMessage { Type = ProxyMessageTypes.Open, Handle = handle, Path = path, Format = ProxyAgentClient.VhdxFormat, Create = create, Writable = create is not null },
                 TimeSpan.FromSeconds(120), cancellationToken)
             .ConfigureAwait(false)).Device ?? throw new InvalidDataException($"{connection.Describe()} opened {path} without describing it.");
-        Interlocked.Increment(ref connection.OpenHandleCount);
+        _liveHandles[handle] = proxyId;
         return new ProxyDisk(this, connection, handle, device);
     }
 
@@ -1127,7 +1190,7 @@ public sealed class ProxyAgents(
         var handle = Guid.NewGuid().ToString("N");
         await connection.CommandAsync(new ProxyAgentMessage { Type = ProxyMessageTypes.Open, Handle = handle, Path = device.Path, Writable = writable }, TimeSpan.FromSeconds(60), cancellationToken)
             .ConfigureAwait(false);
-        Interlocked.Increment(ref connection.OpenHandleCount);
+        _liveHandles[handle] = proxyId;
         return new ProxyDisk(this, connection, handle, device);
     }
 
@@ -1323,7 +1386,7 @@ public sealed class ProxyAgents(
         {
             var pool = await NbdConnectionPool.CreateAsync(
                 async ct => await NbdClient.ConnectAsync(
-                    await owner.OpenTunnelAsync(connection, handle, ct).ConfigureAwait(false),
+                    await owner.OpenTunnelAsync(owner.Current(connection), handle, ct).ConfigureAwait(false),
                     new NbdConnectOptions { Host = Description, ExportName = handle, TlsMode = NbdTlsMode.Disabled, MaxInFlight = maxInFlightPerConnection, ConnectTimeout = TimeSpan.FromSeconds(30) },
                     ct).ConfigureAwait(false),
                 connections, maxInFlightPerConnection, cancellationToken).ConfigureAwait(false);
@@ -1334,7 +1397,7 @@ public sealed class ProxyAgents(
         {
             var pool = await NbdConnectionPool.CreateAsync(
                 async ct => await NbdClient.ConnectAsync(
-                    await owner.OpenTunnelAsync(connection, handle, ct).ConfigureAwait(false),
+                    await owner.OpenTunnelAsync(owner.Current(connection), handle, ct).ConfigureAwait(false),
                     new NbdConnectOptions { Host = Description, ExportName = handle, TlsMode = NbdTlsMode.Disabled, MaxInFlight = maxInFlightPerConnection, ConnectTimeout = TimeSpan.FromSeconds(30) },
                     ct).ConfigureAwait(false),
                 connections, maxInFlightPerConnection, cancellationToken).ConfigureAwait(false);
@@ -1350,12 +1413,13 @@ public sealed class ProxyAgents(
 
             try
             {
-                await connection.CommandAsync(new ProxyAgentMessage { Type = ProxyMessageTypes.Release, Handle = handle, DeleteDevice = true }, TimeSpan.FromSeconds(60), CancellationToken.None)
+                await owner.Current(connection).CommandAsync(new ProxyAgentMessage { Type = ProxyMessageTypes.Release, Handle = handle, DeleteDevice = true }, TimeSpan.FromSeconds(60), CancellationToken.None)
                     .ConfigureAwait(false);
             }
             finally
             {
-                Interlocked.Decrement(ref connection.OpenHandleCount);
+                // Released or not: a handle the agent still holds is released at its next hello.
+                owner._liveHandles.TryRemove(handle, out _);
             }
         }
     }
@@ -1367,7 +1431,6 @@ internal sealed class ProxyConnection(Guid proxyId, string name, WebSocket socke
     private readonly ConcurrentDictionary<long, TaskCompletionSource<ProxyAgentMessage>> _pending = new();
     private readonly SemaphoreSlim _send = new(1, 1);
     private long _nextId;
-    internal int OpenHandleCount;
 
     public Guid ProxyId { get; } = proxyId;
 
@@ -1400,8 +1463,6 @@ internal sealed class ProxyConnection(Guid proxyId, string name, WebSocket socke
     public (int Port, string Pin)? Data { get; set; }
 
     public CancellationTokenSource Stop { get; } = stop;
-
-    public int OpenHandles => Volatile.Read(ref OpenHandleCount);
 
     public string Describe() => $"proxy {Name} (host {Hello.HostName})";
 

@@ -435,6 +435,66 @@ public sealed partial class ApiIntegrationTests
         await agent.RunAsync(stop);
     }
 
+    [Fact]
+    public async Task Disks_an_agent_holds_for_no_session_of_the_server_are_released_when_it_connects_and_a_sessions_disk_survives_a_reconnect()
+    {
+        var client = await SignedInClientAsync();
+        await _factory!.Services.GetRequiredService<AgentSettingsStore>().SetServerUrlAsync("https://localhost/", Ct);
+        var host = new FakeHyperVHost("HV01", Path.Combine(_root, "hyperv", "hv01"));
+        var content = RandomNumberGenerator.GetBytes(1 << 20);
+        var path = Path.Combine(_root, "hyperv", "hv01", "disk.vhdx");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var writer = Backdafuckup.Vhdx.VhdxWriter.Create(Backdafuckup.Vhdx.FileVhdxTarget.Create(path), new Backdafuckup.Vhdx.VhdxCreateOptions(8L << 20, Guid.NewGuid()));
+        await using (writer)
+        {
+            await writer.WriteAsync(0, content, Ct);
+            await writer.CompleteAsync(Ct);
+        }
+
+        var proxy = await Read<ProxyInstallDto>(client.PostAsJsonAsync("/api/proxies", new CreateProxyDto("hv01"), Ct));
+        var key = (await Read<EnrollProxyResponseDto>(client.PostAsJsonAsync("/api/agent/proxies/enroll", new EnrollProxyRequestDto(proxy.Proxy.Id, proxy.InstallToken, "hv01"), Ct))).AgentKey;
+        var agent = new ProxyAgentClient(
+            new ProxyAgentSettings(_factory.Server.BaseAddress, proxy.Proxy.Id, key),
+            new ProxyHostInfo("hv01.lab.example", null, null, ["10.26.16.97"], "test", null),
+            new FileBlockDevices(), ConnectAgentSocketAsync, _ => { }, hyperV: host);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var running = agent.RunAsync(stop.Token);
+        try
+        {
+            var agents = _factory.Services.GetRequiredService<Backdafuckup.Server.Proxies.ProxyAgents>();
+            await Until(() => Task.FromResult(agents.Connected().Any(p => p.Id == proxy.Proxy.Id)));
+
+            // One disk a session holds, and one of a session the server no longer knows (as after its restart).
+            await using var live = await agents.OpenFileAsync(proxy.Proxy.Id, path, null, Ct);
+            var stale = await agents.OpenFileAsync(proxy.Proxy.Id, path, null, Ct);
+            var (liveHandle, staleHandle) = (live.Location!.Handle, stale.Location!.Handle);
+            Assert.True(agents.ForgetHandle(staleHandle));
+            Assert.Equal(1, agents.OpenHandles(proxy.Proxy.Id));
+
+            // The connection breaks; at its hello the agent names both, and the server releases the one no session holds.
+            await agents.DropAsync(proxy.Proxy.Id);
+            await Until(() => Task.FromResult(agent.Device(staleHandle) is null));
+            Assert.NotNull(agent.Device(liveHandle));
+
+            // The session's disk is read and released through the new connection.
+            await using (var reader = await live.OpenReaderAsync(1, 1, Ct))
+            {
+                var buffer = new byte[64 << 10];
+                await reader.ReadAsync(0, buffer, Ct);
+                Assert.True(buffer.AsSpan().SequenceEqual(content.AsSpan(0, buffer.Length)), "the disk read after the reconnect differs");
+            }
+
+            await live.DisposeAsync();
+            Assert.Null(agent.Device(liveHandle));
+            Assert.Equal(0, agents.OpenHandles(proxy.Proxy.Id));
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await running;
+        }
+    }
+
     private async Task<(ConnectionDto Connection, RepositoryDto Repository, Task Running)> StartHyperVAsync(HttpClient client, IReadOnlyList<FakeHyperVHost> hosts, string address, CancellationToken stop)
     {
         await _factory!.Services.GetRequiredService<AgentSettingsStore>().SetServerUrlAsync("https://localhost/", Ct);

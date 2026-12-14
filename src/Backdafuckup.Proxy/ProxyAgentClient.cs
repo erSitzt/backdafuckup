@@ -142,8 +142,9 @@ public sealed class ProxyAgentClient(
             Devices = await devices.ListAsync(cancellationToken).ConfigureAwait(false),
             InitiatorName = initiator,
             SanRefusal = sanRefusal,
+            OpenHandles = _handles.IsEmpty ? null : [.. _handles.Keys],
         }, cancellationToken).ConfigureAwait(false);
-        log($"Connected to {settings.ServerUrl} as proxy {settings.ProxyId}.");
+        log($"Connected to {settings.ServerUrl} as proxy {settings.ProxyId}{(_handles.IsEmpty ? null : $" with {_handles.Count} disk(s) still open")}.");
 
         var running = new List<Task>();
         running.Add(Task.Run(() => WatchSanAsync(initiator, sanRefusal, session), CancellationToken.None));
@@ -577,18 +578,24 @@ public sealed class ProxyAgentClient(
         }
         finally
         {
-            if (!open.Device.ReadOnly)
+            // A flush that fails (a disk taken away meanwhile) still closes the device: the error goes back to the server.
+            try
             {
-                await open.Device.FlushAsync(cancellationToken).ConfigureAwait(false);
-            }
+                if (!open.Device.ReadOnly)
+                {
+                    await open.Device.FlushAsync(cancellationToken).ConfigureAwait(false);
+                }
 
-            if (open.Device is HyperV.ICompletingDevice completing)
+                if (open.Device is HyperV.ICompletingDevice completing)
+                {
+                    await completing.CompleteAsync(cancellationToken).ConfigureAwait(false);
+                }
+            }
+            finally
             {
-                await completing.CompleteAsync(cancellationToken).ConfigureAwait(false);
+                open.Device.Dispose();
+                open.Stop.Dispose();
             }
-
-            open.Device.Dispose();
-            open.Stop.Dispose();
         }
 
         if (deleteDevice && !open.File)

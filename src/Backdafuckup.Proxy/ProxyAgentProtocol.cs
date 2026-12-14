@@ -280,6 +280,12 @@ public sealed record ProxyAgentMessage
     // open, tunnel, release
     public string? Handle { get; init; }
 
+    /// <summary>
+    /// Hello: the handles the agent still has open (from before a reconnect). The server releases those no session of its
+    /// own holds, such as the disks of sessions that ended with a server restart.
+    /// </summary>
+    public IReadOnlyList<string>? OpenHandles { get; init; }
+
     /// <summary>open: "vhdx" opens <see cref="Path"/> as a VHDX file (read-only with its parents, or new with <see cref="Create"/>); null: a block device.</summary>
     public string? Format { get; init; }
 
