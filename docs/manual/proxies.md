@@ -47,6 +47,9 @@ A Windows proxy:
 - is meant for backups from storage snapshots: a physical server that already reaches the arrays over iSCSI (with MPIO),
   for example a backup proxy of another product. It does no HotAdd and writes no restored disks.
 
+The host agent on a Hyper-V host is the same Windows agent, installed by the server; it also writes restored disks. See
+[Host agents on Hyper-V hosts](#host-agents-on-hyper-v-hosts).
+
 ## Add a Linux proxy
 
 1. Open **Backup Infrastructure → Backup Proxies** and select **Add proxy**.
@@ -86,6 +89,45 @@ What the agent changes on the server:
 
 Its log is `%ProgramData%\backdafuckup-proxy\proxy.log`. To uninstall it, run `backdafuckup-proxy.exe uninstall` as
 administrator; it removes the service, the key, the log and the program.
+
+## Host agents on Hyper-V hosts
+
+Every Hyper-V host, and every node of a failover cluster, runs the Windows proxy agent as its
+[host agent](glossary.md#host-agent). It takes the checkpoints of the host's VMs and reads and writes their disks for
+backups, restores and instant recoveries. You do not add it with **Add proxy**: the server installs it when you add the
+host or cluster under **Sources → Virtualization**, and with **Install host agents** there (see
+[Host agents](hyper-v.md#host-agents)).
+
+What the server does for each host:
+- It signs in over SMB (TCP 445) with the Windows administrator you chose (see
+  [Accounts and permissions](permissions.md#hyper-v-hosts)).
+- It adds the host's proxy, named after the host: the first part of its name in lower case, for example `hv01` for
+  `hv01.example.com`. An offline proxy of that name is used again, with a new install token.
+- It copies the agent to `C:\Program Files\backdafuckup Proxy` and its install token to
+  `C:\ProgramData\backdafuckup-proxy`.
+- It creates and starts the service `backdafuckup-proxy`, which runs as the local system account and starts with
+  Windows.
+- It waits up to three minutes until the agent is connected and reports Hyper-V.
+
+A host whose agent is connected is left as it is. The installation needs the server address for agents (see
+[Set the server address](guest-agents.md#set-the-server-address)) and stops with a message without it.
+
+In the list, a host agent shows "Hyper-V host agent" after its host name, and **Hyper-V** under **Can**.
+
+What a host agent changes on the host:
+- SAN policy, iSCSI and MPIO settings: nothing, when the server installed it.
+- If the Hyper-V or failover cluster module for Windows PowerShell is missing, it adds that Windows feature once (no
+  restart needed) and writes this into its log.
+- For an instant recovery, it starts the Microsoft iSCSI Initiator Service when it is stopped, and presents the restore
+  point's disks to its own host until the instant recovery ends (see
+  [Hyper-V hosts](instant-recovery.md#hyper-v-hosts)).
+
+It updates itself as every proxy does (see [Updates](#updates)).
+
+To install it by hand instead, add a Windows proxy on the host as described in
+[Add a Windows proxy](#add-a-windows-proxy); the agent reports Hyper-V by itself. Installed this way, it treats the SAN
+policy as described there. The install script needs `curl.exe`, which Windows Server 2016 does not have: on such hosts,
+let the server install the agent.
 
 ## SAN access for storage snapshots
 
@@ -170,6 +212,7 @@ permission off again.
 A proxy that holds a repository writes the backups itself whenever it can read the disks: vSphere disks hot-added to it,
 disks on an array snapshot presented to it, and XCP-ng disks it reads over NBD. Their data does not pass the backup
 server; the session log says so. Otherwise the server reads the disks and sends only the data the repository lacks.
+Hyper-V disks always go this way: the host agent sends them to the server.
 
 Network ports for this:
 - XCP-ng disks over NBD: the proxy needs a route to the pool's NBD network, TCP 10809. If it reaches no host there,
@@ -219,7 +262,8 @@ connects the targets of a virtual tape library or an iSCSI bridge. See [Tape](ta
 ## Updates
 
 After an update of the backup server, each proxy updates itself when it connects and has no disk open. The **Version**
-column shows the agent's version.
+column shows the agent's version. A host agent on a Hyper-V host updates the same way, but not while an instant
+recovery runs from it; it updates once the VM is migrated or the instant recovery stopped.
 
 On Linux, a changed systemd unit is not installed this way. When the release notes name one, copy it to the proxy, then
 run:
@@ -234,8 +278,8 @@ Select the proxy's restart button (its tooltip is "Restart agent") and confirm w
 service (systemd, or the Windows service) starts it again; it connects again within seconds. The button is shown for
 connected proxies. You need the Administrator role.
 
-The agent refuses while sessions have disks open on the proxy, a repository on it is in use or one of its tape drives is
-busy; the message says which. Restart it when that has ended.
+The agent refuses while sessions have disks open on the proxy, a repository on it is in use, one of its tape drives is
+busy or, on a Hyper-V host, an instant recovery runs from it; the message says which. Restart it when that has ended.
 
 A restart is rarely needed. The server asks each connected proxy for its addresses and network interfaces every minute,
 so a network card added or changed on the proxy shows in the **Addresses** column, and counts for proxy and address
@@ -250,6 +294,9 @@ it was used.
 2. For an enrolled proxy, confirm with **New token**. Its current key stops working at once, and the repositories it
    holds are offline until it enrolls again.
 3. Run the new command on the proxy, as when you added it.
+
+For a host agent on a Hyper-V host, select **Install host agents** under **Sources → Virtualization** instead: it gives
+an offline host agent a new token and installs it again.
 
 ## Remove a proxy
 
@@ -268,6 +315,10 @@ it was used.
 A [managed proxy VM](vsphere.md#managed-proxy-vms) needs none of this: **Remove** powers off and deletes its VM in the
 vCenter as well.
 
+A host agent on a Hyper-V host stays when you remove its Hyper-V connection. Without it, the VMs of its host can no
+longer be backed up or restored; remove it only when the host leaves backdafuckup. The program is in
+`C:\Program Files\backdafuckup Proxy`.
+
 ## When a proxy is offline
 
 - Check the service on the proxy: `journalctl -u backdafuckup-proxy` on Linux, `%ProgramData%\backdafuckup-proxy\proxy.log`
@@ -275,5 +326,7 @@ vCenter as well.
 - Check that the proxy reaches the backup server on TCP 9555.
 - **Last contact** shows when and from which address the proxy last connected.
 
-vSphere backups that need the proxy use another one that sees the same datastores, or fail. See also
+vSphere backups that need the proxy use another one that sees the same datastores, or fail. A Hyper-V host or cluster
+needs the host agent of every host: while one is offline, its backups, restores and rescans fail and name the nodes
+without an agent. An instant recovery needs only the agent of the host it runs on. See also
 [Troubleshooting](troubleshooting.md).

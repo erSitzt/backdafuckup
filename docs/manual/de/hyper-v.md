@@ -2,7 +2,7 @@
 audience: [administrator]
 group: back-up
 order: 13
-translated-from: 64e5b88454fe
+translated-from: c37f6ad5335c
 ---
 # Microsoft Hyper-V
 
@@ -14,9 +14,11 @@ Sie brauchen die Rolle Administrator und:
 - Hyper-V-Hosts mit Windows Server 2016 oder neuer. Ein Failover-Cluster zählt als eine Verbindung; seine VMs werden auf
   dem Knoten gesichert, dem sie gerade gehören.
 - Ein Windows-Konto, das auf jedem Host Administrator ist, lokal oder in der Domäne, gespeichert unter
-  **Administration → Credentials**. Der Server installiert damit die Host-Agenten über SMB: Port 445 und die Freigabe C$
-  jedes Hosts müssen für den Backup-Server offen sein. Ohne Konto installieren Sie die Host-Agenten selbst, siehe
-  [Host-Agenten](#host-agents).
+  **Administration → Credentials** (siehe [Konten und Berechtigungen](permissions.md#hyper-v-hosts)). Der Server
+  installiert damit die Host-Agenten über SMB: Port 445 und die Freigabe C$ jedes Hosts müssen für den Backup-Server
+  offen sein. Ohne Konto installieren Sie die Host-Agenten selbst, siehe [Host-Agenten](#host-agents).
+- Die Server-Adresse für Agenten, festgelegt unter **Backup Infrastructure → Guest Agents** (siehe
+  [Die Server-Adresse festlegen](guest-agents.md#set-the-server-address)). Die Host-Agenten verbinden sich mit ihr.
 - Einen Netzwerkweg von jedem Host zum Backup-Server. Die Ports stehen unter
   [Voraussetzungen und Netzwerk-Ports](requirements.md).
 - Für anwendungskonsistente Backups ohne den backdafuckup-Agent: den Hyper-V-Integrationsdienst **Backup (volume
@@ -53,8 +55,10 @@ und [Einen Pool entfernen](xcp-ng-pools.md#remove-a-pool).
 Der Host-Agent ist der backdafuckup-Proxy-Agent für Windows und läuft auf dem Host als Dienst `backdafuckup-proxy`. Er
 verbindet sich selbst mit dem Backup-Server und steht unter **Backup Infrastructure → Backup Proxies**, benannt nach dem
 Host. Er erstellt und entfernt die Checkpoints, liest die Datenträger für Backups und schreibt sie für Restores. Er
-aktualisiert sich selbst vom Server und ändert keine Einstellung des Hosts. Der Reiter **Hosts** der Verbindung unter
-**Sources → Inventory** zeigt den Host-Agent jedes Knotens:
+aktualisiert sich selbst vom Server und ändert keine Einstellung des Hosts. Nur wenn das Hyper-V- oder
+Failovercluster-Modul für Windows PowerShell fehlt, fügt er dieses Windows-Feature hinzu, ohne Neustart, und schreibt
+das in sein Log. Mehr unter [Host-Agenten auf Hyper-V-Hosts](proxies.md#host-agents-on-hyper-v-hosts). Der Reiter
+**Hosts** der Verbindung unter **Sources → Inventory** zeigt den Host-Agent jedes Knotens:
 
 ![Die Knoten eines Hyper-V-Failoverclusters im Inventory: Adresse, Cluster, Windows-Version, Host-Agent und die Zahl der VMs](images/hyperv-nodes.png)
 

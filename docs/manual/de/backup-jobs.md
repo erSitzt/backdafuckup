@@ -2,7 +2,7 @@
 audience: [administrator, operator]
 group: back-up
 order: 20
-translated-from: 38ae2e41ee1c
+translated-from: ddd4c296a15d
 ---
 # Backup-Jobs
 
@@ -104,16 +104,18 @@ folgen ihrem Job.
     der Datenträger im Slot `scsi0:0`, sonst der erste; unter Hyper-V der erste nach Controller und Slot. Unter XCP-ng
     ist es der erste Datenträger (Device 0) einer VM im HVM-Modus, so laufen Windows und die meisten Linux-VMs; nur eine
     PV-VM startet von dem als bootfähig markierten Datenträger.
-  - **Leave out selected disks:** Haken Sie die auszulassenden Datenträger an. Die Liste kommt vom Pool oder vCenter,
-    wenn Sie den Reiter öffnen. Ein später zur VM hinzugefügter Datenträger wird gesichert. Datenträger, die kein Backup
-    liest (markiert mit `[NOBAK]`, unabhängige Datenträger), lassen sich nicht anhaken.
+  - **Leave out selected disks:** Haken Sie die auszulassenden Datenträger an. Die Liste kommt vom Pool, vCenter oder
+    Hyper-V-Host, wenn Sie den Reiter öffnen. Ein später zur VM hinzugefügter Datenträger wird gesichert. Datenträger,
+    die kein Backup liest (markiert mit `[NOBAK]`, unabhängige Datenträger, Pass-through-Datenträger unter Hyper-V),
+    lassen sich nicht anhaken.
 
   Ein Restore legt die ausgelassenen Datenträger leer an; was auf ihnen liegt, ist nicht im Restore-Point. Wenn Sie den
-  Systemdatenträger auslassen, warnt der Dialog: Die wiederhergestellte VM startet nicht. Unter vSphere bleiben die
-  ausgelassenen Datenträger im Snapshot der VM, solange das Backup läuft, werden aber nicht gelesen. Ein Datenträger,
-  den Sie wieder aufnehmen, wird beim nächsten Backup vollständig gelesen. Wenn ein Restore die VM an ihrem
-  ursprünglichen Ort ersetzt, lässt der Job die Datenträger der wiederhergestellten VM in denselben Slots aus. Ein
-  Datenträger, den die Liste nennt, den die VM aber nicht mehr hat, wird ignoriert, und das Session-Log warnt davor.
+  Systemdatenträger auslassen, warnt der Dialog: Die wiederhergestellte VM startet nicht. Unter vSphere und Hyper-V
+  bleiben die ausgelassenen Datenträger im Snapshot oder Checkpoint der VM, solange das Backup läuft, werden aber nicht
+  gelesen. Ein Datenträger, den Sie wieder aufnehmen, wird beim nächsten Backup vollständig gelesen. Wenn ein Restore
+  die VM an ihrem ursprünglichen Ort ersetzt, lässt der Job die Datenträger der wiederhergestellten VM in denselben
+  Slots aus. Ein Datenträger, den die Liste nennt, den die VM aber nicht mehr hat, wird ignoriert, und das Session-Log
+  warnt davor.
 
 Unter **Guest processing** und **SQL Server backups (log chain)** nennt ein Hinweis die VMs, die dort eigene
 Einstellungen haben. Das Speichern lehnt Einstellungen ab, die nicht funktionieren können, und nennt die VM, zum
@@ -185,9 +187,13 @@ Für vCenter werden die Datenträger über einen Backup-Proxy gelesen (siehe [VM
   das Repository des Jobs hält. Gewählte Proxys: Nur diese lesen die Datenträger. Siehe
   [Wie ein Job seinen Proxy wählt](vsphere.md#how-a-job-chooses-its-proxy).
 
-Für Hyper-V-Hosts und -Cluster liest der Host-Agent des Hosts, auf dem die VM läuft, die Datenträger (siehe
-[Microsoft Hyper-V](hyper-v.md)): **VMs in parallel**, **Disks per VM in parallel** und **Retries for failed VMs** wie
-oben. Ein Transport ist nicht zu wählen.
+Für Hyper-V-Hosts und -Cluster liest der [Host-Agent](glossary.md#host-agent) des Hosts, auf dem die VM läuft, die
+Datenträger aus ihrem [Recovery-Checkpoint](glossary.md#recovery-checkpoint). Mit [RCT](glossary.md#rct) lesen spätere
+Backups nur die seit dem vorigen geänderten Blöcke (siehe
+[Was ein Hyper-V-Backup tut](hyper-v.md#what-a-hyper-v-backup-does)):
+- **VMs in parallel**, **Disks per VM in parallel** und **Retries for failed VMs** wie oben.
+- Ein Transport oder Backup-Proxy ist nicht zu wählen, und es gibt kein Backup aus Storage-Snapshots. Der Titel des
+  Abschnitts sagt "Read by the host agents".
 
 Für XCP-ng-Pools und vCenter:
 - **Backup from storage snapshots:** VMs, deren Datenträger auf eingeschalteten Volumes eines Storage-Systems liegen,
@@ -218,12 +224,22 @@ Agent braucht: [Gast-Agenten](guest-agents.md).
   während des Laufs über SMB. Lassen Sie das Feld leer, um Agenten selbst zu installieren.
 
 In vSphere-VMs ohne den Agenten stellen stattdessen die VMware Tools den Snapshot still: VSS unter Windows, eingefrorene
-Dateisysteme unter Linux (nur dateisystemkonsistent). In Hyper-V-VMs ohne den Agenten führt stattdessen der
-Hyper-V-Integrationsdienst für Backups VSS im Gast aus (siehe
-[Was ein Hyper-V-Backup tut](hyper-v.md#what-a-hyper-v-backup-does)). VMs mit **With memory** bekommen keine
-Gastverarbeitung. Eine VM
+Dateisysteme unter Linux (nur dateisystemkonsistent). VMs mit **With memory** bekommen keine Gastverarbeitung. Eine VM
 kann von diesen Einstellungen abweichen oder die Gastverarbeitung ausschalten: siehe
 [Einstellungen je VM](#settings-per-vm).
+
+Unter Hyper-V arbeitet die Gastverarbeitung auf eine von zwei Arten (siehe
+[Was ein Hyper-V-Backup tut](hyper-v.md#what-a-hyper-v-backup-does)):
+- **Mit dem backdafuckup-Agenten in der VM:** Der Agent führt VSS im Gast aus, mit SQL Server und Active Directory wie
+  auf den anderen Plattformen, und Hyper-V erstellt den Checkpoint, während der Gast eingefroren ist. Das eigene VSS von
+  Hyper-V wird dann nicht genutzt.
+- **Ohne den Agenten:** Der Integrationsdienst **Backup (volume shadow copy)** im Gast führt VSS aus, und der Checkpoint
+  ist anwendungskonsistent. Fehlt er oder schlägt er fehl, wird der Checkpoint absturzkonsistent erstellt und die
+  Session warnt, oder die VM schlägt mit **Fail the VM** fehl.
+
+Mit ausgeschalteter Gastverarbeitung sind Hyper-V-Checkpoints absturzkonsistent; der Integrationsdienst wird nicht
+genutzt. Mit eingeschalteter nennt der Titel des Abschnitts zusätzlich
+"Hyper-V integration services without the agent".
 
 ### SQL-Server-Backups (Log-Kette) {#sql-server-backups-log-chain}
 
@@ -332,9 +348,11 @@ abweichen, Speicher und Aufbewahrung sowie die Einstellungen zu Konsistenz und S
 - Wählen Sie **Create job** (oder **Save job** bei einem geänderten Job).
 
 > [!NOTE]
-> Das erste Backup schaltet die Änderungsverfolgung auf den Datenträgern der VMs ein. Solange sie an ist, lässt sich ein
-> XCP-ng-Datenträger nicht auf anderen Speicher verschieben, während seine VM läuft (siehe
-> [Änderungsverfolgung (CBT)](xcp-ng-pools.md#changed-block-tracking-cbt)).
+> Unter XCP-ng und vSphere schaltet das erste Backup die Änderungsverfolgung auf den Datenträgern der VMs ein. Solange
+> sie an ist, lässt sich ein XCP-ng-Datenträger nicht auf anderen Speicher verschieben, während seine VM läuft (siehe
+> [Änderungsverfolgung (CBT)](xcp-ng-pools.md#changed-block-tracking-cbt)). Unter Hyper-V macht jedes Backup aus seinem
+> Checkpoint einen [Referenzpunkt](glossary.md#reference-point), von dem aus das nächste Backup nur die geänderten
+> Blöcke liest.
 
 ## Einen Job sofort starten {#run-a-job-now}
 

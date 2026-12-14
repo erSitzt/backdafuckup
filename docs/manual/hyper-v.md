@@ -13,9 +13,11 @@ You need the Administrator role, and:
 - Hyper-V hosts with Windows Server 2016 or later. A failover cluster counts as one connection; its VMs are backed up on
   the node that owns them.
 - A Windows account that is an administrator on every host, local or in the domain, saved under
-  **Administration → Credentials**. The server installs the host agents with it over SMB: port 445 and the share C$ of
-  each host must be open to the backup server. Without it, install the host agents yourself, see
-  [Host agents](#host-agents).
+  **Administration → Credentials** (see [Accounts and permissions](permissions.md#hyper-v-hosts)). The server installs
+  the host agents with it over SMB: port 445 and the share C$ of each host must be open to the backup server. Without
+  it, install the host agents yourself, see [Host agents](#host-agents).
+- The server address for agents, set under **Backup Infrastructure → Guest Agents** (see
+  [Set the server address](guest-agents.md#set-the-server-address)). The host agents connect to it.
 - A network path from each host to the backup server. The ports are listed in
   [Requirements and network ports](requirements.md).
 - For application-consistent backups without the backdafuckup agent: the Hyper-V integration service **Backup (volume
@@ -51,8 +53,10 @@ have [RCT](glossary.md#rct):
 The host agent is the backdafuckup proxy agent for Windows, running on the host as the service `backdafuckup-proxy`.
 It connects to the backup server itself and is listed under **Backup Infrastructure → Backup Proxies**, named after the
 host. It takes and removes the checkpoints, reads the disks for backups and writes them for restores. It updates itself
-from the server and changes no setting of the host. The tab **Hosts** of the connection under **Sources → Inventory**
-shows the host agent of each node:
+from the server and changes no setting of the host. Only when the Hyper-V or failover cluster module for Windows
+PowerShell is missing does it add that Windows feature, without a restart, and say so in its log. More in
+[Host agents on Hyper-V hosts](proxies.md#host-agents-on-hyper-v-hosts). The tab **Hosts** of the connection under
+**Sources → Inventory** shows the host agent of each node:
 
 ![The nodes of a Hyper-V failover cluster in the Inventory: address, cluster, Windows version, host agent and the number of VMs](images/hyperv-nodes.png)
 

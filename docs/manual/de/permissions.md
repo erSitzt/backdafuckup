@@ -2,7 +2,7 @@
 audience: [administrator]
 group: reference
 order: 30
-translated-from: adc7068b75ef
+translated-from: 2f4b6d0f0093
 ---
 # Konten und Berechtigungen
 
@@ -19,7 +19,7 @@ Aktionen in den Logs des anderen Systems leicht zu finden sind.
 |---|---|---|---|
 | Konto des XCP-ng- oder XenServer-Pools | Backups und Restores der VMs des Pools | Wenn Sie den Pool unter **Sources → Virtualization** hinzufügen | [Pool Admin oder Pool Operator](#xcp-ng-and-xenserver-pools) |
 | vCenter-Benutzer | Backups und Restores von vSphere-VMs, Instant Recovery | Wenn Sie das vCenter unter **Sources → Virtualization** hinzufügen | [Eine Rolle mit den aufgeführten Rechten](#vcenter-account) |
-| Windows-Administrator der Hyper-V-Hosts | Installation der Host-Agenten auf Hyper-V-Hosts und Clusterknoten | Wenn Sie den Host oder Cluster unter **Sources → Virtualization** hinzufügen; gespeichert unter **Administration → Credentials** | [Administrator auf jedem Host](#hyper-v-hosts) |
+| Windows-Administrator der Hyper-V-Hosts | Installation der Host-Agenten auf Hyper-V-Hosts und Clusterknoten | Wenn Sie den Host oder Cluster unter **Sources → Virtualization** hinzufügen, und mit **Install host agents** dort; gespeichert unter **Administration → Credentials** | [Administrator auf jedem Host](#hyper-v-hosts) |
 | Kubernetes-ServiceAccount | Backups und Restores von Namespaces | Angelegt vom Setup-Manifest unter **Sources → Kubernetes Clusters** | [Die Rollen des Setup-Manifests](#kubernetes-clusters) |
 | Windows-Administrator | Push-Installation des Gast-Agenten | **Administration → Credentials** | [Lokaler Administrator im Gast](#windows-accounts-for-the-guest-agent) |
 | SQL-Server-Konto | SQL-Server-Snapshot, Log-Backups, Restores, Bereitstellen | **Administration → Credentials** | [sysadmin oder dbcreator](#sql-server-accounts) |
@@ -81,18 +81,26 @@ Einstellungen der verwalteten Proxys des vCenters nennt fehlende.
 
 ## Hyper-V-Hosts {#hyper-v-hosts}
 
-Das Windows-Konto einer [Hyper-V-Verbindung](hyper-v.md) dient nur zur Installation der Host-Agenten: Es meldet sich über
-SMB an, kopiert den Agenten auf die Freigabe `C$` jedes Hosts und legt dort seinen Dienst an. Es muss auf jedem Host der
-Verbindung Administrator sein.
+Das Windows-Konto einer [Hyper-V-Verbindung](hyper-v.md) dient nur zur Installation der Host-Agenten: wenn Sie den Host
+oder Cluster hinzufügen und wenn Sie unter **Sources → Virtualization** **Install host agents** wählen. Es meldet sich
+über SMB (TCP 445) an, kopiert den Agenten auf die Freigabe `C$` jedes Hosts und legt dort seinen Dienst an und startet
+ihn. Die Verbindung behält es nicht: Sie wählen es für jede Installation erneut.
 
-- **Ein Domänenkonto** in der lokalen Gruppe Administratoren der Hosts funktioniert direkt.
-- **Ein lokales Konto:** Wie beim Gast-Agenten funktioniert nur der eingebaute `.\Administrator` ohne Änderungen (siehe
+Es muss auf jedem Host der Verbindung Administrator sein, in einem Cluster auf jedem Knoten.
+
+- **Ein Domänenkonto** in der lokalen Gruppe Administratoren der Hosts funktioniert direkt: `CORP\backup-install` oder
+  `backup-install@corp.example`.
+- **Ein lokales Konto:** Wie beim Gast-Agenten funktioniert nur der eingebaute `.\Administrator` ohne Änderungen; andere
+  lokale Konten brauchen `LocalAccountTokenFilterPolicy=1` (siehe
   [Windows-Konten für den Gast-Agenten](#windows-accounts-for-the-guest-agent)). In einem Arbeitsgruppen-Cluster
   verwenden Sie ein Konto mit demselben Namen und Kennwort auf jedem Knoten.
+- Das Konto meldet sich mit NTLM an. Wenn NTLM auf den Hosts per Richtlinie gesperrt ist, installieren Sie die
+  Host-Agenten von Hand.
 
 Der Host-Agent läuft als lokales Systemkonto des Hosts. Er braucht kein eigenes Konto: Er arbeitet über die
-Schnittstellen von Hyper-V und Failovercluster des Hosts und verbindet sich mit seinem eigenen Zertifikat zum
-Backup-Server. Ohne das Konto installieren Sie die Host-Agenten von Hand (siehe [Host-Agenten](hyper-v.md#host-agents)).
+Schnittstellen von Hyper-V und Failovercluster des Hosts und verbindet sich mit dem Schlüssel, den er bei seiner
+Registrierung bekommen hat, zum Backup-Server. Ohne das Konto installieren Sie die Host-Agenten von Hand (siehe
+[Host-Agenten](hyper-v.md#host-agents)).
 
 ## Kubernetes-Cluster {#kubernetes-clusters}
 

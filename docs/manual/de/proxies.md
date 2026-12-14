@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 20
-translated-from: bee03d4b718b
+translated-from: 467be40afe9d
 ---
 # Backup-Proxys
 
@@ -49,6 +49,9 @@ Ein Windows-Proxy:
   erreicht, zum Beispiel ein Backup-Proxy eines anderen Produkts. Er macht kein HotAdd und schreibt keine
   wiederhergestellten Datenträger.
 
+Der Host-Agent auf einem Hyper-V-Host ist derselbe Windows-Agent, vom Server installiert; er schreibt auch
+wiederhergestellte Datenträger. Siehe [Host-Agenten auf Hyper-V-Hosts](#host-agents-on-hyper-v-hosts).
+
 ## Einen Linux-Proxy hinzufügen {#add-a-linux-proxy}
 
 1. Öffnen Sie **Backup Infrastructure → Backup Proxies** und wählen Sie **Add proxy**.
@@ -92,6 +95,46 @@ Was der Agent auf dem Server ändert:
 Sein Log ist `%ProgramData%\backdafuckup-proxy\proxy.log`. Zum Deinstallieren führen Sie
 `backdafuckup-proxy.exe uninstall` als Administrator aus; das entfernt den Dienst, den Schlüssel, das Log und das
 Programm.
+
+## Host-Agenten auf Hyper-V-Hosts {#host-agents-on-hyper-v-hosts}
+
+Jeder Hyper-V-Host und jeder Knoten eines Failover-Clusters führt den Windows-Proxy-Agenten als seinen
+[Host-Agenten](glossary.md#host-agent) aus. Er erstellt die Checkpoints der VMs des Hosts und liest und schreibt ihre
+Datenträger für Backups, Restores und Instant Recoveries. Sie fügen ihn nicht mit **Add proxy** hinzu: Der Server
+installiert ihn, wenn Sie den Host oder Cluster unter **Sources → Virtualization** hinzufügen, und mit
+**Install host agents** dort (siehe [Host-Agenten](hyper-v.md#host-agents)).
+
+Was der Server für jeden Host tut:
+- Er meldet sich über SMB (TCP 445) mit dem Windows-Administrator an, den Sie gewählt haben (siehe
+  [Konten und Berechtigungen](permissions.md#hyper-v-hosts)).
+- Er fügt den Proxy des Hosts hinzu, benannt nach dem Host: der erste Teil seines Namens in Kleinbuchstaben, zum
+  Beispiel `hv01` für `hv01.example.com`. Ein Proxy dieses Namens, der offline ist, wird wieder verwendet, mit einem
+  neuen Installations-Token.
+- Er kopiert den Agenten nach `C:\Program Files\backdafuckup Proxy` und sein Installations-Token nach
+  `C:\ProgramData\backdafuckup-proxy`.
+- Er legt den Dienst `backdafuckup-proxy` an und startet ihn; der Dienst läuft als lokales Systemkonto und startet mit
+  Windows.
+- Er wartet bis zu drei Minuten, bis der Agent verbunden ist und Hyper-V meldet.
+
+Ein Host, dessen Agent verbunden ist, bleibt unverändert. Die Installation braucht die Server-Adresse für Agenten (siehe
+[Die Server-Adresse festlegen](guest-agents.md#set-the-server-address)) und bricht ohne sie mit einer Meldung ab.
+
+In der Liste zeigt ein Host-Agent hinter seinem Hostnamen "Hyper-V host agent" und unter **Can** **Hyper-V**.
+
+Was ein Host-Agent auf dem Host ändert:
+- SAN-Richtlinie, iSCSI- und MPIO-Einstellungen: nichts, wenn der Server ihn installiert hat.
+- Fehlt das Hyper-V- oder Failovercluster-Modul für Windows PowerShell, fügt er dieses Windows-Feature einmal hinzu
+  (ohne Neustart) und schreibt das in sein Log.
+- Für eine Instant Recovery startet er den Microsoft iSCSI Initiator Service, wenn er beendet ist, und stellt die
+  Datenträger des Restore-Points seinem eigenen Host bereit, bis die Instant Recovery endet (siehe
+  [Hyper-V-Hosts](instant-recovery.md#hyper-v-hosts)).
+
+Er aktualisiert sich selbst wie jeder Proxy (siehe [Updates](#updates)).
+
+Um ihn stattdessen von Hand zu installieren, fügen Sie auf dem Host einen Windows-Proxy hinzu, wie in
+[Einen Windows-Proxy hinzufügen](#add-a-windows-proxy) beschrieben; der Agent meldet Hyper-V von selbst. So installiert,
+behandelt er die SAN-Richtlinie wie dort beschrieben. Das Installationsskript braucht `curl.exe`, das Windows Server
+2016 nicht hat: Auf solchen Hosts lassen Sie den Server den Agenten installieren.
 
 ## SAN-Zugriff für Storage-Snapshots {#san-access-for-storage-snapshots}
 
@@ -184,6 +227,7 @@ Ein Proxy, der ein Repository hält, schreibt die Backups selbst, wann immer er 
 vSphere-Datenträger, die ihm per HotAdd angehängt werden, Datenträger auf einem Array-Snapshot, der ihm bereitgestellt
 wird, und XCP-ng-Datenträger, die er über NBD liest. Ihre Daten laufen nicht über den Backup-Server; das Session-Log
 sagt das. Sonst liest der Server die Datenträger und sendet nur die Daten, die dem Repository fehlen.
+Hyper-V-Datenträger gehen immer diesen Weg: Der Host-Agent sendet sie an den Server.
 
 Netzwerk-Ports dafür:
 - XCP-ng-Datenträger über NBD: Der Proxy braucht eine Route ins NBD-Netzwerk des Pools, TCP 10809. Erreicht er dort
@@ -238,7 +282,9 @@ iSCSI-Bridge. Siehe [Tape](tape.md).
 ## Updates {#updates}
 
 Nach einem Update des Backup-Servers aktualisiert sich jeder Proxy selbst, wenn er sich verbindet und keinen
-Datenträger offen hat. Die Spalte **Version** zeigt die Version des Agenten.
+Datenträger offen hat. Die Spalte **Version** zeigt die Version des Agenten. Ein Host-Agent auf einem Hyper-V-Host
+aktualisiert sich ebenso, aber nicht, solange eine Instant Recovery von ihm läuft; er aktualisiert sich, sobald die VM
+migriert oder die Instant Recovery gestoppt ist.
 
 Unter Linux wird eine geänderte systemd-Unit so nicht installiert. Wenn die Versionshinweise eine nennen, kopieren Sie
 sie auf den Proxy und führen Sie dann aus:
@@ -253,8 +299,9 @@ Wählen Sie den Neustart-Knopf des Proxys (sein Tooltip ist „Restart agent“)
 Agent beendet sich, und sein Dienst (systemd oder der Windows-Dienst) startet ihn wieder; er verbindet sich innerhalb
 von Sekunden erneut. Der Knopf erscheint bei verbundenen Proxys. Sie brauchen die Rolle Administrator.
 
-Der Agent lehnt ab, solange Sessions Datenträger auf dem Proxy offen haben, ein Repository darauf in Benutzung ist oder
-eines seiner Tape-Laufwerke belegt ist; die Meldung sagt, was davon. Starten Sie ihn neu, wenn das beendet ist.
+Der Agent lehnt ab, solange Sessions Datenträger auf dem Proxy offen haben, ein Repository darauf in Benutzung ist,
+eines seiner Tape-Laufwerke belegt ist oder, auf einem Hyper-V-Host, eine Instant Recovery von ihm läuft; die Meldung
+sagt, was davon. Starten Sie ihn neu, wenn das beendet ist.
 
 Ein Neustart ist selten nötig. Der Server fragt jeden verbundenen Proxy jede Minute nach seinen Adressen und
 Netzwerkschnittstellen, sodass eine auf dem Proxy hinzugefügte oder geänderte Netzwerkkarte innerhalb einer Minute in
@@ -269,6 +316,9 @@ verlorener Schlüssel) oder wenn das Token abgelaufen ist, bevor es verwendet wu
 2. Bestätigen Sie bei einem registrierten Proxy mit **New token**. Sein aktueller Schlüssel funktioniert sofort nicht
    mehr, und die Repositories, die er hält, sind offline, bis er sich erneut registriert.
 3. Führen Sie den neuen Befehl auf dem Proxy aus, wie beim Anlegen.
+
+Für einen Host-Agenten auf einem Hyper-V-Host wählen Sie stattdessen **Install host agents** unter
+**Sources → Virtualization**: Das gibt einem Host-Agenten, der offline ist, ein neues Token und installiert ihn erneut.
 
 ## Einen Proxy entfernen {#remove-a-proxy}
 
@@ -289,6 +339,10 @@ verlorener Schlüssel) oder wenn das Token abgelaufen ist, bevor es verwendet wu
 Eine [verwaltete Proxy-VM](vsphere.md#managed-proxy-vms) braucht nichts davon: **Remove** schaltet ihre VM im vCenter aus
 und löscht sie ebenfalls.
 
+Ein Host-Agent auf einem Hyper-V-Host bleibt, wenn Sie seine Hyper-V-Verbindung entfernen. Ohne ihn lassen sich die VMs
+seines Hosts nicht mehr sichern oder wiederherstellen; entfernen Sie ihn nur, wenn der Host aus backdafuckup herausgeht.
+Das Programm liegt in `C:\Program Files\backdafuckup Proxy`.
+
 ## Wenn ein Proxy offline ist {#when-a-proxy-is-offline}
 
 - Prüfen Sie den Dienst auf dem Proxy: `journalctl -u backdafuckup-proxy` unter Linux,
@@ -296,5 +350,7 @@ und löscht sie ebenfalls.
 - Prüfen Sie, ob der Proxy den Backup-Server auf TCP 9555 erreicht.
 - **Last contact** zeigt, wann und von welcher Adresse sich der Proxy zuletzt verbunden hat.
 
-vSphere-Backups, die den Proxy brauchen, nutzen einen anderen, der dieselben Datastores sieht, oder schlagen fehl. Siehe
-auch [Fehlerbehebung](troubleshooting.md).
+vSphere-Backups, die den Proxy brauchen, nutzen einen anderen, der dieselben Datastores sieht, oder schlagen fehl. Ein
+Hyper-V-Host oder -Cluster braucht den Host-Agenten jedes Hosts: Solange einer offline ist, schlagen seine Backups,
+Restores und neuen Scans fehl und nennen die Knoten ohne Agenten. Eine Instant Recovery braucht nur den Agenten des
+Hosts, auf dem sie läuft. Siehe auch [Fehlerbehebung](troubleshooting.md).

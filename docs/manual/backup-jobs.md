@@ -6,15 +6,15 @@ order: 20
 # Backup jobs
 
 A [backup job](glossary.md#backup-job) says what is backed up, where to and when: VMs of one pool, vCenter or Hyper-V
-host or cluster, namespaces of one Kubernetes cluster, or computers; a repository; and a schedule. Administrators create and change jobs.
-Operators run them, pause them and watch their sessions.
+host or cluster, namespaces of one Kubernetes cluster, or computers; a repository; and a schedule. Administrators create
+and change jobs. Operators run them, pause them and watch their sessions.
 
 ![Backup Jobs: the jobs of a pool, a vCenter and a Kubernetes cluster with their schedules and results, and below them the copy and tape jobs](images/jobs.png)
 
 You need:
 - a source: a pool, vCenter or Hyper-V host or cluster (see [XCP-ng and XenServer pools](xcp-ng-pools.md),
-  [VMware vSphere](vsphere.md) and [Microsoft Hyper-V](hyper-v.md)), a Kubernetes cluster (see [Kubernetes clusters](kubernetes.md)), or computers with the agent (see
-  [Physical computers](computers.md));
+  [VMware vSphere](vsphere.md) and [Microsoft Hyper-V](hyper-v.md)), a Kubernetes cluster (see
+  [Kubernetes clusters](kubernetes.md)), or computers with the agent (see [Physical computers](computers.md));
 - a repository under **Backup Infrastructure → Repositories** (see [Repositories](repositories.md)).
 
 This chapter describes jobs for VMs and computers. The steps that differ for Kubernetes namespaces are in
@@ -91,17 +91,18 @@ only what you change is kept. The list shows it as chips, for example *Fails if 
 - **Disks:** which disks of this VM the backup reads. The job has no setting of its own for this.
   - **All disks:** the default.
   - **Only the system disk:** the disk the VM boots from, marked *System disk*. On vSphere this is the disk in slot
-    `scsi0:0`, otherwise the first disk; on Hyper-V the first disk by controller and slot. On XCP-ng it is the first disk (device 0) of a VM in HVM mode, which is how
-    Windows and most Linux VMs run; only a PV VM boots from the disk marked bootable.
-  - **Leave out selected disks:** tick the disks to leave out. The list comes from the pool or vCenter when you open the
-    tab. A disk added to the VM later is backed up. Disks that no backup reads (marked `[NOBAK]`, independent disks)
-    cannot be ticked.
+    `scsi0:0`, otherwise the first disk; on Hyper-V the first disk by controller and slot. On XCP-ng it is the first
+    disk (device 0) of a VM in HVM mode, which is how Windows and most Linux VMs run; only a PV VM boots from the disk
+    marked bootable.
+  - **Leave out selected disks:** tick the disks to leave out. The list comes from the pool, vCenter or Hyper-V host
+    when you open the tab. A disk added to the VM later is backed up. Disks that no backup reads (marked `[NOBAK]`,
+    independent disks, pass-through disks on Hyper-V) cannot be ticked.
 
   A restore creates the disks left out empty, so what is on them is not in the restore point. If you leave out the system
-  disk, the dialog warns: the restored VM does not start. On vSphere, the disks left out stay in the VM's snapshot while
-  the backup runs, but they are not read. A disk you take in again is read in full at the next backup. When a restore
-  replaces the VM at its original location, the job leaves out the restored VM's disks in the same slots. A disk the list
-  names but the VM no longer has is ignored, and the session log warns about it.
+  disk, the dialog warns: the restored VM does not start. On vSphere and Hyper-V, the disks left out stay in the VM's
+  snapshot or checkpoint while the backup runs, but they are not read. A disk you take in again is read in full at the
+  next backup. When a restore replaces the VM at its original location, the job leaves out the restored VM's disks in
+  the same slots. A disk the list names but the VM no longer has is ignored, and the session log warns about it.
 
 Under **Guest processing** and **SQL Server backups (log chain)**, a note names the VMs with settings of their own there.
 Saving refuses settings that cannot work and names the VM, for example SQL Server backups without an account. Each
@@ -168,9 +169,12 @@ For vCenters, the disks are read through a backup proxy (see [VMware vSphere](vs
   job's repository first. Chosen proxies: only those read the disks. See
   [How a job chooses its proxy](vsphere.md#how-a-job-chooses-its-proxy).
 
-For Hyper-V hosts and clusters, the disks are read by the host agent on the host that runs the VM (see
-[Microsoft Hyper-V](hyper-v.md)): **VMs in parallel**, **Disks per VM in parallel** and **Retries for failed VMs** as
-above. There is no transport to choose.
+For Hyper-V hosts and clusters, the [host agent](glossary.md#host-agent) on the host that runs the VM reads the disks
+from its [recovery checkpoint](glossary.md#recovery-checkpoint). With [RCT](glossary.md#rct), later backups read only
+the blocks changed since the previous one (see [What a Hyper-V backup does](hyper-v.md#what-a-hyper-v-backup-does)):
+- **VMs in parallel**, **Disks per VM in parallel** and **Retries for failed VMs** as above.
+- There is no transport or backup proxy to choose, and no backup from storage snapshots. The section's title says
+  "Read by the host agents".
 
 For XCP-ng pools and vCenters:
 - **Backup from storage snapshots:** VMs whose disks lie on turned-on volumes of a storage system are read
@@ -201,9 +205,19 @@ Turn on **Application-consistent backups through the backdafuckup agent** for
   during the run. Leave it empty to install agents yourself.
 
 In vSphere VMs without the agent, VMware Tools quiesce the snapshot instead: VSS in Windows, frozen file systems in Linux
-(only file-system-consistent). In Hyper-V VMs without the agent, the Hyper-V backup integration service runs VSS in the
-guest instead (see [What a Hyper-V backup does](hyper-v.md#what-a-hyper-v-backup-does)). VMs with **With memory** get no guest processing. A VM can differ from these settings, or
+(only file-system-consistent). VMs with **With memory** get no guest processing. A VM can differ from these settings, or
 turn guest processing off: see [Settings per VM](#settings-per-vm).
+
+On Hyper-V, guest processing works in one of two ways (see
+[What a Hyper-V backup does](hyper-v.md#what-a-hyper-v-backup-does)):
+- **With the backdafuckup agent in the VM:** the agent runs VSS in the guest, with SQL Server and Active Directory as on
+  the other platforms, and Hyper-V takes the checkpoint while the guest is frozen. Hyper-V's own VSS is not used then.
+- **Without the agent:** the integration service **Backup (volume shadow copy)** in the guest runs VSS, and the
+  checkpoint is application-consistent. If it is missing or fails, the checkpoint is taken crash-consistent and the
+  session warns, or the VM fails with **Fail the VM**.
+
+With guest processing off, Hyper-V checkpoints are crash-consistent; the integration service is not used. With it on,
+the section's title adds "Hyper-V integration services without the agent".
 
 ### SQL Server backups (log chain)
 
@@ -302,8 +316,11 @@ and retention, and the consistency and SQL Server settings. Check them, then:
 - Select **Create job** (or **Save job** for a job you changed).
 
 > [!NOTE]
-> The first backup turns on change tracking on the VMs' disks. While it is on, an XCP-ng disk cannot be moved to other
-> storage while its VM runs (see [Changed block tracking (CBT)](xcp-ng-pools.md#changed-block-tracking-cbt)).
+> On XCP-ng and vSphere, the first backup turns on change tracking on the VMs' disks. While it is on, an XCP-ng disk
+> cannot be moved to other storage while its VM runs (see
+> [Changed block tracking (CBT)](xcp-ng-pools.md#changed-block-tracking-cbt)). On Hyper-V, each backup turns its
+> checkpoint into a [reference point](glossary.md#reference-point), from which the next backup reads only the changed
+> blocks.
 
 ## Run a job now
 
