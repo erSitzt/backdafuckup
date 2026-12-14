@@ -167,10 +167,24 @@ lab pool (XCP-ng 8.3). The nested Hyper-V hosts `bdfu-hv01` and `bdfu-hv02` (Win
     checkpoint owns. After that, deleting checkpoints no longer merged anything ("a disk merging is pending").
     Repairing it took a shutdown, `Merge-VHD` into the base disk, and re-attaching the base disk. On a clustered VM,
     `Update-ClusterVirtualMachineConfiguration` failed once and was run again by hand.
-  - **Decision:** the backup copies the VM's own `Virtual Machines\<id>.vmcx` read-only (like the `.vmgs`, without any
-    export call), together with the checkpoint's `.vmgs`. The restore puts both into a folder under the VM id's file
-    names and imports from there.
-  - **Open:** whether a `.vmcx` copied from a running VM imports. The test above used an exported one. This is
-    checked in the Task 6 live test with a running vTPM VM before the code relies on it.
+  - **A running VM's own `.vmcx`, copied read-only:** `Compare-VM` accepts it but the import then wants the running
+    VM's `.vmrs`, which holds its memory (2 GB). Not usable.
+  - **The checkpoint's own files, copied read-only:** `Snapshots\<checkpoint id>.vmcx` (47 KB), `.vmgs` and `.vmrs`
+    (45 KB) were put into a `Virtual Machines` folder. `Compare-VM -Copy -GenerateNewId` reported only the missing
+    disk; after removing the disk, `Import-VM` created the VM with the checkpoint's processors, memory, Secure Boot
+    setting and network. No export call and no extra checkpoint are needed.
+  - **Decision:** the backup copies these three files of the recovery checkpoint it already takes, read-only, before
+    the checkpoint becomes a reference point. The restore imports them as above for VMs with a vTPM. VMs without a
+    vTPM keep today's way (define the VM, then overwrite its `.vmgs`).
+  - **Still to confirm live (runbook Q):** a running vTPM VM restored from its recovery checkpoint's files keeps its
+    endorsement key. The export tests showed the key material sits in the `.vmcx`, and the checkpoint's `.vmcx` is a
+    copy of it.
+- **Lab side effect:**
+  - On the clustered `hv-win01`, deleting a checkpoint never started a merge during these tests. That held before and
+    after the repair. The disks were merged offline each time.
+  - Changing its disk drive reports "The Update-ClusterVirtualMachineConfiguration command could not be completed",
+    but the change itself goes through, and running the command by hand succeeds.
+  - Its cluster resources are named `... hv-win01 (2)`. Whether the product's own recovery checkpoints still merge
+    (they did at the last backup before the tests) is checked at the next backup.
   - **Secure Boot fallback:** not needed for Windows Server 2025 targets, whose template holds the CA 2023. For older
     hosts it stays on, with the template's certificates unknown. Treat them like vSphere: assume the CA 2023 is missing.
