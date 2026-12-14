@@ -25,6 +25,12 @@ public static class HyperVArtifactKinds
     /// <summary>A VM a restore created (native id: its id; reference: the host agent's proxy id).</summary>
     public const string RestoredVm = "hyperv-restored-vm";
 
+    /// <summary>The disks an instant recovery presents on a host (native id: the presentation's id; reference: the host agent's proxy id).</summary>
+    public const string InstantDisks = "hyperv-instant-disks";
+
+    /// <summary>The VM of an instant recovery (native id: its id; reference: the host agent's proxy id).</summary>
+    public const string InstantVm = "hyperv-instant-vm";
+
     /// <summary>The safety checkpoint of a quick rollback (native id: its id; reference: the VM id).</summary>
     public const string RollbackCheckpoint = "hyperv-rollback-checkpoint";
 

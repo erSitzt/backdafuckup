@@ -28,6 +28,7 @@ public sealed class HomeService(
     AgentService agents,
     AgentPackages agentPackages,
     NfsServerHost nfs,
+    InstantRecovery.InstantRecoveryControl instantControl,
     Hosting.KeyRingBackup keyRing,
     TimeProvider time)
 {
@@ -495,7 +496,7 @@ public sealed class HomeService(
     {
         var recoveries = await db.InstantRecoveries.AsNoTracking().Include(r => r.Vms).Where(r => InstantRecoveryCatalog.Active.Contains(r.State))
             .OrderByDescending(r => r.CreatedUtc).ToListAsync(cancellationToken).ConfigureAwait(false);
-        return recoveries.Count == 0 ? [] : await InstantRecoveryEndpoints.ToDtosAsync(db, nfs, recoveries, cancellationToken).ConfigureAwait(false);
+        return recoveries.Count == 0 ? [] : await InstantRecoveryEndpoints.ToDtosAsync(db, nfs, recoveries, cancellationToken, instantControl).ConfigureAwait(false);
     }
 
     /// <summary>The runs from a day ago and the plans for the next day, one lane per job (and one for maintenance).</summary>

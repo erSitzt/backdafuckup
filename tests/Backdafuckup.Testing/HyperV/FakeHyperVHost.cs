@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using Backdafuckup.Core.HyperV;
 using Backdafuckup.Proxy.HyperV;
 using Backdafuckup.Vhdx;
@@ -251,6 +252,14 @@ public sealed class FakeHyperVHost : IHyperVHost
         };
         foreach (var d in definition.Disks)
         {
+            if (d.DiskNumber is { } number)
+            {
+                // A pass-through disk: the instant disk the initiator presents with this number.
+                var presented = _presented.Values.FirstOrDefault(x => x.Number == number) ?? throw new InvalidOperationException($"{ComputerName} has no disk {number}.");
+                vm.Disks.Add(new FakeVmDisk(d.Key, d.Controller, d.Location, presented.Size, Guid.Empty, string.Empty) { PassThrough = presented });
+                continue;
+            }
+
             // The VM's disk holds what the restore wrote into its file.
             await using var chain = await VhdxChain.OpenFilesAsync(d.Path, cancellationToken).ConfigureAwait(false);
             var disk = new FakeVmDisk(d.Key, d.Controller, d.Location, chain.Capacity, chain.VirtualDiskId, d.Path);
@@ -453,6 +462,103 @@ public sealed class FakeHyperVHost : IHyperVHost
         }
     }
 
+    /// <summary>The iSCSI initiator's name: only its logins are accepted.</summary>
+    public const string InitiatorName = "iqn.1991-05.com.microsoft:fake-hyperv-host";
+
+    private readonly ConcurrentDictionary<string, FakePassThrough> _presented = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, FakeInitiatorSession> _sessions = new(StringComparer.Ordinal);
+    private int _nextDisk = 100;
+
+    /// <summary>The disks the initiator presents now, by serial number.</summary>
+    public IReadOnlyDictionary<string, FakePassThrough> Presented => _presented;
+
+    public bool AuthorizeInstant(IPEndPoint initiator, string initiatorName, int port) => IPAddress.IsLoopback(initiator.Address) && initiatorName == InitiatorName;
+
+    /// <summary>The initiator (the iSCSI client of the library) logs in, and each serial number's LUN becomes a disk of the host.</summary>
+    public Task<IReadOnlyList<int>> AttachInstantAsync(int port, string targetName, IReadOnlyList<string> serials, CancellationToken cancellationToken)
+    {
+        Fail("instant-attach");
+        Calls.Enqueue($"instant-attach {targetName}");
+        lock (_gate)
+        {
+            var session = _sessions.GetOrAdd(targetName, _ => new FakeInitiatorSession(port, targetName));
+            session.Ensure();
+            var numbers = new List<int>();
+            foreach (var serial in serials)
+            {
+                var lun = ushort.Parse(serial[(serial.LastIndexOf('-') + 1)..], System.Globalization.CultureInfo.InvariantCulture);
+                if (!_presented.TryGetValue(serial, out var disk))
+                {
+                    disk = new FakePassThrough(session, lun, _nextDisk++, session.Capacity(lun));
+                    _presented[serial] = disk;
+                }
+
+                numbers.Add(disk.Number);
+            }
+
+            return Task.FromResult<IReadOnlyList<int>>(numbers);
+        }
+    }
+
+    public Task DetachInstantAsync(int port, string targetName, CancellationToken cancellationToken)
+    {
+        Fail("instant-detach");
+        Calls.Enqueue($"instant-detach {targetName}");
+        lock (_gate)
+        {
+            if (_sessions.TryRemove(targetName, out var session))
+            {
+                foreach (var (serial, _) in _presented.Where(p => p.Value.Session == session).ToList())
+                {
+                    _presented.TryRemove(serial, out _);
+                }
+
+                session.Dispose();
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>The VM's pass-through disks become the VHDX files (their content is read from the files).</summary>
+    public async Task<IReadOnlyList<string>> SwapToVhdxAsync(string vmId, IReadOnlyList<(int DiskNumber, string Path)> disks, bool clustered, CancellationToken cancellationToken)
+    {
+        Fail("instant-swap");
+        Calls.Enqueue($"instant-swap {vmId}");
+        var vm = Vm(vmId);
+        if (vm.State != "off")
+        {
+            throw new InvalidOperationException($"{vm.Name} is {vm.State}; its disks are switched only while it is off.");
+        }
+
+        foreach (var (number, file) in disks)
+        {
+            var disk = vm.Disks.FirstOrDefault(d => d.PassThrough?.Number == number) ?? throw new InvalidOperationException($"{vm.Name} has no pass-through disk {number}.");
+            await using var chain = await VhdxChain.OpenFilesAsync(file, cancellationToken).ConfigureAwait(false);
+            var content = new byte[chain.Capacity];
+            await chain.ReadAsync(0, content, cancellationToken).ConfigureAwait(false);
+            lock (_gate)
+            {
+                disk.PassThrough = null;
+                disk.Path = file;
+                disk.Replace(content);
+            }
+        }
+
+        if (clustered && _cluster is not null)
+        {
+            lock (_gate)
+            {
+                _vms.TryRemove(vm.Id, out _);
+                _cluster.Vms[vm.Id] = vm;
+            }
+
+            return [.. ClusterRoleWarnings];
+        }
+
+        return [];
+    }
+
     private static void DropCurrent(FakeVmDisk disk)
     {
         if (disk.Current is { } current)
@@ -537,7 +643,9 @@ public sealed class FakeVm(string id, string name, string folder)
     internal HyperVVm Describe(bool clustered) => new(
         Id, Name, State, Generation, "12.0", ProcessorCount, MemoryBytes, DynamicMemory is not null, SecureBoot, SecureBoot ? "1734C6E8-3154-4DDA-BA5F-A874CC483422" : null, BiosGuid, Folder,
         clustered, clustered ? Owner.ComputerName : null, !Owner.NoVss.Contains(Id),
-        [.. Disks.Select(d => new HyperVDisk(d.Key, "SCSI", d.Controller, d.Location, "vhdx", d.Path, d.Size, d.DiskId.ToString("D")))], [.. Nics], Notes,
+        [.. Disks.Select(d => d.PassThrough is null
+            ? new HyperVDisk(d.Key, "SCSI", d.Controller, d.Location, "vhdx", d.Path, d.Size, d.DiskId.ToString("D"))
+            : new HyperVDisk(d.Key, "SCSI", d.Controller, d.Location, "passthrough", null, 0, null))], [.. Nics], Notes,
         DynamicMemory?.Minimum, DynamicMemory?.Maximum);
 }
 
@@ -558,7 +666,10 @@ public sealed class FakeVmDisk(string key, int controller, int location, long si
 
     public Guid DiskId { get; } = diskId;
 
-    public string Path { get; } = path;
+    public string Path { get; set; } = path;
+
+    /// <summary>A pass-through disk (instant recovery): reads and writes go to the initiator's LUN.</summary>
+    public FakePassThrough? PassThrough { get; set; }
 
     /// <summary>The change-tracking generation: one more with each checkpoint. Writes fall into the current one.</summary>
     public long Generation { get; set; } = 1;
@@ -609,6 +720,12 @@ public sealed class FakeVmDisk(string key, int controller, int location, long si
 
     public void Write(long offset, byte[] data)
     {
+        if (PassThrough is { } lun)
+        {
+            lun.Write(offset, data);
+            return;
+        }
+
         for (var done = 0; done < data.Length;)
         {
             var at = offset + done;
@@ -637,6 +754,11 @@ public sealed class FakeVmDisk(string key, int controller, int location, long si
     /// <summary>The disk's content now.</summary>
     public byte[] Read(long offset, int length)
     {
+        if (PassThrough is { } lun)
+        {
+            return lun.Read(offset, length);
+        }
+
         var result = new byte[length];
         for (var done = 0; done < length;)
         {
@@ -695,5 +817,139 @@ public sealed class FakeVmDisk(string key, int controller, int location, long si
         {
             writer.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
+    }
+}
+
+/// <summary>The fake host's iSCSI initiator logged in to one target (an instant recovery's): it logs in again when the connection broke (the agent restarted).</summary>
+public sealed class FakeInitiatorSession(int port, string targetName) : IDisposable
+{
+    private readonly Lock _gate = new();
+    private ISCSI.Client.ISCSIClient? _client;
+
+    public int Port { get; } = port;
+
+    /// <summary>How often the session was logged in (more than once after the target went away and came back).</summary>
+    public int Logins { get; private set; }
+
+    public void Ensure()
+    {
+        lock (_gate)
+        {
+            if (_client is { IsConnected: true })
+            {
+                return;
+            }
+
+            _client?.Disconnect();
+            var client = new ISCSI.Client.ISCSIClient(FakeHyperVHost.InitiatorName);
+            if (!client.Connect(IPAddress.Loopback, Port) || !client.Login(targetName))
+            {
+                client.Disconnect();
+                throw new IOException($"The fake initiator could not log in to {targetName} on 127.0.0.1:{Port}.");
+            }
+
+            _client = client;
+            Logins++;
+        }
+    }
+
+    public long Capacity(ushort lun)
+    {
+        lock (_gate)
+        {
+            var size = _client!.ReadCapacity(lun, out var bytesPerSector);
+            return (long)size;
+        }
+    }
+
+    /// <summary>Runs an I/O; a broken connection is logged in again once (as the initiator recovers a session).</summary>
+    public T Io<T>(Func<ISCSI.Client.ISCSIClient, T?> io, string what)
+        where T : class
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            lock (_gate)
+            {
+                try
+                {
+                    if (_client is { IsConnected: true } client && io(client) is { } result)
+                    {
+                        return result;
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or ObjectDisposedException or NullReferenceException)
+                {
+                    // Reconnect below.
+                }
+            }
+
+            if (attempt >= 20)
+            {
+                throw new IOException($"{what} on 127.0.0.1:{Port} failed.");
+            }
+
+            Thread.Sleep(250);
+            try
+            {
+                Ensure();
+            }
+            catch (IOException)
+            {
+                // The target is not back yet.
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            if (_client is { } client)
+            {
+                if (client.IsConnected)
+                {
+                    client.Logout();
+                }
+
+                client.Disconnect();
+                _client = null;
+            }
+        }
+    }
+}
+
+/// <summary>A LUN of an instant recovery presented to the fake host as a disk (a pass-through disk for a VM).</summary>
+public sealed class FakePassThrough(FakeInitiatorSession session, ushort lun, int number, long size)
+{
+    private const int SectorSize = 512;
+
+    public FakeInitiatorSession Session { get; } = session;
+
+    public ushort Lun { get; } = lun;
+
+    public int Number { get; } = number;
+
+    public long Size { get; } = size;
+
+    public byte[] Read(long offset, int length)
+    {
+        var first = offset / SectorSize;
+        var end = (offset + length + SectorSize - 1) / SectorSize;
+        var data = Session.Io(c => c.Read(Lun, (ulong)first, (uint)(end - first), SectorSize), $"Reading {length} bytes at {offset} of LUN {Lun}");
+        return data.AsSpan((int)(offset - first * SectorSize), length).ToArray();
+    }
+
+    public void Write(long offset, byte[] data)
+    {
+        var first = offset / SectorSize;
+        var end = (offset + data.Length + SectorSize - 1) / SectorSize;
+        var sectors = new byte[(end - first) * SectorSize];
+        if (offset % SectorSize != 0 || data.Length % SectorSize != 0)
+        {
+            Read(first * SectorSize, sectors.Length).CopyTo(sectors, 0);
+        }
+
+        data.CopyTo(sectors, offset - first * SectorSize);
+        Session.Io(c => c.Write(Lun, (ulong)first, sectors, SectorSize) ? sectors : null, $"Writing {data.Length} bytes at {offset} of LUN {Lun}");
     }
 }

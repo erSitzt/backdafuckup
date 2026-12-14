@@ -39,12 +39,17 @@ public sealed record ProxyHostNetwork(IReadOnlyList<string> Addresses, IReadOnly
 /// <param name="repositories">The repository role (<see cref="ProxyRepositoryRole"/>): its connection on or off as the server says, and whether it is busy (no self-update then); null: none.</param>
 /// <param name="disks">The machine's repository disks (<see cref="IRepositoryDisks"/>); null: the agent prepares none.</param>
 /// <param name="restart">Ends the agent for its service manager to start it again (<see cref="ProxyMessageTypes.Restart"/>); null: it cannot restart itself.</param>
-/// <param name="otherWork">Other work on the machine a restart must not cut off (tape devices open), or null when there is none.</param>
+/// <param name="otherWork">
+/// Other work on the machine a restart or an update must not cut off (tape devices open, instant recoveries presented),
+/// or null when there is none.
+/// </param>
+/// <param name="hyperV">The Hyper-V host this agent runs on; null: none.</param>
+/// <param name="instant">The instant recoveries this Hyper-V host presents (the instant-* operations); null: none.</param>
 public sealed class ProxyAgentClient(
     ProxyAgentSettings settings, ProxyHostInfo host, IBlockDevices devices, Func<Uri, string, CancellationToken, Task<WebSocket>> connect, Action<string> log,
     IIscsiInitiator? iscsi = null, Func<CancellationToken, Task<IReadOnlyList<string>>>? sanCheck = null, Func<ProxyAgentMessage, Task>? update = null,
     Func<CancellationToken, Task>? prepareSan = null, Func<bool, Task>? tape = null, ProxyRepositoryRole? repositories = null, IRepositoryDisks? disks = null,
-    ITapeIscsi? tapeIscsi = null, Action? restart = null, Func<string?>? otherWork = null, HyperV.IHyperVHost? hyperV = null)
+    ITapeIscsi? tapeIscsi = null, Action? restart = null, Func<string?>? otherWork = null, HyperV.IHyperVHost? hyperV = null, HyperV.InstantRecoveries? instant = null)
 {
     private readonly ConcurrentDictionary<string, OpenHandle> _handles = new(StringComparer.Ordinal);
 
@@ -324,7 +329,7 @@ public sealed class ProxyAgentClient(
             : Reply(command) with { PortalReach = await iscsi.ProbeAsync(command.Portals ?? [], cancellationToken).ConfigureAwait(false), Addresses = NetworkAddresses.Ipv4() },
         ProxyMessageTypes.HyperV when hyperV is not null => Reply(command) with
         {
-            HyperVResult = await HyperV.HyperVModule.RunAsync(hyperV, command.HyperV ?? throw new InvalidOperationException("hyperv without a command"), cancellationToken).ConfigureAwait(false),
+            HyperVResult = await HyperV.HyperVModule.RunAsync(hyperV, command.HyperV ?? throw new InvalidOperationException("hyperv without a command"), cancellationToken, instant).ConfigureAwait(false),
         },
         ProxyMessageTypes.Update => Update(command),
         ProxyMessageTypes.Network => NetworkReply(command),
@@ -400,6 +405,12 @@ public sealed class ProxyAgentClient(
         if (repositories is { Busy: true })
         {
             return Error(command, $"{host.HostName}: a repository on this proxy is in use; the update waits until it is idle");
+        }
+
+        if (instant is { Count: > 0 })
+        {
+            // The VMs' disks are served by this agent: an update would stop their I/O.
+            return Error(command, $"{host.HostName}: {instant.Count} instant recovery VM(s) run from this agent; the update waits until they are moved or stopped");
         }
 
         if (command.Sha256 is not { Length: 64 } || command.Path is not { Length: > 0 } || command.SizeBytes is not > 0)

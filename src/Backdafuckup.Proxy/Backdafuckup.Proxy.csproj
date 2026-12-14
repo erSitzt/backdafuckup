@@ -12,4 +12,9 @@
     <ProjectReference Include="..\Backdafuckup.Lvhd\Backdafuckup.Lvhd.csproj" />
     <ProjectReference Include="..\Backdafuckup.Vhdx\Backdafuckup.Vhdx.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Hyper-V instant recovery: the loopback iSCSI target that presents the restore point's disks to the host (LGPL, unmodified). -->
+    <PackageReference Include="ISCSI" />
+    <PackageReference Include="DiskAccessLibrary" />
+  </ItemGroup>
 </Project>

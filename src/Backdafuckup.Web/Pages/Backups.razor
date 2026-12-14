@@ -148,7 +148,7 @@
             }
             @if (computer && point.HasDisks)
             {
-                <MudMenuItem title="@Auth.NeedsComputerAsVm()" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@Icons.Material.Filled.Bolt" Href="@($"/instant-recovery?point={point.Id}")">Instant recovery as a VM (vSphere or XCP-ng)</MudMenuItem>
+                <MudMenuItem title="@Auth.NeedsComputerAsVm()" Disabled="!Auth.Can(UserRoles.RestoreOperator)" Icon="@Icons.Material.Filled.Bolt" Href="@($"/instant-recovery?point={point.Id}")">Instant recovery as a VM (vSphere, XCP-ng or Hyper-V)</MudMenuItem>
             }
             <MudMenuItem title="@needs" Disabled="@(needs is not null)" Icon="@AppIcons.Files" Href="@($"/files/{point.Id}")">Files and folders</MudMenuItem>
             @if (point.SqlDatabaseCount > 0)

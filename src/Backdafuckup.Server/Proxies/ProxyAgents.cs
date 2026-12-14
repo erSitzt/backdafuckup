@@ -1212,6 +1212,16 @@ public sealed class ProxyAgents(
         return new ProxyDisk(this, connection, handle, device);
     }
 
+    /// <summary>A tunnel the proxy opens itself when a command tells it (instant recovery on a Hyper-V host); its stream once it connected.</summary>
+    public Core.HyperV.HyperVTunnel ExpectTunnel(Guid proxyId)
+    {
+        var streamId = Guid.NewGuid();
+        var token = NewSecret("bdfupt_");
+        var pending = new PendingTunnel(proxyId, Hash(token));
+        _tunnels[streamId] = pending;
+        return new Core.HyperV.HyperVTunnel(streamId, token, pending.Socket.Task, () => _tunnels.TryRemove(streamId, out _));
+    }
+
     /// <summary>Asks the proxy to open a tunnel for the handle and returns its stream once the proxy connected.</summary>
     private async Task<Stream> OpenTunnelAsync(ProxyConnection connection, string handle, CancellationToken cancellationToken)
     {

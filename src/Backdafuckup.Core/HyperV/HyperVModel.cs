@@ -91,6 +91,33 @@ public static class HyperVOps
     /// because the next backup finds new tracking and reads the disk in full.
     /// </summary>
     public const string ResetTracking = "reset-tracking";
+
+    /// <summary>
+    /// Presents the disks of the instant recovery <see cref="HyperVCommand.Instant"/> on this host: overlays in its folder,
+    /// each disk read from the restore point the server serves on a tunnel (stream and token per disk), through the agent's
+    /// loopback iSCSI target; the disks arrive offline, ready to be pass-through disks of a VM. Presenting it again (after a
+    /// restart of the server) only connects the disks to their new sources. <see cref="HyperVResult.Instant"/> has the disk
+    /// numbers.
+    /// </summary>
+    public const string InstantPresent = "instant-present";
+
+    /// <summary>The state of the instant recovery <see cref="HyperVCommand.Instant"/> (<see cref="HyperVResult.Instant"/>): its disks' sources, overlays and move.</summary>
+    public const string InstantStatus = "instant-status";
+
+    /// <summary>
+    /// Starts copying the disks of the instant recovery into dynamic VHDX files in the folder <see cref="HyperVCommand.Path"/>
+    /// while the VM runs; <see cref="InstantStatus"/> follows it.
+    /// </summary>
+    public const string InstantMove = "instant-move";
+
+    /// <summary>
+    /// After the copy: shuts the VM <see cref="HyperVCommand.VmId"/> down cleanly, copies what it wrote since, puts the VHDX
+    /// files in place of its pass-through disks, starts it if it ran, and ends the presentation.
+    /// </summary>
+    public const string InstantSwitch = "instant-switch";
+
+    /// <summary>Ends the presentation of the instant recovery: logs out, stops its target, deletes its overlays (the VM is removed before).</summary>
+    public const string InstantRemove = "instant-remove";
 }
 
 /// <summary>The states <see cref="HyperVOps.SetState"/> takes.</summary>
@@ -142,6 +169,9 @@ public sealed record HyperVCommand
     public HyperVVmDefinition? Define { get; init; }
 
     public string? State { get; init; }
+
+    /// <summary>The instant-* operations: which instant recovery, and for a presentation its folder and disks.</summary>
+    public HyperVInstant? Instant { get; init; }
 }
 
 /// <summary>The answer to a <see cref="HyperVCommand"/>; only the parts of its operation are set.</summary>
@@ -170,6 +200,62 @@ public sealed record HyperVResult
 
     /// <summary>remove-checkpoint: the merge into the checkpoint's files still runs (Hyper-V finishes it in the background).</summary>
     public bool? Pending { get; init; }
+
+    /// <summary>The instant-* operations: the instant recovery's disks and its move.</summary>
+    public HyperVInstant? Instant { get; init; }
+}
+
+/// <summary>An instant recovery on a host (spec 2026-12-13-2014, Task 8).</summary>
+/// <param name="Id">The server's key of it (the VM row of the instant recovery).</param>
+public sealed record HyperVInstant(string Id)
+{
+    /// <summary>The folder of its overlays (instant-present).</summary>
+    public string? Folder { get; init; }
+
+    public IReadOnlyList<HyperVInstantDisk>? Disks { get; init; }
+
+    /// <summary>The move: "copying", "copied", "switched" or "failed"; null before it.</summary>
+    public string? Move { get; init; }
+
+    /// <summary>Why the move failed.</summary>
+    public string? MoveError { get; init; }
+
+    /// <summary>instant-switch: the VM becomes a role of the cluster once it runs from its VHDX files (on a cluster shared volume).</summary>
+    public bool? Clustered { get; init; }
+
+    /// <summary>instant-switch: what Hyper-V or the cluster warned about.</summary>
+    public IReadOnlyList<string>? Warnings { get; init; }
+}
+
+/// <summary>A disk of an instant recovery.</summary>
+/// <param name="Key">The restore point's disk key.</param>
+public sealed record HyperVInstantDisk(string Key, long SizeBytes)
+{
+    /// <summary>instant-present: the logical sector size the guest sees (512, or 4096 for a 4Kn disk).</summary>
+    public int? SectorSize { get; init; }
+
+    /// <summary>instant-present: the tunnel on which the server serves the restore point's disk (NBD), and its token.</summary>
+    public Guid? StreamId { get; init; }
+
+    public string? Token { get; init; }
+
+    /// <summary>The host's number of the presented disk (the VM's pass-through disk).</summary>
+    public int? DiskNumber { get; init; }
+
+    /// <summary>Whether the disk reads from the server now.</summary>
+    public bool? Connected { get; init; }
+
+    public long? FetchedBytes { get; init; }
+
+    public long? OverlayBytes { get; init; }
+
+    /// <summary>The move: the VHDX file and how much of the disk is in it.</summary>
+    public string? Vhdx { get; init; }
+
+    /// <summary>instant-move: the areas of the restore point's disk that hold data (the rest reads as zeros); null: all of it.</summary>
+    public IReadOnlyList<HyperVRange>? Allocated { get; init; }
+
+    public long? CopiedBytes { get; init; }
 }
 
 /// <summary>A Hyper-V host as its agent reports it (in the hello and in the inventory).</summary>
@@ -282,7 +368,8 @@ public sealed record HyperVVmDefinition(
     public long? MemoryMaximumBytes { get; init; }
 }
 
-public sealed record HyperVDiskDefinition(string Key, string ControllerType, int Controller, int Location, string Path);
+/// <param name="DiskNumber">A pass-through disk: the host's disk with this number instead of the file at <paramref name="Path"/> (instant recovery).</param>
+public sealed record HyperVDiskDefinition(string Key, string ControllerType, int Controller, int Location, string Path, int? DiskNumber = null);
 
 /// <param name="SwitchName">The virtual switch to connect to; null leaves the NIC unconnected.</param>
 public sealed record HyperVNicDefinition(string Name, string? Mac, string? SwitchName, int? VlanId);
@@ -312,7 +399,16 @@ public interface IHyperVHosts
 
     /// <summary>Opens an existing VHDX on the host to write into in place (a quick rollback); disposing makes the writes durable.</summary>
     Task<IProxyDisk> UpdateFileAsync(Guid proxyId, string path, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// A tunnel the host agent is to open itself (instant recovery: the server serves a disk on it): its stream id and token
+    /// go into the command that tells the agent; <see cref="HyperVTunnel.Stream"/> completes once it connected.
+    /// </summary>
+    HyperVTunnel ExpectTunnel(Guid proxyId);
 }
+
+/// <summary>A tunnel a host agent opens to the server; <see cref="Forget"/> drops it when it is not needed any more (not opened).</summary>
+public sealed record HyperVTunnel(Guid StreamId, string Token, Task<Stream> Stream, Action Forget);
 
 /// <summary>
 /// The change token of a Hyper-V disk: its RCT id at the backup and its size then (<c>"{rctId}|{size}"</c>). The

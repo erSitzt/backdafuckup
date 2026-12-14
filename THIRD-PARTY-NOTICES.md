@@ -16,7 +16,7 @@ backdafuckup uses the following third-party components. Keep this list in sync w
 | MudBlazor | MIT | Web (UI components) |
 | Material Design Icons (Pictogrammers, @mdi/svg 7.4.47): the paths of `database`, `database-cog`, `database-clock`, `harddisk` and `kubernetes` | Apache-2.0 | Web (`AppIcons`: database, SQL Server instance, log backups, disk, Kubernetes) |
 | SMBLibrary (Tal Aloni) | LGPL-3.0 (used as unmodified library) | Smb (push installation of the guest agent over SMB 2/3) |
-| ISCSI and DiskAccessLibrary (Tal Aloni) | LGPL-3.0-or-later (used as unmodified libraries) | Guest agent (publishing restore points into a VM through a loopback iSCSI target) |
+| ISCSI and DiskAccessLibrary (Tal Aloni) | LGPL-3.0-or-later (used as unmodified libraries) | Guest agent (publishing restore points into a VM through a loopback iSCSI target); Windows proxy agent (Hyper-V instant recovery: the restore point's disks presented to the host through a loopback iSCSI target) |
 | System.Text.Json, System.Management, System.ServiceProcess.ServiceController (Microsoft) | MIT | Guest agent |
 | System.DirectoryServices.Protocols (Microsoft) | MIT | Guest agent, .NET 10 build (LDAP to a domain controller; the .NET Framework build uses the built-in assembly) |
 | Microsoft.NETFramework.ReferenceAssemblies | MIT | Guest agent (build of the .NET Framework 4.8 variant) |

@@ -63,8 +63,8 @@ else
                     @if (!FromTape)
                     {
                         <MudAlert Severity="Severity.Normal" Dense="true" Class="mb-3" Icon="@Icons.Material.Filled.Bolt">
-                            Needed right now? <RoleGate Min="@UserRoles.RestoreOperator" Allow="@Auth.Can(UserRoles.RestoreOperator)" Title="@RoleNeeds.ComputerAsVmText"><MudLink Href="@($"/instant-recovery?point={Id}")">Instant recovery</MudLink></RoleGate> runs @_point.VmName as a VM on vSphere or XCP-ng within minutes,
-                            from a datastore (SR) this backup server serves, and moves it to production storage later while it runs.
+                            Needed right now? <RoleGate Min="@UserRoles.RestoreOperator" Allow="@Auth.Can(UserRoles.RestoreOperator)" Title="@RoleNeeds.ComputerAsVmText"><MudLink Href="@($"/instant-recovery?point={Id}")">Instant recovery</MudLink></RoleGate> runs @_point.VmName as a VM on vSphere, XCP-ng or Hyper-V within minutes,
+                            reading its disks from this backup server, and moves it to production storage later while it runs.
                         </MudAlert>
                     }
                     <MudText Typo="Typo.subtitle1" Class="mb-2">Hardware of the VM</MudText>
@@ -136,11 +136,12 @@ else
                         </span>
                     }
                 </MudText>
-                @if (SourceKind is "VSphere" or "XenServer" && !FromTape)
+                @if (SourceKind is "VSphere" or "XenServer" or "HyperV" && !FromTape)
                 {
                     <MudAlert Severity="Severity.Normal" Dense="true" Class="mt-2 mb-2" Icon="@Icons.Material.Filled.Bolt">
                         Needed right now? <RoleGate Min="@UserRoles.RestoreOperator" On="@_point.VmNativeId"><MudLink Href="@($"/instant-recovery?point={Id}")">Instant recovery</MudLink></RoleGate> runs @_point.VmName from this restore point within minutes,
-                        from a @(SourceIsVsphere ? "datastore" : "storage repository (SR)") this backup server serves, and moves it to production storage later while it runs.
+                        @(SourceIsHyperV ? "from disks the Hyper-V host's agent presents from this backup server" : $"from a {(SourceIsVsphere ? "datastore" : "storage repository (SR)")} this backup server serves"),
+                        and moves it to production storage later while it runs.
                     </MudAlert>
                 }
                 @if (_mode == RestoreModeDto.OriginalLocation && RollbackPlatform)

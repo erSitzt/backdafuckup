@@ -15,7 +15,7 @@ public static class InstantRecoveryEndpoints
     {
         var group = app.MapGroup("/api/instant-recoveries");
 
-        group.MapGet("/", async (bool? all, AppDbContext db, NfsServerHost nfs, HttpContext http, CancellationToken ct) =>
+        group.MapGet("/", async (bool? all, AppDbContext db, NfsServerHost nfs, InstantRecoveryControl control, HttpContext http, CancellationToken ct) =>
         {
             var query = db.InstantRecoveries.AsNoTracking().Include(r => r.Vms).AsQueryable();
             var scope = await http.ScopeAsync();
@@ -34,10 +34,10 @@ public static class InstantRecoveryEndpoints
             }
 
             var recoveries = await query.OrderByDescending(r => r.CreatedUtc).Take(200).ToListAsync(ct);
-            return Results.Ok(await ToDtosAsync(db, nfs, recoveries, ct));
+            return Results.Ok(await ToDtosAsync(db, nfs, recoveries, ct, control));
         }).WithDescription("Instant recoveries that are not over or ended in the last day (all=true: every one, newest first, up to 200).");
 
-        group.MapGet("/{sessionId:guid}", async (Guid sessionId, AppDbContext db, NfsServerHost nfs, HttpContext http, CancellationToken ct) =>
+        group.MapGet("/{sessionId:guid}", async (Guid sessionId, AppDbContext db, NfsServerHost nfs, InstantRecoveryControl control, HttpContext http, CancellationToken ct) =>
         {
             if (await db.InstantRecoveries.AsNoTracking().Include(r => r.Vms).FirstOrDefaultAsync(r => r.SessionId == sessionId, ct) is not { } recovery)
             {
@@ -46,7 +46,7 @@ public static class InstantRecoveryEndpoints
 
             var scope = await http.ScopeAsync();
             return scope.ReadsAll || await SessionScope.SeesAsync(db, scope, http.User.Identity?.Name, sessionId, ct)
-                ? Results.Ok((await ToDtosAsync(db, nfs, [recovery], ct))[0])
+                ? Results.Ok((await ToDtosAsync(db, nfs, [recovery], ct, control))[0])
                 : ObjectScopeExtensions.Forbidden(scope.Refusal(UserRoles.ReadOnly, "see this instant recovery"));
         });
 
@@ -126,13 +126,6 @@ public static class InstantRecoveryEndpoints
         group.MapPost("/", async (StartInstantRecoveryDto request, AppDbContext db, InstantRecoveryControl control, IOptions<InstantRecoveryOptions> options, HttpContext http, CancellationToken ct) =>
         {
             var o = options.Value;
-            if (!o.Enabled)
-            {
-                return Results.Problem(
-                    "Instant recovery is off on this backup server: set InstantRecovery:Enabled to true in its configuration, restart the service, and let the hosts' " +
-                    "NFS addresses (ESXi VMkernel NICs, XCP-ng host interfaces) reach it on TCP/UDP 111, TCP 2049 and TCP/UDP 20048 (see the admin guide).", statusCode: StatusCodes.Status409Conflict);
-            }
-
             if (request.Vms.Count == 0 || string.IsNullOrWhiteSpace(request.HostId))
             {
                 return Results.Problem("Choose the host and at least one restore point.", statusCode: StatusCodes.Status400BadRequest);
@@ -143,9 +136,24 @@ public static class InstantRecoveryEndpoints
                 return Results.Problem($"Connection {request.ConnectionId} does not exist.", statusCode: StatusCodes.Status404NotFound);
             }
 
-            if (connection.Kind is not (HypervisorKind.VSphere or HypervisorKind.XenServer))
+            if (connection.Kind is not (HypervisorKind.VSphere or HypervisorKind.XenServer or HypervisorKind.HyperV))
             {
-                return Results.Problem($"'{connection.DisplayName}' is {Engine.ConnectionKinds.Platform(connection.Kind)}: instant recovery runs VMs on vSphere and XCP-ng only.",
+                return Results.Problem($"'{connection.DisplayName}' is {Engine.ConnectionKinds.Platform(connection.Kind)}: instant recovery runs VMs on vSphere, XCP-ng and Hyper-V only.",
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            var hyperV = connection.Kind == HypervisorKind.HyperV;
+            if (!o.Enabled && !hyperV)
+            {
+                // Hyper-V needs no NFS: its host agent presents the disks.
+                return Results.Problem(
+                    "Instant recovery is off on this backup server: set InstantRecovery:Enabled to true in its configuration, restart the service, and let the hosts' " +
+                    "NFS addresses (ESXi VMkernel NICs, XCP-ng host interfaces) reach it on TCP/UDP 111, TCP 2049 and TCP/UDP 20048 (see the admin guide).", statusCode: StatusCodes.Status409Conflict);
+            }
+
+            if (hyperV && (string.IsNullOrWhiteSpace(request.StorageId) || request.StorageId.Length > 255))
+            {
+                return Results.Problem("Choose the storage for the VMs' configuration and what they write: a cluster shared volume, or a volume of the host.",
                     statusCode: StatusCodes.Status400BadRequest);
             }
 
@@ -214,6 +222,7 @@ public static class InstantRecoveryEndpoints
                     KeepDiskIdentity = request.KeepDiskIdentity,
                     OverlayLimitBytes = request.OverlayLimitBytes is > 0 ? request.OverlayLimitBytes : null,
                     LeaveOutDisksNotBackedUp = request.LeaveOutDisksNotBackedUp,
+                    StorageId = hyperV ? request.StorageId!.Trim() : null,
                 }, http.User.Identity?.Name ?? "user", ct);
                 return Results.Ok(new StartedDto(sessionId));
             }
@@ -221,8 +230,9 @@ public static class InstantRecoveryEndpoints
             {
                 return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
             }
-        }).WithDescription("Starts an instant recovery of restore points on an ESXi or XCP-ng host (VMs of that platform, and computers); returns its session. " +
-                           "The VMs' NICs start disconnected (XCP-ng: without traffic) unless asked.");
+        }).WithDescription("Starts an instant recovery of restore points on an ESXi, XCP-ng or Hyper-V host (VMs of that platform, and computers); returns its session. " +
+                           "The VMs' NICs start disconnected (XCP-ng: without traffic; Hyper-V: without a switch) unless asked. Hyper-V needs StorageId (a cluster shared " +
+                           "volume, or a volume of the host) for the VMs' configuration and overlays; the host's agent presents the disks.");
 
         group.MapPost("/{sessionId:guid}/stop", async (Guid sessionId, InstantRecoveryControl control, AppDbContext db, HttpContext http, CancellationToken ct) =>
         {
@@ -250,7 +260,8 @@ public static class InstantRecoveryEndpoints
                 return Results.Problem("Choose the datastore to migrate to.", statusCode: StatusCodes.Status400BadRequest);
             }
 
-            if (await db.InstantRecoveries.AsNoTracking().FirstOrDefaultAsync(r => r.SessionId == sessionId, ct) is { } recovery && recovery.DatastoreId == request.DatastoreId)
+            if (await db.InstantRecoveries.AsNoTracking().FirstOrDefaultAsync(r => r.SessionId == sessionId, ct) is { } recovery && recovery.DatastoreId == request.DatastoreId
+                && await db.Connections.AsNoTracking().AnyAsync(c => c.Id == recovery.ConnectionId && c.Kind != HypervisorKind.HyperV, ct))
             {
                 return Results.Problem($"{recovery.DatastoreName} is the instant recovery's own datastore; choose production storage.", statusCode: StatusCodes.Status400BadRequest);
             }
@@ -259,7 +270,8 @@ public static class InstantRecoveryEndpoints
                 ? Results.Accepted()
                 : await NotRunningAsync(db, sessionId, "migrated", ct);
         }).WithDescription("Moves the VMs of a running instant recovery to production storage (vSphere: Storage vMotion; XCP-ng: live storage migration of each " +
-                           "disk to the SR given as DatastoreId); then its datastore goes.");
+                           "disk to the SR given as DatastoreId; Hyper-V: the host agent copies the disks into VHDX files on the storage given as DatastoreId while the " +
+                           "VM runs, then shuts it down cleanly and starts it from them); then its datastore goes.");
     }
 
     private static async Task<IResult> NotRunningAsync(AppDbContext db, Guid sessionId, string verb, CancellationToken ct) =>
@@ -267,7 +279,8 @@ public static class InstantRecoveryEndpoints
             ? Results.Problem($"The instant recovery is {recovery.State}; only a running one can be {verb}.", statusCode: StatusCodes.Status409Conflict)
             : Results.Problem($"There is no instant recovery of session {sessionId}.", statusCode: StatusCodes.Status404NotFound);
 
-    internal static async Task<List<InstantRecoveryDto>> ToDtosAsync(AppDbContext db, NfsServerHost nfs, IReadOnlyList<InstantRecoveryEntity> recoveries, CancellationToken ct)
+    internal static async Task<List<InstantRecoveryDto>> ToDtosAsync(
+        AppDbContext db, NfsServerHost nfs, IReadOnlyList<InstantRecoveryEntity> recoveries, CancellationToken ct, InstantRecoveryControl? control = null)
     {
         var connectionIds = recoveries.Select(r => r.ConnectionId).Distinct().ToList();
         var connections = await db.Connections.AsNoTracking().Where(c => connectionIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, c => c.DisplayName, ct);
@@ -276,7 +289,8 @@ public static class InstantRecoveryEndpoints
         return [.. recoveries.Select(r => new InstantRecoveryDto(
             r.SessionId, r.State.ToString(), r.ConnectionId, connections.GetValueOrDefault(r.ConnectionId), r.HostId, r.HostName, r.DatastoreName, r.RemoteHost, r.ExportPath,
             r.CreatedUtc, r.UpdatedUtc, r.Message,
-            nfs.Exports.All.FirstOrDefault(e => e.Id == (ulong)r.ExportId)?.FileSystem is Backdafuckup.InstantRecovery.InstantRecoveryFileSystem fs ? fs.OverlayBytes : null,
+            nfs.Exports.All.FirstOrDefault(e => e.Id == (ulong)r.ExportId)?.FileSystem is Backdafuckup.InstantRecovery.InstantRecoveryFileSystem fs ? fs.OverlayBytes
+            : control?.Find(r.SessionId)?.OverlayBytes,
             r.OverlayLimitBytes,
             [.. r.Vms.OrderBy(v => v.Directory, StringComparer.Ordinal).Select(v => new InstantRecoveryVmDto(
                 v.RestorePointId, v.Name, v.VmId, points.GetValueOrDefault(v.RestorePointId)?.VmName, points.GetValueOrDefault(v.RestorePointId)?.CreatedUtc))],

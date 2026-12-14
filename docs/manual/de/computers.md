@@ -2,7 +2,7 @@
 audience: [administrator, operator]
 group: back-up
 order: 16
-translated-from: 73ec8a56dfd2
+translated-from: 78dc04a8a826
 ---
 # Physische Computer
 
@@ -199,7 +199,7 @@ gewählten Ordnern sind absturzkonsistent.
   schreiben Sie sie über den Agenten des Computers auf den Computer zurück. Siehe [Dateien und Ordner](file-restore.md).
 - **As a VM (XCP-ng, vSphere or Hyper-V):** eine neue VM in einem Pool, einem vCenter oder unter Hyper-V, gebaut aus der
   Hardware des Computers; der Computer selbst wird nicht angefasst. Siehe [Eine ganze VM wiederherstellen](restore-vm.md).
-- **Instant recovery as a VM (vSphere or XCP-ng):** Der Computer läuft als VM direkt aus dem Backup. Siehe
+- **Instant recovery as a VM (vSphere, XCP-ng or Hyper-V):** Der Computer läuft als VM direkt aus dem Backup. Siehe
   [Instant Recovery](instant-recovery.md).
 
 Ein Ordner-Backup lässt sich nur als Dateien wiederherstellen. Einen Computer als VM wiederherzustellen, braucht die

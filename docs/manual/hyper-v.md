@@ -93,5 +93,8 @@ What a Hyper-V restore leaves out, such as the contents of a virtual TPM, is lis
 [Restore an entire VM](restore-vm.md#what-a-hyper-v-restore-leaves-out).
 
 How to restore: [Restore an entire VM](restore-vm.md),
-[Quick rollback on Hyper-V](restore-vm.md#quick-rollback-on-hyper-v) and [Files and folders](file-restore.md). Instant
-recovery is not available for Hyper-V VMs yet.
+[Quick rollback on Hyper-V](restore-vm.md#quick-rollback-on-hyper-v) and [Files and folders](file-restore.md).
+
+[Instant recovery](instant-recovery.md) runs a Hyper-V VM, or a computer, within minutes from pass-through disks that the
+host agent presents from the backup server. Its writes go into overlays on a cluster shared volume or a volume of the
+host. **Migrate** later copies the disks into VHDX files and restarts the VM from them once.

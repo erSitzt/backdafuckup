@@ -76,6 +76,8 @@ public sealed class InstantRecoveryControl(
             ConnectNics = request.ConnectNics,
             KeepDiskIdentity = request.KeepDiskIdentity,
             LeaveOutDisksNotBackedUp = request.LeaveOutDisksNotBackedUp,
+            // Hyper-V: the storage until the start made the instant recovery's folder on it (then the folder).
+            RemoteHost = request.StorageId,
             State = InstantRecoveryState.Starting,
             CreatedUtc = now,
             UpdatedUtc = now,
@@ -199,6 +201,9 @@ public sealed record InstantRecoveryRequest(Guid ConnectionId, string HostId, IR
     public long? OverlayLimitBytes { get; init; }
 
     public bool LeaveOutDisksNotBackedUp { get; init; }
+
+    /// <summary>Hyper-V: the storage for the VMs' configuration and overlays.</summary>
+    public string? StorageId { get; init; }
 }
 
 /// <summary>A VM of an instant recovery: its restore point, its name in vCenter, its NICs' networks (NIC device key → network).</summary>
@@ -224,4 +229,7 @@ public sealed class LiveInstantRecovery(Guid sessionId)
 
     /// <summary>0–1 while a Storage vMotion runs.</summary>
     public double? MigrationProgress { get; set; }
+
+    /// <summary>Hyper-V: what the VMs wrote into their overlays on the host, as its agent last reported.</summary>
+    public long? OverlayBytes { get; set; }
 }

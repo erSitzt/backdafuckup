@@ -2,19 +2,19 @@
 audience: [restore-operator]
 group: restore
 order: 30
-translated-from: 5e93189dd935
+translated-from: 6a73a7c54750
 ---
 # Instant Recovery
 
-[Instant Recovery](glossary.md#instant-recovery) startet eine vSphere- oder XCP-ng-VM, oder einen physischen Computer als
-VM, innerhalb von Minuten direkt aus ihrem Restore-Point, bevor etwas kopiert ist. Während sie läuft, verschieben Sie sie
+[Instant Recovery](glossary.md#instant-recovery) startet eine vSphere-, XCP-ng- oder Hyper-V-VM, oder einen physischen
+Computer als VM, innerhalb von Minuten direkt aus ihrem Restore-Point, bevor etwas kopiert ist. Während sie läuft, verschieben Sie sie
 auf den Produktionsspeicher (**Migrate**) oder stoppen sie, wenn Sie sie nicht mehr brauchen.
 
 Sie brauchen:
 - die Rolle Restore operator, global oder auf einer Objektgruppe, die die VM enthält. Mit der Rolle auf einer Gruppe
   läuft die VM nur in dem Pool oder vCenter, aus dem sie gesichert wurde. Ein Computer als VM braucht die globale Rolle.
-- den NFS-Server für Instant Recovery, von einem Administrator eingeschaltet (siehe
-  [Vor der ersten Instant Recovery](#before-the-first-instant-recovery)).
+- unter vSphere und XCP-ng den NFS-Server für Instant Recovery, von einem Administrator eingeschaltet (siehe
+  [Vor der ersten Instant Recovery](#before-the-first-instant-recovery)). Hyper-V braucht ihn nicht.
 
 ## So funktioniert es {#how-it-works}
 
@@ -25,7 +25,12 @@ Sie brauchen:
 - Die VM liest ihre Datenträger aus dem Repository. Was sie schreibt, geht in ein Overlay auf dem Backup-Server; das
   Backup selbst wird nie verändert.
 - Die Restore-Points, aus denen sie läuft, bleiben erhalten, bis die Instant Recovery endet.
-- Eine VM läuft auf der Plattform, von der sie gesichert wurde. Ein Computer läuft auf beiden.
+- Eine VM läuft auf der Plattform, von der sie gesichert wurde. Ein Computer läuft auf jeder davon.
+
+Unter Hyper-V gibt es kein NFS. Der [Host-Agent](hyper-v.md#host-agents) des gewählten Hosts liest die Datenträger des
+Restore-Points über seine bestehende Verbindung vom Backup-Server und stellt sie seinem eigenen Host als iSCSI-Datenträger
+auf 127.0.0.1 bereit. Die VM läuft von diesen Datenträgern als Pass-through-Datenträger. Was sie schreibt, geht in Overlays
+in einem Ordner `bdfu-ir-…` auf einem Speicher Ihrer Wahl: einem Cluster Shared Volume oder einem Volume des Hosts.
 
 Eine Instant Recovery ist für kurze Zeit gedacht: Migrieren oder stoppen Sie sie bald. Nach 24 Stunden (Voreinstellung)
 warnt das Session-Log.
@@ -53,17 +58,32 @@ fügt die Firewall-Regeln hinzu, beschränkt auf die Adressen der Hosts:
 .\install-service.ps1 -InstantRecoveryFirewall -NfsClients 192.0.2.11,192.0.2.12
 ```
 
+### Hyper-V-Hosts {#hyper-v-hosts}
+
+Die Schritte 1 bis 4 gelten nur für vSphere und XCP-ng. Ein Hyper-V-Host braucht:
+- seinen [Host-Agent](hyper-v.md#host-agents), verbunden. Er öffnet keinen neuen Port: Die Datenträger kommen über seine
+  Verbindung zum Backup-Server.
+- den Dienst Microsoft iSCSI Initiator, nicht deaktiviert. Der Agent startet ihn, wenn er angehalten ist.
+- die SAN-Richtlinie, die neue gemeinsam genutzte Datenträger offline hält, wie Windows Server sie standardmäßig hat
+  (`Get-StorageSetting` zeigt `OfflineShared` oder `OfflineAll`). Mit einer anderen Richtlinie lehnt der Agent ab, da
+  Windows die Datenträger sonst auf dem Host online schalten würde. Die Meldung nennt den Befehl, der die Richtlinie setzt.
+- Platz auf dem gewählten Speicher für das, was die VMs schreiben, bis sie migriert oder gestoppt sind.
+
 ## Eine Instant Recovery starten {#start-an-instant-recovery}
 
 1. [Suchen Sie den Restore-Point](restore.md#find-a-restore-point) und wählen Sie **Restore**.
-2. Wählen Sie **Entire VM** für eine VM oder **Instant recovery as a VM (vSphere or XCP-ng)** für einen Computer.
+2. Wählen Sie **Entire VM** für eine VM oder **Instant recovery as a VM (vSphere, XCP-ng or Hyper-V)** für einen
+   Computer.
 3. Wählen Sie für eine VM im Schritt **Mode** des Assistenten den Link **Instant recovery** (im Hinweis "Needed right
    now?"). Die Seite **Instant Recovery** öffnet sich mit einem Formular, um die VM jetzt zu starten.
-4. Wählen Sie den **vCenter or XCP-ng pool**.
-5. Wählen Sie den **ESXi host** oder den **XCP-ng host**, der die VM ausführt.
-6. Lesen Sie die Prüfung unter dem Host. Sie nennt die Adressen des Hosts, die Ports, die die Firewall des
-   Backup-Servers hereinlassen muss, und jedes Problem mit dem Host. Ein Host, der getrennt ist, im Wartungsmodus steht
-   oder seine Grenze an NFS-Datastores erreicht hat, lässt sich nicht nutzen.
+4. Wählen Sie den **vCenter, XCP-ng pool or Hyper-V host**.
+5. Wählen Sie den **ESXi host**, den **XCP-ng host** oder den **Hyper-V host**, der die VM ausführt.
+6. Lesen Sie unter vSphere und XCP-ng die Prüfung unter dem Host. Sie nennt die Adressen des Hosts, die Ports, die die
+   Firewall des Backup-Servers hereinlassen muss, und jedes Problem mit dem Host. Ein Host, der getrennt ist, im
+   Wartungsmodus steht oder seine Grenze an NFS-Datastores erreicht hat, lässt sich nicht nutzen. Wählen Sie unter
+   Hyper-V stattdessen den **Storage for what the VM writes**: ein Cluster Shared Volume oder ein Volume des Hosts.
+   Vorgewählt ist ein Cluster Shared Volume, wenn es eines gibt, sonst das Volume des Hosts mit dem meisten freien
+   Platz.
 7. Prüfen Sie den **VM name**.
 8. Wählen Sie unter vSphere optional einen **VM folder** (leer: der VM-Ordner des Datacenters) und einen
    **Resource pool** (leer: der Cluster des Hosts).
@@ -73,14 +93,15 @@ fügt die Firewall-Regeln hinzu, beschränkt auf die Adressen der Hosts:
 11. Fehlen dem Restore-Point Datenträger der VM (siehe
     [Datenträger, die nicht im Restore-Point sind](restore-vm.md#disks-not-in-the-restore-point)), starten sie leer.
     **Leave out disks that are not in the backup** startet die VM ohne sie.
-12. Geben Sie optional ein **Limit for what the VM writes (GiB)** ein. Leer: der freie Platz des Overlay-Volumes.
+12. Geben Sie unter vSphere und XCP-ng optional ein **Limit for what the VM writes (GiB)** ein. Leer: der freie Platz
+    des Overlay-Volumes. Unter Hyper-V ist der freie Platz des gewählten Speichers die Grenze.
 13. Wählen Sie **Start instant recovery**.
 
 Die Session-Seite öffnet sich. Die VM steht unter **Restore → Instant Recovery**, solange sie läuft.
 
 Die VM bekommt neue MAC-Adressen. Ohne **Connect the NICs at power-on** starten ihre NICs unter vSphere getrennt
 (verbinden Sie sie später in vCenter); unter XCP-ng lassen sie keinen Verkehr durch, bis Sie sie in Xen Orchestra
-einschalten.
+einschalten; unter Hyper-V starten sie ohne virtuellen Switch (verbinden Sie sie später im Hyper-V-Manager).
 
 > [!IMPORTANT]
 > Ein ESXi-Host ohne eigenen Swap-Datastore legt die Auslagerungsdatei der VM, so groß wie ihr Arbeitsspeicher, in den
@@ -89,16 +110,19 @@ einschalten.
 
 Ein Computer läuft als VM, die aus seinen Eckdaten gebaut wird: seinen CPUs, seinem Arbeitsspeicher und seiner
 Firmware. Unter vSphere bekommt er einen LSI-Logic-SAS-Controller und einen E1000E-Netzwerkadapter; unter XCP-ng
-entsteht er aus der Vorlage des Pools für sein Windows. Windows wird im Overlay angepasst, um dort zu booten; das Backup
+entsteht er aus der Vorlage des Pools für sein Windows; unter Hyper-V bekommt er den synthetischen SCSI-Controller und
+Netzwerkadapter. Windows wird im Overlay angepasst, um dort zu booten; das Backup
 wird nicht verändert.
 
 ## Eine laufende Instant Recovery verfolgen {#watch-a-running-instant-recovery}
 
 **Restore → Instant Recovery** listet die laufenden Instant Recoveries:
 - **Runs on**: der Pool oder das vCenter und der Host.
-- **Datastore**: der Datastore oder das SR und sein Export auf dem Backup-Server.
+- **Datastore**: der Datastore oder das SR und sein Export auf dem Backup-Server; unter Hyper-V der Ordner der Instant
+  Recovery auf dem Host.
 - **Age**: wie lange sie schon läuft.
-- **Written**: was die VM in das Overlay geschrieben hat, und das Limit mit einem Balken.
+- **Written**: was die VM in das Overlay geschrieben hat, und das Limit mit einem Balken (unter Hyper-V gibt es kein
+  Limit).
 - **State** und der Knopf **Session log**.
 
 Beendete stehen unter **Finished**.
@@ -110,7 +134,8 @@ gewöhnliche VM.
 
 1. Öffnen Sie **Restore → Instant Recovery**.
 2. Wählen Sie **Migrate** in der Zeile der Instant Recovery.
-3. Wählen Sie den **Datastore** (vSphere) oder das **SR** (XCP-ng).
+3. Wählen Sie den **Datastore** (vSphere), das **SR** (XCP-ng) oder den **Storage** (Hyper-V: ein Cluster Shared
+   Volume oder ein Volume des Hosts, auf dem die VM läuft).
 4. Wählen Sie unter vSphere optional einen anderen **Host**.
 5. Wählen Sie unter vSphere **Thin disks** oder **Thick disks (lazy zeroed)**.
 6. Wählen Sie **Migrate**.
@@ -122,6 +147,11 @@ Recovery entfernt und das Overlay gelöscht. Nehmen Sie die VM in einen Backup-J
 - Unter vSphere kopiert Storage vMotion die Datenträger und Dateien.
 - Unter XCP-ng werden die Datenträger nacheinander verschoben. Das SR muss an den Host angebunden sein, auf dem die VM
   läuft (ein gemeinsames SR oder eines dieses Hosts), und die VM muss laufen.
+- Unter Hyper-V kopiert der Host-Agent die Datenträger im laufenden Betrieb in dynamische VHDX-Dateien in einem Ordner
+  mit dem Namen der VM auf dem Speicher. Dann wird die VM über ihre Integrationsdienste sauber heruntergefahren, bekommt
+  die Dateien anstelle ihrer Pass-through-Datenträger und startet wieder: Sie ist etwa eine Minute aus. Auf einem
+  Cluster Shared Volume wird die VM eine Rolle des Clusters. Eine VM, die gespeichert oder angehalten ist oder nicht
+  sauber herunterfährt, wird nicht umgestellt und läuft weiter wie bisher.
 - Eine fehlgeschlagene Migration lässt die VM vom Backup-Server aus weiterlaufen und sagt, warum.
 
 ## Eine Instant Recovery stoppen {#stop-an-instant-recovery}
@@ -135,7 +165,8 @@ Recovery entfernt und das Overlay gelöscht. Nehmen Sie die VM in einen Backup-J
 3. Geben Sie zur Bestätigung den Namen der VM ein.
 4. Wählen Sie **Stop**.
 
-Die VM wird ausgeschaltet und entfernt, und der Datastore oder das SR wird entfernt; das Overlay wird gelöscht. Auf
+Die VM wird ausgeschaltet und entfernt, und der Datastore oder das SR wird entfernt; das Overlay wird gelöscht. Unter
+Hyper-V beendet der Host-Agent die iSCSI-Datenträger und löscht die Overlays mit dem Ordner `bdfu-ir-…`. Auf
 anderem Speicher wird nichts gelöscht: Unter vSphere wird die VM nur abgemeldet. Eine VM, die einen Datenträger auf
 einem anderen Datastore oder SR hat (von Hand hinzugefügt), wird nicht gestoppt; migrieren Sie sie stattdessen. Die
 Session unter **History** zu stoppen ist dasselbe wie **Stop**.
@@ -147,6 +178,9 @@ endet, sobald keine VM mehr auf ihrem Datastore liegt.
 
 - Der Backup-Dienst startet neu: Die Datenträgerzugriffe der VM warten, bis der Dienst zurück ist, und gehen dann weiter.
   Gäste vertragen Pausen bis zu ihrem Datenträger-Timeout. Aktualisieren Sie den Backup-Server erst nach dem Migrieren.
+- Der Host-Agent startet neu (Hyper-V): Er stellt die Datenträger mit dem, was die VM geschrieben hat, wieder bereit und
+  verbindet sie mit dem Backup-Server, sobald dieser erreichbar ist. Der Agent aktualisiert sich nicht, solange auf
+  seinem Host eine Instant Recovery läuft.
 - Das Schreiblimit ist erreicht (vSphere): ESXi pausiert die VM mit der Frage "There is no more space for virtual
   disk …". Die VM kann mit dieser Instant Recovery nicht weiterlaufen. Stoppen Sie sie (was sie geschrieben hat, geht
   verloren) und starten Sie neu mit einem höheren Limit oder ohne Limit.
@@ -160,6 +194,10 @@ endet, sobald keine VM mehr auf ihrem Datastore liegt.
   fragt nach seinem Wiederherstellungsschlüssel. Datenträger, die im Backup ausgelassen wurden, starten leer; physische
   Raw Device Mappings sind nicht in Backups enthalten.
 - XCP-ng: ein Host pro Instant Recovery; Datenträger bis 2040 GiB.
+- Hyper-V: ein Host pro Instant Recovery. Die VM läuft von Pass-through-Datenträgern: Sie nimmt keine Checkpoints, wird
+  also nicht gesichert, und lässt sich nicht auf einen anderen Knoten des Clusters verschieben, bis sie migriert ist.
+  Starten Sie den Host nicht neu, solange auf ihm eine Instant Recovery läuft: Windows kann die Datenträger danach anders
+  nummerieren.
 - Wie viele Instant Recoveries gleichzeitig laufen und wie viele VMs eine haben darf, wird in der Konfiguration
   eingestellt (siehe [Konfigurationsreferenz](configuration.md)).
 

@@ -399,6 +399,20 @@ internal static class Program
             // A physical Windows server with SAN access: no HotAdd; the server's existing iSCSI sessions; disks by WWN, read-only.
             var powershell = PowerShell.Through();
             var (uuid, serial) = await WindowsHostFacts.ReadAsync(powershell, cancellationToken).ConfigureAwait(false);
+
+            // A Hyper-V host (the role's management service is there): its VMs, checkpoints and disks for the server, and the
+            // instant recoveries it presents (served again right away after a restart of the agent).
+            var hyperV = File.Exists(Path.Combine(Environment.SystemDirectory, "vmms.exe"))
+                ? new Backdafuckup.Proxy.HyperV.WindowsHyperVHost(powershell, new Backdafuckup.Proxy.HyperV.VirtualDiskApi(), AgentLog.Write)
+                : null;
+            var instant = hyperV is null ? null : new Backdafuckup.Proxy.HyperV.InstantRecoveries(
+                hyperV, AgentPaths.DataDirectory,
+                // A tunnel that ends waits a few seconds at most for the server's close: it may have closed its end already.
+                async (stream, token, ct) => System.Net.WebSockets.WebSocketStream.Create(
+                    await ConnectAsync(new Uri(server, ProxyAgentProtocol.TunnelPath(config.ProxyId, stream)), token, config.ServerPins, ct).ConfigureAwait(false),
+                    System.Net.WebSockets.WebSocketMessageType.Binary, TimeSpan.FromSeconds(5)),
+                line => AgentLog.Write($"instant recovery: {line}"));
+            instant?.Resume();
             client = new ProxyAgentClient(
                 new ProxyAgentSettings(server, config.ProxyId, config.AgentKey),
                 new ProxyHostInfo(Environment.MachineName, uuid, serial, Addresses(), version, hash, ProxyPlatforms.Windows, HotAdd: false, Interfaces: HostInterfaces.Current(),
@@ -415,11 +429,9 @@ internal static class Program
                 disks,
                 new UnsupportedTapeIscsi(),
                 restartAgent,
-                () => tapeDevices.Any ? "a tape drive is in use" : null,
-                // A Hyper-V host (the role's management service is there): its VMs, checkpoints and disks for the server.
-                File.Exists(Path.Combine(Environment.SystemDirectory, "vmms.exe"))
-                    ? new Backdafuckup.Proxy.HyperV.WindowsHyperVHost(powershell, new Backdafuckup.Proxy.HyperV.VirtualDiskApi(), AgentLog.Write)
-                    : null);
+                () => tapeDevices.Any ? "a tape drive is in use" : instant is { Count: > 0 } ? $"{instant.Count} instant recovery VM(s) run from this host's agent" : null,
+                hyperV,
+                instant);
         }
         else
         {

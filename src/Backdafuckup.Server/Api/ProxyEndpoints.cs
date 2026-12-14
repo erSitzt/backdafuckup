@@ -229,6 +229,20 @@ public static class ProxyEndpoints
                 // The request ended (server stopping, or the proxy closed it).
             }
 
+            // The proxy's end learns that the tunnel is over (a host agent that reads from it waits for that).
+            if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+            {
+                using var closing = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                try
+                {
+                    await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, closing.Token);
+                }
+                catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or ObjectDisposedException or IOException)
+                {
+                    // Gone already.
+                }
+            }
+
             return Results.Empty;
         }).AllowAnonymous().ExcludeFromDescription();
     }

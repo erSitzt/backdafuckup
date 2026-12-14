@@ -30,7 +30,7 @@ namespace Backdafuckup.Server.InstantRecovery;
 /// service leaves the session running in the catalog for exactly that. A stop of the session in the console asks the
 /// instant recovery to stop.
 /// </summary>
-public sealed class InstantRecoverySessionRunner(
+public sealed partial class InstantRecoverySessionRunner(
     IDbContextFactory<AppDbContext> dbFactory,
     NfsServerHost nfs,
     RestorePointAccess restorePoints,
@@ -65,6 +65,11 @@ public sealed class InstantRecoverySessionRunner(
             }
 
             var live = control.Track(recovery);
+            if (await IsHyperVAsync(recovery.ConnectionId, cancellationToken).ConfigureAwait(false))
+            {
+                return await RunHyperVAsync(session.Id, recovery, log, cancellationToken).ConfigureAwait(false);
+            }
+
             switch (recovery.State)
             {
                 case InstantRecoveryState.Stopped or InstantRecoveryState.Migrated:
@@ -498,7 +503,7 @@ public sealed class InstantRecoverySessionRunner(
     /// </summary>
     /// <param name="xen">The VM runs on Xen: the boot fixup keeps Windows' Xen drivers.</param>
     private async Task<(RestorePointManifest Manifest, VmMetadataBlob Metadata, MachineVmSpec? Machine, (string DiskKey, IReadOnlyList<(long Offset, byte[] Data)> Patches)? Fixup)> ReadPointAsync(
-        InstantRecoveryVmEntity vm, IOperationLog log, bool xen, CancellationToken cancellationToken)
+        InstantRecoveryVmEntity vm, IOperationLog log, bool xen, CancellationToken cancellationToken, bool hyperV = false)
     {
         RestorePointEntity point;
         await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
@@ -523,7 +528,9 @@ public sealed class InstantRecoverySessionRunner(
         var machine = Computers.MachineRestore.Spec(manifest, descriptor, null);
         log.Info($"{vm.Name}: the computer {manifest.Vm.Name} runs as a VM with {machine.Cpus} CPUs, {machine.MemoryBytes / (1L << 20)} MiB memory, " +
                  $"{machine.Firmware.ToUpperInvariant()}, " +
-                 (xen ? "built from the pool's template for its Windows (emulated disk controller and NIC until the guest tools are installed)." : "LSI Logic SAS and E1000E (Windows has their drivers)."));
+                 (xen ? "built from the pool's template for its Windows (emulated disk controller and NIC until the guest tools are installed)."
+                     : hyperV ? "Hyper-V's synthetic SCSI controller and network adapter."
+                     : "LSI Logic SAS and E1000E (Windows has their drivers)."));
         var fixup = await Computers.MachineRestore.BootFixupAsync(opened.Reader, fileCache, descriptor, targetIsXen: xen, log, cancellationToken).ConfigureAwait(false);
         return (manifest, metadata, machine, fixup);
     }
@@ -1049,6 +1056,13 @@ public sealed class InstantRecoverySessionRunner(
             _session ??= await connections.OpenAsync(connectionId, cancellationToken).ConfigureAwait(false);
             return _session as IInstantRecoveryPlatform
                 ?? throw new NotSupportedException($"The connection of this instant recovery is {_session.Platform.ProductName}; instant recovery runs VMs on vSphere only.");
+        }
+
+        public async Task<Backdafuckup.HyperV.IHyperVInstantPlatform> GetHyperVAsync(CancellationToken cancellationToken)
+        {
+            _session ??= await connections.OpenAsync(connectionId, cancellationToken).ConfigureAwait(false);
+            return _session as Backdafuckup.HyperV.IHyperVInstantPlatform
+                ?? throw new NotSupportedException($"The connection of this instant recovery is {_session.Platform.ProductName}, not Hyper-V.");
         }
 
         public async ValueTask ResetAsync()

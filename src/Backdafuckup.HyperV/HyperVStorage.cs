@@ -6,7 +6,7 @@ namespace Backdafuckup.HyperV;
 /// Where Hyper-V VMs' files are, as storages: a cluster shared volume by its path ("C:\ClusterStorage\Volume1"), seen by
 /// every node, or a host's own volume as "HV01|D:\", seen by that host only.
 /// </summary>
-internal static class HyperVStorage
+public static class HyperVStorage
 {
     /// <summary>The id of a host's own volume.</summary>
     public static string HostVolume(string computerName, string path) => $"{computerName}|{path}";

@@ -2,7 +2,7 @@
 audience: [administrator]
 group: back-up
 order: 13
-translated-from: ea314fc082c2
+translated-from: 3756d97111a2
 ---
 # Microsoft Hyper-V
 
@@ -99,4 +99,8 @@ Was ein Hyper-V-Restore auslässt, etwa den Inhalt eines virtuellen TPM, steht i
 
 Wie Sie wiederherstellen: [Eine ganze VM wiederherstellen](restore-vm.md),
 [Schnelles Zurücksetzen unter Hyper-V](restore-vm.md#quick-rollback-on-hyper-v) und [Dateien und Ordner](file-restore.md).
-Instant Recovery gibt es für Hyper-V-VMs noch nicht.
+
+[Instant Recovery](instant-recovery.md) startet eine Hyper-V-VM oder einen Computer innerhalb von Minuten von
+Pass-through-Datenträgern, die der Host-Agent vom Backup-Server bereitstellt. Was sie schreibt, geht in Overlays auf
+einem Cluster Shared Volume oder einem Volume des Hosts. **Migrate** kopiert die Datenträger später in VHDX-Dateien und
+startet die VM einmal von ihnen neu.

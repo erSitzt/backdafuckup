@@ -11,7 +11,7 @@ namespace Backdafuckup.HyperV;
 /// One Hyper-V connection (a host or a failover cluster) through its host agents: inventory, backups, the clean-up of
 /// what an interrupted backup left behind, and the reference points superseded restore points no longer need.
 /// </summary>
-public sealed class HyperVHypervisorSession : IHypervisorSession, IVmDiskSource
+public sealed partial class HyperVHypervisorSession : IHypervisorSession, IVmDiskSource, IHyperVInstantPlatform
 {
     private readonly HyperVProvider _provider;
     private readonly ConnectionSettings _settings;
@@ -223,6 +223,25 @@ public sealed class HyperVHypervisorSession : IHypervisorSession, IVmDiskSource
             {
                 await RunAsync(agent, new HyperVCommand { Op = HyperVOps.DeleteFile, Path = file }, cancellationToken).ConfigureAwait(false);
                 log.Info($"Deleted {file} on {agent.Host.ComputerName} that an interrupted restore created.");
+            }
+
+            return;
+        }
+
+        if (artifact.Kind is HyperVArtifactKinds.InstantVm or HyperVArtifactKinds.InstantDisks)
+        {
+            var agent = Topology().Agents.FirstOrDefault(a => a.ProxyId.ToString("D") == artifact.NativeRef)
+                ?? throw new InvalidOperationException($"The host agent ({artifact.NativeRef}) that holds {artifact.NativeId} is not connected; it is tried again later.");
+            if (artifact.Kind == HyperVArtifactKinds.InstantVm && artifact.NativeId is { Length: > 0 } vm)
+            {
+                // Its disks are the presentation's (pass-through), not files: removing the VM leaves nothing else.
+                await RunAsync(agent, new HyperVCommand { Op = HyperVOps.SetState, VmId = vm, State = HyperVStates.Remove }, cancellationToken).ConfigureAwait(false);
+                log.Info($"Removed the VM {NativeId(vm)} on {agent.Host.ComputerName} that an interrupted instant recovery created.");
+            }
+            else if (artifact.Kind == HyperVArtifactKinds.InstantDisks && artifact.NativeId is { Length: > 0 } id)
+            {
+                await RunAsync(agent, new HyperVCommand { Op = HyperVOps.InstantRemove, Instant = new HyperVInstant(id) }, cancellationToken).ConfigureAwait(false);
+                log.Info($"Ended the presentation of the instant disks {id} on {agent.Host.ComputerName} and deleted their overlays.");
             }
 
             return;

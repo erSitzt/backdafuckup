@@ -63,7 +63,7 @@ public sealed class RestorePointTableTests : BunitContext
         menus.WaitForAssertion(() => Assert.Contains("As a VM", menus.Markup, StringComparison.Ordinal));
         Assert.True(Disabled(MenuItem(menus, "As a VM (XCP-ng, vSphere or Hyper-V)")));
         Assert.Equal(RoleNeeds.ComputerAsVmText, MenuItem(menus, "As a VM (XCP-ng, vSphere or Hyper-V)").GetAttribute("title"));
-        Assert.True(Disabled(MenuItem(menus, "Instant recovery as a VM (vSphere or XCP-ng)")));
+        Assert.True(Disabled(MenuItem(menus, "Instant recovery as a VM (vSphere, XCP-ng or Hyper-V)")));
         Assert.False(Disabled(MenuItem(menus, "Files and folders")));
     }
 

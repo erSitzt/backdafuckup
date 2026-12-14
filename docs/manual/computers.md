@@ -184,7 +184,7 @@ Open **Backups & Restore**, find the computer, and select **Restore** (see
   the computer through its agent. See [Files and folders](file-restore.md).
 - **As a VM (XCP-ng, vSphere or Hyper-V):** a new VM in a pool, a vCenter or on Hyper-V, built from the computer's
   hardware; the computer itself is not touched. See [Restore an entire VM](restore-vm.md).
-- **Instant recovery as a VM (vSphere or XCP-ng):** the computer runs as a VM straight from the backup. See
+- **Instant recovery as a VM (vSphere, XCP-ng or Hyper-V):** the computer runs as a VM straight from the backup. See
   [Instant recovery](instant-recovery.md).
 
 A folder backup restores as files only. Restoring a computer as a VM needs the Restore operator role for everything; with

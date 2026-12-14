@@ -1,4 +1,7 @@
 using System.ComponentModel;
+using System.Globalization;
+using System.Net;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Backdafuckup.Core.HyperV;
 using Backdafuckup.Proxy.Windows;
@@ -16,6 +19,9 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
 
     private int _prepared;
+    private readonly Lock _initiatorLock = new();
+    private Initiator? _initiator;
+    private DateTime _initiatorRead;
 
     /// <summary>Waits for a WMI method's job (return value 4096) and throws with its error text when it fails.</summary>
     internal const string Prelude = """
@@ -217,7 +223,8 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
             }
             foreach ($k in @($d.Disks)) {
                 if ($k.ControllerType -eq 'SCSI') { while (@(Get-VMScsiController -VM $vm).Count -le $k.Controller) { Add-VMScsiController -VM $vm } }
-                Add-VMHardDiskDrive -VM $vm -ControllerType $k.ControllerType -ControllerNumber $k.Controller -ControllerLocation $k.Location -Path $k.Path
+                if ($null -ne $k.DiskNumber) { Add-VMHardDiskDrive -VM $vm -ControllerType $k.ControllerType -ControllerNumber $k.Controller -ControllerLocation $k.Location -DiskNumber $k.DiskNumber }
+                else { Add-VMHardDiskDrive -VM $vm -ControllerType $k.ControllerType -ControllerNumber $k.Controller -ControllerLocation $k.Location -Path $k.Path }
             }
             foreach ($n in @($d.Nics)) {
                 $a = if ($n.SwitchName -and $d.ConnectNics) { Add-VMNetworkAdapter -VM $vm -Name $n.Name -SwitchName $n.SwitchName -Passthru } else { Add-VMNetworkAdapter -VM $vm -Name $n.Name -Passthru }
@@ -353,6 +360,88 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
         if (-not (@(Get-VMHardDiskDrive -VM $vm | ForEach-Object { $_.Path }) -contains $Path)) { throw "$Path is not a disk file of $($vm.Name)." }
         """;
 
+    /// <summary>Instant recovery: the host's initiator logs in to the agent's loopback target and the disks are found and taken offline.</summary>
+    internal const string AttachInstantScript = """
+        $s = Get-Service MSiSCSI
+        if ($s.StartType -eq 'Disabled') { throw "The Microsoft iSCSI Initiator Service (MSiSCSI) is disabled on $env:COMPUTERNAME; instant recovery needs it (start type Manual is enough)." }
+        if ($s.Status -ne 'Running') { Start-Service MSiSCSI }
+        $t = Get-IscsiTarget -ErrorAction SilentlyContinue | Where-Object NodeAddress -eq $Target
+        if (-not ($t -and $t.IsConnected)) {
+            New-IscsiTargetPortal -TargetPortalAddress 127.0.0.1 -TargetPortalPortNumber $Port | Out-Null
+            Connect-IscsiTarget -NodeAddress $Target -TargetPortalAddress 127.0.0.1 -TargetPortalPortNumber $Port -IsPersistent $false | Out-Null
+        }
+        $numbers = @()
+        foreach ($serial in @(ConvertFrom-Json $Serials)) {
+            $disk = $null
+            for ($i = 0; $i -lt 30 -and -not $disk; $i++) {
+                Update-HostStorageCache
+                $disk = Get-Disk | Where-Object { $_.SerialNumber -and $_.SerialNumber.Trim() -eq $serial } | Select-Object -First 1
+                if (-not $disk) { Start-Sleep -Seconds 2 }
+            }
+            if (-not $disk) {
+                throw ("The instant disk $serial did not arrive on $env:COMPUTERNAME within 60 seconds after the login to 127.0.0.1:$Port. Disks: " +
+                    ((Get-Disk | ForEach-Object { '' + $_.Number + ': ' + $_.FriendlyName + ' (' + $_.SerialNumber + ')' }) -join '; '))
+            }
+            if (-not $disk.IsOffline) { Set-Disk -Number $disk.Number -IsOffline $true }
+            $numbers += [int]$disk.Number
+        }
+        ConvertTo-Json -Compress -InputObject @($numbers)
+        """;
+
+    /// <summary>Instant recovery: the initiator logs out of the agent's target and forgets its portal.</summary>
+    internal const string DetachInstantScript = """
+        if ((Get-Service MSiSCSI).Status -ne 'Running') { return }
+        $errors = @()
+        foreach ($s in @(Get-IscsiSession -ErrorAction SilentlyContinue | Where-Object TargetNodeAddress -eq $Target)) {
+            try { Disconnect-IscsiTarget -SessionIdentifier $s.SessionIdentifier -Confirm:$false } catch { $errors += $_.Exception.Message }
+        }
+        if (Get-IscsiTargetPortal -ErrorAction SilentlyContinue | Where-Object { $_.TargetPortalAddress -eq '127.0.0.1' -and $_.TargetPortalPortNumber -eq $Port }) {
+            iscsicli RemoveTargetPortal 127.0.0.1 $Port | Out-Null
+        }
+        if ($errors.Count -gt 0) { throw ("Logging out of $Target on $env:COMPUTERNAME failed: " + ($errors -join '; ')) }
+        """;
+
+    /// <summary>
+    /// The end of an instant recovery's move: each pass-through disk of the VM (off) is replaced by its VHDX file on the
+    /// same slot; if a step fails, the pass-through disks are put back. Then the first boot device, and the cluster role.
+    /// </summary>
+    internal const string SwapScript = """
+        Import-Module Hyper-V
+        $vm = Get-VM -Id $VmId -ErrorAction SilentlyContinue
+        if (-not $vm) { throw "No VM $VmId on $env:COMPUTERNAME." }
+        if ([string]$vm.State -ne 'Off') { throw "$($vm.Name) is $($vm.State); its disks are switched only while it is off." }
+        $done = @()
+        try {
+            foreach ($w in @(ConvertFrom-Json $Swaps)) {
+                $drive = Get-VMHardDiskDrive -VM $vm | Where-Object { $_.DiskNumber -eq $w.DiskNumber } | Select-Object -First 1
+                if (-not $drive) { throw "$($vm.Name) has no pass-through disk $($w.DiskNumber)." }
+                $slot = @{ ControllerType = $drive.ControllerType; ControllerNumber = $drive.ControllerNumber; ControllerLocation = $drive.ControllerLocation }
+                Remove-VMHardDiskDrive -VMHardDiskDrive $drive
+                Add-VMHardDiskDrive -VM $vm @slot -Path $w.Path
+                $done += @{ Slot = $slot; DiskNumber = [int]$w.DiskNumber }
+            }
+        } catch {
+            foreach ($d in $done) {
+                $slot = $d.Slot
+                Get-VMHardDiskDrive -VM $vm @slot | Remove-VMHardDiskDrive -ErrorAction SilentlyContinue
+                Add-VMHardDiskDrive -VM $vm @slot -DiskNumber $d.DiskNumber -ErrorAction SilentlyContinue
+            }
+            throw
+        }
+        if ($vm.Generation -eq 2) {
+            $first = Get-VMHardDiskDrive -VM $vm | Sort-Object ControllerNumber, ControllerLocation | Select-Object -First 1
+            if ($first) { Set-VMFirmware -VM $vm -FirstBootDevice $first }
+        }
+        if ($Clustered) {
+            $roleWarnings = @()
+            try {
+                Add-ClusterVirtualMachineRole -VMId $vm.Id -WarningVariable +roleWarnings -WarningAction SilentlyContinue | Out-Null
+                foreach ($w in $roleWarnings) { 'warning: ' + ([string]$w -replace '\s+', ' ') }
+            } catch { 'warning: the VM runs from its files, but it did not become a role of the cluster: ' + ([string]$_.Exception.Message -replace '\s+', ' ') }
+        }
+        'done'
+        """;
+
     public async Task<HyperVHostFacts> FactsAsync(CancellationToken cancellationToken)
     {
         if (Interlocked.Exchange(ref _prepared, 1) == 0)
@@ -456,6 +545,154 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
         await RunAsync($"$VmId = {PowerShell.Quote(vmId)}; $Path = {PowerShell.Quote(path)}\n" + OffDiskScript, cancellationToken).ConfigureAwait(false);
         var id = await Task.Run(() => virtualDisks.ResetTracking(path), cancellationToken).ConfigureAwait(false);
         log($"Hyper-V: change tracking of {path} reset; its RCT id is now {id}.");
+    }
+
+    public bool AuthorizeInstant(IPEndPoint initiator, string initiatorName, int port)
+    {
+        if (port <= 0 || !IPAddress.IsLoopback(initiator.Address))
+        {
+            return false;
+        }
+
+        var pid = TcpOwner.Pid(initiator, port);
+        if (pid <= 0)
+        {
+            return false;
+        }
+
+        var known = _initiator;
+        if (known is null || known.Pid != pid || !string.Equals(known.Name, initiatorName, StringComparison.OrdinalIgnoreCase))
+        {
+            // The initiator service may have restarted (new process) since it was last looked up.
+            known = LookUpInitiator();
+        }
+
+        return known is not null && known.Pid == pid && string.Equals(known.Name, initiatorName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private sealed record Initiator(int Pid, string Name);
+
+    private Initiator? LookUpInitiator()
+    {
+        lock (_initiatorLock)
+        {
+            if (_initiator is { } fresh && DateTime.UtcNow - _initiatorRead < TimeSpan.FromSeconds(5))
+            {
+                return fresh;
+            }
+
+            try
+            {
+                var lines = RunLinesAsync(
+                    "(Get-CimInstance Win32_Service -Filter \"Name='MSiSCSI'\").ProcessId\n" +
+                    "$n = (Get-InitiatorPort -ErrorAction SilentlyContinue | Where-Object ConnectionType -eq 'iSCSI' | Select-Object -First 1).NodeAddress\n" +
+                    "if (-not $n) { $n = (Get-CimInstance -Namespace root\\wmi -ClassName MSiSCSIInitiator_MethodClass).iSCSINodeName }; $n",
+                    CancellationToken.None).GetAwaiter().GetResult();
+                _initiatorRead = DateTime.UtcNow;
+                _initiator = lines.Count >= 2 && int.TryParse(lines[0], NumberStyles.None, CultureInfo.InvariantCulture, out var pid) && pid > 0 ? new Initiator(pid, lines[1]) : null;
+            }
+            catch (InvalidOperationException ex)
+            {
+                log($"Hyper-V: the iSCSI initiator of this host could not be looked up ({ex.Message}); instant recovery logins are refused until it can.");
+                _initiator = null;
+            }
+
+            return _initiator;
+        }
+    }
+
+    public async Task<IReadOnlyList<int>> AttachInstantAsync(int port, string targetName, IReadOnlyList<string> serials, CancellationToken cancellationToken)
+    {
+        // With an unsafe SAN policy the disks would come online on the host, which could mount the guest's volumes.
+        var policy = await WindowsSanCheck.PolicyAsync(powershell, cancellationToken).ConfigureAwait(false);
+        if (!WindowsSanCheck.SafePolicies.Contains(policy, StringComparer.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"The SAN policy of {Environment.MachineName} is {policy ?? "unknown"}: the instant disks would come online on the host, which could mount the guest's volumes. " +
+                "Instant recovery needs Offline Shared (the default of Windows Server): Set-StorageSetting -NewDiskPolicy OfflineShared.");
+        }
+
+        LookUpInitiator();
+        var script = $"$Port = {port}; $Target = {PowerShell.Quote(targetName)}; $Serials = {PowerShell.Quote(JsonSerializer.Serialize(serials))}\n" + AttachInstantScript;
+        var numbers = Parse<List<int>>(await RunAsync(script, cancellationToken).ConfigureAwait(false));
+        if (numbers.Count != serials.Count)
+        {
+            throw new InvalidDataException($"The host found {numbers.Count} of the {serials.Count} instant disks.");
+        }
+
+        log($"Hyper-V: instant disks {string.Join(", ", serials)} are disks {string.Join(", ", numbers)} of this host (offline), from 127.0.0.1:{port}.");
+        return numbers;
+    }
+
+    public Task DetachInstantAsync(int port, string targetName, CancellationToken cancellationToken) =>
+        RunAsync($"$Port = {port}; $Target = {PowerShell.Quote(targetName)}\n" + DetachInstantScript, cancellationToken);
+
+    public async Task<IReadOnlyList<string>> SwapToVhdxAsync(string vmId, IReadOnlyList<(int DiskNumber, string Path)> disks, bool clustered, CancellationToken cancellationToken)
+    {
+        var swaps = JsonSerializer.Serialize(disks.Select(d => new { d.DiskNumber, d.Path }));
+        var lines = await RunLinesAsync(
+            $"$VmId = {PowerShell.Quote(vmId)}; $Swaps = {PowerShell.Quote(swaps)}; $Clustered = {(clustered ? "$true" : "$false")}\n" + SwapScript, cancellationToken).ConfigureAwait(false);
+        return [.. lines.Where(l => l.StartsWith("warning: ", StringComparison.Ordinal)).Select(l => l["warning: ".Length..])];
+    }
+
+    /// <summary>The process that owns the client end of a loopback TCP connection (IPv4).</summary>
+    private static class TcpOwner
+    {
+        private const int AfInet = 2;
+        private const int TcpTableOwnerPidAll = 5;
+
+        public static int Pid(IPEndPoint client, int serverPort)
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                return -1;
+            }
+
+            var size = 0;
+            _ = GetExtendedTcpTable(IntPtr.Zero, ref size, false, AfInet, TcpTableOwnerPidAll, 0);
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                var buffer = Marshal.AllocHGlobal(size);
+                try
+                {
+                    var result = GetExtendedTcpTable(buffer, ref size, false, AfInet, TcpTableOwnerPidAll, 0);
+                    if (result == 122)
+                    {
+                        // ERROR_INSUFFICIENT_BUFFER: the table grew meanwhile; size holds the new size.
+                        continue;
+                    }
+
+                    if (result != 0)
+                    {
+                        return -1;
+                    }
+
+                    var count = Marshal.ReadInt32(buffer);
+                    for (var i = 0; i < count; i++)
+                    {
+                        // MIB_TCPROW_OWNER_PID: state, local address, local port, remote address, remote port, pid.
+                        var row = IntPtr.Add(buffer, 4 + i * 24);
+                        if (Port(Marshal.ReadInt32(row, 8)) == client.Port && Port(Marshal.ReadInt32(row, 16)) == serverPort)
+                        {
+                            return Marshal.ReadInt32(row, 20);
+                        }
+                    }
+
+                    return -1;
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(buffer);
+                }
+            }
+
+            return -1;
+        }
+
+        private static int Port(int raw) => ((raw & 0xFF) << 8) | ((raw >> 8) & 0xFF);
+
+        [DllImport("iphlpapi.dll", SetLastError = true)]
+        private static extern uint GetExtendedTcpTable(IntPtr table, ref int size, [MarshalAs(UnmanagedType.Bool)] bool order, int af, int tableClass, uint reserved);
     }
 
     /// <summary>The RCT state of a frozen file; a disk without change tracking (configuration version below 6.2) is read in full each time.</summary>

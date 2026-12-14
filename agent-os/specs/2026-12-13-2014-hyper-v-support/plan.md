@@ -229,6 +229,37 @@ Status 2026-12-13:
 - Persistent overlay and direct repository reads in the publish code.
 - Hyper-V platform: start, move to production, stop or discard, crash cleanup through the ledger.
 
+Detailed design (2026-12-14, from spike H4 and the code that exists):
+- **Blocks:** the server serves each disk of the restore point (the same base images the NFS export uses, boot fixups
+  included) as an NBD export over a proxy tunnel in the reverse direction: the host agent connects the tunnel and is the
+  NBD client (`NbdClient` over the tunnel stream), the server runs `NbdServer` on its end. This works for repositories
+  on the server and on proxies alike. A dropped tunnel is opened again by the server's live loop; reads wait for it
+  for a while and then fail as medium errors.
+- **iSCSI target:** the proxy agent gets its own loopback target (`InstantTarget`: ISCSIServer on 127.0.0.1 on a
+  port kept in the instant recovery's state file, only connections of the MSiSCSI process with the host's initiator
+  name) and a copy of the TCP owner lookup. The guest agent's `PublishTarget` stays as it is (it also builds for .NET
+  Framework 4.8); a shared library was not worth the coupling.
+- **Instant disk on the host agent:** a copy-on-write disk over the NBD base with a persistent overlay next to the VM
+  (data file plus an append-only map journal, flushed with the guest's flushes), so the overlay survives an agent or
+  host restart. It counts the blocks written since a mark, for the move.
+- **Start:** present the disks (target, initiator login, disks offline), create the VM with pass-through disks on
+  SCSI (Gen2) or IDE/SCSI (Gen1), NICs per mapping, start it. Ledger rows for the presentation and the VM.
+- **Live:** the agent refuses self-updates and restarts while instant disks are presented; on agent start it presents
+  the overlays it finds again once the server sends their sources.
+- **Move to production:** copy every disk into a dynamic VHDX on the chosen volume or CSV while the VM runs, then a
+  clean guest shutdown (refused without the shutdown integration service), the blocks written since, log out, swap
+  the pass-through disk for the VHDX on the same slot, first boot device, start; the overlay is deleted. A VM on a CSV
+  then becomes a clustered role.
+- **Stop or discard:** turn the VM off, remove it, log out, delete the overlay.
+- **Tests:** the instant disk and journal on Linux; the agent side against `FakeHyperVHost` with the real loopback
+  target (the fake host's initiator is the library's iSCSI client); the server side as an integration test with an
+  in-process host agent on the tunnels; live as runbook Y13.
+
+Status 2026-12-14: built and tested (agent: `InstantDisk`, `InstantTarget`, `InstantRecoveries`; server:
+`InstantRecoverySessionRunner.HyperV`; API: `StorageId` for the start, Hyper-V storage as the migrate target; console:
+host, storage, migrate and stop on the Instant Recovery page; manual en+de). A tunnel's end now gets a WebSocket close
+from the server, and the agent bounds its wait for it. Open: runbook Y13 on the lab cluster.
+
 ### Task 9: Console
 - `AddPoolWizard` gets a Hyper-V toggle with address, Windows account and the agent install on the nodes.
 - `Pools`, `Inventory` (cluster/nodes/CSV columns), `JobEditor` (consistency text, no transport or proxy select), `RestoreWizard` (host or node, path or CSV, vSwitch per NIC, rollback offer), `InstantRecovery`, `Proxies` (host agents labelled "Hyper-V host").

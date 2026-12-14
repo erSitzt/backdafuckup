@@ -31,6 +31,12 @@ public sealed record StartInstantRecoveryDto
 
     /// <summary>The disks the restore points do not contain are left out of the VMs instead of starting empty.</summary>
     public bool LeaveOutDisksNotBackedUp { get; init; }
+
+    /// <summary>
+    /// Hyper-V: the storage for the VMs' configuration and overlays (a cluster shared volume, or a volume of the host as
+    /// "HOST|D:"); <see cref="HostId"/> is the host's computer name.
+    /// </summary>
+    public string? StorageId { get; init; }
 }
 
 /// <summary>A VM of an instant recovery: its restore point, its name in vCenter (default "&lt;name&gt; (instant)"), its NICs' networks (NIC device key → network).</summary>

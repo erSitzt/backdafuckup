@@ -82,5 +82,7 @@ public sealed class HyperVTopologyTests
             throw new NotSupportedException();
 
         public Task<IProxyDisk> UpdateFileAsync(Guid proxyId, string path, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public HyperVTunnel ExpectTunnel(Guid proxyId) => throw new NotSupportedException();
     }
 }

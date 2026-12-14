@@ -55,17 +55,44 @@ public interface IHyperVHost
 
     /// <summary>Turns change tracking of a disk file of a VM that is off off and on again (new tracking, new RCT ids).</summary>
     Task ResetTrackingAsync(string vmId, string path, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Instant recovery: whether a login to the agent's loopback target comes from the host's own iSCSI initiator (the
+    /// process of its initiator service, with its node name); any other process is refused.
+    /// </summary>
+    bool AuthorizeInstant(System.Net.IPEndPoint initiator, string initiatorName, int port);
+
+    /// <summary>
+    /// Instant recovery: the host's initiator logs in to the target on 127.0.0.1 (once; again after a reboot of the host),
+    /// and the disks with these serial numbers are found and taken offline, ready to be pass-through disks. Their numbers,
+    /// in the same order.
+    /// </summary>
+    Task<IReadOnlyList<int>> AttachInstantAsync(int port, string targetName, IReadOnlyList<string> serials, CancellationToken cancellationToken);
+
+    /// <summary>Instant recovery: the initiator logs out of the target and forgets its portal.</summary>
+    Task DetachInstantAsync(int port, string targetName, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The end of an instant recovery's move: the VM (off) gets each VHDX file in place of the pass-through disk with the
+    /// number given, on the same slot; the first disk is its first boot device (generation 2); with
+    /// <paramref name="clustered"/> it becomes a role of the cluster.
+    /// </summary>
+    Task<IReadOnlyList<string>> SwapToVhdxAsync(string vmId, IReadOnlyList<(int DiskNumber, string Path)> disks, bool clustered, CancellationToken cancellationToken);
 }
 
 /// <summary>Runs a <see cref="HyperVCommand"/> of the server on the host.</summary>
 public static class HyperVModule
 {
-    public static async Task<HyperVResult> RunAsync(IHyperVHost host, HyperVCommand command, CancellationToken cancellationToken)
+    public static async Task<HyperVResult> RunAsync(IHyperVHost host, HyperVCommand command, CancellationToken cancellationToken, InstantRecoveries? instant = null)
     {
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(command);
         switch (command.Op)
         {
+            case HyperVOps.InstantPresent or HyperVOps.InstantStatus or HyperVOps.InstantMove or HyperVOps.InstantSwitch or HyperVOps.InstantRemove:
+                return instant is null
+                    ? throw new InvalidOperationException("This agent presents no instant recoveries (it is not the Windows service of a Hyper-V host).")
+                    : await instant.RunAsync(command, cancellationToken).ConfigureAwait(false);
             case HyperVOps.Inventory:
                 return new HyperVResult
                 {

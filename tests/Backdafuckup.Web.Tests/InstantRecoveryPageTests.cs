@@ -148,9 +148,76 @@ public sealed class InstantRecoveryPageTests : BunitContext
         _api.Server = _api.Server with { Enabled = false, Listening = false };
         Services.GetRequiredService<NavigationManager>().NavigateTo($"/instant-recovery?point={PointId}");
         var cut = RenderPage();
-        cut.WaitForAssertion(() => Assert.Contains("Instant recovery is off on this backup server.", cut.Markup, StringComparison.Ordinal));
+        cut.WaitForAssertion(() => Assert.Contains("Instant recovery is off on this backup server for vSphere and XCP-ng.", cut.Markup, StringComparison.Ordinal));
         Assert.Contains("TCP/UDP 111, TCP 2049 and TCP/UDP 20048", cut.Markup, StringComparison.Ordinal);
         Assert.True(StartButton(cut).HasAttribute("disabled"));
+    }
+
+    [Fact]
+    public void On_hyperv_the_host_and_a_storage_for_the_overlays_are_chosen_without_nfs()
+    {
+        HyperVSetup();
+        Services.GetRequiredService<NavigationManager>().NavigateTo($"/instant-recovery?point={PointId}");
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => Assert.Contains("<b>app-template (instant)</b> starts on HV01 from pass-through disks", cut.Markup, StringComparison.Ordinal));
+
+        // No NFS: the switch for vSphere and XCP-ng does not hold it up, and no host check runs; the cluster's volume is the default.
+        Assert.DoesNotContain("GET api/instant-recoveries/host", _api.Calls);
+        Assert.Contains("The NICs start without a virtual switch", cut.Markup, StringComparison.Ordinal);
+        Assert.Empty(cut.FindComponents<MudNumericField<int?>>());
+        var storage = cut.FindComponents<MudSelect<string>>().Single(s => s.Instance.Label == "Storage for what the VM writes");
+        Assert.Equal("Volume1 (csv)", storage.Find("input").GetAttribute("value"));
+        Assert.Equal([@"C:\ClusterStorage\Volume1", @"HV01|D:\"], storage.FindComponents<MudSelectItem<string>>().Select(i => i.Instance.Value));
+        Assert.False(StartButton(cut).HasAttribute("disabled"));
+
+        cut.InvokeAsync(() => storage.Instance.ValueChanged.InvokeAsync(@"HV01|D:\"));
+        StartButton(cut).Click();
+        cut.WaitForAssertion(() => Assert.NotNull(_api.Started));
+        var body = _api.Started!.RootElement;
+        Assert.Equal("HV01", body.GetProperty("hostId").GetString());
+        Assert.Equal(@"HV01|D:\", body.GetProperty("storageId").GetString());
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("folderId").ValueKind);
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("overlayLimitBytes").ValueKind);
+    }
+
+    [Fact]
+    public void A_hyperv_instant_recovery_migrates_to_the_clusters_volume_or_one_of_its_hosts_own()
+    {
+        var hyperV = HyperVSetup();
+        _api.Recoveries = [Running() with { ConnectionId = hyperV, ConnectionName = "Lab Hyper-V", HostId = "HV01", HostName = "HV01", RemoteHost = @"D:\bdfu-ir-1a2b3c4d" }];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => Assert.Contains(@"D:\bdfu-ir-1a2b3c4d", cut.Markup, StringComparison.Ordinal));
+        cut.Find("button[aria-label='Migrate to production storage']").Click();
+        cut.WaitForAssertion(() => Assert.Contains("The host agent copies the VM's disks into VHDX files", cut.Markup, StringComparison.Ordinal));
+        var target = cut.FindComponents<MudSelect<string>>().Single(s => s.Instance.Label == "Storage");
+        Assert.Equal([@"C:\ClusterStorage\Volume1", @"HV01|D:\"], target.FindComponents<MudSelectItem<string>>().Select(i => i.Instance.Value));
+        Assert.DoesNotContain(cut.FindComponents<MudSelect<string>>(), s => s.Instance.Label == "Host");
+        cut.InvokeAsync(() => target.Instance.ValueChanged.InvokeAsync(@"C:\ClusterStorage\Volume1"));
+        cut.WaitForAssertion(() => Assert.False(Button(cut, "Migrate").HasAttribute("disabled")));
+        Button(cut, "Migrate").Click();
+        cut.WaitForAssertion(() => Assert.NotNull(_api.Migrated));
+        Assert.Equal(@"C:\ClusterStorage\Volume1", _api.Migrated!.RootElement.GetProperty("datastoreId").GetString());
+        Assert.Equal(JsonValueKind.Null, _api.Migrated.RootElement.GetProperty("hostId").ValueKind);
+    }
+
+    /// <summary>A Hyper-V cluster of two hosts with a shared volume and a volume of each host; NFS off. The connection's id.</summary>
+    private Guid HyperVSetup()
+    {
+        var hyperV = Guid.Parse("01a1f31e-0000-7000-8000-0000000000a2");
+        _api.Server = _api.Server with { Enabled = false, Listening = false };
+        _api.Connections = [new(hyperV, "HyperV", "Lab Hyper-V", "hvc.lab.example", 0, null, null, null, null, "Connected", null, null, "LAB\\backup", false, [])];
+        _api.Inventory =
+        [
+            Item("Vm", "7c1d2e3f-original", "app-template", new() { ["host"] = "HV01" }),
+            Item("Host", "HV01", "HV01"),
+            Item("Host", "HV02", "HV02"),
+            Item("Storage", @"C:\ClusterStorage\Volume1", "Volume1", new() { ["type"] = "csv", ["freeBytes"] = "100" }),
+            Item("Storage", @"HV01|D:\", "D: on HV01", new() { ["type"] = "volume", ["host"] = "HV01", ["freeBytes"] = "900" }),
+            Item("Storage", @"HV02|E:\", "E: on HV02", new() { ["type"] = "volume", ["host"] = "HV02", ["freeBytes"] = "900" }),
+            Item("Network", "LAN", "LAN", new() { ["type"] = "vswitch" }),
+        ];
+        _api.Point = _api.Point! with { ConnectionId = hyperV, VmNativeId = "7c1d2e3f-original", Nics = [new RestorePointNicDto("nic0", "00:15:5d:aa:bb:01", "LAN", "LAN")] };
+        return hyperV;
     }
 
     private IRenderedComponent<IComponent> RenderPage() => Render(builder =>
