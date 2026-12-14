@@ -44,7 +44,7 @@ page shows no pin; Windows then checks the certificate, so use one the VMs trust
 1. Add a Windows administrator account under **Administration → Credentials** (see
    [Windows credentials](credentials.md#windows-credentials)).
 2. Open **Backup Infrastructure → Guest Agents**.
-3. Choose the **Pool**. The list includes the vCenters.
+3. Choose the **Pool**. The list includes the vCenters and Hyper-V hosts and clusters.
 4. Turn on **VMs without agent** to list the VMs that have no agent yet, or type a name in **Filter VMs**.
 5. Select the VMs.
 6. Choose the **Windows credentials**.

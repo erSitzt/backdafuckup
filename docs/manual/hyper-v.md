@@ -105,6 +105,9 @@ At the original location, the existing VM is shut down and renamed with `(replac
 files when you choose so. The restored VM keeps the original's BIOS GUID and MAC addresses. A failed restore removes
 what it created and gives the original its name back.
 
+Every restored VM, a new one too, keeps the device ids of its network adapters, so the guest keeps their settings, such
+as a static IP address (see [What a Hyper-V restore leaves out](restore-vm.md#what-a-hyper-v-restore-leaves-out)).
+
 What a Hyper-V restore leaves out, such as the contents of a virtual TPM, is listed in
 [Restore an entire VM](restore-vm.md#what-a-hyper-v-restore-leaves-out).
 

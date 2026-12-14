@@ -2,7 +2,7 @@
 audience: [administrator, operator]
 group: back-up
 order: 18
-translated-from: f04f17da6bb9
+translated-from: a82ba3d0fc4d
 ---
 # Gast-Agenten und anwendungskonsistente Backups
 
@@ -47,7 +47,7 @@ installieren.
 1. Fügen Sie unter **Administration → Credentials** ein Windows-Administratorkonto hinzu (siehe
    [Windows-Zugangsdaten](credentials.md#windows-credentials)).
 2. Öffnen Sie **Backup Infrastructure → Guest Agents**.
-3. Wählen Sie den **Pool**. Die Liste enthält auch die vCenter.
+3. Wählen Sie den **Pool**. Die Liste enthält auch die vCenter sowie die Hyper-V-Hosts und -Cluster.
 4. Schalten Sie **VMs without agent** ein, um die VMs zu listen, die noch keinen Agenten haben, oder geben Sie einen
    Namen unter **Filter VMs** ein.
 5. Wählen Sie die VMs.

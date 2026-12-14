@@ -66,6 +66,8 @@ public sealed class AgentsPageTests : BunitContext
         cut.WaitForAssertion(() => Assert.Contains("app01", cut.Markup, StringComparison.Ordinal));
         Assert.Contains("GET api/agents/settings", _api.Requests);
         Assert.Contains("ask whoever installed the server", cut.Markup, StringComparison.Ordinal);
+        // Hyper-V VMs get the agent from here too (their host agents report the guests' addresses).
+        Assert.Contains("?kind=XenServer,VSphere,HyperV", _api.Queries);
     }
 
     private sealed class FakeApi : HttpMessageHandler
@@ -74,12 +76,15 @@ public sealed class AgentsPageTests : BunitContext
 
         public List<string> Requests { get; } = [];
 
+        public List<string> Queries { get; } = [];
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath.TrimStart('/');
             lock (Requests)
             {
                 Requests.Add($"{request.Method} {path}");
+                Queries.Add(request.RequestUri.Query);
             }
 
             return Task.FromResult(Answers.TryGetValue(path, out var answer)

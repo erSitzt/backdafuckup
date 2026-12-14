@@ -2,7 +2,7 @@
 audience: [administrator]
 group: back-up
 order: 13
-translated-from: 021e60f7094c
+translated-from: 64e5b88454fe
 ---
 # Microsoft Hyper-V
 
@@ -109,6 +109,10 @@ deren Datenträger alle auf Cluster Shared Volumes liegen, wird eine hochverfüg
 Am ursprünglichen Ort wird die vorhandene VM heruntergefahren und mit `(replaced` und dem Datum umbenannt, oder mit
 ihren Dateien gelöscht, wenn Sie das wählen. Die wiederhergestellte VM behält die BIOS-GUID und die MAC-Adressen des
 Originals. Ein fehlgeschlagener Restore entfernt, was er angelegt hat, und gibt dem Original seinen Namen zurück.
+
+Jede wiederhergestellte VM, auch eine neue, behält die Geräte-IDs ihrer Netzwerkadapter. So behält der Gast deren
+Einstellungen, etwa eine statische IP-Adresse (siehe
+[Was ein Hyper-V-Restore auslässt](restore-vm.md#what-a-hyper-v-restore-leaves-out)).
 
 Was ein Hyper-V-Restore auslässt, etwa den Inhalt eines virtuellen TPM, steht in
 [Eine ganze VM wiederherstellen](restore-vm.md#what-a-hyper-v-restore-leaves-out).

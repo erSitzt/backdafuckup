@@ -76,7 +76,7 @@
 }
 else if (_pools.Count == 0)
 {
-    <MudAlert Severity="Severity.Info">Add a pool or vCenter under Sources → Virtualization first.</MudAlert>
+    <MudAlert Severity="Severity.Info">Add a pool, vCenter or Hyper-V host under Sources → Virtualization first.</MudAlert>
 }
 else
 {
@@ -228,7 +228,7 @@ else
 
         _credentials = await Api.GetAsync<List<WindowsCredentialDto>>("api/credentials");
         _credentialId = _credentials.Count == 1 ? _credentials[0].Id : null;
-        _pools = await Api.GetAsync<List<ConnectionDto>>("api/connections?kind=XenServer,VSphere");
+        _pools = await Api.GetAsync<List<ConnectionDto>>("api/connections?kind=XenServer,VSphere,HyperV");
         _agents = await Api.GetAsync<List<AgentDto>>("api/agents");
         if (_pools.Count > 0)
         {
