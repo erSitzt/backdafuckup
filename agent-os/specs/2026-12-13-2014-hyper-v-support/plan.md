@@ -199,7 +199,8 @@ Status 2026-12-14:
   blocks at the end, partial blocks of a differencing file with sector bitmaps). Then RCT is reset on each written file
   (SetVirtualDiskInformation, change tracking off and on: a new RCT GUID, so the next backup reads fully) and the
   checkpoint removed (merge) unless kept. Any failure before applies the checkpoint. Domain controllers are refused.
-  Integration test with the fake host; live test pending (runbook Y12).
+  Integration test with the fake host; live-tested on the lab cluster (runbook Y12: RCT and compare, kept checkpoint,
+  full read after it, incremental again after the merge).
 
 ### Task 7: Failover clusters
 - Owner routing, agents on every node, CSV paths, restore as an HA role, inventory.
