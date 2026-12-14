@@ -81,6 +81,38 @@ public static class AgentFiles
         }
     }
 
+    /// <summary>
+    /// Copies <paramref name="source"/> over <paramref name="target"/>. A target in use (bdfu-vss.dll, loaded by the VSS
+    /// provider's process) cannot be overwritten but can be renamed: as in a self-update, it moves aside to <c>*.old</c>,
+    /// which <see cref="RemoveReplaced"/> deletes once it is free.
+    /// </summary>
+    public static void CopyOver(string source, string target)
+    {
+        try
+        {
+            File.Copy(source, target, true);
+        }
+        catch (IOException) when (File.Exists(target))
+        {
+            var old = target + ".old";
+            if (File.Exists(old))
+            {
+                try
+                {
+                    File.Delete(old);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    // The one replaced before is still loaded too.
+                    old = target + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".old";
+                }
+            }
+
+            File.Move(target, old);
+            File.Copy(source, target, false);
+        }
+    }
+
     /// <summary>Removes <c>*.old</c> files left by a self-update (they were in use until the restart).</summary>
     public static void RemoveReplaced(string directory)
     {

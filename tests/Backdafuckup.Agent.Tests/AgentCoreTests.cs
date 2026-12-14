@@ -160,6 +160,34 @@ public sealed class AgentCoreTests : IDisposable
     }
 
     [Fact]
+    public void A_program_file_in_use_is_moved_aside_when_the_setup_installs_over_it()
+    {
+        var source = Path.Combine(_root, "new-bdfu-vss.dll");
+        var target = Path.Combine(_root, "bdfu-vss.dll");
+        File.WriteAllText(source, "new");
+        File.WriteAllText(target, "loaded");
+        File.WriteAllText(target + ".old", "loaded before");
+
+        // As the VSS provider's process holds it: readable and renamable, not writable (Windows enforces the share mode).
+        using (new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+        using (new FileStream(target + ".old", FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+        {
+            AgentFiles.CopyOver(source, target);
+            Assert.Equal("new", File.ReadAllText(target));
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            // The loaded one went aside under another name, as the older .old was still in use as well.
+            Assert.Contains(Directory.GetFiles(_root, "bdfu-vss.dll.*.old"), f => File.ReadAllText(f) == "loaded");
+        }
+
+        AgentFiles.RemoveReplaced(_root);
+        Assert.Empty(Directory.GetFiles(_root, "*.old"));
+        Assert.Equal("new", File.ReadAllText(target));
+    }
+
+    [Fact]
     public void The_cleanup_after_the_snapshot_reaches_the_vss_bridge()
     {
         var vss = new FakeVss();

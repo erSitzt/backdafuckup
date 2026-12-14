@@ -58,7 +58,8 @@ internal static class AgentInstaller
         ProtectDirectory(target);
         foreach (var file in Directory.GetFiles(sourceDirectory).Where(f => AgentFiles.IsProgramFile(Path.GetFileName(f))))
         {
-            File.Copy(file, Path.Combine(target, Path.GetFileName(file)), true);
+            // bdfu-vss.dll stays loaded by the VSS provider's process after the service stopped (a forced install).
+            AgentFiles.CopyOver(file, Path.Combine(target, Path.GetFileName(file)));
         }
 
         File.Copy(configFile, Path.Combine(target, AgentProtocol.ConfigFile), true);
