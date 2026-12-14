@@ -147,8 +147,19 @@ public sealed partial class FakeVsphereLab
                 throw new VimFault("InvalidArgument", $"A specified parameter was not correct: questionId {id}");
             }
 
-            var cdrom = Vcenter.Get(vm, "runtime.question")!.Element(FakeVcenter.Ns + "message")?.Element(FakeVcenter.Ns + "id")?.Value == "msg.cdromdisconnect.locked";
+            var message = Vcenter.Get(vm, "runtime.question")!.Element(FakeVcenter.Ns + "message")?.Element(FakeVcenter.Ns + "id")?.Value;
+            var cdrom = message == "msg.cdromdisconnect.locked";
             Vcenter.Set(vm, "runtime.question", null);
+            if (message == "msg.uuid.altered")
+            {
+                lock (_lock)
+                {
+                    Events.Add($"answer {Vcenter.Name(vm)} {choice switch { "1" => "Moved", "2" => "Copied", _ => "Cancel" }}");
+                }
+
+                return null;
+            }
+
             if (choice == "1" && !cdrom)
             {
                 // Cancel ends the VM's session.
@@ -170,6 +181,7 @@ public sealed partial class FakeVsphereLab
                 throw new VimFault("InvalidPowerState", "The attempted operation cannot be performed in the current state (Powered on).");
             }
 
+            KeepUnregistered(vm);
             lock (_lock)
             {
                 _devices.Remove(vm.Value);
@@ -245,6 +257,8 @@ public sealed partial class FakeVsphereLab
         Vcenter.Set(vm, "config.swapPlacement", Val.Str(config.Element(FakeVcenter.Ns + "swapPlacement")?.Value ?? "inherit"));
         Vcenter.Set(vm, "config.annotation", Val.Str(config.Element(FakeVcenter.Ns + "annotation")?.Value ?? string.Empty));
         SetFiles(vm, vmx);
+        Vcenter.Set(vm, "config.extraConfig", WithNvramOption(Vcenter.Get(vm, "config.extraConfig")!, vmx));
+        WriteVmx(vm);
         UpdateLayout(vm);
         RefreshDatastoreVms();
     }

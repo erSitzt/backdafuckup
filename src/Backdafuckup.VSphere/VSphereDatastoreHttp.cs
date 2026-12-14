@@ -7,12 +7,93 @@ using Backdafuckup.VSphere.Vim;
 namespace Backdafuckup.VSphere;
 
 /// <summary>
-/// Writes files to a datastore over the public datastore HTTP interface of an ESXi host (<c>/folder</c>), authenticated
-/// with a generic service ticket from vCenter (one per request: a ticket serves a single request) and checked against the
-/// host certificate vCenter reports. Only new files: the host refuses the disks of running VMs (spike S1, 2026-12-10).
+/// Reads and writes files of a datastore over the public datastore HTTP interface of an ESXi host (<c>/folder</c>),
+/// authenticated with a generic service ticket from vCenter (one per request: a ticket serves a single request) and checked
+/// against the host certificate vCenter reports. Writes only new files or the files of a VM that is not registered: the
+/// host refuses the disks of running VMs (spike S1, 2026-12-10). An encrypted VM's files read as they are stored, as
+/// ciphertext (spike V2, 2026-12-14).
 /// </summary>
 internal static class VSphereDatastoreHttp
 {
+    /// <summary>
+    /// Downloads <c>[datastore] path</c> through <paramref name="host"/>, at most <paramref name="maxBytes"/> bytes. Every
+    /// failure is an <see cref="IOException"/> whose message names the host, the datastore and the path.
+    /// </summary>
+    public static async Task<byte[]> GetAsync(
+        VSphereHypervisorSession session, ManagedObjectReference host, string datastoreName, string path, long maxBytes, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(host);
+        var vim = session.Vim;
+        string hostName;
+        string pin;
+        try
+        {
+            (hostName, pin) = await HostAsync(vim, host, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or VimFaultException or System.Security.Cryptography.CryptographicException or ArgumentException)
+        {
+            throw new IOException($"Reading [{datastoreName}] {path} through ESXi host {host.Value} is not possible: {ex.Message}", ex);
+        }
+
+        var source = Url(hostName, datastoreName, path);
+        string ticket;
+        try
+        {
+            ticket = await TicketAsync(vim, source, "httpGet", cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is VimFaultException or InvalidDataException)
+        {
+            throw new IOException($"vCenter {vim.Endpoint} gave no ticket to read [{datastoreName}] {path} through ESXi host {hostName}: {ex.Message}", ex);
+        }
+
+        using var http = new HttpClient(session.Provider.CreateHostHandler(session.Settings, pin), disposeHandler: true) { Timeout = TimeSpan.FromMinutes(5) };
+        using var request = new HttpRequestMessage(HttpMethod.Get, source);
+        request.Headers.Add("Cookie", $"vmware_cgi_ticket={ticket}");
+        try
+        {
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                throw new IOException($"ESXi host {hostName}:443 refused to read [{datastoreName}] {path}: HTTP {(int)response.StatusCode} {text.Trim()}".TrimEnd());
+            }
+
+            if (response.Content.Headers.ContentLength is { } announced && announced > maxBytes)
+            {
+                throw new IOException($"[{datastoreName}] {path} on ESXi host {hostName} has {announced} bytes, more than the {maxBytes} expected of it.");
+            }
+
+            var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            await using (stream.ConfigureAwait(false))
+            {
+                using var content = new MemoryStream();
+                var buffer = new byte[81920];
+                int read;
+                while ((read = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+                {
+                    if (content.Length + read > maxBytes)
+                    {
+                        throw new IOException($"[{datastoreName}] {path} on ESXi host {hostName} has more than the {maxBytes} bytes expected of it.");
+                    }
+
+                    content.Write(buffer, 0, read);
+                }
+
+                return content.ToArray();
+            }
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new IOException($"Reading [{datastoreName}] {path} through ESXi host {hostName}:443 failed: {ex.Message} " +
+                                  "(the backup server needs HTTPS access to the ESXi hosts for this).", ex);
+        }
+        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new IOException($"Reading [{datastoreName}] {path} through ESXi host {hostName}:443 timed out after 5 minutes.", ex);
+        }
+    }
+
     /// <summary>Uploads <paramref name="content"/> (<paramref name="length"/> bytes) to <c>[datastore] path</c> through <paramref name="host"/>.</summary>
     public static async Task PutAsync(
         VSphereHypervisorSession session, ManagedObjectReference host, string datastoreName, string path, Stream content, long length, CancellationToken cancellationToken)

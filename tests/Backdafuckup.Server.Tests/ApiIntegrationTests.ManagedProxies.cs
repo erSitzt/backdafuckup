@@ -180,7 +180,7 @@ public sealed partial class ApiIntegrationTests
                 lab.Vcenter.Name(vm)?.StartsWith("bdfu-proxy-template-", StringComparison.Ordinal) == true && lab.Vcenter.Get(vm, "config.template")?.Value != "true";
             var left = Assert.Single(lab.Vcenter.Objects("VirtualMachine"), HalfMade);
             var folder = Assert.Single(lab.DatastoreFolders, f => f.Contains("] bdfu-proxy-template-", StringComparison.Ordinal));
-            Assert.Contains(lab.UploadedFiles.Keys, f => f.StartsWith(folder + "/", StringComparison.Ordinal));
+            Assert.Contains(lab.DatastoreFiles.Keys, f => f.StartsWith(folder + "/", StringComparison.Ordinal));
 
             // The VM goes, and its folder with the descriptor that was uploaded but never attached.
             await _factory!.Services.GetRequiredService<ManagedProxyBroker>().SweepAsync(orphans: true, Ct);
@@ -188,7 +188,7 @@ public sealed partial class ApiIntegrationTests
             Assert.Contains(lab.Events, e => e.StartsWith("destroy bdfu-proxy-template-", StringComparison.Ordinal));
             Assert.Contains(folder, lab.DeletedDatastoreFiles);
             Assert.DoesNotContain(lab.DatastoreFolders, f => f.Contains("] bdfu-proxy-template-", StringComparison.Ordinal));
-            Assert.DoesNotContain(lab.UploadedFiles.Keys, f => f.StartsWith(folder + "/", StringComparison.Ordinal));
+            Assert.DoesNotContain(lab.DatastoreFiles.Keys, f => f.StartsWith(folder + "/", StringComparison.Ordinal));
         }
         finally
         {

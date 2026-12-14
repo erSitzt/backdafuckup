@@ -15,13 +15,16 @@ public sealed partial class FakeVsphereLab
     private readonly HashSet<string> _uploadedDisks = new(StringComparer.Ordinal);
     private int _nextDevice2 = 3000;
 
-    /// <summary>Files PUT to a host's <c>/folder</c> ("[datastore] path" → content); a flat disk's content lives in its disk instead.</summary>
-    public Dictionary<string, byte[]> UploadedFiles { get; } = new(StringComparer.Ordinal);
+    /// <summary>
+    /// The datastores' files ("[datastore] path" → content): those PUT to a host's <c>/folder</c>, and the <c>.vmx</c> and
+    /// <c>.nvram</c> of the lab's VMs. A flat disk's content lives in its disk instead.
+    /// </summary>
+    public Dictionary<string, byte[]> DatastoreFiles { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Datastore files removed with DeleteDatastoreFile_Task.</summary>
     public List<string> DeletedDatastoreFiles { get; } = [];
 
-    /// <summary>Privileges the account lacks, as "entity id:privilege".</summary>
+    /// <summary>Privileges the account lacks, as "entity id:privilege"; what an entity lacks, the entities in it lack too (permissions propagate).</summary>
     public HashSet<string> MissingPrivileges { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Runs when a VM is powered on, outside the lab's lock (a managed proxy VM's agent starts then).</summary>
@@ -68,7 +71,7 @@ public sealed partial class FakeVsphereLab
         {
             var file = _devices.GetValueOrDefault(vm.Value)?.Where(d => d.Attribute(FakeVcenter.Xsi + "type")?.Value == "VirtualCdrom")
                 .Select(d => d.Element(FakeVcenter.Ns + "backing")?.Element(FakeVcenter.Ns + "fileName")?.Value).FirstOrDefault(f => f is not null);
-            return file is not null && UploadedFiles.TryGetValue(file, out var data) ? data : null;
+            return file is not null && DatastoreFiles.TryGetValue(file, out var data) ? data : null;
         }
     }
 
@@ -156,15 +159,15 @@ public sealed partial class FakeVsphereLab
                         throw new VimFault("FileLocked", $"Unable to access file {name} since it is locked");
                     }
 
-                    if (!UploadedFiles.Remove(name) && !DatastoreFolders.Remove(name))
+                    if (!DatastoreFiles.Remove(name) && !DatastoreFolders.Remove(name))
                     {
                         throw new VimFault("FileNotFound", $"File {name} was not found");
                     }
 
                     // A folder goes with everything in it.
-                    foreach (var inside in UploadedFiles.Keys.Where(f => f.StartsWith(name + "/", StringComparison.Ordinal)).ToList())
+                    foreach (var inside in DatastoreFiles.Keys.Where(f => f.StartsWith(name + "/", StringComparison.Ordinal)).ToList())
                     {
-                        UploadedFiles.Remove(inside);
+                        DatastoreFiles.Remove(inside);
                     }
 
                     DeletedDatastoreFiles.Add(name);
@@ -182,7 +185,7 @@ public sealed partial class FakeVsphereLab
             {
                 answer.Add(Val.Obj("returnval", "EntityPrivilege", Val.Mor("entity", FakeVcenter.Ref(entity)),
                     privileges.Select(p => Val.Obj("privAvailability", "PrivilegeAvailability", Val.F("privId", p),
-                        Val.F("isGranted", MissingPrivileges.Contains($"{entity.Value}:{p}") ? "false" : "true")))));
+                        Val.F("isGranted", Lacks(FakeVcenter.Ref(entity), p) ? "false" : "true")))));
             }
 
             return answer;
@@ -226,7 +229,7 @@ public sealed partial class FakeVsphereLab
 
                 // The flat file of a descriptor uploaded before it: a disk the template can attach.
                 var flat = path[(path.LastIndexOf('/') + 1)..];
-                var descriptor = UploadedFiles.FirstOrDefault(f => f.Key.EndsWith(".vmdk", StringComparison.Ordinal) && System.Text.Encoding.ASCII.GetString(f.Value).Contains($"\"{flat}\"", StringComparison.Ordinal));
+                var descriptor = DatastoreFiles.FirstOrDefault(f => f.Key.EndsWith(".vmdk", StringComparison.Ordinal) && System.Text.Encoding.ASCII.GetString(f.Value).Contains($"\"{flat}\"", StringComparison.Ordinal));
                 if (descriptor.Key is null)
                 {
                     return HttpStatusCode.Conflict;
@@ -246,7 +249,7 @@ public sealed partial class FakeVsphereLab
                 return HttpStatusCode.Created;
             }
 
-            UploadedFiles[name] = data;
+            DatastoreFiles[name] = data;
             return HttpStatusCode.Created;
         }
     }
@@ -384,7 +387,7 @@ public sealed partial class FakeVsphereLab
                 }
 
                 var iso = device.Element(FakeVcenter.Ns + "backing")!.Element(FakeVcenter.Ns + "fileName")!.Value;
-                if (!UploadedFiles.ContainsKey(iso))
+                if (!DatastoreFiles.ContainsKey(iso))
                 {
                     throw new VimFault("FileNotFound", $"File {iso} was not found");
                 }

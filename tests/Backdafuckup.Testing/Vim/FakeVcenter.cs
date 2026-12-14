@@ -22,6 +22,7 @@ public sealed class FakeVcenter
     private readonly Dictionary<string, Func<XElement, XElement?>> _handlers = new(StringComparer.Ordinal);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Func<Uri, byte[], HttpStatusCode>> _http = new(StringComparer.Ordinal);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Func<HttpRequestMessage, byte[], HttpStatusCode>> _httpPrefixes = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Func<HttpRequestMessage, HttpResponseMessage>> _httpResponders = new(StringComparer.Ordinal);
     private int _next = 100;
 
     public FakeVcenter()
@@ -113,6 +114,15 @@ public sealed class FakeVcenter
         }
     }
 
+    /// <summary>A copy of all properties of an object (path → value), as an unregistered VM's <c>.vmx</c> keeps them.</summary>
+    public IReadOnlyList<(string Path, XElement Value)> Properties((string Type, string Value) obj)
+    {
+        lock (_lock)
+        {
+            return _objects.TryGetValue(obj, out var props) ? [.. props.Select(p => (p.Key, new XElement(p.Value)))] : [];
+        }
+    }
+
     public bool Exists((string Type, string Value) obj)
     {
         lock (_lock)
@@ -153,6 +163,13 @@ public sealed class FakeVcenter
     {
         ArgumentNullException.ThrowIfNull(method);
         _httpPrefixes[$"{method.Method} {prefix}"] = handler;
+    }
+
+    /// <summary>Answers plain HTTP requests whose path starts with <paramref name="prefix"/> with a whole response (e.g. a GET of a datastore file).</summary>
+    public void OnHttpResponse(HttpMethod method, string prefix, Func<HttpRequestMessage, HttpResponseMessage> handler)
+    {
+        ArgumentNullException.ThrowIfNull(method);
+        _httpResponders[$"{method.Method} {prefix}"] = handler;
     }
 
     public void On(string method, Func<XElement, XElement?> handler)
@@ -322,7 +339,8 @@ public sealed class FakeVcenter
             M("searchIndex", "SearchIndex", "SearchIndex"),
             M("fileManager", "FileManager", "FileManager"),
             M("virtualDiskManager", "VirtualDiskManager", "virtualDiskManager"),
-            M("guestOperationsManager", "GuestOperationsManager", "guestOperationsManager"));
+            M("guestOperationsManager", "GuestOperationsManager", "guestOperationsManager"),
+            M("cryptoManager", "CryptoManagerKmip", "CryptoManager"));
     }
 
     private XElement CreateContainerView(XElement request)
@@ -492,6 +510,14 @@ public sealed class FakeVcenter
             {
                 var data = request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
                 return new HttpResponseMessage(plain(request.RequestUri, data));
+            }
+
+            foreach (var (key, responder) in vcenter._httpResponders)
+            {
+                if ($"{request.Method.Method} {path}".StartsWith(key, StringComparison.Ordinal))
+                {
+                    return responder(request);
+                }
             }
 
             foreach (var (key, handler) in vcenter._httpPrefixes)

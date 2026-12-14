@@ -88,6 +88,7 @@ public sealed partial class FakeVsphereLab
         AddRestoreSupport();
         AddInstantRecoverySupport();
         AddManagedProxySupport();
+        AddFirmwareSupport();
 
         // VMware Tools guest operations: files arrive with a PUT to the ESXi host, programs are the simulated sc.exe.
         Vcenter.Add("GuestOperationsManager", "guestOperationsManager",
@@ -413,6 +414,8 @@ public sealed partial class FakeVsphereLab
                     Events.Add($"destroy {Vcenter.Name(vm)}");
                 }
 
+                DeleteVmFiles(vm);
+
                 Vcenter.Remove(vm);
                 return null;
             });
@@ -652,7 +655,16 @@ public sealed partial class FakeVsphereLab
         Vcenter.Set(vm, "parent", Val.Mor(VmFolder.Type, VmFolder.Value));
         Vcenter.Set(vm, "resourcePool", Val.Mor(ResourcePool.Type, ResourcePool.Value));
         Vcenter.Set(vm, "config.firmware", Val.Str("efi"));
-        Vcenter.Set(vm, "config.extraConfig", GenerationIdConfig());
+        Vcenter.Set(vm, "config.extraConfig", WithNvramOption(GenerationIdConfig(), $"[ds-shared-01] {name}/{name}.vmx"));
+        SetFiles(vm, $"[ds-shared-01] {name}/{name}.vmx");
+        var nvram = new byte[8 * 1024];
+        Random.Shared.NextBytes(nvram);
+        lock (_lock)
+        {
+            DatastoreFolders.Add($"[ds-shared-01] {name}");
+            DatastoreFiles[$"[ds-shared-01] {name}/{name}.nvram"] = nvram;
+        }
+
         lock (_lock)
         {
             _devices[vm.Value] =
@@ -667,6 +679,7 @@ public sealed partial class FakeVsphereLab
         }
 
         PublishDevices(vm);
+        WriteVmx(vm);
         return (vm, instanceUuid, uuids);
     }
 
@@ -758,12 +771,18 @@ public sealed partial class FakeVsphereLab
                 }
             }
 
+            var addsVtpm = spec.Elements(FakeVcenter.Ns + "deviceChange")
+                .Any(c => c.Element(FakeVcenter.Ns + "operation")?.Value == "add" && c.Element(FakeVcenter.Ns + "device")?.Attribute(FakeVcenter.Xsi + "type")?.Value == "VirtualTPM");
+            ApplyCrypto(vm, spec, addsVtpm);
             foreach (var change in spec.Elements(FakeVcenter.Ns + "deviceChange"))
             {
                 var device = change.Element(FakeVcenter.Ns + "device")!;
                 var key = int.Parse(device.Element(FakeVcenter.Ns + "key")!.Value, CultureInfo.InvariantCulture);
                 switch (change.Element(FakeVcenter.Ns + "operation")!.Value)
                 {
+                    case "add" when device.Attribute(FakeVcenter.Xsi + "type")?.Value == "VirtualTPM":
+                        // ApplyCrypto added it with the VM home's encryption.
+                        break;
                     case "add" when change.Element(FakeVcenter.Ns + "fileOperation")?.Value == "create":
                         CreateDisk(vm, device);
                         break;

@@ -16,7 +16,8 @@ public sealed record VimServiceContent(
     ManagedObjectReference? AuthorizationManager,
     ManagedObjectReference? FileManager,
     ManagedObjectReference? VirtualDiskManager,
-    ManagedObjectReference? GuestOperationsManager)
+    ManagedObjectReference? GuestOperationsManager,
+    ManagedObjectReference? CryptoManager = null)
 {
     internal static VimServiceContent Parse(VimObject content)
     {
@@ -33,7 +34,8 @@ public sealed record VimServiceContent(
             content.Ref("authorizationManager"),
             content.Ref("fileManager"),
             content.Ref("virtualDiskManager"),
-            content.Ref("guestOperationsManager"));
+            content.Ref("guestOperationsManager"),
+            content.Ref("cryptoManager"));
     }
 
     private static ManagedObjectReference Required(VimObject content, string name) =>

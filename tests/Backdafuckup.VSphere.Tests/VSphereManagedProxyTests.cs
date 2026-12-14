@@ -77,7 +77,7 @@ public sealed class VSphereManagedProxyTests : IDisposable
         await session.FinishManagedProxyAsync(vm, _log, Ct);
         Assert.Null(_lab.CdromImage(("VirtualMachine", vm.VmId)));
         Assert.Contains(vm.SeedFile, _lab.DeletedDatastoreFiles);
-        Assert.DoesNotContain(vm.SeedFile!, _lab.UploadedFiles.Keys);
+        Assert.DoesNotContain(vm.SeedFile!, _lab.DatastoreFiles.Keys);
     }
 
     [Fact]
@@ -133,7 +133,7 @@ public sealed class VSphereManagedProxyTests : IDisposable
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => session.DeployManagedProxyAsync(Deployment(Guid.NewGuid(), "bdfu-proxy-eeeeee"), _image, _log, Ct));
         Assert.Contains("could not clone proxy VM bdfu-proxy-eeeeee", error.Message, StringComparison.Ordinal);
         Assert.Contains("Cluster-A", error.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain(_lab.UploadedFiles.Keys, f => f.Contains("bdfu-seed-", StringComparison.Ordinal));
+        Assert.DoesNotContain(_lab.DatastoreFiles.Keys, f => f.Contains("bdfu-seed-", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -146,10 +146,10 @@ public sealed class VSphereManagedProxyTests : IDisposable
         // The server stopped after uploading the seed of another proxy, before its clone.
         var stopped = Guid.NewGuid();
         var left = first.SeedFile![..(first.SeedFile!.LastIndexOf('/') + 1)] + VSphereManagedProxies.SeedName(stopped);
-        _lab.UploadedFiles[left] = [1, 2, 3];
+        _lab.DatastoreFiles[left] = [1, 2, 3];
 
         await session.RemoveManagedProxySeedAsync(stopped, _log, Ct);
-        Assert.DoesNotContain(left, _lab.UploadedFiles.Keys);
+        Assert.DoesNotContain(left, _lab.DatastoreFiles.Keys);
         Assert.Contains(_log.Lines, l => l == $"Deleted the seed {left} that an unfinished deployment left.");
 
         _log.Lines.Clear();

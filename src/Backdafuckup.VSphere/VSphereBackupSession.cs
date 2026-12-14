@@ -93,7 +93,7 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
         VSphereHypervisorSession owner, VSphereVm vm, IArtifactLedger ledger, IOperationLog log, ManagedObjectReference snapshot, Guid snapshotArtifact,
         IReadOnlyList<VSphereSnapshotDisk> disks, IReadOnlyList<SnapshotDisk> excluded, IReadOnlyCollection<(string Id, string Name)> datastores, string? vmCluster,
         VmMetadataBlob metadata, SnapshotFacts facts, GuestFreezeResult? freeze, IReadOnlyList<VmNic> nics, string? firmware, bool secureBoot, string? generationId,
-        IBackupTelemetry? telemetry, Guid? preferredProxyId, IReadOnlyList<Guid>? allowedProxyIds)
+        bool hasVtpm, VmFirmwareSummary? firmwareState, bool warned, IBackupTelemetry? telemetry, Guid? preferredProxyId, IReadOnlyList<Guid>? allowedProxyIds)
     {
         _preferredProxyId = preferredProxyId;
         _allowedProxyIds = allowedProxyIds;
@@ -104,6 +104,7 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
         _snapshot = snapshot;
         _snapshotArtifact = snapshotArtifact;
         _telemetry = telemetry;
+        Warned = warned;
         _disks = disks.ToDictionary(d => d.Key, StringComparer.Ordinal);
         _datastores = datastores;
         _vmCluster = vmCluster;
@@ -122,6 +123,8 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
             Nics = nics,
             Firmware = firmware,
             SecureBoot = secureBoot,
+            HasVtpm = hasVtpm,
+            FirmwareState = firmwareState,
             GenerationId = generationId,
         };
         Disks = [.. disks.Select(d => new SnapshotDisk(
@@ -145,6 +148,9 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
     public GuestFreezeResult? GuestFreeze { get; }
 
     public SnapshotFacts? Snapshot { get; }
+
+    /// <summary>The VM's UEFI variables could not be saved (the log says why): the run ends with a warning.</summary>
+    public bool Warned { get; }
 
     public TimeSpan? ReleaseDuration { get; private set; }
 
@@ -204,7 +210,8 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
         var vim = owner.Vim;
         var vm = await VSphereInventory.FindVmAsync(vim, request.VmId, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"VM {request.VmId} no longer exists in vCenter {vim.Endpoint}.");
-        var row = (await vim.RetrievePropertiesAsync([vm.Ref], ["config.hardware.device", "config.guestId", "config.version", "config.firmware", "config.hardware.numCoresPerSocket", "config.extraConfig", "parent", "resourcePool", "config.bootOptions.efiSecureBootEnabled"], cancellationToken)
+        var row = (await vim.RetrievePropertiesAsync([vm.Ref], ["config.hardware.device", "config.guestId", "config.version", "config.firmware", "config.hardware.numCoresPerSocket", "config.extraConfig", "parent", "resourcePool", "config.bootOptions.efiSecureBootEnabled",
+                "config.files.vmPathName", "config.keyId"], cancellationToken)
             .ConfigureAwait(false)).First();
         var devices = row["config.hardware.device"];
         var (usable, excluded, choice, _) = Classify(devices, request.Disks, vm.Name);
@@ -317,15 +324,16 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
             var disks = SnapshotDisks(snapshotDevices, devices).Where(d => usable.Any(u => u.DeviceKey == d.DeviceKey)).ToList();
             log.Info($"Snapshot {VSphereInventory.SnapshotName} of {vm.Name} created in {watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.CurrentCulture)} s: " +
                 $"{disks.Count} disk(s) on {string.Join(", ", datastores.Select(d => d.Name).Distinct(StringComparer.Ordinal))}.");
+            var (firmwareState, firmwareWarned) = await VSphereFirmware.CaptureAsync(owner, vm, row, log, cancellationToken).ConfigureAwait(false);
             var metadata = new VmMetadataBlob(VSphereArtifactKinds.MetadataFormat, JsonSerializer.SerializeToUtf8Bytes(new VSphereConfig(
                 vm.Name, vm.InstanceUuid, vm.BiosUuid, row.Str("config.guestId"), vm.GuestName, row.Str("config.version"), row.Str("config.firmware"), vm.VCpus,
                 int.TryParse(row.Str("config.hardware.numCoresPerSocket"), out var cores) ? cores : null, vm.MemoryBytes / (1024 * 1024), vm.Annotation,
                 devices?.ToString() ?? string.Empty, row["parent"]?.AsRef().Value, row["resourcePool"]?.AsRef().Value,
-                row.Str("config.bootOptions.efiSecureBootEnabled") is { } secureBoot ? secureBoot == "true" : null)));
+                row.Str("config.bootOptions.efiSecureBootEnabled") is { } secureBoot ? secureBoot == "true" : null, firmwareState)));
             var facts = new SnapshotFacts(watch.Elapsed, TimeSpan.Zero, disks.Count, [.. datastores.Select(d => d.Name).Distinct(StringComparer.Ordinal)], null) { DisksAtOnce = true };
             return new VSphereBackupSession(owner, vm, ledger, log, snapshot, artifact, disks, excluded, datastores, vmCluster, metadata, facts, freezeResult,
-                VSphereDevices.Nics(devices), row.Str("config.firmware"), row.Str("config.bootOptions.efiSecureBootEnabled") == "true", VSphereDevices.GenerationId(row["config.extraConfig"]), request.Telemetry,
-                request.PreferredProxyId, request.AllowedProxyIds);
+                VSphereDevices.Nics(devices), row.Str("config.firmware"), row.Str("config.bootOptions.efiSecureBootEnabled") == "true", VSphereDevices.GenerationId(row["config.extraConfig"]),
+                devices?.Items.Any(d => d.Type == "VirtualTPM") == true, firmwareState?.Summary(), firmwareWarned, request.Telemetry, request.PreferredProxyId, request.AllowedProxyIds);
         }
         catch
         {
@@ -877,7 +885,8 @@ internal sealed class VSphereBackupSession : IVmBackupSession, IArraySnapshotFac
 /// <param name="ResourcePoolId">The VM's resource pool.</param>
 /// <param name="FirmwareState">
 /// The VM's <c>.nvram</c> (<see cref="VmFirmwareKinds.VmwareNvram"/>) with, for an encrypted VM home, its key and the
-/// <c>.vmx</c> encryption lines; null in restore points from before it was saved, and when it could not be read.
+/// <c>.vmx</c> encryption and vTPM lines (<see cref="VSphereFirmware"/>); null in restore points from before it was saved,
+/// for BIOS VMs, and when it could not be read.
 /// </param>
 internal sealed record VSphereConfig(
     string Name, string InstanceUuid, string? BiosUuid, string? GuestId, string? GuestFullName, string? HardwareVersion, string? Firmware, int NumCpu, int? CoresPerSocket,

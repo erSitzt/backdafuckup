@@ -270,7 +270,20 @@ internal sealed partial class VSphereRestoreSession : IVmRestoreSession
         var names = await NamesAsync([folder!, pool!], cancellationToken).ConfigureAwait(false);
         _log.Info($"Created VM '{_plan.VmName}' ({_vmInstanceUuid}, BIOS UUID {row.Str("config.uuid")}) in folder '{names[0]}' and resource pool '{names[1]}' " +
                   $"from {(_plan.Machine is null ? "the backed-up configuration" : "the facts of the computer")} {config.Name}; its files are in {vmx[..(vmx.LastIndexOf('/') + 1)]}.");
-        return new RestoredVm(_vmInstanceUuid, _plan.VmName, VSphereDevices.GenerationId(row["config.extraConfig"]));
+
+        // Before the first power-on: the backed-up UEFI variables, and for an encrypted VM home its key and vTPM. Path 1
+        // registers the VM anew, which gives it another managed object id.
+        var created = _vm;
+        await RestoreFirmwareAsync(config, folder!, pool!, cancellationToken).ConfigureAwait(false);
+        // Spec 2026-12-14-1553, E: the Secure Boot fallback belongs here, before the first power-on. FreshUefiVariables
+        // says whether the VM starts with the ESXi defaults (which may lack a certificate its boot manager needs).
+        if (_vm != created)
+        {
+            row = (await Vim.RetrievePropertiesAsync([_vm!], ["config.instanceUuid", "config.uuid", "config.extraConfig"], cancellationToken).ConfigureAwait(false)).FirstOrDefault();
+            _vmInstanceUuid = row?.Str("config.instanceUuid") ?? throw new InvalidDataException($"vCenter {Vim.Endpoint}: the registered VM {_vm!.Value} has no instance UUID.");
+        }
+
+        return new RestoredVm(_vmInstanceUuid, _plan.VmName, VSphereDevices.GenerationId(row?["config.extraConfig"]));
     }
 
     public async Task<RestoredVm> CompleteAsync(CancellationToken cancellationToken)
