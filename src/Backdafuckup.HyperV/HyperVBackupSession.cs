@@ -158,6 +158,12 @@ internal sealed class HyperVBackupSession : IVmBackupSession
         {
             GuestFreezeOrchestration.Report(log, freezeResult, watch.Elapsed);
         }
+        else if (platformQuiesce && vm.State == "off")
+        {
+            // Hyper-V takes a "production" checkpoint of a VM that is off without asking a guest: its disks are at rest.
+            freezeResult = new GuestFreezeResult(true, "powered off (its disks are at rest)", TimeSpan.Zero, watch.Elapsed, []);
+            log.Info($"{vm.Name} is powered off: its recovery checkpoint ({seconds} s) holds the disks at rest, there is no guest to quiesce.");
+        }
         else if (platformQuiesce && checkpoint.Consistency == 1)
         {
             freezeResult = new GuestFreezeResult(true, "quiesced by the Hyper-V backup integration service (VSS in the guest)", TimeSpan.Zero, watch.Elapsed, []);

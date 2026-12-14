@@ -117,6 +117,13 @@ public sealed partial class ApiIntegrationTests
             var crash = await RunVsphereJobAsync(client, job.Id, "Warning");
             Assert.Contains(crash.Log, l => l.Contains("Hyper-V could not quiesce the checkpoint (Production checkpoints cannot be created for 'db01'", StringComparison.Ordinal));
             Assert.DoesNotContain(await host.ArtifactsAsync(Ct), a => a.Kind == HyperVArtifact.Snapshot);
+
+            // A VM that is off has no guest to quiesce: the log says so instead of naming VSS in the guest.
+            host.NoVss.Remove(vm.Id);
+            vm.State = "off";
+            var off = await RunVsphereJobAsync(client, job.Id);
+            Assert.Contains(off.Log, l => l.Contains("db01 is powered off: its recovery checkpoint", StringComparison.Ordinal));
+            Assert.DoesNotContain(off.Log, l => l.Contains("quiesced by the Hyper-V backup integration service", StringComparison.Ordinal));
         }
         finally
         {
