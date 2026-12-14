@@ -467,6 +467,11 @@ public sealed partial class FakeVsphereLab
                 throw new VimFault("InvalidState", "The operation is not allowed in the current state: the VM is a template.");
             }
 
+            if (state == "poweredOn" && PowerOnFails is { } refusal)
+            {
+                throw new VimFault("InsufficientResourcesFault", refusal);
+            }
+
             Vcenter.Set(vm, "runtime.powerState", Val.Str(state));
             lock (_lock)
             {
@@ -621,6 +626,9 @@ public sealed partial class FakeVsphereLab
 
     /// <summary>The config spec of each VM CreateVM_Task made, by the VM's name.</summary>
     public Dictionary<string, XElement> CreatedConfigs { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>vCenter refuses to power on any VM with this message (e.g. too little memory on the host); null: it powers on.</summary>
+    public string? PowerOnFails { get; set; }
 
     /// <summary>Snapshots taken and removed, and HotAdd attaches and detaches, in order (for assertions).</summary>
     public List<string> Events { get; } = [];

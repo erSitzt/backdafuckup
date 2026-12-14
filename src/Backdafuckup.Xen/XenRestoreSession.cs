@@ -411,14 +411,10 @@ internal sealed class XenRestoreSession(XenHypervisorSession owner, XapiSession 
             if (plan.PowerOn)
             {
                 log.Info($"Resuming the restored VM: it continues where it was at the snapshot with memory of the restore point from {at}.");
-                if (hostRef is not null)
-                {
-                    await xapi.RunTaskAsync("VM.resume_on", null, owner.Provider.Options.TaskTimeout, cancellationToken, _vmRef, hostRef, false, false).ConfigureAwait(false);
-                }
-                else
-                {
-                    await xapi.RunTaskAsync("VM.resume", null, owner.Provider.Options.TaskTimeout, cancellationToken, _vmRef, false, false).ConfigureAwait(false);
-                }
+                await RestorePowerOn.StartAsync(() => hostRef is not null
+                        ? xapi.RunTaskAsync("VM.resume_on", null, owner.Provider.Options.TaskTimeout, cancellationToken, _vmRef, hostRef, false, false)
+                        : xapi.RunTaskAsync("VM.resume", null, owner.Provider.Options.TaskTimeout, cancellationToken, _vmRef, false, false),
+                    plan.VmName, $"the pool {owner.Platform.PlatformName}", log, cancellationToken).ConfigureAwait(false);
             }
             else
             {
@@ -428,14 +424,10 @@ internal sealed class XenRestoreSession(XenHypervisorSession owner, XapiSession 
         else if (plan.PowerOn)
         {
             log.Info("Starting the restored VM.");
-            if (hostRef is not null)
-            {
-                await xapi.RunTaskAsync("VM.start_on", null, owner.Provider.Options.TaskTimeout, cancellationToken, _vmRef, hostRef, false, false).ConfigureAwait(false);
-            }
-            else
-            {
-                await xapi.RunTaskAsync("VM.start", null, owner.Provider.Options.TaskTimeout, cancellationToken, _vmRef, false, false).ConfigureAwait(false);
-            }
+            await RestorePowerOn.StartAsync(() => hostRef is not null
+                    ? xapi.RunTaskAsync("VM.start_on", null, owner.Provider.Options.TaskTimeout, cancellationToken, _vmRef, hostRef, false, false)
+                    : xapi.RunTaskAsync("VM.start", null, owner.Provider.Options.TaskTimeout, cancellationToken, _vmRef, false, false),
+                plan.VmName, $"the pool {owner.Platform.PlatformName}", log, cancellationToken).ConfigureAwait(false);
         }
 
         var vm = await xapi.GetRecordAsync("VM", _vmRef, cancellationToken).ConfigureAwait(false);

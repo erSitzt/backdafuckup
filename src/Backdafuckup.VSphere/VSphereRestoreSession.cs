@@ -313,7 +313,8 @@ internal sealed partial class VSphereRestoreSession : IVmRestoreSession
         if (_plan.PowerOn)
         {
             _log.Info($"Starting the restored VM {_plan.VmName}.");
-            await Vim.WaitForTaskAsync(await Vim.StartTaskAsync("PowerOnVM_Task", vm, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+            await RestorePowerOn.StartAsync(async () => await Vim.WaitForTaskAsync(await Vim.StartTaskAsync("PowerOnVM_Task", vm, cancellationToken).ConfigureAwait(false), cancellationToken)
+                .ConfigureAwait(false), _plan.VmName, $"vCenter {Vim.Endpoint}", _log, cancellationToken).ConfigureAwait(false);
         }
 
         return new RestoredVm(_vmInstanceUuid!, _plan.VmName, ReplacedVmId: _replacedUuid);

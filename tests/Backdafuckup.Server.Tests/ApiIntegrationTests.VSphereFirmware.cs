@@ -284,12 +284,19 @@ public sealed partial class ApiIntegrationTests
             lab.Write(disks[0], 0, TestBootManagers.EfiDisk(Size, ("EFI/Microsoft/Boot/bootmgfw.efi", TestBootManagers.Signed(BootManagerSigner.WindowsProductionPca2011))));
             await RunVsphereJobAsync(client, job, "Warning");
             point = (await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job}", Ct))!.OrderByDescending(p => p.CreatedUtc).First();
+            // The host refuses the start: the restore is complete all the same, with a warning.
+            lab.PowerOnFails = "The available Memory resources in the parent resource pool are insufficient for the operation.";
             var second = await RestoreVsphereAsync(client, new RestoreRequestDto
             {
                 RestorePointId = point.Id, Mode = RestoreModeDto.AlternateLocation, VmName = "fw04-second", PowerOn = true,
                 TargetFolderId = lab.TestFolder.Value, TargetResourcePoolId = lab.ResourcePool.Value,
-            });
+            }, "Warning");
+            lab.PowerOnFails = null;
             Assert.Equal("true", lab.Vcenter.Get(lab.FindVm("fw04-second")!.Value, "config.bootOptions.efiSecureBootEnabled")?.Value);
+            Assert.Equal("poweredOff", lab.Vcenter.Get(lab.FindVm("fw04-second")!.Value, "runtime.powerState")?.Value);
+            Assert.Contains(second.Log, l => l.StartsWith("Warning: ", StringComparison.Ordinal) && l.Contains(
+                "The restored VM fw04-second is complete, but it did not start on vCenter ", StringComparison.Ordinal) && l.Contains(
+                "The available Memory resources in the parent resource pool are insufficient for the operation", StringComparison.Ordinal));
             Assert.Contains(second.Log, l => l.Contains("is signed by Microsoft Windows Production PCA 2011.", StringComparison.Ordinal));
             Assert.DoesNotContain(second.Log, l => l.Contains("gets Secure Boot off", StringComparison.Ordinal));
         }

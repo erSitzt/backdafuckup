@@ -187,8 +187,15 @@ public sealed partial class ApiIntegrationTests
             host.Write(vm.Id, "scsi0:0", 0, TestBootManagers.EfiDisk(Size, ("EFI/Microsoft/Boot/bootmgfw.efi", TestBootManagers.Signed(BootManagerSigner.WindowsProductionPca2011))));
             host.FailNext[HyperVOps.GuestState] = new InvalidOperationException("The process cannot access the file because it is being used by another process.");
             point = await BackUpAsync("signed by 2011", vm, "Warning");
-            var second = await RestoreVsphereAsync(client, new RestoreRequestDto { RestorePointId = point.Id, Mode = RestoreModeDto.AlternateLocation, VmName = "app05-second" });
+            // The host has too little memory to start it: the restore is complete all the same, with a warning.
+            host.FailNext[HyperVOps.SetState] = new InvalidOperationException("'app05-second' failed to start. Not enough memory in the system to start the virtual machine.");
+            var second = await RestoreVsphereAsync(client, new RestoreRequestDto { RestorePointId = point.Id, Mode = RestoreModeDto.AlternateLocation, VmName = "app05-second", PowerOn = true },
+                "Warning");
             Assert.True(host.Vm("app05-second").Defined!.SecureBoot);
+            Assert.Equal("off", host.Vm("app05-second").State);
+            Assert.Contains(second.Log, l => l.StartsWith("Warning: ", StringComparison.Ordinal) && l.Contains(
+                "The restored VM app05-second is complete, but it did not start on Hyper-V host HV01: ", StringComparison.Ordinal) && l.Contains(
+                "Not enough memory in the system to start the virtual machine", StringComparison.Ordinal) && l.Contains("Start it yourself once the cause is fixed", StringComparison.Ordinal));
             Assert.DoesNotContain(second.Log, l => l.Contains("gets Secure Boot off", StringComparison.Ordinal));
 
             // The test start of the import fails for another reason than the key protector: the VM is imported with its vTPM, with a warning.

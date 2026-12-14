@@ -363,7 +363,8 @@ internal sealed partial class HyperVRestoreSession : IVmRestoreSession
         if (_plan.PowerOn)
         {
             _log.Info($"Starting the restored VM {_plan.VmName}.");
-            await _owner.RunAsync(target, new HyperVCommand { Op = HyperVOps.SetState, VmId = id, State = HyperVStates.Start }, cancellationToken).ConfigureAwait(false);
+            await RestorePowerOn.StartAsync(() => _owner.RunAsync(target, new HyperVCommand { Op = HyperVOps.SetState, VmId = id, State = HyperVStates.Start }, cancellationToken),
+                _plan.VmName, $"Hyper-V host {target.Host.ComputerName}", _log, cancellationToken).ConfigureAwait(false);
         }
 
         return new RestoredVm(HyperVHypervisorSession.NativeId(id), _plan.VmName, ReplacedVmId: _replaced is { } r ? HyperVHypervisorSession.NativeId(r.Id) : null);
