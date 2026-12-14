@@ -345,6 +345,14 @@ public sealed partial class ApiIntegrationTests : IAsyncLifetime
         var point = Assert.Single(points!);
         Assert.True((await Read<VerifyResultDto>(client.PostAsync($"/api/restore-points/{point.Id}/verify?full=true", null, Ct))).Ok);
 
+        // The UEFI variables travel inside the XCP-ng metadata; the details name them, never their bytes.
+        var detail = await client.GetFromJsonAsync<RestorePointDto>($"/api/restore-points/{point.Id}", Ct);
+        var firmware = Assert.IsType<RestorePointFirmwareStateDto>(detail!.FirmwareState);
+        Assert.True(firmware.Saved);
+        Assert.Equal(VmFirmwareKinds.XenNvram, firmware.Kind);
+        Assert.Equal(Convert.FromBase64String(FakeXenPool.EfiVariables).Length, firmware.SizeBytes);
+        Assert.False(firmware.HasVtpm);
+
         // Restore to an alternate location.
         var restore = await Read<StartedDto>(client.PostAsJsonAsync("/api/restores", new RestoreRequestDto
         {
@@ -355,7 +363,8 @@ public sealed partial class ApiIntegrationTests : IAsyncLifetime
         var restored = await WaitForSessionAsync(client, restore.SessionId);
         Assert.Equal("Succeeded", restored.Session.State);
         Assert.Equal(4L * 1024 * 1024, restored.Session.Metrics?.ProcessedBytes);
-        Assert.Contains(_pool.Records("VM"), v => XapiRecord.Str(v, "name_label") == "mail01-copy");
+        var copy = Assert.Single(_pool.Records("VM"), v => XapiRecord.Str(v, "name_label") == "mail01-copy");
+        Assert.Equal(FakeXenPool.EfiVariables, XapiRecord.Map(copy, "NVRAM")["EFI-variables"]);
 
         var dashboard = await client.GetFromJsonAsync<DashboardDto>("/api/dashboard", Ct);
         Assert.Equal(1, dashboard!.JobsSucceeded24h);

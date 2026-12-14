@@ -170,6 +170,9 @@ public sealed class FakeXenPool : IAsyncDisposable
         }
     }
 
+    /// <summary>The UEFI variables (<c>VM.NVRAM["EFI-variables"]</c>, base64) every VM from <see cref="AddVm"/> carries.</summary>
+    public static readonly string EfiVariables = Convert.ToBase64String(Encoding.ASCII.GetBytes("fake EFI variable store: Boot0000, db, dbx, KEK"));
+
     /// <summary>Adds a running VM with disks of the given sizes (random content with zero regions) and one NIC.</summary>
     public (string VmUuid, IReadOnlyList<string> DiskUuids) AddVm(string name, params long[] diskSizes)
     {
@@ -195,6 +198,7 @@ public sealed class FakeXenPool : IAsyncDisposable
                 ["HVM_boot_policy"] = "BIOS order",
                 ["HVM_boot_params"] = new JsonObject { ["firmware"] = "uefi" },
                 ["platform"] = new JsonObject { ["secureboot"] = "false" },
+                ["NVRAM"] = new JsonObject { ["EFI-variables"] = EfiVariables },
                 ["VTPMs"] = new JsonArray(),
                 ["generation_id"] = FreshGenerationId(),
             });

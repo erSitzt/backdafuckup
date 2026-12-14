@@ -163,6 +163,30 @@ internal static class XenInventory
         return new Inventory(platform, items);
     }
 
+    /// <summary>
+    /// The UEFI variables in <c>VM.NVRAM</c>. They need no copy of their own: export_metadata writes the whole VM record and
+    /// import_metadata creates the VM from it, so they travel with every restore point's metadata. Null for BIOS VMs.
+    /// </summary>
+    internal static VmFirmwareSummary? FirmwareSummary(JsonObject vm)
+    {
+        if (!vm.Map("NVRAM").TryGetValue("EFI-variables", out var variables) || variables.Length == 0)
+        {
+            return null;
+        }
+
+        long size;
+        try
+        {
+            size = Convert.FromBase64String(variables).LongLength;
+        }
+        catch (FormatException)
+        {
+            size = variables.Length;
+        }
+
+        return new VmFirmwareSummary(VmFirmwareKinds.XenNvram, size, Encrypted: false, HasVtpm: vm.Set("VTPMs").Count > 0, KeyProviderId: null);
+    }
+
     public static async Task<VmDescriptor> DescribeVmAsync(XapiSession session, JsonObject vm, CancellationToken cancellationToken)
     {
         var nics = new List<VmNic>();
@@ -185,6 +209,7 @@ internal static class XenInventory
             Firmware = boot.GetValueOrDefault("firmware") ?? "bios",
             SecureBoot = string.Equals(platformFlags.GetValueOrDefault("secureboot"), "true", StringComparison.OrdinalIgnoreCase),
             HasVtpm = vm.Set("VTPMs").Count > 0,
+            FirmwareState = FirmwareSummary(vm),
             OsName = vm.Map("other_config").GetValueOrDefault("os_name"),
             Nics = nics.OrderBy(n => n.Device, StringComparer.Ordinal).ToList(),
             GenerationId = vm.Str("generation_id") is { Length: > 0 } generation ? generation : null,
