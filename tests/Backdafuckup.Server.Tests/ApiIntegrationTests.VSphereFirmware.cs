@@ -101,7 +101,7 @@ public sealed partial class ApiIntegrationTests
             Assert.Equal(secure, vmx[^5..]);
             Assert.Equal(5, vmx.Count(l => l.StartsWith("encryption.", StringComparison.Ordinal) || l.StartsWith("vtpm.", StringComparison.Ordinal)));
             Assert.True(nvram.AsSpan().SequenceEqual(lab.Nvram(vm)), "the encrypted .nvram differs from the backed-up one");
-            Assert.Equal(["unregister enc01-copy", "register enc01-copy encrypted", "answer enc01-copy Copied", "power on enc01-copy"],
+            Assert.Equal(["unregister enc01-copy", "register enc01-copy encrypted", "answer enc01-copy Moved", "power on enc01-copy"],
                 lab.Events.SkipWhile(e => e != "createvm enc01-copy").Where(e => e.StartsWith("unregister", StringComparison.Ordinal) || e.StartsWith("register", StringComparison.Ordinal)
                                                                                  || e.StartsWith("answer", StringComparison.Ordinal) || e.StartsWith("power on", StringComparison.Ordinal)));
             Assert.Equal(("unlocked", lab.TestFolder.Value, lab.ResourcePool.Value, lab.Host.Value),
@@ -111,7 +111,7 @@ public sealed partial class ApiIntegrationTests
             Assert.DoesNotContain(lab.Events, e => e.StartsWith("encrypt ", StringComparison.Ordinal));
             Assert.Contains(copy.Log, l => l.Contains("UEFI variables (Secure Boot keys, boot entries) restored with the original key: the VM home of enc01-copy is encrypted by " +
                                                       "key provider native-key-provider again, and its vTPM keeps its contents", StringComparison.Ordinal));
-            Assert.Contains(copy.Log, l => l.Contains("vCenter asked whether enc01-copy was moved or copied; answered \"I Copied It\".", StringComparison.Ordinal));
+            Assert.Contains(copy.Log, l => l.Contains("vCenter asked whether enc01-copy was moved or copied; answered \"I Moved It\" (it keeps the BIOS UUID and MAC addresses the restore gave it).", StringComparison.Ordinal));
         }
         finally
         {
@@ -151,7 +151,7 @@ public sealed partial class ApiIntegrationTests
             Assert.Equal(["unregister enc02-new", "register enc02-new locked", "unregister enc02-new", "register enc02-new", "encrypt enc02-new with native-key-provider and a new vTPM",
                 "power on enc02-new"], lab.Events.SkipWhile(e => e != "createvm enc02-new").Where(e => e.StartsWith("unregister", StringComparison.Ordinal)
                     || e.StartsWith("register", StringComparison.Ordinal) || e.StartsWith("encrypt", StringComparison.Ordinal) || e.StartsWith("power on", StringComparison.Ordinal)));
-            Assert.Equal(2, lab.Events.Count(e => e == "answer enc02-new Copied"));
+            Assert.Equal(2, lab.Events.Count(e => e == "answer enc02-new Moved"));
             Assert.Contains("[ds-shared-01] enc02-new/enc02-new.nvram", lab.DeletedDatastoreFiles);
             Assert.Equal("unlocked", lab.Vcenter.Get(vm, "runtime.cryptoState")?.Value);
             Assert.Contains(lab.Vcenter.Get(vm, "config.hardware.device")!.Elements(), d => d.Attribute(FakeVcenter.Xsi + "type")?.Value == "VirtualTPM");

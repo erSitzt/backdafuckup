@@ -180,7 +180,7 @@ internal sealed partial class VSphereRestoreSession
             await PutAsync(files, files.NvramDatastore, files.NvramPath, state.Content, cancellationToken).ConfigureAwait(false);
             var vm = await RegisterAsync(folder, pool, files, cancellationToken).ConfigureAwait(false);
             var row = (await Vim.RetrievePropertiesAsync([vm], ["runtime.cryptoState", "runtime.question"], cancellationToken).ConfigureAwait(false)).FirstOrDefault();
-            await AnswerCopiedAsync(vm, row?["runtime.question"], cancellationToken).ConfigureAwait(false);
+            await AnswerMovedAsync(vm, row?["runtime.question"], cancellationToken).ConfigureAwait(false);
             if (row?.Str("runtime.cryptoState") == "locked")
             {
                 failure = $"key provider {provider} could not serve the key of its VM home: vCenter registered the VM locked";
@@ -228,7 +228,7 @@ internal sealed partial class VSphereRestoreSession
 
             var vm = await RegisterAsync(folder, pool, files, cancellationToken).ConfigureAwait(false);
             var row = (await Vim.RetrievePropertiesAsync([vm], ["runtime.question"], cancellationToken).ConfigureAwait(false)).FirstOrDefault();
-            await AnswerCopiedAsync(vm, row?["runtime.question"], cancellationToken).ConfigureAwait(false);
+            await AnswerMovedAsync(vm, row?["runtime.question"], cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (IsVsphereFailure(ex))
         {
@@ -389,8 +389,12 @@ internal sealed partial class VSphereRestoreSession
         return vm;
     }
 
-    /// <summary>vCenter asks whether a VM registered from files was moved or copied: "copied" (a new BIOS UUID and MAC addresses, as a restore gives).</summary>
-    private async Task AnswerCopiedAsync(ManagedObjectReference vm, VimObject? question, CancellationToken cancellationToken)
+    /// <summary>
+    /// vCenter asks whether a VM registered from files was moved or copied: "moved". The files are where CreateVM_Task put them,
+    /// with the BIOS UUID and MAC addresses the restore chose (the original ones for a restore to the original location);
+    /// "copied" would replace them with new ones.
+    /// </summary>
+    private async Task AnswerMovedAsync(ManagedObjectReference vm, VimObject? question, CancellationToken cancellationToken)
     {
         if (question?.Str("id") is not { } id)
         {
@@ -399,21 +403,21 @@ internal sealed partial class VSphereRestoreSession
 
         var text = question.Str("text") ?? string.Empty;
         var choices = question.Child("choice")?.Children("choiceInfo").ToList() ?? [];
-        var copied = choices.FirstOrDefault(c => new[] { c.Str("key"), c.Str("label"), c.Str("summary") }.Any(t => t is not null && CopiedChoice().IsMatch(t)));
+        var moved = choices.FirstOrDefault(c => new[] { c.Str("key"), c.Str("label"), c.Str("summary") }.Any(t => t is not null && MovedChoice().IsMatch(t)));
         var uuidQuestion = question.Child("message")?.Str("id")?.StartsWith("msg.uuid.altered", StringComparison.Ordinal) == true
                            || text.Contains("moved or copied", StringComparison.OrdinalIgnoreCase) || text.Contains("msg.uuid.altered", StringComparison.Ordinal);
-        if (!uuidQuestion || copied?.Str("key") is not { } key)
+        if (!uuidQuestion || moved?.Str("key") is not { } key)
         {
             _log.Warning($"{_plan.VmName} waits on a question in vCenter: \"{text.Trim()}\" Answer it in vCenter before starting the VM.");
             return;
         }
 
         await Vim.InvokeAsync("AnswerVM", vm, cancellationToken, VimXml.E("questionId", id), VimXml.E("answerChoice", key)).ConfigureAwait(false);
-        _log.Info($"vCenter asked whether {_plan.VmName} was moved or copied; answered \"{copied.Str("summary") ?? copied.Str("label") ?? key}\".");
+        _log.Info($"vCenter asked whether {_plan.VmName} was moved or copied; answered \"{moved.Str("summary") ?? moved.Str("label") ?? key}\" (it keeps the BIOS UUID and MAC addresses the restore gave it).");
     }
 
-    [GeneratedRegex("cop(y|ied)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex CopiedChoice();
+    [GeneratedRegex("mov(e|ed)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex MovedChoice();
 
     private async Task PutAsync(VmFiles files, string datastore, string path, byte[] content, CancellationToken cancellationToken)
     {
