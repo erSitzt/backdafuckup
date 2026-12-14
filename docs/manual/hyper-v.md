@@ -38,6 +38,11 @@ left alone. While it installs, the dialog shows the host it works on and links t
 Without an account, the dialog adds the host or cluster only when its host agents are already connected. A cluster is
 added only when every node has one; the message names the nodes without.
 
+The VMs of the host or cluster are then listed under **Sources → Inventory**, with their node and whether their disks
+have [RCT](glossary.md#rct):
+
+![The Inventory with a Hyper-V failover cluster: its VMs with power state, node, size, RCT and their newest backup](images/hyperv-inventory.png)
+
 **Rescan** and **Remove** work as for a pool: see [Rescan a pool](xcp-ng-pools.md#rescan-a-pool) and
 [Remove a pool](xcp-ng-pools.md#remove-a-pool).
 
@@ -46,12 +51,17 @@ added only when every node has one; the message names the nodes without.
 The host agent is the backdafuckup proxy agent for Windows, running on the host as the service `backdafuckup-proxy`.
 It connects to the backup server itself and is listed under **Backup Infrastructure → Backup Proxies**, named after the
 host. It takes and removes the checkpoints, reads the disks for backups and writes them for restores. It updates itself
-from the server and changes no setting of the host.
+from the server and changes no setting of the host. The tab **Hosts** of the connection under **Sources → Inventory**
+shows the host agent of each node:
+
+![The nodes of a Hyper-V failover cluster in the Inventory: address, cluster, Windows version, host agent and the number of VMs](images/hyperv-nodes.png)
 
 When a node joins the cluster, install the agent there:
 
 1. Open **Sources → Virtualization** and expand the Hyper-V connection.
 2. Select **Install host agents**, select the **Windows administrator of the hosts**, and select **Install**.
+
+![A Hyper-V cluster expanded under Virtualization: Install host agents is open with the Windows administrator of the hosts chosen](images/hyperv-cluster.png)
 
 The session shows each host it installs on. To install the agent by hand instead, add a Windows proxy on the host as
 described in [Add a Windows proxy](proxies.md#add-a-windows-proxy).
@@ -76,6 +86,10 @@ described in [Add a Windows proxy](proxies.md#add-a-windows-proxy).
 - After a crash or restart of the backup server, the cleanup removes a checkpoint an interrupted backup left behind
   as soon as the host agents are connected again. Backups in between continue incrementally.
 
+In the session of a backup, the data path shows the host agent of each node that read disks:
+
+![A Hyper-V backup session: the host agent on each node reads the VHDX files from the cluster shared volume and sends the data to the backup server, which writes it into the repository](images/hyperv-session.png)
+
 The settings of a job are described in [Backup jobs](backup-jobs.md).
 
 ## Restores into Hyper-V
@@ -84,6 +98,8 @@ A whole VM is restored to its original location or as a new VM on a host of your
 or one of the host's own volumes; each network adapter is connected to a virtual switch you choose. The disks become
 dynamic VHDX files in a folder named after the VM. A VM whose disks are all on cluster shared volumes becomes a highly
 available role of the cluster.
+
+![The restore wizard for a Hyper-V VM at the step Target: the cluster, the name of the new VM, the host, and per disk the cluster shared volume or a node's own volume](images/hyperv-restore.png)
 
 At the original location, the existing VM is shut down and renamed with `(replaced` and the date, or deleted with its
 files when you choose so. The restored VM keeps the original's BIOS GUID and MAC addresses. A failed restore removes

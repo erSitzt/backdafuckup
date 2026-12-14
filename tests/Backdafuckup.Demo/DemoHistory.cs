@@ -34,6 +34,9 @@ internal static class DemoHistory
         var random = new Random(20261130);
         var stored = new SortedDictionary<DateOnly, long>();
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, zone).DateTime);
+        var agentNames = Enumerable.Range(0, DemoCompany.HyperVNodes.Count).Select(DemoHyperVCluster.AgentName).ToList();
+        var agentIds = await db.Proxies.Where(p => agentNames.Contains(p.Name)).ToDictionaryAsync(p => p.Name, p => p.Id, ct);
+        var hostAgents = agentNames.Select(n => (agentIds[n], n)).ToList();
 
         foreach (var job in jobs)
         {
@@ -49,10 +52,13 @@ internal static class DemoHistory
             var machines = Machines(demo, spec, job, inventory.Where(i => i.ConnectionId == connection.Id).ToList());
             var previous = new Dictionary<string, Guid>(StringComparer.Ordinal);
             SessionEntity? last = null;
+
+            // The Hyper-V job draws from a sequence of its own, so that the other jobs' numbers stay as they were before it.
+            var draws = spec.Platform == DemoPlatform.HyperV ? new Random(20261213) : random;
             for (var run = 0; run < starts.Count; run++)
             {
                 var plan = new RunPlan(job, spec, machines, starts[run], run, starts.Count, now);
-                last = WriteRun(db, plan, connection, repository, random, previous, stored, zone);
+                last = WriteRun(db, plan, connection, repository, draws, previous, stored, zone, hostAgents);
             }
 
             if (last is not null)
@@ -77,12 +83,15 @@ internal static class DemoHistory
     }
 
     /// <summary>A VM or namespace of a job as the history needs it.</summary>
+    /// <param name="Notes">The VM's description (Hyper-V notes).</param>
     private sealed record Machine(
         string Name, string NativeId, DemoPlatform Platform, IReadOnlyList<MachineDisk> Disks, bool Windows, string Os, int VCpus, int MemoryGiB, int Host,
-        double Used, double ChangeRate, VmNic? Nic);
+        double Used, double ChangeRate, VmNic? Nic, string? Notes = null);
 
     /// <param name="Used">The share in use, when the disk says it (volume claims); null: the machine's.</param>
-    private sealed record MachineDisk(string Name, long Capacity, string Storage, string SourceId, double? Used = null);
+    /// <param name="Key">The disk's key on its platform (Hyper-V: its controller slot); null: its position.</param>
+    /// <param name="StorageId">The storage's id where the restore wizard matches it (Hyper-V: the volume's path).</param>
+    private sealed record MachineDisk(string Name, long Capacity, string Storage, string SourceId, double? Used = null, string? Key = null, string? StorageId = null);
 
     /// <summary>The job's VMs or namespaces with their disks or volume claims, as the fakes have them.</summary>
     private static List<Machine> Machines(DemoInstance demo, DemoJob spec, BackupJob job, List<InventoryEntry> inventory)
@@ -108,6 +117,21 @@ internal static class DemoHistory
                         vm.Windows || vm.Os.StartsWith("Microsoft", StringComparison.Ordinal), vm.Os, vm.VCpus, vm.MemoryGiB, vm.Host,
                         vm.Name == "dms-01" ? 0.64 : 0.48, vm.Name == "crm-db-01" ? 0.04 : 0.015,
                         network is null ? null : new VmNic("4000", $"00:50:56:a1:{vm.Host:x2}:{DemoCompany.VsphereVms.ToList().IndexOf(vm):x2}", network.NativeId, network.Name, 1500));
+                })];
+            case DemoPlatform.HyperV:
+                // As a Hyper-V backup records them: the VHDX files by their slot, on the cluster shared volume; the NIC on its switch.
+                return [.. names.Select(n => DemoCompany.HyperVVms.Single(v => v.Name == n)).Select(vm =>
+                {
+                    var fake = demo.HyperV.Vm(vm.Name);
+                    var nic = fake.Nics[0];
+                    return new Machine(
+                        vm.Name, Native(vm.Name, InventoryKind.Vm), DemoPlatform.HyperV,
+                        [.. fake.Disks.Select(d => new MachineDisk(
+                            d.Path[(d.Path.LastIndexOf('\\') + 1)..], d.Size, DemoHyperVCluster.SharedVolume, d.DiskId.ToString("D"),
+                            Key: d.Key, StorageId: DemoHyperVCluster.SharedVolumePath))],
+                        vm.Windows, vm.Os, vm.VCpus, vm.MemoryGiB, vm.Host,
+                        vm.Name == "wsus-01" ? 0.66 : 0.45, vm.Name == "pdm-db-01" ? 0.04 : 0.015,
+                        new VmNic(nic.Name, nic.Mac, nic.SwitchName!, nic.SwitchName!, 1500), vm.Notes);
                 })];
             default:
                 var vdis = demo.Pool.Records("VDI");
@@ -160,14 +184,15 @@ internal static class DemoHistory
         _ => Mishap.None,
     };
 
+    /// <param name="hostAgents">The host agents of the Hyper-V nodes (proxy id and name), by node.</param>
     private static SessionEntity WriteRun(
         AppDbContext db, RunPlan plan, HypervisorConnection connection, BackupRepositoryEntity repository, Random random,
-        Dictionary<string, Guid> previous, SortedDictionary<DateOnly, long> stored, TimeZoneInfo zone)
+        Dictionary<string, Guid> previous, SortedDictionary<DateOnly, long> stored, TimeZoneInfo zone, IReadOnlyList<(Guid Id, string Name)> hostAgents)
     {
         var platform = plan.Spec.Platform;
         var objectKind = platform == DemoPlatform.Kubernetes ? RestorePointObjectKinds.KubernetesNamespace : RestorePointObjectKinds.Vm;
         var what = platform == DemoPlatform.Kubernetes ? "namespace(s)" : "VM(s)";
-        var transport = platform switch { DemoPlatform.VSphere => "hotadd", DemoPlatform.Kubernetes => "snapshot", _ => "nbd" };
+        var transport = platform switch { DemoPlatform.VSphere => "hotadd", DemoPlatform.Kubernetes => "snapshot", DemoPlatform.HyperV => "vhdx", _ => "nbd" };
         var session = new SessionEntity
         {
             Id = Guid.CreateVersion7(plan.Start),
@@ -217,7 +242,12 @@ internal static class DemoHistory
 
             if (plan.Spec.GuestProcessing && vm.Windows)
             {
-                Log(at, $"{vm.Name}: Guest agent: VSS freeze requested ({(plan.Spec.Sql ? "SQL Server snapshot backup" : "all writers")}).", task.Id);
+                // On Hyper-V the backup integration service runs VSS in the guest while the checkpoint is taken.
+                if (platform != DemoPlatform.HyperV)
+                {
+                    Log(at, $"{vm.Name}: Guest agent: VSS freeze requested ({(plan.Spec.Sql ? "SQL Server snapshot backup" : "all writers")}).", task.Id);
+                }
+
                 at = at.AddSeconds(14 + random.NextDouble() * 20);
             }
             else
@@ -246,6 +276,7 @@ internal static class DemoHistory
             {
                 DemoPlatform.Kubernetes => $"{vm.Name}: {14 + disks.Count * 9} object(s) saved; volume snapshots of {disks.Count} claim(s) ({string.Join(", ", disks.Select(d => d.Name))}) ready in {took} s (class ceph-rbd-snapshots).",
                 DemoPlatform.VSphere => $"{vm.Name}: Snapshot created in {took} s{(plan.Spec.GuestProcessing && vm.Windows ? " (quiesced through VMware Tools)" : string.Empty)}: {disks.Count} disk(s) on datastore {storage} ({free.ToString("0.0", CultureInfo.InvariantCulture)} % free); {DemoSources.ProxyName} reads them by HotAdd.",
+                DemoPlatform.HyperV => $"Recovery checkpoint of {vm.Name} on {DemoCompany.HyperVNodes[vm.Host]} created in {took} s: {disks.Count} disk(s) in {storage}.",
                 _ => $"{vm.Name}: Snapshot {vm.Name} backdafuckup {TimeZoneInfo.ConvertTime(started, zone):yyyy-MM-dd HH:mm} created in {took} s: {disks.Count} disk(s) on '{storage}' ({free.ToString("0.0", CultureInfo.InvariantCulture)} % free).",
             }, task.Id, $"{task.Id}:snapshot");
             var consistency = plan.Spec.GuestProcessing && vm.Windows ? "application" : "crash";
@@ -256,9 +287,13 @@ internal static class DemoHistory
                 consistencyReason = "The VSS writer 'Remote Desktop Services' did not freeze within 10 s; crash-consistent backup.";
                 Log(at, $"{vm.Name}: {consistencyReason}", task.Id, severity: LogSeverity.Warning);
             }
+            else if (plan.Spec.GuestProcessing && vm.Windows && platform == DemoPlatform.HyperV)
+            {
+                Log(at, $"{vm.Name}: recovery checkpoint quiesced by the Hyper-V backup integration service (VSS in the guest) in {took} s.", task.Id);
+            }
             else if (plan.Spec.GuestProcessing && vm.Windows)
             {
-                Log(at, $"{vm.Name}: Guest processing: {(plan.Spec.Sql ? "3 database(s) and the system databases held by the T-SQL snapshot backup" : "VSS writers frozen and thawed")}; application-consistent.", task.Id);
+                Log(at, $"{vm.Name}: Guest processing:{(plan.Spec.Sql ? "3 database(s) and the system databases held by the T-SQL snapshot backup" : "VSS writers frozen and thawed")}; application-consistent.", task.Id);
             }
 
             if (disks.Count > 1)
@@ -273,6 +308,7 @@ internal static class DemoHistory
             {
                 var disk = disks[i];
                 var name = disk.Name;
+                var key = disk.Key ?? i.ToString(CultureInfo.InvariantCulture);
                 var capacity = disk.Capacity;
                 var metrics = DiskRun(vm, disk, plan.First, random);
                 var diskStart = at.AddSeconds(i >= 2 ? diskMetrics[i - 2].Metrics.Seconds : 0);
@@ -296,7 +332,7 @@ internal static class DemoHistory
                 Log(diskEnd, $"{vm.Name}: {label}: {mode} via {transport}: {MetricsText.Describe(metrics)}.", task.Id, $"{task.Id}:disk-{i}");
                 diskMetrics.Add(new DiskMetricsDto
                 {
-                    Key = i.ToString(CultureInfo.InvariantCulture),
+                    Key = key,
                     Name = name,
                     CapacityBytes = capacity,
                     State = "Succeeded",
@@ -307,10 +343,11 @@ internal static class DemoHistory
                 });
                 pointDisks.Add(new RestorePointDisk
                 {
-                    DiskKey = i.ToString(CultureInfo.InvariantCulture),
+                    DiskKey = key,
                     SourceDiskId = disk.SourceId,
                     Name = name,
                     CapacityBytes = capacity,
+                    StorageId = disk.StorageId,
                     StorageName = disk.Storage,
                     Mode = mode == "Full" ? DiskBackupMode.Full : DiskBackupMode.Cbt,
                     FullReason = plan.First ? "No earlier restore point" : null,
@@ -326,12 +363,18 @@ internal static class DemoHistory
                 vmEnd = vmEnd.AddMinutes(5);
             }
 
-            // Removing the snapshot (XAPI coalesces in the background) and keeping the change tracking data.
-            vmEnd = vmEnd.AddSeconds(9 + random.NextDouble() * 12);
+            // Removing the snapshot (XAPI coalesces in the background) and keeping the change tracking data; on Hyper-V the
+            // checkpoint becomes the reference point the next backup asks RCT from.
+            var release = 9 + random.NextDouble() * 12;
+            vmEnd = vmEnd.AddSeconds(release);
             var vmMetrics = Sum(diskMetrics.Select(d => d.Metrics), (vmEnd - started).TotalSeconds) with { Disks = diskMetrics };
-            Log(vmEnd, platform == DemoPlatform.Kubernetes
-                ? $"{vm.Name}: Volume snapshots removed."
-                : $"{vm.Name}: Snapshot removed; change tracking data kept for the next incremental backup.", task.Id);
+            Log(vmEnd, platform switch
+            {
+                DemoPlatform.Kubernetes => $"{vm.Name}: Volume snapshots removed.",
+                DemoPlatform.HyperV => $"Recovery checkpoint of {vm.Name} turned into reference point {ReferencePoint(random)} in " +
+                                       $"{(release / 4).ToString("0.0", CultureInfo.InvariantCulture)} s (Hyper-V merges the checkpoint's files in the background).",
+                _ => $"{vm.Name}: Snapshot removed; change tracking data kept for the next incremental backup.",
+            }, task.Id);
             Log(vmEnd.AddSeconds(1), $"{vm.Name}: Backup finished ({(plan.First ? "Full" : "Incremental")}): {MetricsText.Describe(vmMetrics)}.", task.Id, $"{task.Id}:summary");
             task.EndedUtc = vmEnd.AddSeconds(1);
             task.State = mishap == Mishap.VssTimeout ? SessionState.Warning : SessionState.Succeeded;
@@ -380,7 +423,10 @@ internal static class DemoHistory
                     VCpus = vm.VCpus,
                     MemoryBytes = vm.MemoryGiB * DemoCompany.GiB,
                     Firmware = platform == DemoPlatform.Kubernetes ? null : "uefi",
-                    OsName = platform == DemoPlatform.Kubernetes ? null : vm.Os,
+                    // A Hyper-V backup records the VM's configuration, not its guest OS; its notes become the description.
+                    OsName = platform is DemoPlatform.Kubernetes or DemoPlatform.HyperV ? null : vm.Os,
+                    SecureBoot = platform == DemoPlatform.HyperV,
+                    Description = vm.Notes,
                     Nics = vm.Nic is { } nic ? [nic] : [],
                 },
                 Disks = pointDisks,
@@ -403,7 +449,7 @@ internal static class DemoHistory
         session.TransferredBytes = sessionMetrics.StoredBytes;
         session.State = failed > 0 ? SessionState.Failed : warnings > 0 ? SessionState.Warning : SessionState.Succeeded;
         session.Summary = $"{succeeded} succeeded, {warnings} warning(s), {failed} failed.";
-        session.DataPath = DataPath(session, connection, repository, flows, platform);
+        session.DataPath = DataPath(session, connection, repository, flows, platform, hostAgents);
         Log(end, $"Session finished: {session.State}. {session.Summary}", severity: session.State switch
         {
             SessionState.Failed => LogSeverity.Error,
@@ -413,6 +459,14 @@ internal static class DemoHistory
         db.SessionLog.AddRange(log);
         db.SessionSamples.AddRange(Samples(session, flows));
         return session;
+    }
+
+    /// <summary>The id of a Hyper-V reference point, as the host reports it.</summary>
+    private static string ReferencePoint(Random random)
+    {
+        var bytes = new byte[16];
+        random.NextBytes(bytes);
+        return new Guid(bytes).ToString("D").ToUpperInvariant();
     }
 
     /// <summary>One disk's read in a run: a full reads what is in use, an incremental what changed since the night before.</summary>
@@ -515,15 +569,17 @@ internal static class DemoHistory
     /// <summary>A disk's data on its way: when it ran, what it moved, from which storage through which host.</summary>
     private sealed record Flow(DateTimeOffset Start, DateTimeOffset End, TransferMetricsDto Metrics, string Storage, int Host);
 
-    /// <summary>The backup proxy of the vCenter (the demo has no proxy agent; the id only names the node).</summary>
+    /// <summary>The backup proxy of the vCenter (the demo has no proxy agent for it; the id only names the node).</summary>
     private static readonly Guid ProxyId = Guid.Parse("01a20000-0000-7000-8000-00000000b001");
 
     /// <summary>
     /// The way of the session's data. From an XCP-ng pool's storage over NBD to this server; from a vCenter's datastore
-    /// by HotAdd into the backup proxy, which sends it through its repository lane; from a cluster's volume snapshots
-    /// through the mover to this server's data port. Then into the repository.
+    /// by HotAdd into the backup proxy, which sends it through its repository lane; from a Hyper-V cluster shared volume
+    /// into the host agent of the VM's node, which relays it through its tunnel to this server; from a cluster's volume
+    /// snapshots through the mover to this server's data port. Then into the repository.
     /// </summary>
-    private static DataPathDto DataPath(SessionEntity session, HypervisorConnection connection, BackupRepositoryEntity repository, List<Flow> flows, DemoPlatform platform)
+    private static DataPathDto DataPath(
+        SessionEntity session, HypervisorConnection connection, BackupRepositoryEntity repository, List<Flow> flows, DemoPlatform platform, IReadOnlyList<(Guid Id, string Name)> hostAgents)
     {
         var start = session.StartedUtc!.Value;
         var end = session.EndedUtc!.Value;
@@ -564,6 +620,14 @@ internal static class DemoHistory
                         LinkUse = read / 1.25e9,
                     });
                     break;
+                case DemoPlatform.HyperV:
+                    // Each VM's disks are read on the node that owns it, by that node's host agent.
+                    foreach (var node in group.GroupBy(f => f.Host))
+                    {
+                        edges.Add(Edge(sourceId, $"proxy:{hostAgents[node.Key].Id:N}", "vhdx", node, f => f.Metrics.ReadBytes, node.Average(f => f.Metrics.SourceLoad)));
+                    }
+
+                    break;
                 default:
                     edges.Add(Edge(sourceId, "server", "nbd", group, f => f.Metrics.ReadBytes, group.Average(f => f.Metrics.SourceLoad)) with
                     {
@@ -576,6 +640,22 @@ internal static class DemoHistory
         }
 
         var processing = flows.Count == 0 ? 0 : flows.Average(f => f.Metrics.ProcessingLoad);
+        if (platform == DemoPlatform.HyperV)
+        {
+            // The host agents relay what they read through their tunnels over the backup network; the server processes it.
+            foreach (var node in flows.GroupBy(f => f.Host).OrderBy(g => g.Key))
+            {
+                var agentId = $"proxy:{hostAgents[node.Key].Id:N}";
+                nodes.Add(new DataPathNodeDto(agentId, DataPathNodeKinds.Proxy, hostAgents[node.Key].Name, "host agent") { Roles = ["read"] });
+                edges.Add(Edge(agentId, "server", "tunnel", node, f => f.Metrics.ReadBytes, null) with
+                {
+                    FromInterface = new DataPathInterfaceDto("Backup", DemoHyperVCluster.BackupAddress(node.Key), BackupSubnet, 25_000_000_000),
+                    ToInterface = server,
+                    LinkUse = node.Sum(f => f.Metrics.ReadBytes) / Math.Max(1, Active(node)) / 1.25e9,
+                });
+            }
+        }
+
         if (platform == DemoPlatform.VSphere)
         {
             nodes.Add(new DataPathNodeDto(proxyId, DataPathNodeKinds.Proxy, DemoSources.ProxyName) { Roles = ["read", "process"], Busy = processing });

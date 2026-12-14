@@ -86,6 +86,49 @@ async def newest_point(page, vm):
     return "/restore/" + row["latest"]["id"]
 
 
+# The demo's Hyper-V failover cluster, as Virtualization and Inventory title its panel.
+HYPERV = "hv-cluster-01"
+
+
+def panel(page, title):
+    """The expansion panel of a pool, vCenter or Hyper-V connection, by the title in its header."""
+    return page.locator(".mud-expand-panel", has=page.locator(".mud-expand-panel-header", has_text=title)).first
+
+
+async def toggle_hyperv(page):
+    """Opens the Hyper-V cluster's panel (Virtualization), or closes it (Inventory, where every panel starts open)."""
+    await panel(page, HYPERV).locator(".mud-expand-panel-header").click()
+    await page.mouse.move(700, 880)
+    await page.wait_for_timeout(1000)
+
+
+async def install_host_agents(page):
+    """The Hyper-V cluster's panel with Install host agents open and the hosts' Windows administrator chosen."""
+    await toggle_hyperv(page)
+    hyperv = panel(page, HYPERV)
+    await hyperv.get_by_role("button", name="Install host agents").click()
+    await page.wait_for_timeout(800)
+    await hyperv.locator(".mud-select").first.click()
+    await page.wait_for_timeout(500)
+    await page.locator(".mud-popover-open .mud-list-item", has_text="svc-hyperv").first.click()
+    await page.mouse.move(700, 880)
+    await page.wait_for_timeout(1000)
+
+
+async def hyperv_volumes(page):
+    """The restore wizard at Target with the volumes a disk can go to open: the cluster shared volume and the nodes' own."""
+    await next_step(page)
+    await page.locator(".mud-select", has_text="pdm-app-01-data1.vhdx").first.click()
+    await page.mouse.move(700, 880)
+    await page.wait_for_timeout(1000)
+
+
+async def hyperv_hosts(page):
+    """The Hyper-V cluster's nodes in the Inventory: cluster, Windows version and host agent."""
+    await panel(page, HYPERV).get_by_role("tab", name=re.compile(r"^Hosts")).click()
+    await page.wait_for_timeout(1000)
+
+
 # name: file name in docs/manual/images (without .png).
 # path: console address, or an async function of the page that returns it.
 # before: what to do on the page before the picture; wait: extra milliseconds after the data has loaded;
@@ -103,7 +146,12 @@ SHOTS = [
     {"name": "restore-wizard", "path": lambda page: newest_point(page, "erp-app-01"), "before": next_step},
     {"name": "sql-databases", "path": "/sql/databases"},
     {"name": "sql-database", "path": lambda page: database(page, "sql-01", "ERP")},
-    {"name": "inventory", "path": "/inventory"},
+    {"name": "inventory", "path": "/inventory", "before": toggle_hyperv},
+    {"name": "hyperv-cluster", "path": "/infrastructure/pools", "before": install_host_agents},
+    {"name": "hyperv-inventory", "path": "/inventory"},
+    {"name": "hyperv-nodes", "path": "/inventory", "before": hyperv_hosts},
+    {"name": "hyperv-session", "path": lambda page: latest_session(page, "Hyper-V servers"), "height": 1180},
+    {"name": "hyperv-restore", "path": lambda page: newest_point(page, "pdm-app-01"), "before": hyperv_volumes},
     {"name": "repositories", "path": "/infrastructure/repositories"},
     {"name": "users", "path": "/administration/users"},
     {"name": "help-drawer", "path": "/backups", "before": open_help},

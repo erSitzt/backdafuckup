@@ -15,8 +15,8 @@ namespace Backdafuckup.Demo;
 
 /// <summary>
 /// The real server and console on a real port, with the test fakes in place of every external system: an XCP-ng pool,
-/// a vCenter, a Kubernetes cluster, a tape library and the volumes of the repositories. Its catalog is a PostgreSQL
-/// container of its own.
+/// a vCenter, a Hyper-V failover cluster with its host agents, a Kubernetes cluster, a tape library and the volumes of
+/// the repositories. Its catalog is a PostgreSQL container of its own.
 /// </summary>
 internal sealed class DemoInstance : IAsyncDisposable
 {
@@ -48,6 +48,9 @@ internal sealed class DemoInstance : IAsyncDisposable
 
     public Testing.Kubernetes.FakeKubernetesApi Cluster { get; } = new();
 
+    /// <summary>The Hyper-V failover cluster (made in <see cref="StartAsync"/>, its host agents started by the setup).</summary>
+    public DemoHyperVCluster HyperV { get; private set; } = null!;
+
     public IServiceProvider Services => _factory!.Services;
 
     public static async Task<DemoInstance> StartAsync(int port, CancellationToken ct)
@@ -56,6 +59,7 @@ internal sealed class DemoInstance : IAsyncDisposable
         await demo._postgres.StartAsync(ct);
         Directory.CreateDirectory(demo.Root);
         demo.Vsphere = new Testing.Vim.FakeVsphereLab(Path.Combine(demo.Root, "vsphere"));
+        demo.HyperV = new DemoHyperVCluster(Path.Combine(demo.Root, "hyperv"));
         demo.TapeHost = new Testing.Tape.FakeTapeHost(demo.TapeLibrary) { Name = "backup01" };
         demo._factory = demo.CreateFactory();
         demo._factory.UseKestrel();
@@ -100,11 +104,18 @@ internal sealed class DemoInstance : IAsyncDisposable
             services.AddSingleton<IHypervisorProvider>(sp => new VSphere.VSphereProvider(
                 new VSphere.VSphereOptions(), _ => Vsphere.Vcenter.CreateHandler(), sp.GetRequiredService<Core.Proxies.IProxyPool>()));
             services.AddSingleton<IHypervisorProvider>(new Kubernetes.KubernetesProvider(() => Cluster.CreateHandler()));
+            services.AddSingleton<IHypervisorProvider>(sp => new Backdafuckup.HyperV.HyperVProvider(sp.GetRequiredService<Core.HyperV.IHyperVHosts>()));
         });
     });
 
     public async ValueTask DisposeAsync()
     {
+        // The host agents first: they would only connect again while the server stops.
+        if (HyperV is not null)
+        {
+            await HyperV.DisposeAsync();
+        }
+
         if (_factory is not null)
         {
             await _factory.DisposeAsync();

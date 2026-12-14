@@ -5,7 +5,7 @@ using Backdafuckup.Testing.Vim;
 
 namespace Backdafuckup.Demo;
 
-/// <summary>The demo company's vCenter and Kubernetes cluster, shaped in the fakes before they are connected.</summary>
+/// <summary>The demo company's vCenter, Hyper-V cluster and Kubernetes cluster, shaped in the fakes before they are connected.</summary>
 internal static class DemoSources
 {
     public const string Datastore = "ds-shared-01";
@@ -43,6 +43,31 @@ internal static class DemoSources
             vcenter.Set(reference, "runtime.host", Val.Mor(hosts[vm.Host].Type, hosts[vm.Host].Value));
             vcenter.Set(reference, "parent", Val.Mor(lab.TestFolder.Type, lab.TestFolder.Value));
             vcenter.SetGuestAddresses(reference, vm.Address, vm.Address);
+        }
+    }
+
+    /// <summary>
+    /// The VMs of the Hyper-V cluster, each a clustered role of its node on the cluster shared volume: Generation 2,
+    /// dynamic VHDX disks in the VM's folder, one network adapter on the server switch. The disks report their size
+    /// without taking the space.
+    /// </summary>
+    public static void ShapeHyperV(DemoHyperVCluster hyperV)
+    {
+        for (var index = 0; index < DemoCompany.HyperVVms.Count; index++)
+        {
+            var vm = DemoCompany.HyperVVms[index];
+            var fake = hyperV.Nodes[vm.Host].AddVm(vm.Name, [.. vm.DiskGiB.Select(g => g * DemoCompany.GiB)]);
+            fake.ProcessorCount = vm.VCpus;
+            fake.MemoryBytes = vm.MemoryGiB * DemoCompany.GiB;
+            fake.State = vm.PoweredOff ? "off" : "running";
+            fake.Notes = vm.Notes;
+            for (var i = 0; i < fake.Disks.Count; i++)
+            {
+                fake.Disks[i].Path = $@"{DemoHyperVCluster.SharedVolumePath}\{vm.Name}\Virtual Hard Disks\{vm.Name}{(i == 0 ? string.Empty : $"-data{i}")}.vhdx";
+            }
+
+            fake.Nics.Clear();
+            fake.Nics.Add(new Core.HyperV.HyperVNic("Network Adapter", $"00155D2A01{index:X2}", DemoHyperVCluster.Switches[0], null, vm.PoweredOff ? null : [vm.Address]));
         }
     }
 

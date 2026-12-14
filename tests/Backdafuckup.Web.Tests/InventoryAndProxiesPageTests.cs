@@ -11,7 +11,7 @@ using MudBlazor.Services;
 namespace Backdafuckup.Web.Tests;
 
 /// <summary>
-/// The inventory (one wording for both platforms' power states, the newest backup per VM, a filter for VMs without one) and
+/// The inventory (one wording for every platform's power states, the newest backup per VM, a filter for VMs without one) and
 /// the backup proxies (short version, missing SAN settings in a row of their own instead of inside a column).
 /// </summary>
 public sealed class InventoryAndProxiesPageTests : BunitContext
@@ -76,6 +76,34 @@ public sealed class InventoryAndProxiesPageTests : BunitContext
     }
 
     [Fact]
+    public void The_inventory_lists_hyper_v_connections_in_the_same_wording()
+    {
+        var hyperVId = Guid.Parse("01a1f31e-0000-7000-8000-0000000000b3");
+        _api.Answers["api/connections"] = new List<ConnectionDto>
+        {
+            new(hyperVId, "HyperV", "Lab cluster", "hv-cluster.corp.example", 443, null, null, "Hyper-V failover cluster", "10.0.26100", "Connected", null, null, @"CORP\backup", false, []),
+        };
+        _api.Answers[$"api/connections/{hyperVId}/inventory"] = new List<InventoryItemDto>
+        {
+            Vm("4c1e-app01", "app01", "running", "HV-NODE-01", cbt: true),
+            Vm("4c1e-old01", "old01", "off", "HV-NODE-02", cbt: true),
+            Vm("4c1e-saved01", "saved01", "saved", "HV-NODE-02", cbt: true),
+        };
+        _api.Answers["api/restore-points/vms"] = new List<BackupVmDto>();
+
+        Render<MudPopoverProvider>();
+        var cut = Render<Inventory>();
+        cut.WaitForAssertion(() => Assert.Contains("Lab cluster", cut.Markup, StringComparison.Ordinal));
+
+        // Hyper-V's running/off/saved in the console's words, and counted as running.
+        Assert.Equal(["Running", "Off", "Suspended"], PowerCells(cut));
+        Assert.Contains("3 VMs · 1 running · 0 with backup", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("RCT", cut.Markup, StringComparison.Ordinal);
+        // Hyper-V connections are asked for along with pools and vCenters.
+        Assert.Contains("kind=XenServer,VSphere,HyperV", _api.Queries, StringComparer.Ordinal);
+    }
+
+    [Fact]
     public void A_proxy_shows_a_short_version_and_its_missing_san_settings_below_its_row()
     {
         _api.Answers["api/proxies"] = new List<ProxyDto>
@@ -124,9 +152,13 @@ public sealed class InventoryAndProxiesPageTests : BunitContext
     {
         public Dictionary<string, object> Answers { get; } = new(StringComparer.Ordinal);
 
+        /// <summary>The queries the page sent, unescaped, without the leading '?'.</summary>
+        public List<string> Queries { get; } = [];
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath.TrimStart('/');
+            Queries.Add(Uri.UnescapeDataString(request.RequestUri.Query.TrimStart('?')));
             return Task.FromResult(Answers.TryGetValue(path, out var answer)
                 ? new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(answer, answer.GetType()) }
                 : new HttpResponseMessage(HttpStatusCode.NotFound));

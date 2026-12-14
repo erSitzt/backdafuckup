@@ -194,13 +194,16 @@ public static class Fmt
         return value.ToString(unit == 0 ? "0" : "0.0", CultureInfo.CurrentCulture) + " " + units[unit];
     }
 
-    /// <summary>A VM's power state in one wording for both platforms (XAPI: Running/Halted/Suspended/Paused; vSphere: poweredOn/poweredOff/suspended).</summary>
+    /// <summary>
+    /// A VM's power state in one wording for every platform (XAPI: Running/Halted/Suspended/Paused; vSphere:
+    /// poweredOn/poweredOff/suspended; Hyper-V: running/off/saved/paused).
+    /// </summary>
     public static string Power(string? state) => state switch
     {
-        "Running" or "poweredOn" => "Running",
-        "Halted" or "poweredOff" => "Off",
-        "Suspended" or "suspended" => "Suspended",
-        "Paused" => "Paused",
+        "Running" or "poweredOn" or "running" => "Running",
+        "Halted" or "poweredOff" or "off" => "Off",
+        "Suspended" or "suspended" or "saved" => "Suspended",
+        "Paused" or "paused" => "Paused",
         null or "" => "–",
         var other => other,
     };

@@ -13,6 +13,7 @@ internal static class DemoSetup
     {
         ShapePool(demo);
         DemoSources.ShapeVsphere(demo.Vsphere);
+        DemoSources.ShapeHyperV(demo.HyperV);
         DemoSources.ShapeKubernetes(demo.Cluster);
         using var api = await SignInAsync(demo, ct);
         await Ok(api.PutAsJsonAsync("api/help/tour", new HelpTourStateDto(true), ct));
@@ -37,6 +38,19 @@ internal static class DemoSetup
             UserName = demo.Vsphere.Vcenter.UserName,
             Password = demo.Vsphere.Vcenter.Password,
         }, ct));
+        // The Hyper-V cluster: its host agents are installed (the server would push them over SMB with this account) and
+        // connected before the cluster is added.
+        var hostAdmin = await Read<WindowsCredentialDto>(api.PostAsJsonAsync("api/credentials", new SaveWindowsCredentialDto($@"CORP\svc-hyperv", DemoCompany.Password, "Administrator on the Hyper-V hosts: installs the host agents"), ct));
+        await Ok(api.PutAsJsonAsync("api/agents/settings", new AgentSettingsUpdateDto($"https://backup01.{DemoCompany.Domain}/"), ct));
+        await demo.HyperV.StartHostAgentsAsync(demo, api, ct);
+        var hyperV = await Read<ConnectionDto>(api.PostAsJsonAsync("api/connections", new CreateConnectionDto
+        {
+            Kind = "HyperV",
+            DisplayName = DemoCompany.HyperVCluster.ToLowerInvariant(),
+            Address = DemoHyperVCluster.Fqdn,
+            UserName = hostAdmin.UserName,
+            Password = string.Empty,
+        }, ct));
         var cluster = await Read<ConnectionDto>(api.PostAsJsonAsync("api/connections", new CreateConnectionDto
         {
             Kind = "Kubernetes",
@@ -49,7 +63,7 @@ internal static class DemoSetup
         }, ct));
         var connections = new Dictionary<DemoPlatform, ConnectionDto>
         {
-            [DemoPlatform.XenServer] = pool, [DemoPlatform.VSphere] = vcenter, [DemoPlatform.Kubernetes] = cluster,
+            [DemoPlatform.XenServer] = pool, [DemoPlatform.VSphere] = vcenter, [DemoPlatform.Kubernetes] = cluster, [DemoPlatform.HyperV] = hyperV,
         };
 
         var primaryPath = Directory.CreateDirectory(Path.Combine(demo.Root, "repositories", "primary")).FullName;
@@ -64,6 +78,7 @@ internal static class DemoSetup
             var names = job.Platform switch
             {
                 DemoPlatform.VSphere => DemoCompany.VsphereVms.Where(v => v.Job == job.Name).Select(v => v.Name),
+                DemoPlatform.HyperV => DemoCompany.HyperVVms.Where(v => v.Job == job.Name).Select(v => v.Name),
                 DemoPlatform.Kubernetes => DemoCompany.Namespaces.Where(n => n.Job == job.Name).Select(n => n.Name),
                 _ => DemoCompany.Vms.Where(v => v.Job == job.Name).Select(v => v.Name),
             };

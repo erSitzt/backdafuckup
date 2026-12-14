@@ -2,7 +2,7 @@
 @inject ApiClient Api
 
 <PageTitle>Inventory – backdafuckup</PageTitle>
-<PageHeader Title="Inventory" Description="The VMs, hosts, storage and networks of the pools and vCenters, as they report them, and whether each VM has a backup." />
+<PageHeader Title="Inventory" Description="The VMs, hosts, storage and networks of the pools, vCenters and Hyper-V hosts, as they report them, and whether each VM has a backup." />
 
 @if (_pools is null)
 {
@@ -10,7 +10,7 @@
 }
 else if (_pools.Count == 0)
 {
-    <MudAlert Severity="Severity.Info">Add a pool or vCenter under Sources → Virtualization first.</MudAlert>
+    <MudAlert Severity="Severity.Info">Add a pool, vCenter or Hyper-V host under Sources → Virtualization first.</MudAlert>
 }
 else
 {
@@ -219,7 +219,7 @@ else
 
     protected override async Task OnInitializedAsync()
     {
-        var pools = await Api.GetAsync<List<ConnectionDto>>("api/connections?kind=XenServer,VSphere");
+        var pools = await Api.GetAsync<List<ConnectionDto>>("api/connections?kind=XenServer,VSphere,HyperV");
         var loads = pools.Select(async pool => (pool, await Api.GetAsync<List<InventoryItemDto>>($"api/connections/{pool.Id}/inventory"))).ToList();
         try
         {

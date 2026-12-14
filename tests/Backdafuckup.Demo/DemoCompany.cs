@@ -64,6 +64,22 @@ internal static class DemoCompany
         new("build-01", "Ubuntu Linux (64-bit)", 8, 16, [200], "192.0.2.114", null, 0, "linux"),
     ];
 
+    /// <summary>The Hyper-V failover cluster (its name as Windows reports it) and its nodes.</summary>
+    public const string HyperVCluster = "HV-CLUSTER-01";
+
+    public static readonly IReadOnlyList<string> HyperVNodes = ["HV-NODE-01", "HV-NODE-02"];
+
+    /// <summary>The VMs of the Hyper-V cluster (the host is an index into <see cref="HyperVNodes"/>: the node that owns the VM's role).</summary>
+    public static readonly IReadOnlyList<DemoVm> HyperVVms =
+    [
+        new("pdm-app-01", Win2022, 4, 16, [100, 250], "192.0.2.120", Jobs.HyperV, 0, "windows", Notes: "Product data management: application server"),
+        new("pdm-db-01", Win2022, 8, 32, [100, 600], "192.0.2.121", Jobs.HyperV, 1, "windows", Notes: "Product data management: SQL Server"),
+        new("cad-lic-01", Win2022, 2, 4, [60], "192.0.2.122", Jobs.HyperV, 0, "windows", Notes: "License server of the CAD workstations"),
+        new("wsus-01", Win2022, 2, 8, [80, 400], "192.0.2.123", Jobs.HyperV, 1, "windows", Notes: "Windows updates for the clients"),
+        new("pki-01", Win2022, 2, 4, [60], "192.0.2.124", Jobs.HyperV, 0, "windows", Notes: "Certification authority"),
+        new("test-w11-01", Win11, 4, 8, [128], "192.0.2.125", null, 1, "windows", PoweredOff: true, Notes: "Test client for software packages"),
+    ];
+
     /// <summary>The Kubernetes cluster's namespaces with their volume claims (size in GiB, share in use).</summary>
     public static readonly IReadOnlyList<DemoNamespace> Namespaces =
     [
@@ -77,6 +93,8 @@ internal static class DemoCompany
     public const string Win2022 = "Microsoft Windows Server 2022 Standard";
 
     public const string Win2019 = "Microsoft Windows Server 2019 Standard";
+
+    public const string Win11 = "Microsoft Windows 11 Enterprise";
 
     public const string Ubuntu2404 = "Ubuntu 24.04.1 LTS";
 
@@ -96,6 +114,7 @@ internal static class DemoCompany
         public const string Linux = "Linux servers";
         public const string Vsphere = "vSphere servers";
         public const string Kubernetes = "Kubernetes apps";
+        public const string HyperV = "Hyper-V servers";
 
         public static readonly IReadOnlyList<DemoJob> All =
         [
@@ -106,13 +125,15 @@ internal static class DemoCompany
             new(Linux, "Web servers, Git, mail and monitoring.", "03:30", GuestProcessing: false, Weekly: 4, Monthly: 3),
             new(Vsphere, "The CRM and document servers in the vCenter, read by the backup proxy (HotAdd).", "02:00", GuestProcessing: true, Weekly: 4, Monthly: 6, Platform: DemoPlatform.VSphere),
             new(Kubernetes, "The shop, payments and monitoring namespaces with their volumes.", "03:00", GuestProcessing: false, Weekly: 4, Monthly: 3, Platform: DemoPlatform.Kubernetes),
+            new(HyperV, "The engineering servers on the Hyper-V cluster, read on their nodes by the host agents (RCT).", "01:45", GuestProcessing: true, Weekly: 4, Monthly: 6, Platform: DemoPlatform.HyperV),
         ];
     }
 }
 
 internal sealed record DemoUser(string UserName, string DisplayName, string Role);
 
-internal sealed record DemoVm(string Name, string Os, int VCpus, int MemoryGiB, long[] DiskGiB, string Address, string? Job, int Host, string Tags, bool PoweredOff = false)
+/// <param name="Notes">The VM's notes (Hyper-V), shown as its description.</param>
+internal sealed record DemoVm(string Name, string Os, int VCpus, int MemoryGiB, long[] DiskGiB, string Address, string? Job, int Host, string Tags, bool PoweredOff = false, string? Notes = null)
 {
     public long DiskBytes => DiskGiB.Sum() * DemoCompany.GiB;
 
@@ -126,6 +147,7 @@ internal enum DemoPlatform
     XenServer,
     VSphere,
     Kubernetes,
+    HyperV,
 }
 
 /// <param name="Claims">Volume claims: name, size in GiB, the share of it in use.</param>

@@ -2,7 +2,7 @@
 audience: [administrator]
 group: back-up
 order: 13
-translated-from: 3756d97111a2
+translated-from: 021e60f7094c
 ---
 # Microsoft Hyper-V
 
@@ -40,6 +40,11 @@ verweist auf die Session mit den Einzelheiten.
 Ohne Konto fügt der Dialog den Host oder Cluster nur hinzu, wenn seine Host-Agenten schon verbunden sind. Ein Cluster wird
 nur hinzugefügt, wenn jeder Knoten einen hat; die Meldung nennt die Knoten ohne.
 
+Die VMs des Hosts oder Clusters stehen danach unter **Sources → Inventory**, mit ihrem Knoten und ob ihre Datenträger
+[RCT](glossary.md#rct) haben:
+
+![Das Inventory mit einem Hyper-V-Failovercluster: seine VMs mit Betriebszustand, Knoten, Größe, RCT und ihrem neuesten Backup](images/hyperv-inventory.png)
+
 **Rescan** und **Remove** funktionieren wie bei einem Pool: siehe [Einen Pool neu scannen](xcp-ng-pools.md#rescan-a-pool)
 und [Einen Pool entfernen](xcp-ng-pools.md#remove-a-pool).
 
@@ -48,12 +53,17 @@ und [Einen Pool entfernen](xcp-ng-pools.md#remove-a-pool).
 Der Host-Agent ist der backdafuckup-Proxy-Agent für Windows und läuft auf dem Host als Dienst `backdafuckup-proxy`. Er
 verbindet sich selbst mit dem Backup-Server und steht unter **Backup Infrastructure → Backup Proxies**, benannt nach dem
 Host. Er erstellt und entfernt die Checkpoints, liest die Datenträger für Backups und schreibt sie für Restores. Er
-aktualisiert sich selbst vom Server und ändert keine Einstellung des Hosts.
+aktualisiert sich selbst vom Server und ändert keine Einstellung des Hosts. Der Reiter **Hosts** der Verbindung unter
+**Sources → Inventory** zeigt den Host-Agent jedes Knotens:
+
+![Die Knoten eines Hyper-V-Failoverclusters im Inventory: Adresse, Cluster, Windows-Version, Host-Agent und die Zahl der VMs](images/hyperv-nodes.png)
 
 Wenn ein Knoten dem Cluster beitritt, installieren Sie den Agent dort:
 
 1. Öffnen Sie **Sources → Virtualization** und klappen Sie die Hyper-V-Verbindung auf.
 2. Wählen Sie **Install host agents**, wählen Sie den **Windows administrator of the hosts** und wählen Sie **Install**.
+
+![Ein Hyper-V-Cluster aufgeklappt unter Virtualization: Install host agents ist geöffnet, der Windows-Administrator der Hosts ist gewählt](images/hyperv-cluster.png)
 
 Die Session zeigt jeden Host, auf dem sie installiert. Um den Agent stattdessen von Hand zu installieren, fügen Sie auf
 dem Host einen Windows-Proxy hinzu, wie in [Einen Windows-Proxy hinzufügen](proxies.md#add-a-windows-proxy) beschrieben.
@@ -81,6 +91,10 @@ dem Host einen Windows-Proxy hinzu, wie in [Einen Windows-Proxy hinzufügen](pro
   Backup hinterlassen hat, sobald die Host-Agenten wieder verbunden sind. Backups dazwischen laufen inkrementell
   weiter.
 
+In der Session eines Backups zeigt der Datenpfad den Host-Agent jedes Knotens, der Datenträger gelesen hat:
+
+![Eine Hyper-V-Backup-Session: der Host-Agent auf jedem Knoten liest die VHDX-Dateien vom Cluster Shared Volume und sendet die Daten an den Backup-Server, der sie in das Repository schreibt](images/hyperv-session.png)
+
 Die Einstellungen eines Jobs stehen unter [Backup-Jobs](backup-jobs.md).
 
 ## Restores nach Hyper-V {#restores-into-hyper-v}
@@ -89,6 +103,8 @@ Eine ganze VM wird an ihrem ursprünglichen Ort oder als neue VM auf einem Host 
 Cluster Shared Volume oder eines der eigenen Volumes des Hosts; jeder Netzwerkadapter wird mit einem virtuellen Switch
 Ihrer Wahl verbunden. Die Datenträger werden dynamische VHDX-Dateien in einem Ordner mit dem Namen der VM. Eine VM,
 deren Datenträger alle auf Cluster Shared Volumes liegen, wird eine hochverfügbare Rolle des Clusters.
+
+![Der Restore-Assistent für eine Hyper-V-VM im Schritt Target: der Cluster, der Name der neuen VM, der Host und je Datenträger das Cluster Shared Volume oder ein eigenes Volume eines Knotens](images/hyperv-restore.png)
 
 Am ursprünglichen Ort wird die vorhandene VM heruntergefahren und mit `(replaced` und dem Datum umbenannt, oder mit
 ihren Dateien gelöscht, wenn Sie das wählen. Die wiederhergestellte VM behält die BIOS-GUID und die MAC-Adressen des

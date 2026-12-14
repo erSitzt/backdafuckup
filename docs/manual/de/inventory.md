@@ -2,7 +2,7 @@
 audience: [everyone]
 group: back-up
 order: 70
-translated-from: dc26bbbb9b0a
+translated-from: 860f37cb1400
 ---
 # Inventory
 
@@ -61,4 +61,5 @@ Jedes Panel hat drei weitere Reiter. Die Suche schränkt sie nach Namen ein.
   Pool-Netzwerk aktivieren, steht in [XCP-ng- und XenServer-Pools](xcp-ng-pools.md).
 - **Hosts:** jeder Host mit seiner **Address** und der Zahl seiner **VMs**; für vSphere außerdem sein **Cluster**,
   seine **Version** und sein **State** (zum Beispiel Wartung); für Hyper-V sein Failover-**Cluster**, seine
-  **Windows**-Version und die Version seines **Host agent**.
+  **Windows**-Version und sein **Host agent**, der nach dem Host benannte Proxy unter **Backup Infrastructure → Backup
+  Proxies**.

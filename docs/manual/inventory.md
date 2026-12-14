@@ -58,5 +58,5 @@ Each panel has three more tabs. The search narrows them by name.
   group, NSX network); for Hyper-V the virtual switches. How to enable NBD on a pool network is in
   [XCP-ng and XenServer pools](xcp-ng-pools.md).
 - **Hosts:** each host with its **Address** and the number of its **VMs**; for vSphere also its **Cluster**, **Version**
-  and **State** (for example maintenance); for Hyper-V its failover **Cluster**, its **Windows** version and the version
-  of its **Host agent**.
+  and **State** (for example maintenance); for Hyper-V its failover **Cluster**, its **Windows** version and its **Host
+  agent**, the proxy named after the host under **Backup Infrastructure → Backup Proxies**.
