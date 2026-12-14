@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -56,11 +57,15 @@ internal static class AgentInstaller
 
         Stop();
         ProtectDirectory(target);
-        foreach (var file in Directory.GetFiles(sourceDirectory).Where(f => AgentFiles.IsProgramFile(Path.GetFileName(f))))
+        var files = Directory.GetFiles(sourceDirectory).Where(f => AgentFiles.IsProgramFile(Path.GetFileName(f))).ToList();
+        foreach (var file in files)
         {
             // bdfu-vss.dll stays loaded by the VSS provider's process after the service stopped (a forced install).
             AgentFiles.CopyOver(file, Path.Combine(target, Path.GetFileName(file)));
         }
+
+        // Files of the other build, from an earlier install of it or one that fell back to it.
+        AgentFiles.RemoveOthers(target, new HashSet<string>(files.Select(f => Path.GetFileName(f)!), StringComparer.OrdinalIgnoreCase));
 
         File.Copy(configFile, Path.Combine(target, AgentProtocol.ConfigFile), true);
         if (!ServiceExists())

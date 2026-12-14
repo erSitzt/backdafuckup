@@ -94,22 +94,51 @@ public static class AgentFiles
         }
         catch (IOException) when (File.Exists(target))
         {
-            var old = target + ".old";
-            if (File.Exists(old))
-            {
-                try
-                {
-                    File.Delete(old);
-                }
-                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-                {
-                    // The one replaced before is still loaded too.
-                    old = target + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".old";
-                }
-            }
-
-            File.Move(target, old);
+            MoveAside(target);
             File.Copy(source, target, false);
+        }
+    }
+
+    /// <summary>
+    /// Renames <paramref name="target"/> to <c>*.old</c>, so that a new file can take its place: a file in use (the running
+    /// program, a loaded DLL) can be renamed but not overwritten or deleted. When the <c>*.old</c> of an earlier swap is
+    /// still in use too, the file gets a <c>*.old</c> name of its own.
+    /// </summary>
+    public static void MoveAside(string target)
+    {
+        var old = target + ".old";
+        if (File.Exists(old))
+        {
+            try
+            {
+                File.Delete(old);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                old = target + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".old";
+            }
+        }
+
+        File.Move(target, old);
+    }
+
+    /// <summary>
+    /// Removes the program files in <paramref name="directory"/> that <paramref name="keep"/> does not name: leftovers of
+    /// another build (an install that fell back from one build to the other), which would make the installed files differ
+    /// from the server's build and the agent update itself in a loop. A file in use is moved aside.
+    /// </summary>
+    public static void RemoveOthers(string directory, ICollection<string> keep)
+    {
+        foreach (var file in Directory.GetFiles(directory).Where(f => IsProgramFile(Path.GetFileName(f)) && !keep.Contains(Path.GetFileName(f))))
+        {
+            try
+            {
+                File.Delete(file);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                MoveAside(file);
+            }
         }
     }
 

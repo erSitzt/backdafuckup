@@ -284,7 +284,8 @@ public sealed class AgentRunner
     /// <summary>Polls until stopped; null: the key is no longer valid (enroll again); a number: exit code.</summary>
     private async Task<int?> PollAsync(HttpClient http, CancellationToken stop)
     {
-        _log.Write($"Connected to {http.BaseAddress}.");
+        // Logged once the server answered: before, a name that does not resolve logged "Connected" and then its error.
+        var connected = false;
         while (!stop.IsCancellationRequested)
         {
             if (_restartRequested.IsCancellationRequested)
@@ -320,6 +321,12 @@ public sealed class AgentRunner
                 if (!response.IsSuccessStatusCode)
                 {
                     throw new InvalidOperationException($"Poll at {http.BaseAddress} answered {(int)response.StatusCode} {response.ReasonPhrase}.");
+                }
+
+                if (!connected)
+                {
+                    _log.Write($"Connected to {http.BaseAddress}.");
+                    connected = true;
                 }
 
                 if (response.StatusCode == HttpStatusCode.NoContent)
@@ -686,13 +693,8 @@ public sealed class AgentRunner
             var target = Path.Combine(_paths.BaseDirectory, file.Name);
             if (File.Exists(target))
             {
-                var old = target + ".old";
-                if (File.Exists(old))
-                {
-                    File.Delete(old);
-                }
-
-                File.Move(target, old);
+                // The running program and a loaded bdfu-vss.dll, also one replaced before and still loaded.
+                AgentFiles.MoveAside(target);
             }
 
             File.Move(Path.Combine(staging, file.Name), target);

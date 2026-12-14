@@ -1985,8 +1985,39 @@ HRESULT OpenApplications(ICOMAdminCatalog2** catalog, ICatalogCollection** appli
 }
 
 // Removes our COM+ application (if any), and the Windows service that hosts it.
+// The provider's process runs as the service of the COM+ application once VSS used it. A running service is only marked
+// for deletion, and creating it again then fails ("Creating the Windows service for the COM+ application failed"), so a
+// registration after an update stops it first; that also frees the bdfu-vss.dll it loaded. Waits up to 10 s.
+static void StopProviderService()
+{
+    SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (manager == nullptr)
+    {
+        return;
+    }
+
+    SC_HANDLE service = OpenServiceW(manager, kServiceName, SERVICE_STOP | SERVICE_QUERY_STATUS);
+    if (service != nullptr)
+    {
+        SERVICE_STATUS status{};
+        if (QueryServiceStatus(service, &status) && status.dwCurrentState != SERVICE_STOPPED)
+        {
+            ControlService(service, SERVICE_CONTROL_STOP, &status);
+            for (int i = 0; i < 100 && QueryServiceStatus(service, &status) && status.dwCurrentState != SERVICE_STOPPED; i++)
+            {
+                Sleep(100);
+            }
+        }
+
+        CloseServiceHandle(service);
+    }
+
+    CloseServiceHandle(manager);
+}
+
 HRESULT RemoveApplication()
 {
+    StopProviderService();
     ICOMAdminCatalog2* catalog = nullptr;
     ICatalogCollection* applications = nullptr;
     HRESULT hr = OpenApplications(&catalog, &applications);

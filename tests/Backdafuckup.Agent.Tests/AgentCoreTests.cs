@@ -188,6 +188,23 @@ public sealed class AgentCoreTests : IDisposable
     }
 
     [Fact]
+    public void An_install_removes_the_program_files_of_the_other_build_and_keeps_configuration_key_and_log()
+    {
+        var target = Path.Combine(_root, "agent");
+        Directory.CreateDirectory(target);
+        // The .NET Framework build's files next to the .NET 10 build's (an install that fell back, then a forced one).
+        foreach (var name in new[] { "backdafuckup-agent.exe", "backdafuckup-agent.exe.config", "Backdafuckup.Agent.Core.dll", "bdfu-vss.dll", "agent.json", "agent.key", "agent.log" })
+        {
+            File.WriteAllText(Path.Combine(target, name), name);
+        }
+
+        AgentFiles.RemoveOthers(target, new HashSet<string>(new[] { "backdafuckup-agent.exe", "bdfu-vss.dll" }, StringComparer.OrdinalIgnoreCase));
+
+        Assert.Equal(["backdafuckup-agent.exe", "bdfu-vss.dll"], AgentFiles.List(target).Select(f => f.Name).Order(StringComparer.Ordinal));
+        Assert.All(new[] { "agent.json", "agent.key", "agent.log" }, name => Assert.True(File.Exists(Path.Combine(target, name)), name));
+    }
+
+    [Fact]
     public void The_cleanup_after_the_snapshot_reaches_the_vss_bridge()
     {
         var vss = new FakeVss();
