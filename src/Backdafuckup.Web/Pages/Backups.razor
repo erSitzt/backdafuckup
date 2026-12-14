@@ -144,7 +144,7 @@
             {
                 @* A computer as a VM goes into a pool or vCenter of the user's choice: the global role only. *@
                 var asVm = computer ? Auth.NeedsComputerAsVm() : needs;
-                <MudMenuItem title="@asVm" Disabled="@(asVm is not null)" Icon="@AppIcons.Vm" Href="@($"/restore/{point.Id}")">@(computer ? "As a VM (XCP-ng or vSphere)" : "Entire VM")</MudMenuItem>
+                <MudMenuItem title="@asVm" Disabled="@(asVm is not null)" Icon="@AppIcons.Vm" Href="@($"/restore/{point.Id}")">@(computer ? "As a VM (XCP-ng, vSphere or Hyper-V)" : "Entire VM")</MudMenuItem>
             }
             @if (computer && point.HasDisks)
             {

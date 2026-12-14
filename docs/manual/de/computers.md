@@ -2,7 +2,7 @@
 audience: [administrator, operator]
 group: back-up
 order: 16
-translated-from: 445a282a7dcb
+translated-from: 73ec8a56dfd2
 ---
 # Physische Computer
 
@@ -197,8 +197,8 @@ gewählten Ordnern sind absturzkonsistent.
 [Einen Restore-Point finden](restore.md#find-a-restore-point)):
 - **Files and folders:** Jedes Volume erscheint als sein Laufwerk, zum Beispiel `C:\`. Laden Sie Dateien herunter oder
   schreiben Sie sie über den Agenten des Computers auf den Computer zurück. Siehe [Dateien und Ordner](file-restore.md).
-- **As a VM (XCP-ng or vSphere):** eine neue VM in einem Pool oder vCenter, gebaut aus der Hardware des Computers; der
-  Computer selbst wird nicht angefasst. Siehe [Eine ganze VM wiederherstellen](restore-vm.md).
+- **As a VM (XCP-ng, vSphere or Hyper-V):** eine neue VM in einem Pool, einem vCenter oder unter Hyper-V, gebaut aus der
+  Hardware des Computers; der Computer selbst wird nicht angefasst. Siehe [Eine ganze VM wiederherstellen](restore-vm.md).
 - **Instant recovery as a VM (vSphere or XCP-ng):** Der Computer läuft als VM direkt aus dem Backup. Siehe
   [Instant Recovery](instant-recovery.md).
 

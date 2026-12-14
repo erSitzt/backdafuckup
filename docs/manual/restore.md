@@ -76,7 +76,7 @@ The menu shows only what the restore point holds.
 | Menu item | What it does | Read more |
 |---|---|---|
 | **Entire VM** | Restores the VM to where it was or as a new VM. The wizard also leads to instant recovery. | [Restore an entire VM](restore-vm.md) |
-| **As a VM (XCP-ng or vSphere)** | Restores a physical computer as a new VM. | [Restore a computer as a VM](restore-vm.md#restore-a-computer-as-a-vm) |
+| **As a VM (XCP-ng, vSphere or Hyper-V)** | Restores a physical computer as a new VM. | [Restore a computer as a VM](restore-vm.md#restore-a-computer-as-a-vm) |
 | **Instant recovery as a VM (vSphere or XCP-ng)** | Runs a computer as a VM straight from the backup, within minutes. | [Instant recovery](instant-recovery.md) |
 | **Files and folders** | Opens the restore point in a file browser: download files, or restore them into the VM or onto a share. | [Files and folders](file-restore.md) |
 | **SQL Server databases** | Restores, publishes or exports the databases of the restore point. | [SQL Server databases](sql-server.md) |

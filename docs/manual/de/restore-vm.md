@@ -2,7 +2,7 @@
 audience: [restore-operator]
 group: restore
 order: 20
-translated-from: 0088dc5bfaad
+translated-from: 94f81663d3bf
 ---
 # Eine ganze VM wiederherstellen
 
@@ -161,19 +161,19 @@ Beachten Sie:
 
 ## Einen Computer als VM wiederherstellen {#restore-a-computer-as-a-vm}
 
-Ein physischer Windows-Computer kommt als neue VM in einem XCP-ng-Pool oder einem vCenter zurück. Der Computer selbst
-bleibt unberührt. Sie brauchen die globale Rolle Restore operator: Die VM kommt in einen Pool oder ein vCenter Ihrer
-Wahl. Mit der Rolle auf einer Objektgruppe stellen Sie stattdessen die Dateien des Computers wieder her
+Ein physischer Windows-Computer kommt als neue VM in einem XCP-ng-Pool, einem vCenter oder unter Hyper-V zurück. Der
+Computer selbst bleibt unberührt. Sie brauchen die globale Rolle Restore operator: Die VM kommt in einen Pool, ein
+vCenter oder auf einen Hyper-V-Host Ihrer Wahl. Mit der Rolle auf einer Objektgruppe stellen Sie stattdessen die Dateien des Computers wieder her
 ([Dateien und Ordner](file-restore.md)).
 
 1. [Suchen Sie den Restore-Point](restore.md#find-a-restore-point) des Computers und wählen Sie **Restore**.
-2. Wählen Sie **As a VM (XCP-ng or vSphere)**. Der Assistent **Restore Computer as VM** öffnet sich.
+2. Wählen Sie **As a VM (XCP-ng, vSphere or Hyper-V)**. Der Assistent **Restore Computer as VM** öffnet sich.
 3. Prüfen Sie im Schritt **Hardware** **CPUs** und **Memory (GiB)**. Es sind die Werte des Computers.
 4. Wählen Sie für ein vCenter als Ziel den **Disk controller** und den **Network adapter**. Die
    automatische Wahl sind Treiber, die Windows schon hat.
 5. Lassen Sie **Adapt Windows to boot on the VM's disk controller** eingeschaltet.
 6. Wählen Sie **Next**.
-7. Wählen Sie den **Target pool or vCenter**.
+7. Wählen Sie das Ziel unter **Target pool, vCenter or Hyper-V**.
 8. Prüfen Sie den **VM name**. Es ist der Name des Computers mit angehängtem `-vm`.
 9. Wählen Sie optional einen **Host**.
 10. Wählen Sie für ein vCenter den **VM folder** und den **Resource pool**.
@@ -188,7 +188,8 @@ Was die VM bekommt:
 - Die Firmware des Computers (UEFI oder BIOS) und Secure Boot, wenn er es hatte.
 - Neue MAC-Adressen. Ihre Netzwerkadapter starten ohne Datenverkehr, außer Sie haben sie verbunden: Unter vSphere sind
   sie getrennt (verbinden Sie sie in vCenter); unter XCP-ng lassen sie keinen Verkehr durch, bis Sie ihren Locking Mode
-  in Xen Orchestra auf network default stellen.
+  in Xen Orchestra auf network default stellen; unter Hyper-V starten sie ohne Switch (verbinden Sie sie im
+  Hyper-V-Manager).
 - Mit eingeschalteter Boot-Anpassung startet Windows die Treiber virtueller Datenträger-Controller. Ohne sie hält ein
   Windows, das nur seinen eigenen Controller kannte (NVMe, RAID), mit INACCESSIBLE_BOOT_DEVICE an. Das Backup selbst
   wird nicht verändert.
@@ -203,6 +204,14 @@ Unter XCP-ng:
 
 Unter vSphere brauchen der Datenträger-Controller VMware Paravirtual und der Netzwerkadapter VMXNET3 die VMware Tools auf
 dem Computer vor dem Backup.
+
+Unter Hyper-V:
+- Ein UEFI-Computer wird eine VM der Generation 2 mit seinen Datenträgern am synthetischen SCSI-Controller, die
+  Bootplatte zuerst. Ein BIOS-Computer wird eine VM der Generation 1, die von IDE bootet; seine übrigen Datenträger
+  hängen an SCSI.
+- Secure Boot nutzt die Vorlage für Windows. Die VM bekommt den synthetischen Netzwerkadapter. Windows hat die Treiber
+  für beides, und die Boot-Anpassung startet den SCSI-Treiber beim Booten.
+- Die Auswahl von **Disk controller** und **Network adapter** gilt hier nicht.
 
 ## Eine VM von Tape wiederherstellen {#restore-a-vm-from-tape}
 

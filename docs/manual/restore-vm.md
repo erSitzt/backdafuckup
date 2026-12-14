@@ -150,18 +150,18 @@ Keep in mind:
 
 ## Restore a computer as a VM
 
-A physical Windows computer comes back as a new VM in an XCP-ng pool or a vCenter. The computer itself is not touched.
-You need the global Restore operator role: the VM goes into a pool or vCenter of your choice. With the role on an object
-group, restore the computer's files instead ([Files and folders](file-restore.md)).
+A physical Windows computer comes back as a new VM in an XCP-ng pool, a vCenter or on Hyper-V. The computer itself is
+not touched. You need the global Restore operator role: the VM goes into a pool, vCenter or Hyper-V host of your choice.
+With the role on an object group, restore the computer's files instead ([Files and folders](file-restore.md)).
 
 1. [Find the restore point](restore.md#find-a-restore-point) of the computer and select **Restore**.
-2. Select **As a VM (XCP-ng or vSphere)**. The wizard **Restore Computer as VM** opens.
+2. Select **As a VM (XCP-ng, vSphere or Hyper-V)**. The wizard **Restore Computer as VM** opens.
 3. In the step **Hardware**, check **CPUs** and **Memory (GiB)**. They are the computer's.
 4. For a vCenter as the target, choose the **Disk controller** and the **Network adapter**. The
    automatic choices are drivers Windows already has.
 5. Leave **Adapt Windows to boot on the VM's disk controller** on.
 6. Select **Next**.
-7. Choose the **Target pool or vCenter**.
+7. Choose the **Target pool, vCenter or Hyper-V**.
 8. Check the **VM name**. It is the computer's name with `-vm` added.
 9. Optionally choose a **Host**.
 10. For a vCenter, choose the **VM folder** and the **Resource pool**.
@@ -176,7 +176,7 @@ What the VM gets:
 - The computer's firmware (UEFI or BIOS) and Secure Boot if it had it.
 - New MAC addresses. Its network adapters start without traffic unless you connected them: on vSphere they are
   disconnected (connect them in vCenter); on XCP-ng they pass no traffic until you set their locking mode to network
-  default in Xen Orchestra.
+  default in Xen Orchestra; on Hyper-V they start without a switch (connect them in Hyper-V Manager).
 - With the boot adaptation on, Windows starts the drivers of virtual disk controllers. Without it, a Windows that only
   knew its own controller (NVMe, RAID) stops with INACCESSIBLE_BOOT_DEVICE. The backup itself is not changed.
 - A domain controller is marked to restore Active Directory non-authoritatively at its first start.
@@ -190,6 +190,13 @@ On XCP-ng:
 
 On vSphere, the disk controller VMware Paravirtual and the network adapter VMXNET3 need VMware Tools on the computer
 before the backup.
+
+On Hyper-V:
+- A UEFI computer becomes a generation 2 VM with its disks on the synthetic SCSI controller, the boot disk first. A BIOS
+  computer becomes a generation 1 VM that boots from IDE; its other disks are on SCSI.
+- Secure Boot uses the template for Windows. The VM gets the synthetic network adapter. Windows has the drivers for
+  both, and the boot adaptation starts the SCSI driver at boot.
+- The **Disk controller** and **Network adapter** choices do not apply.
 
 ## Restore a VM from tape
 

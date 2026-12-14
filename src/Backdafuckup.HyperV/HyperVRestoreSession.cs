@@ -40,7 +40,9 @@ internal sealed class HyperVRestoreSession : IVmRestoreSession
         _plan = plan;
         _log = log;
         _ledger = ledger;
-        _config = plan.Metadata.Format == HyperVArtifactKinds.MetadataFormat ? JsonSerializer.Deserialize<HyperVVmConfig>(plan.Metadata.Content) : null;
+        // A computer (P2V): the VM from its facts; otherwise the backed-up VM's own configuration.
+        _config = plan.Machine is { } machine ? HyperVMachineConfig.Create(machine, plan.Manifest.Vm.Name, plan.Manifest.Source.VmId)
+            : plan.Metadata.Format == HyperVArtifactKinds.MetadataFormat ? JsonSerializer.Deserialize<HyperVVmConfig>(plan.Metadata.Content) : null;
     }
 
     private HyperVVmConfig Config => _config ?? throw new InvalidOperationException($"The restore point's VM configuration is in format {_plan.Metadata.Format}, not a Hyper-V one.");
@@ -61,9 +63,11 @@ internal sealed class HyperVRestoreSession : IVmRestoreSession
             return new RestoreValidation(errors, warnings);
         }
 
-        if (_plan.Machine is not null)
+        if (_plan.Machine is { } machine)
         {
-            errors.Add($"{_plan.Manifest.Vm.Name} is a physical computer: restoring it as a Hyper-V VM is not available yet.");
+            var (machineErrors, machineWarnings) = HyperVMachineConfig.Check(machine);
+            errors.AddRange(machineErrors);
+            warnings.AddRange(machineWarnings);
         }
 
         if (_plan.QuickRollback)
@@ -228,9 +232,10 @@ internal sealed class HyperVRestoreSession : IVmRestoreSession
         var map = NetworkMap();
         var nics = config.Vm.Nics.Select((n, i) =>
         {
-            var device = HyperVHypervisorSession.NicDevice(config.Vm.Nics, i);
+            // A computer's NICs are keyed "0", "1", … (MachineVmSpec) and get new MAC addresses.
+            var device = _plan.Machine is { } machine ? machine.Nics[i].Key : HyperVHypervisorSession.NicDevice(config.Vm.Nics, i);
             var switchName = map.TryGetValue(device, out var mapped) ? mapped : n.SwitchName;
-            return new HyperVNicDefinition(n.Name, _plan.RegenerateMacs ? null : n.Mac, string.IsNullOrEmpty(switchName) ? null : switchName, n.VlanId);
+            return new HyperVNicDefinition(n.Name, _plan.RegenerateMacs || _plan.Machine is not null ? null : n.Mac, string.IsNullOrEmpty(switchName) ? null : switchName, n.VlanId);
         }).ToList();
 
         var folder = _folders.Values.FirstOrDefault() ?? throw new InvalidOperationException($"No disk of {config.Vm.Name} was restored, so there is no folder for the VM.");
@@ -269,7 +274,7 @@ internal sealed class HyperVRestoreSession : IVmRestoreSession
         await _ledger.UpdateAsync(_vmArtifact.Value, ArtifactState.Active, id, cancellationToken).ConfigureAwait(false);
         var created = await _owner.FindVmAsync(id, cancellationToken).ConfigureAwait(false);
         _log.Info($"Created VM '{_plan.VmName}' ({HyperVHypervisorSession.NativeId(id)}, generation {config.Vm.Generation}, BIOS GUID {HyperVHypervisorSession.NativeId(created?.Vm.BiosGuid)}) " +
-                  $"on {target.Host.ComputerName} from the backed-up configuration of {config.Vm.Name}" +
+                  $"on {target.Host.ComputerName} from {(_plan.Machine is null ? "the backed-up configuration of" : "the facts of the computer")} {config.Vm.Name}" +
                   $"{(clustered ? $", as a highly available role of cluster {topology.Cluster!.Name}" : string.Empty)}; its files are in {folder}.");
         foreach (var warning in warnings)
         {
@@ -496,6 +501,13 @@ internal sealed class HyperVRestoreSession : IVmRestoreSession
             }
 
             return asked;
+        }
+
+        if (_plan.Machine is not null)
+        {
+            _log.Info($"The NICs of {_plan.VmName} start without a switch: the computer {_plan.Manifest.Vm.Name} may still be on the network with the same name and addresses. " +
+                      "Connect them in Hyper-V once that is sorted out.");
+            return false;
         }
 
         if (originalExists)

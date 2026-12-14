@@ -361,8 +361,8 @@ public sealed partial class RestoreSessionRunner(
         var target = await db.Connections.AsNoTracking().Where(c => c.Id == targetConnection).Select(c => new { c.Kind, c.DisplayName })
             .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"The target connection {targetConnection} no longer exists.");
-        // A computer comes back as a VM on XCP-ng or vSphere.
-        if (target.Kind != manifest.Source.Provider && !(manifest.Source.Provider == HypervisorKind.Computers && target.Kind is HypervisorKind.XenServer or HypervisorKind.VSphere))
+        // A computer comes back as a VM on XCP-ng, vSphere or Hyper-V.
+        if (target.Kind != manifest.Source.Provider && !(manifest.Source.Provider == HypervisorKind.Computers && target.Kind is HypervisorKind.XenServer or HypervisorKind.VSphere or HypervisorKind.HyperV))
         {
             throw new InvalidOperationException(
                 $"The restore point of {point.VmName} from {manifest.CreatedUtc.ToLocalTime():g} was backed up from {ConnectionKinds.Platform(manifest.Source.Provider)}; " +

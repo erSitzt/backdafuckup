@@ -153,16 +153,16 @@ public sealed class RestoreWizardTests : BunitContext
 
         // The hardware: the computer's CPUs and memory, a controller Windows has drivers for, the boot fixup on.
         cut.WaitForAssertion(() => Assert.Contains("Restore Computer as VM", cut.Markup, StringComparison.Ordinal));
-        Assert.Contains("A physical computer comes back as a new VM in an XCP-ng pool or a vCenter (P2V)", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("A physical computer comes back as a new VM in an XCP-ng pool, a vCenter or on Hyper-V (P2V)", cut.Markup, StringComparison.Ordinal);
         Assert.DoesNotContain("Restore to the original location", cut.Markup, StringComparison.Ordinal);
         var values = cut.FindAll("input").Select(i => i.GetAttribute("value")).ToList();
         Assert.Contains("8", values);
         Assert.Contains("16", values);
         Assert.Contains("Adapt Windows to boot on the VM's disk controller", cut.Markup, StringComparison.Ordinal);
 
-        // Pools and vCenters are both targets; the disk and the NIC need a place there.
+        // Pools, vCenters and Hyper-V are all targets; the disk and the NIC need a place there.
         NextButton(cut).Click();
-        cut.WaitForAssertion(() => Assert.Contains("Target pool or vCenter", cut.Markup, StringComparison.Ordinal));
+        cut.WaitForAssertion(() => Assert.Contains("Target pool, vCenter or Hyper-V", cut.Markup, StringComparison.Ordinal));
         Assert.Contains("PC-07-vm", cut.FindAll("input").Select(i => i.GetAttribute("value")));
         Assert.Contains("a disk of the computer", cut.Markup, StringComparison.Ordinal);
         Assert.Contains("Lab vCenter", cut.FindAll("input").Select(i => i.GetAttribute("value")));

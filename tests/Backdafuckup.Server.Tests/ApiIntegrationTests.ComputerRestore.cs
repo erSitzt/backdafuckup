@@ -7,6 +7,7 @@ using Backdafuckup.Server.Engine;
 using Backdafuckup.Server.Data;
 using Backdafuckup.Server.InstantRecovery;
 using Backdafuckup.Testing;
+using Backdafuckup.Testing.HyperV;
 using Backdafuckup.Xen.Xapi;
 using DiscUtils.Ntfs;
 using DiscUtils.Registry;
@@ -132,6 +133,72 @@ public sealed partial class ApiIntegrationTests
                 TargetFolderId = lab.TestFolder.Value, TargetResourcePoolId = lab.ResourcePool.Value, DiskStorage = new() { ["disk0"] = lab.Datastore.Value },
             }, "Failed");
             Assert.Contains(noNetwork.Log, l => l.Contains("Choose a network for the computer's NIC Ethernet (0).", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await running;
+        }
+    }
+
+    [Fact]
+    public async Task A_computer_comes_back_as_a_hyperv_vm_of_generation_2_whose_windows_starts_the_synthetic_scsi_driver()
+    {
+        var client = await SignedInClientAsync();
+        var host = new FakeHyperVHost("HV01", Path.Combine(_root, "hyperv", "hv01"));
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var (hyperV, repository, running) = await StartHyperVAsync(client, [host], "hv01", stop.Token);
+        try
+        {
+            // A UEFI PC with Secure Boot whose Windows starts Hyper-V's SCSI driver only on demand.
+            var (disk, offset, length) = WindowsDisk(ahciStart: 3, hyperVDrivers: true);
+            var agentHttp = _factory!.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+            await using var agent = new FakeComputerAgent(_factory.Services, agentHttp, Path.Combine(_root, "p2v-hv-agent.log"));
+            agent.Disks[WindowsDiskKey] = disk;
+            agent.Partitions[WindowsDiskKey] =
+            [
+                new MachinePartition
+                {
+                    Number = 1, Offset = offset, Length = length, Type = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7",
+                    Volume = new MachineVolume { Path = @"\\?\Volume{00000000-0000-0000-0000-0000000000c1}\", MountPoints = [@"C:\"], FileSystem = "NTFS", IsSystem = true },
+                },
+            ];
+            await agent.StartAsync(Ct);
+            var computer = Assert.Single((await client.GetFromJsonAsync<List<ComputerDto>>("/api/computers", Ct))!);
+            var connection = await Read<ComputerConnectionDto>(client.GetAsync("/api/computers/connection", Ct));
+            var job = await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", new SaveJobDto
+            {
+                Name = "PC to Hyper-V", ConnectionId = connection.ConnectionId, RepositoryId = repository.Id, Schedule = new ScheduleDto("None", "22:00", [], "Europe/Berlin"),
+                Objects = [new JobObjectDto(computer.NativeId, computer.Name)], RetryCount = 0,
+            }, Ct));
+            await RunVsphereJobAsync(client, job.Id);
+            var point = Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?jobId={job.Id}", Ct))!);
+
+            var volume = Path.Combine(_root, "hyperv", "hv01");
+            var restored = await RestoreVsphereAsync(client, new RestoreRequestDto
+            {
+                RestorePointId = point.Id, Mode = RestoreModeDto.AlternateLocation, TargetConnectionId = hyperV.Id, VmName = "pc-07-vm",
+                DiskStorage = new() { ["disk0"] = $"HV01|{volume}" }, NetworkMap = new() { ["0"] = "LAN" },
+            });
+            var log = string.Join("\n", restored.Log);
+            Assert.Contains(@"Windows on C:\ on disk #0 is adapted to boot as a VM (storahci: start at boot; storahci: StartOverride removed; LSI_SAS: start at boot; storvsc: start at boot;", log, StringComparison.Ordinal);
+            Assert.Contains("The NICs of pc-07-vm start without a switch: the computer PC-07 may still be on the network", log, StringComparison.Ordinal);
+            Assert.Contains("on HV01 from the facts of the computer PC-07; its files are in", log, StringComparison.Ordinal);
+
+            // Generation 2 with the computer's CPUs and memory, Secure Boot with the Windows template, the disk on SCSI 0:0,
+            // the synthetic NIC with a new MAC, not connected yet.
+            var vm = host.Vm("pc-07-vm");
+            var defined = vm.Defined!;
+            Assert.Equal((2, 8, 16L << 30, false, true, Backdafuckup.HyperV.HyperVMachineConfig.MicrosoftWindowsTemplate),
+                (defined.Generation, defined.ProcessorCount, defined.MemoryBytes, defined.DynamicMemory, defined.SecureBoot, defined.SecureBootTemplateId));
+            Assert.Equal(("disk0", "SCSI", 0, 0), Assert.Single(defined.Disks) is var d ? (d.Key, d.ControllerType, d.Controller, d.Location) : default);
+            Assert.Equal(("Ethernet", null, "LAN", false), Assert.Single(defined.Nics) is var n ? (n.Name, n.Mac, n.SwitchName, defined.ConnectNics) : default);
+            Assert.Equal("Restored from the computer PC-07.", defined.Notes);
+
+            // Its disk: the backup with the boot drivers of the synthetic controller and the VMBus started.
+            var restoredDisk = vm.Disk("disk0").Read(0, (int)vm.Disk("disk0").Size);
+            Assert.Equal((0, 0, 0), (Start(restoredDisk, offset, length, "storvsc"), Start(restoredDisk, offset, length, "vmbus"), Start(restoredDisk, offset, length, "storahci")));
+            Assert.InRange(Enumerable.Range(0, disk.Length).Count(i => disk[i] != restoredDisk[i]), 1, 64 * 1024);
         }
         finally
         {
@@ -291,7 +358,8 @@ public sealed partial class ApiIntegrationTests
     private static readonly System.Xml.Linq.XNamespace XsiNs = "http://www.w3.org/2001/XMLSchema-instance";
 
     /// <summary>A GPT disk with C: holding a SYSTEM hive (storahci with a StartOverride, LSI_SAS off), and C:'s place on it.</summary>
-    private static (byte[] Disk, long Offset, long Length) WindowsDisk(int ahciStart)
+    /// <param name="hyperVDrivers">Also Hyper-V's synthetic SCSI driver (on demand) and VMBus (at boot), as a physical Windows has them.</param>
+    private static (byte[] Disk, long Offset, long Length) WindowsDisk(int ahciStart, bool hyperVDrivers = false)
     {
         var disk = WindowsTestDisk.Create([new WindowsTestDisk.Volume('C', 40, new Dictionary<string, byte[]> { ["Users/Public/hello.txt"] = "hello"u8.ToArray() })], system: root =>
         {
@@ -301,6 +369,11 @@ public sealed partial class ApiIntegrationTests
             ahci.CreateSubKey("StartOverride").SetValue("0", 3, RegistryValueType.Dword);
             services.CreateSubKey("LSI_SAS").SetValue("Start", 3, RegistryValueType.Dword);
             services.CreateSubKey("stornvme").SetValue("Start", 0, RegistryValueType.Dword);
+            if (hyperVDrivers)
+            {
+                services.CreateSubKey("storvsc").SetValue("Start", 3, RegistryValueType.Dword);
+                services.CreateSubKey("vmbus").SetValue("Start", 0, RegistryValueType.Dword);
+            }
 
             // A VM of XCP-ng with its PV drivers, backed up as a computer.
             services.CreateSubKey("xenbus").SetValue("Start", 0, RegistryValueType.Dword);

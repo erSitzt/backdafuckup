@@ -24,8 +24,12 @@ public static class WindowsBootFixup
 {
     public const string HivePath = @"Windows\System32\config\SYSTEM";
 
-    /// <summary>The inbox storage drivers of the virtual disk controllers (IDE on XCP-ng, SATA/AHCI, LSI SAS, NVMe on vSphere).</summary>
-    public static readonly IReadOnlyList<string> StorageServices = ["pciide", "intelide", "atapi", "storahci", "LSI_SAS", "stornvme"];
+    /// <summary>
+    /// The inbox storage drivers of the virtual disk controllers (IDE on XCP-ng and Hyper-V generation 1, SATA/AHCI, LSI SAS,
+    /// NVMe on vSphere, the synthetic SCSI controller of Hyper-V with its VMBus). Plug and Play drivers: one without its
+    /// device does not load, so starting them all at boot is harmless.
+    /// </summary>
+    public static readonly IReadOnlyList<string> StorageServices = ["pciide", "intelide", "atapi", "storahci", "LSI_SAS", "stornvme", "vmbus", "storvsc"];
 
     /// <summary>
     /// The boot drivers of the Xen PV drivers (XCP-ng, XenServer): on another hypervisor <c>xen.sys</c>, which they load,

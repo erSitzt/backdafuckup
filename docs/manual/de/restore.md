@@ -2,7 +2,7 @@
 audience: [restore-operator, sql-publisher]
 group: restore
 order: 10
-translated-from: 4e47dbdfe94e
+translated-from: e10e4052f881
 ---
 # Restore
 
@@ -80,7 +80,7 @@ Das Menü zeigt nur, was der Restore-Point enthält.
 | Menüeintrag | Was er tut | Mehr dazu |
 |---|---|---|
 | **Entire VM** | Stellt die VM an ihrem Ort oder als neue VM wieder her. Der Assistent führt auch zu Instant Recovery. | [Eine ganze VM wiederherstellen](restore-vm.md) |
-| **As a VM (XCP-ng or vSphere)** | Stellt einen physischen Computer als neue VM wieder her. | [Einen Computer als VM wiederherstellen](restore-vm.md#restore-a-computer-as-a-vm) |
+| **As a VM (XCP-ng, vSphere or Hyper-V)** | Stellt einen physischen Computer als neue VM wieder her. | [Einen Computer als VM wiederherstellen](restore-vm.md#restore-a-computer-as-a-vm) |
 | **Instant recovery as a VM (vSphere or XCP-ng)** | Startet einen Computer als VM direkt aus dem Backup, innerhalb von Minuten. | [Instant Recovery](instant-recovery.md) |
 | **Files and folders** | Öffnet den Restore-Point in einem Dateibrowser: Dateien herunterladen oder in die VM oder auf eine Freigabe wiederherstellen. | [Dateien und Ordner](file-restore.md) |
 | **SQL Server databases** | Stellt die Datenbanken des Restore-Points wieder her, stellt sie bereit oder exportiert sie. | [SQL-Server-Datenbanken](sql-server.md) |

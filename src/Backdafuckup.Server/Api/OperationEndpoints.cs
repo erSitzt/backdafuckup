@@ -90,13 +90,13 @@ public static class OperationEndpoints
                 return Results.Problem("Restoring to the original location requires the connection it was backed up from (its pool or vCenter).", statusCode: StatusCodes.Status400BadRequest);
             }
 
-            // A computer comes back as a new VM on XCP-ng or vSphere (or as files, or to bare metal).
+            // A computer comes back as a new VM on XCP-ng, vSphere or Hyper-V (or as files, or to bare metal).
             if (point.ObjectKind == RestorePointObjectKinds.Computer)
             {
                 if (request.Mode != RestoreModeDto.AlternateLocation || request.TargetConnectionId is not { } vmTarget
-                    || await db.Connections.FindAsync([vmTarget], ct) is not { Kind: Core.Hypervisor.HypervisorKind.XenServer or Core.Hypervisor.HypervisorKind.VSphere })
+                    || await db.Connections.FindAsync([vmTarget], ct) is not { Kind: Core.Hypervisor.HypervisorKind.XenServer or Core.Hypervisor.HypervisorKind.VSphere or Core.Hypervisor.HypervisorKind.HyperV })
                 {
-                    return Results.Problem($"{point.VmName} is a physical computer: it is restored as a new VM into an XCP-ng pool or a vCenter (choose it as the target), as files, or to bare metal.",
+                    return Results.Problem($"{point.VmName} is a physical computer: it is restored as a new VM into an XCP-ng pool, a vCenter or onto Hyper-V (choose it as the target), as files, or to bare metal.",
                         statusCode: StatusCodes.Status400BadRequest);
                 }
 

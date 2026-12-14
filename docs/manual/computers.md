@@ -182,8 +182,8 @@ Open **Backups & Restore**, find the computer, and select **Restore** (see
 [Find a restore point](restore.md#find-a-restore-point)):
 - **Files and folders:** each volume appears as its drive, for example `C:\`. Download files, or write them back onto
   the computer through its agent. See [Files and folders](file-restore.md).
-- **As a VM (XCP-ng or vSphere):** a new VM in a pool or vCenter, built from the computer's hardware; the computer itself
-  is not touched. See [Restore an entire VM](restore-vm.md).
+- **As a VM (XCP-ng, vSphere or Hyper-V):** a new VM in a pool, a vCenter or on Hyper-V, built from the computer's
+  hardware; the computer itself is not touched. See [Restore an entire VM](restore-vm.md).
 - **Instant recovery as a VM (vSphere or XCP-ng):** the computer runs as a VM straight from the backup. See
   [Instant recovery](instant-recovery.md).
 

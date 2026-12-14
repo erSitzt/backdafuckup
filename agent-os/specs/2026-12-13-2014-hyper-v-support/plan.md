@@ -183,6 +183,16 @@ Status 2026-12-13:
   vSwitches. Tests: copy, failed define, original location, and the backup after it.
 - **Open:** quick rollback, computers as Hyper-V VMs (P2V), and the restore wizard (Task 9).
 
+Status 2026-12-14:
+- **Done:** computers as Hyper-V VMs (P2V). `HyperVMachineConfig` builds the VM from the computer's facts: UEFI gives
+  generation 2 with every disk on the synthetic SCSI controller (the boot disk at 0:0, which the firmware boots) and the
+  Secure Boot template for Windows (or the UEFI CA for other systems); BIOS gives generation 1 booting from IDE 0:0,
+  the other disks on SCSI. Memory in whole 2 MiB, CPUs within the generation's limit, synthetic NICs with new MACs and
+  without a switch unless asked. The boot fixup also starts `vmbus` and `storvsc` (harmless elsewhere: Plug and Play
+  drivers load only with their device). The API, the runner and the wizard offer Hyper-V targets for computers. Not
+  live-tested yet: needs an agent backup of a Windows computer on the live test server.
+- **Open:** quick rollback.
+
 ### Task 7: Failover clusters
 - Owner routing, agents on every node, CSV paths, restore as an HA role, inventory.
 - Tests with a two-node fake cluster and an owner change between two backups.

@@ -49,14 +49,14 @@ else
                 @if (IsComputer)
                 {
                     <Hint Manual="restore-vm#restore-a-computer-as-a-vm" Class="mb-3">
-                        A physical computer comes back as a new VM in an XCP-ng pool or a vCenter (P2V): with its CPUs, memory and firmware unless you change them below,
+                        A physical computer comes back as a new VM in an XCP-ng pool, a vCenter or on Hyper-V (P2V): with its CPUs, memory and firmware unless you change them below,
                         a disk controller and network adapter Windows has drivers for, and its disks. The computer itself is not touched.
                     </Hint>
                     @if (!Auth.Can(UserRoles.RestoreOperator))
                     {
                         @* The server refuses it for roles on object groups: the VM would go into a pool or vCenter of the user's choice. *@
                         <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
-                            Restoring a computer as a VM needs the global role @UserRoles.Display(UserRoles.RestoreOperator): it goes into a pool or vCenter of your choice,
+                            Restoring a computer as a VM needs the global role @UserRoles.Display(UserRoles.RestoreOperator): it goes into a pool, vCenter or Hyper-V host of your choice,
                             which a role on an object group does not reach. Its files come back through Files and folders (into the computer through its agent, or as a download).
                         </MudAlert>
                     }
@@ -73,13 +73,13 @@ else
                         <MudNumericField T="int" @bind-Value="_memoryGiB" Label="Memory (GiB)" Min="1" Max="2048" Variant="Variant.Outlined" Style="max-width: 160px" HelperText="@($"The computer has {Fmt.Bytes(_point.MemoryBytes)}.")" />
                     </div>
                     <MudSelect T="string" @bind-Value="_controller" Label="Disk controller" Variant="Variant.Outlined" Class="mt-3"
-                               HelperText="vSphere only. On XCP-ng the VM gets the pool's template for its Windows, with emulated IDE disks until the XCP-ng guest tools are installed.">
+                               HelperText="vSphere only. On XCP-ng the VM gets the pool's template for its Windows, with emulated IDE disks until the XCP-ng guest tools are installed. On Hyper-V it gets the synthetic SCSI controller (IDE for the boot disk of a BIOS computer).">
                         <MudSelectItem T="string" Value="@("auto")">Automatic: LSI Logic SAS (Windows has the driver)</MudSelectItem>
                         <MudSelectItem T="string" Value="@("sata")">SATA (AHCI)</MudSelectItem>
                         <MudSelectItem T="string" Value="@("pvscsi")">VMware Paravirtual (needs VMware Tools on the computer)</MudSelectItem>
                         <MudSelectItem T="string" Value="@("ide")">IDE (at most 4 disks)</MudSelectItem>
                     </MudSelect>
-                    <MudSelect T="string" @bind-Value="_nicModel" Label="Network adapter" Variant="Variant.Outlined" Class="mt-3" HelperText="vSphere only.">
+                    <MudSelect T="string" @bind-Value="_nicModel" Label="Network adapter" Variant="Variant.Outlined" Class="mt-3" HelperText="vSphere only. On Hyper-V the VM gets the synthetic network adapter.">
                         <MudSelectItem T="string" Value="@("auto")">Automatic: E1000E (Windows has the driver)</MudSelectItem>
                         <MudSelectItem T="string" Value="@("e1000")">E1000</MudSelectItem>
                         <MudSelectItem T="string" Value="@("vmxnet3")">VMXNET3 (needs VMware Tools in the VM)</MudSelectItem>
@@ -202,10 +202,10 @@ else
                     @if (_pools.Count == 0)
                     {
                         <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
-                            No @(SourceIsVsphere ? "vCenter" : SourceIsHyperV ? "Hyper-V host or cluster" : SourceKind is null ? "pool or vCenter" : "XCP-ng pool") is connected to restore this VM to. Add one under Sources → Virtualization.
+                            No @(SourceIsVsphere ? "vCenter" : SourceIsHyperV ? "Hyper-V host or cluster" : SourceKind is null ? "pool, vCenter or Hyper-V host" : "XCP-ng pool") is connected to restore this VM to. Add one under Sources → Virtualization.
                         </MudAlert>
                     }
-                    <MudSelect T="Guid" Value="_targetPool" ValueChanged="OnPoolChangedAsync" Label="@(SourceIsVsphere ? "Target vCenter" : SourceIsHyperV ? "Target Hyper-V host or cluster" : IsComputer ? "Target pool or vCenter" : "Target pool")" Variant="Variant.Outlined" Class="mb-3" Disabled="_resume"
+                    <MudSelect T="Guid" Value="_targetPool" ValueChanged="OnPoolChangedAsync" Label="@(SourceIsVsphere ? "Target vCenter" : SourceIsHyperV ? "Target Hyper-V host or cluster" : IsComputer ? "Target pool, vCenter or Hyper-V" : "Target pool")" Variant="Variant.Outlined" Class="mb-3" Disabled="_resume"
                                ToStringFunc="@(id => _pools.FirstOrDefault(p => p.Id == id)?.DisplayName ?? string.Empty)"
                                HelperText="@(_resume ? "A VM with memory resumes only in the pool it was backed up in."
                                             : OwnConnectionOnly ? $"With a role on an object group, a VM goes back into the {(SourceIsVsphere ? "vCenter" : SourceIsHyperV ? "Hyper-V host or cluster" : "pool")} it was backed up from (as a new VM, or over itself)."
@@ -300,7 +300,7 @@ else
                         <MudCheckBox @bind-Value="_connectComputer" Label="Connect the network at the first start" />
                         <FieldNote>
                             Off by default: the VM comes up with the computer's name and addresses, so keep it off the network while the computer runs
-                            (@(TargetIsVsphere ? "connect the NICs in vCenter later" : "the NICs pass no traffic until set to 'network default' in Xen Orchestra")). The VM gets new MAC addresses.
+                            (@(TargetIsVsphere ? "connect the NICs in vCenter later" : TargetIsHyperV ? "the NICs start without a switch; connect them in Hyper-V later" : "the NICs pass no traffic until set to 'network default' in Xen Orchestra")). The VM gets new MAC addresses.
                         </FieldNote>
                     }
                     else
@@ -554,10 +554,10 @@ else
 
         // A VM goes back to the kind of platform it came from (a vSphere VM into a vCenter, an XCP-ng VM into a pool); with a
         // role on an object group only into the pool or vCenter it came from (the server refuses any other). A computer
-        // becomes a VM in a pool or vCenter only.
+        // becomes a VM in any of them.
         _pools = OwnConnectionOnly ? [.. _allPools.Where(p => p.Id == _point.ConnectionId)]
             : SourceKind is { } kind ? [.. _allPools.Where(p => p.Kind == kind)]
-            : IsComputer ? [.. _allPools.Where(p => p.Kind != "HyperV")] : _allPools;
+            : _allPools;
         if (SourceKind is null)
         {
             _mode = RestoreModeDto.AlternateLocation;
