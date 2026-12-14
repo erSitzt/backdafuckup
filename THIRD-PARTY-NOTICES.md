@@ -23,6 +23,7 @@ backdafuckup uses the following third-party components. Keep this list in sync w
 | LTRData.DiscUtils (Core, Streams, Ntfs, Fat, Lvm, Registry) | MIT | FileLevel (reading partitions and file systems of restore points) |
 | DiscUtils.Ext and DiscUtils.Xfs, vendored with changes in `src/ThirdParty` (see their `NOTICE.md`) | MIT | FileLevel (ext2/3/4 and XFS) |
 | System.IO.Hashing (Microsoft) | MIT | FileLevel (CRC-32 for ZIP downloads) |
+| System.Security.Cryptography.Pkcs (Microsoft) | MIT | Core (the signer of a restore point's UEFI boot manager, for the Secure Boot check of VM restores) |
 | SharpCompress | MIT | Server (unpacking the xz-compressed cloud image of managed proxy VMs) |
 | SSH.NET | MIT | Ssh (file restore into Linux VMs over SSH/SFTP) |
 | Microsoft.Data.SqlClient (and its dependencies, incl. System.Security.Cryptography.Pkcs) | MIT | Guest agent, .NET 10 build (SQL Server restores; the .NET Framework build uses the built-in System.Data.SqlClient) |
