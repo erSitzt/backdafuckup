@@ -19,7 +19,7 @@ public sealed partial class LocalDirectoryRepository
         }
 
         var (vmDirectory, directory) = NewObjectDirectory(_sqlBackupsDirectory, sqlBackupId, vmId);
-        Directory.CreateDirectory(directory);
+        CreateObjectDirectory(directory);
         var writer = new SqlBackupWriter(this, sqlBackupId, vmDirectory, directory);
         if (!_activeWriters.TryAdd(sqlBackupId, writer))
         {
@@ -377,7 +377,7 @@ public sealed partial class LocalDirectoryRepository
                         Directory.Delete(directory, recursive: true);
                     }
 
-                    TryDeleteEmptyDirectory(vmDirectory);
+                    Repository.TryDeleteEmptyDirectory(vmDirectory);
                 }
                 catch (IOException)
                 {

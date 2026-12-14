@@ -510,6 +510,46 @@ public sealed class LooseRepositoryTests : LocalDirectoryRepositoryTests
     protected override long PackTargetSize => 0;
 
     [Fact]
+    public async Task An_object_directory_is_created_while_a_removal_deletes_its_empty_group_again_and_again()
+    {
+        await using var repo = await CreateAsync();
+        var group = Path.Combine(_root, "restore-points", "b4");
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var removals = 0;
+        var removers = Enumerable.Range(0, 4).Select(_ => Task.Run(
+            () =>
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    var existed = Directory.Exists(group);
+                    repo.TryDeleteEmptyDirectory(group);
+                    if (existed && !Directory.Exists(group))
+                    {
+                        Interlocked.Increment(ref removals);
+                    }
+                }
+            },
+            CancellationToken.None)).ToList();
+        try
+        {
+            for (var i = 0; i < 5000; i++)
+            {
+                var directory = Path.Combine(group, $"b4{i:x30}");
+                repo.CreateObjectDirectory(directory);
+                Assert.True(Directory.Exists(directory));
+                Directory.Delete(directory);
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await Task.WhenAll(removers);
+        }
+
+        Assert.True(removals > 0, "the group was never removed: the test raced nothing");
+    }
+
+    [Fact]
     public async Task Detects_corrupt_and_missing_chunks()
     {
         await using var repo = await CreateAsync();

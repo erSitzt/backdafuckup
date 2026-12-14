@@ -758,7 +758,7 @@ public sealed partial class LocalDirectoryRepository
                         Directory.Delete(directory, recursive: true);
                     }
 
-                    TryDeleteEmptyDirectory(vmDirectory);
+                    Repository.TryDeleteEmptyDirectory(vmDirectory);
                 }
                 catch (IOException)
                 {

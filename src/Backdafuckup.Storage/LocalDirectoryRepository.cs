@@ -61,6 +61,9 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
     private readonly ConcurrentDictionary<string, byte> _knownPrefixDirectories = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _gcMutex = new(1, 1);
     private readonly Lock _lateMarksLock = new();
+
+    /// <summary>Creating an object directory and deleting an empty group directory exclude each other.</summary>
+    private readonly Lock _groupDirectories = new();
     private readonly ObjectStoreBackend? _remote;
     private readonly RepositoryCipher? _cipher;
     private HashSet<ChunkId>? _lateMarks;
@@ -322,7 +325,7 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
         }
 
         var (vmDirectory, directory) = NewObjectDirectory(_restorePointsDirectory, restorePointId, vmId);
-        Directory.CreateDirectory(directory);
+        CreateObjectDirectory(directory);
         var writer = new Writer(this, restorePointId, vmDirectory, directory);
         if (!_activeWriters.TryAdd(restorePointId, writer))
         {
@@ -997,18 +1000,34 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
         return manifest;
     }
 
-    private static void TryDeleteEmptyDirectory(string directory)
+    /// <summary>
+    /// Creates an object's directory and its group directory. Not while a removal deletes the group as empty
+    /// (<see cref="TryDeleteEmptyDirectory"/>): it would go away between the two, and the object's directory with it.
+    /// </summary>
+    internal void CreateObjectDirectory(string directory)
     {
-        try
+        lock (_groupDirectories)
         {
-            if (Directory.Exists(directory) && !Directory.EnumerateFileSystemEntries(directory).Any())
-            {
-                Directory.Delete(directory);
-            }
+            Directory.CreateDirectory(directory);
         }
-        catch (IOException)
+    }
+
+    /// <summary>Deletes a group directory its last object left.</summary>
+    internal void TryDeleteEmptyDirectory(string directory)
+    {
+        lock (_groupDirectories)
         {
-            // A concurrent backup just created something inside.
+            try
+            {
+                if (Directory.Exists(directory) && !Directory.EnumerateFileSystemEntries(directory).Any())
+                {
+                    Directory.Delete(directory);
+                }
+            }
+            catch (IOException)
+            {
+                // Something else holds it open or put a file inside.
+            }
         }
     }
 
