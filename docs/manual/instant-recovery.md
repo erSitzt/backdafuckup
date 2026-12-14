@@ -24,6 +24,9 @@ You need:
   itself is never changed.
 - The restore points it runs from are kept until the instant recovery ends.
 - A VM runs on the platform it was backed up from. A computer runs on any of them.
+- The VM starts with the [UEFI variables](glossary.md#uefi-variables) of its restore point, if it holds them, as after
+  a restore. A vTPM does not keep its contents (see [Limits](#limits)). Without UEFI variables of its own, Secure Boot
+  may go off (see [Secure Boot, UEFI variables and vTPM](restore-vm.md#secure-boot-uefi-variables-and-vtpm)).
 
 On Hyper-V there is no NFS. The [host agent](hyper-v.md#host-agents) of the host you choose reads the restore point's
 disks from the backup server, over the connection it already has, and presents them to its own host as iSCSI disks on
@@ -178,12 +181,14 @@ is left on its datastore.
 ## Limits
 
 - vSphere: one host per instant recovery (**Migrate** can change the host). Encrypted disks are refused. A virtual TPM
-  is not carried over: Windows boots, but BitLocker with a TPM protector asks for its recovery key. Disks left out of
-  the backup start empty; physical raw device mappings are not in backups.
-- XCP-ng: one host per instant recovery; disks up to 2040 GiB.
+  is not carried over: Windows boots, but BitLocker with a TPM protector asks for its recovery key. The VM home is not
+  encrypted, so the saved UEFI variables of an encrypted VM home are not used: the VM starts with the ESXi defaults.
+  Disks left out of the backup start empty; physical raw device mappings are not in backups.
+- XCP-ng: one host per instant recovery; disks up to 2040 GiB. The contents of a vTPM are not in the backup.
 - Hyper-V: one host per instant recovery. The VM runs from pass-through disks: it takes no checkpoints, so it is not
   backed up, and it cannot be moved to another node of the cluster, until it is migrated. Do not restart the host while
-  an instant recovery runs on it: Windows can number the disks differently afterwards.
+  an instant recovery runs on it: Windows can number the disks differently afterwards. A vTPM comes back new and
+  empty: BitLocker with a TPM protector asks for its recovery key.
 - How many instant recoveries run at the same time, and how many VMs one may have, is set in the
   [configuration reference](configuration.md).
 

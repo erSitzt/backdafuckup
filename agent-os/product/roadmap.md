@@ -112,8 +112,9 @@
     one host at once
   - Computers restored as Hyper-V VMs (P2V): the VM definitions are checked on a host (generation 2 from UEFI,
     generation 1 from BIOS); a BIOS computer's backup restored and booted (runbook Y11)
-  - Still open: a UEFI computer restored and booted as generation 2; a start that fails after a complete restore
-    should be a warning, not a failed restore
+  - Still open: a UEFI computer restored and booted as generation 2
+  - Done 2026-12-14: a start that fails after a complete restore is a warning, not a failed restore (vSphere, XCP-ng
+    and Hyper-V; the VM and its disks stay)
 - **UEFI variables and vTPM in VM restores (in progress since 2026-12-14, user request):** a restored Windows VM whose
   boot manager is signed by the Windows UEFI CA 2023 did not boot, because the restore created a fresh NVRAM without
   that CA in the Secure Boot db; the vTPM and the VM-home encryption were lost too
@@ -121,6 +122,12 @@
     state file (Hyper-V); encrypted VMs with a vTPM come back with their original key material where the key provider
     still has the key, otherwise with a new vTPM and a warning; with no usable NVRAM and a boot manager signed by the
     2023 CA, the restore turns Secure Boot off and explains how to add the CA
+  - Code done 2026-12-14 (tasks 3–8): the firmware state in the VM metadata; vSphere `.nvram` capture and write-back,
+    encrypted VM homes with their original key (path 1) or a new empty vTPM (path 2), instant recovery with the saved
+    UEFI variables; XCP-ng keeps `VM.NVRAM` in the exported metadata; Hyper-V guest state files with the vTPM imported
+    on hosts that hold its guardian; the Secure Boot fallback on all platforms and for computers to VMs; restore point
+    details, wizard hints and the manual (en and de) with the steps to turn Secure Boot on again
+  - Still open: live tests (runbook Q), then deploy
 - **Storage snapshots for vSphere and Hyper-V:**
   - vSphere (in progress, spec `2026-11-18-1713-storage-snapshot-backup`): the snapshot LUN is mounted on an ESXi host as a resignatured datastore and read through the HotAdd proxy; opt-in, our own VMFS6 reader reads it directly on the proxy
   - Hyper-V: the array's VSS hardware provider plus transportable shadow copies

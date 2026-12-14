@@ -243,4 +243,10 @@ storage. Only the parts of a disk that hold data are sent; empty regions are nei
 names the target host and how much is sent. If a host rejects the upload, the
 [configuration reference](configuration.md) has a setting that sends every byte of the disk instead.
 
+A VM's [UEFI variables](glossary.md#uefi-variables) are part of its configuration in every restore point, and a restore
+or instant recovery brings them back. The contents of a vTPM are not backed up. A VM without UEFI variables of its own,
+such as a computer restored as a VM, starts with the pool's UEFI certificates; if their db lacks the certificate its
+boot manager needs, Secure Boot goes off with a warning (see
+[Secure Boot, UEFI variables and vTPM](restore-vm.md#secure-boot-uefi-variables-and-vtpm)).
+
 How to restore a VM: [Restore an entire VM](restore-vm.md) and [Instant recovery](instant-recovery.md).

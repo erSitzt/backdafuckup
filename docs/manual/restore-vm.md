@@ -201,7 +201,8 @@ With the role on an object group, restore the computer's files instead ([Files a
 16. Select **Restore**.
 
 What the VM gets:
-- The computer's firmware (UEFI or BIOS) and Secure Boot if it had it.
+- The computer's firmware (UEFI or BIOS) and Secure Boot if it had it, unless its boot manager needs a certificate that
+  the target's default keys lack (see [Secure Boot, UEFI variables and vTPM](#secure-boot-uefi-variables-and-vtpm)).
 - New MAC addresses. Its network adapters start without traffic unless you connected them: on vSphere they are
   disconnected (connect them in vCenter); on XCP-ng they pass no traffic until you set their locking mode to network
   default in Xen Orchestra; on Hyper-V they start without a switch (connect them in Hyper-V Manager).
@@ -267,16 +268,115 @@ The wizard warns when the restore point lacks the disk the VM boots from: the re
 when a restore to the original location replaces the VM: the data of the disks not in the restore point is then only on
 the replaced VM, until you delete it.
 
+## Secure Boot, UEFI variables and vTPM
+
+A UEFI VM keeps its [UEFI variables](glossary.md#uefi-variables): the Secure Boot keys and the boot entries. A
+[vTPM](glossary.md#vtpm) holds keys of the guest, such as those of BitLocker and Windows Hello. A backup saves them as
+far as the platform allows, with the VM's configuration in the repository (encrypted when the repository is). A restore
+writes them back before the VM's first start, so that it boots as the original did. The restore wizard and instant
+recovery show under the VM's name what the restore point holds: **UEFI variables: saved** or **not saved**, and
+**vTPM: yes** with the key provider.
+
+What a backup saves and a restore brings back:
+- **vSphere:** the VM's NVRAM file with its UEFI variables. A vTPM needs an encrypted VM home; its NVRAM file is saved
+  as the host stores it, encrypted, together with the VM's wrapped key.
+  - A restore brings an encrypted VM home back with its original key, if the [key provider](glossary.md#key-provider)
+    still has that key. The UEFI variables come back, and the vTPM keeps its contents.
+  - Otherwise the VM gets a new, empty vTPM, its VM home encrypted by the original key provider, or by the default one
+    if vCenter no longer lists it. It starts with fresh UEFI variables, the ESXi defaults.
+  - The disks are restored unencrypted either way.
+  - Both ways need privileges of their own (see [VMs with a vTPM](permissions.md#vms-with-a-vtpm)). Without them the
+    restore takes the next way it can, down to no vTPM at all, and says so in the session log.
+- **XCP-ng:** the UEFI variables are part of the VM's configuration, which every backup saves, older restore points
+  too. A restore brings them back. The contents of a vTPM are not backed up; the restore warns.
+- **Hyper-V:** the [guest state file](glossary.md#guest-state-file) of the recovery checkpoint, which holds the UEFI
+  variables and the vTPM. For a VM with a vTPM the backup also keeps the checkpoint's configuration.
+  - A restore brings the UEFI variables back.
+  - The vTPM keeps its contents on a host that holds the original's key protector guardian: the host the VM ran on, or
+    hosts that share its guardian certificates. Such a VM starts only on those hosts; in a cluster, a failover or a
+    live migration needs the guardian on every node.
+  - On other hosts the VM gets a new key protector and a new, empty vTPM, with a warning.
+
+Restore points from before the UEFI variables were saved hold none (except on XCP-ng), and neither do computers. The VM
+then starts with the platform's default keys and boot entries; Windows and Linux boot through their fallback boot
+loader.
+
+> [!IMPORTANT]
+> When the contents of a vTPM do not come back, BitLocker may ask for its recovery key at the first start. Have the
+> recovery key at hand. Keys bound to the TPM, such as Windows Hello PINs and certificates, must be set up again.
+
+### Secure Boot turned off by the restore
+
+Windows replaces its boot manager with one signed by the Windows UEFI CA 2023, and adds that certificate to the Secure
+Boot database (db) among the VM's UEFI variables. A VM restored without its own UEFI variables starts with the
+platform's default keys. If they lack the certificate, the VM does not start with Secure Boot on.
+
+So when a restore cannot give the VM its own UEFI variables, it reads the boot manager from the restore point's EFI
+system partition. If that is signed by the Windows UEFI CA 2023 and the target's default keys lack the certificate, the
+VM is created with Secure Boot off, and the session log warns and says why. The default keys are:
+- vSphere: those of a new ESXi VM, which are always taken to lack it;
+- XCP-ng: the pool's UEFI certificates (its custom ones, if set), when their db lacks it;
+- Hyper-V: the Secure Boot template of hosts older than Windows Server 2025 (build 26100). The templates of Windows
+  Server 2025 hold it, so Secure Boot stays on there.
+
+This applies to restores, to instant recovery and to computers restored as VMs. If the EFI system partition cannot be
+read, Secure Boot stays as backed up, and the log says so. A quick rollback keeps the VM's own UEFI variables.
+
+### Turn Secure Boot on again
+
+Add the certificate to the VM's db from inside Windows, then turn Secure Boot on. You need an administrator account in
+the guest.
+
+1. Shut down the VM. If Secure Boot is still on, turn it off: on vSphere in the VM's settings under VM Options → Boot
+   Options; on Hyper-V with `Set-VMFirmware -VMName <name> -EnableSecureBoot Off`; on XCP-ng with
+   `xe vm-param-set uuid=<VM uuid> platform:secureboot=false`.
+2. Start the VM and sign in to Windows as an administrator.
+3. Append the signed db update that Windows ships, `C:\Windows\System32\SecureBootUpdates\dbupdate2024.bin`, to the
+   db. It is signed with the Microsoft KEK CA 2011, which the default keys hold. Run this in a PowerShell as
+   administrator; it says whether the firmware took the update:
+
+   ```powershell
+   $file = "$env:SystemRoot\System32\SecureBootUpdates\dbupdate2024.bin"
+   Add-Type -Namespace Uefi -Name Native -MemberDefinition @'
+   [DllImport("ntdll.dll")]
+   public static extern int RtlAdjustPrivilege(int privilege, bool enable, bool currentThread, out bool wasEnabled);
+   [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+   public static extern bool SetFirmwareEnvironmentVariableExW(
+       string name, string guid, byte[] value, int size, int attributes);
+   '@
+   # SeSystemEnvironmentPrivilege (22) allows writing UEFI variables.
+   $enabled = $false
+   $status = [Uefi.Native]::RtlAdjustPrivilege(22, $true, $false, [ref]$enabled)
+   if ($status -ne 0) { throw ("SeSystemEnvironmentPrivilege: NTSTATUS 0x{0:X8}" -f $status) }
+   $update = [IO.File]::ReadAllBytes($file)
+   # 0x67: non-volatile, boot service and runtime access, time-based authenticated write, append.
+   $ok = [Uefi.Native]::SetFirmwareEnvironmentVariableExW(
+       'db', '{d719b2cb-3d3a-4596-a3bc-dad00e67656f}', $update, $update.Length, 0x67)
+   $err = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+   if ($ok) { 'The certificate was appended to the db.' } else { throw "Writing the db failed: Win32 error $err" }
+   ```
+
+   Do not use `DBUpdate1P2023.bin` from the same folder: it is signed with the KEK CA 2023, which older default keys
+   lack. The scheduled task `\Microsoft\Windows\PI\Secure-Boot-Update` does not do this while Secure Boot is off.
+4. Shut down the VM, turn Secure Boot on again and start it. Windows starts with its 2023 boot manager.
+
+Instead, you can restore the VM again where the default keys hold the certificate: into an XCP-ng pool whose
+administrator installed current certificates with `secureboot-certs install`, or onto a Hyper-V host with Windows
+Server 2025. The restore then leaves Secure Boot on.
+
 ## What a Hyper-V restore leaves out
 
 These are not restored on Hyper-V:
 - pass-through disks (they are not in the backup; the log names them);
-- the contents of a virtual TPM: a guest whose BitLocker keys are in the TPM asks for its recovery key;
+- the contents of a vTPM on a host without the original's key protector guardian, and on every host from restore
+  points from before the guest state was saved (see
+  [Secure Boot, UEFI variables and vTPM](#secure-boot-uefi-variables-and-vtpm));
 - DVD drives, Fibre Channel adapters and devices assigned to the VM;
 - the VM's own checkpoints, its automatic start and stop actions and its integration service settings.
 
-The restored VM gets the backed-up generation, Secure Boot template, processor count, memory (with dynamic memory and its
-bounds), disks on their controllers, network adapters with their VLAN and the boot order with the first disk first.
+The restored VM gets the backed-up generation, Secure Boot template, UEFI variables, processor count, memory (with
+dynamic memory and its bounds), disks on their controllers, network adapters with their VLAN and the boot order with
+the first disk first.
 
 The network adapters keep the device ids the guest knows them by, so the guest keeps their settings, such as a static IP
 address. Restore points from before this was backed up do not have them: the guest then finds new adapters and starts
@@ -287,8 +387,12 @@ has the original's static IP address too.
 
 These are not restored on vSphere:
 - tags and custom attributes, and storage policies;
-- the NVRAM with the UEFI boot entries (Windows and Linux boot through their fallback boot loader);
-- the contents of a virtual TPM;
+- the UEFI variables of restore points from before they were saved, and of an encrypted VM home whose key the key
+  provider no longer has: the VM starts with the ESXi defaults, and Windows and Linux boot through their fallback boot
+  loader;
+- the contents of a vTPM whose key the key provider no longer has, and the vTPM itself in restore points from before
+  the UEFI variables were saved (see [Secure Boot, UEFI variables and vTPM](#secure-boot-uefi-variables-and-vtpm));
+- the encryption of the disks: they are restored unencrypted;
 - CD-ROM, USB and serial devices.
 
 The disks get new UUIDs. An `/etc/fstab` that names a disk by `/dev/disk/by-id/scsi-36000c29…` must be adjusted; one
@@ -299,3 +403,6 @@ that names file systems by their UUID works.
 The session page shows the progress and the log; you find the session later under **History**, as a VM restore. A VM
 restored to a new location is an ordinary VM: add it to a backup job if you keep it (see
 [Create a backup job](backup-jobs.md#create-a-backup-job)).
+
+If the host refuses to start the restored VM, for example for lack of memory, the session ends with a warning that
+names the host's reason; the VM and its disks are complete, so start it yourself once the cause is fixed.

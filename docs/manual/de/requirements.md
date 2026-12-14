@@ -2,7 +2,7 @@
 audience: [administrator]
 group: reference
 order: 10
-translated-from: 97d7a4c8dd06
+translated-from: 319e8a108ca6
 ---
 # Voraussetzungen und Netzwerk-Ports
 
@@ -130,7 +130,7 @@ keinen offenen Port braucht.
 | Von → nach | Port | Wofür |
 |---|---|---|
 | Backup-Server → vCenter | TCP 443 (HTTPS) | Die vSphere-API. |
-| Backup-Server → ESXi-Hosts | TCP 443 (HTTPS) | Nur für die Installation des Agenten über VMware Tools. |
+| Backup-Server → ESXi-Hosts | TCP 443 (HTTPS) | Die UEFI-Variablen der VMs; der Agent über VMware Tools. |
 | Backup-Proxy → Backup-Server | TCP 9555 (HTTPS, WebSockets) | Die Datenträgerdaten. Nur ausgehend. |
 
 ### Hyper-V-Hosts {#hyper-v-hosts}

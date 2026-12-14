@@ -2,7 +2,7 @@
 audience: [everyone]
 group: reference
 order: 100
-translated-from: 7384598fb1dc
+translated-from: 59d3c78900c9
 ---
 # Glossar
 
@@ -92,6 +92,14 @@ Ein Verzeichnis eines Scale-out-Repositorys, auf einem eigenen Volume des Backup
 Jobs schreiben in das Scale-out-Repository, und es entscheidet, auf welchem Extent jede Kette liegt. Siehe
 [Scale-out-Repositories](scale-out.md).
 
+## Gastzustandsdatei {#guest-state-file}
+
+Die Datei, in der Hyper-V die UEFI-Variablen und den vTPM einer VM aufbewahrt (`.vmgs`).
+
+backdafuckup sichert sie aus dem Recovery-Checkpoint, damit ein Restore der VM ihre Secure-Boot-Schlüssel und
+Booteinträge zurückgibt. Siehe
+[Secure Boot, UEFI-Variablen und vTPM](restore-vm.md#secure-boot-uefi-variables-and-vtpm).
+
 ## HotAdd {#hotadd}
 
 Die Art, wie ein vSphere-Backup-Proxy die Datenträger einer VM liest und schreibt: Der Datenträger wird an die Proxy-VM
@@ -127,6 +135,15 @@ etwas kopiert ist.
 
 Der Backup-Server stellt die Datenträger per NFS bereit und hält die Schreibzugriffe der VM getrennt; **Migrate**
 verschiebt die VM im laufenden Betrieb auf den Produktionsspeicher. Siehe [Instant Recovery](instant-recovery.md).
+
+## Key Provider {#key-provider}
+
+Die Quelle der Schlüssel, mit denen vCenter VMs verschlüsselt: ein Key-Management-Server (KMS) oder der eigene native
+Key Provider des vCenters.
+
+Ein vTPM braucht ein verschlüsseltes VM-Verzeichnis. Ein Restore bringt den vTPM nur mit seinem Inhalt zurück, solange
+der Key Provider den Schlüssel der VM noch hat. Siehe
+[Secure Boot, UEFI-Variablen und vTPM](restore-vm.md#secure-boot-uefi-variables-and-vtpm).
 
 ## Schlüsselbund {#key-ring}
 
@@ -282,6 +299,16 @@ der VM-Snapshot entsteht, und verbucht ihn als Backup.
 Seine Restore-Points sind die Basis für Log-Backups und für das Bereitstellen von den **SQL Server**-Seiten aus; andere
 VMs nutzen [VSS](#vss). Siehe [Gast-Agenten](guest-agents.md).
 
+## UEFI-Variablen {#uefi-variables}
+
+Was die Firmware einer UEFI-VM zwischen den Starts aufbewahrt: die Secure-Boot-Schlüssel (PK, KEK, db, dbx) und die
+Booteinträge.
+
+vSphere hält sie in der NVRAM-Datei der VM, XCP-ng in der Konfiguration der VM, Hyper-V in der
+[Gastzustandsdatei](#guest-state-file). backdafuckup sichert sie mit dem Restore-Point und schreibt sie vor dem ersten
+Start der wiederhergestellten VM zurück. Siehe
+[Secure Boot, UEFI-Variablen und vTPM](restore-vm.md#secure-boot-uefi-variables-and-vtpm).
+
 ## VolumeSnapshotClass {#volumesnapshotclass}
 
 Das Kubernetes-Objekt, das einem CSI-Treiber sagt, wie er Volume-Snapshots macht. backdafuckup sichert einen PVC nur
@@ -296,6 +323,14 @@ zu schreiben und neue Schreibzugriffe zurückzuhalten, während ein Snapshot ent
 
 Der Gast-Agent nutzt ihn für anwendungskonsistente VM-Backups und für Computer-Backups. Siehe
 [Gast-Agenten](guest-agents.md).
+
+## vTPM {#vtpm}
+
+Ein virtuelles Trusted Platform Module: Es hält Schlüssel des Gasts, etwa die von BitLocker und Windows Hello.
+
+Ein Restore bringt seinen Inhalt nur zurück, wo die Plattform den Schlüssel noch hat, der ihn schützt; sonst bekommt die
+VM einen neuen, leeren vTPM, und BitLocker fragt unter Umständen nach seinem Wiederherstellungsschlüssel. Siehe
+[Secure Boot, UEFI-Variablen und vTPM](restore-vm.md#secure-boot-uefi-variables-and-vtpm).
 
 ## WORM {#worm}
 

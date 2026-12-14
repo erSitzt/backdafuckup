@@ -78,7 +78,8 @@ The pictures show a demo instance with made-up data; `scripts/screenshots.sh` ma
 **Restore**
 - **Entire VMs:** to the original or a new location. **Quick rollback** (vSphere and Hyper-V) writes back only what
   changed since the restore point. **Instant recovery** (XCP-ng, vSphere and Hyper-V) runs a VM straight from the
-  backup within minutes, then moves it to production storage while it runs.
+  backup within minutes, then moves it to production storage while it runs. Restored VMs keep their UEFI variables
+  (Secure Boot keys, boot entries), on vSphere and Hyper-V also their vTPM's contents where its key is still there.
 - **Files and folders:** as a download, back into the VM through the agent or over SSH, or onto an SMB share.
 - **SQL Server databases:** to any second, as a new database, over the original, published without copying, or
   exported as a `.bak` file.

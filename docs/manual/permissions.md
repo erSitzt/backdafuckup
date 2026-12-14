@@ -60,6 +60,29 @@ on the datacenters, folders, resource pools and datastores the backups use, incl
 The account is a vCenter single sign-on user, in the vCenter's single sign-on domain. A standalone ESXi host cannot be
 added.
 
+Backups of UEFI VMs read the VM's NVRAM file with its UEFI variables, and for an encrypted VM home also its
+configuration file, from the VM's ESXi host over HTTPS (TCP 443). Restores write them the same way. The datastore
+privileges above cover this.
+
+### VMs with a vTPM
+
+On vSphere a vTPM needs an encrypted VM home. To restore such a VM with its vTPM, the role needs these privileges as
+well, on the VM folders and the VMs the restores create:
+
+| Area | Privileges |
+|---|---|
+| Cryptographic operations | Register VM · Encrypt |
+| Virtual machine → Edit Inventory | Register |
+| Virtual machine → Change Configuration | Add or remove device |
+
+- **Register VM** brings the VM back with its original key, so that the vTPM keeps its contents. The restore checks it
+  on the VM folder first; without it, the VM gets a new vTPM as below.
+- **Encrypt** gives the VM a new, empty vTPM and encrypts its VM home when the original key cannot be used. Without it,
+  the restore warns and creates no vTPM; the VM stays unencrypted.
+
+The session log names a missing privilege by its id, such as `Cryptographer.RegisterVM` or `Cryptographer.Encrypt`.
+See [Secure Boot, UEFI variables and vTPM](restore-vm.md#secure-boot-uefi-variables-and-vtpm).
+
 ### Managed proxy VMs
 
 For [managed proxy VMs](vsphere.md#managed-proxy-vms), the role needs these privileges as well, on the VM folder,

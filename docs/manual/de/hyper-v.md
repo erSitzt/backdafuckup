@@ -2,7 +2,7 @@
 audience: [administrator]
 group: back-up
 order: 13
-translated-from: 7c5b8086e943
+translated-from: 309cbe40ef58
 ---
 # Microsoft Hyper-V
 
@@ -94,6 +94,9 @@ Server den Agent installieren.
 - Wenn ein Datenträger gewachsen ist oder sein Referenzpunkt fehlt, liest das nächste Backup die belegten Bereiche
   erneut, mit einer Warnung, die den Grund nennt.
 - Pass-through-Datenträger bleiben außen vor, mit einer Warnung: Hyper-V nimmt sie nicht in einen Checkpoint auf.
+- Bei einer VM der Generation 2 sichert der Job die [Gastzustandsdatei](glossary.md#guest-state-file) des Checkpoints
+  mit den UEFI-Variablen und dem vTPM, bei einer VM mit vTPM auch die Konfiguration des Checkpoints. Lassen sie sich
+  nicht lesen, warnt der Lauf; die Datenträger werden trotzdem gesichert.
 - Eine VM im Cluster wird auf dem Knoten gesichert, dem sie in dem Moment gehört. Nach einer Livemigration setzt das
   Backup mit den geänderten Blöcken fort.
 - Nach einem Absturz oder Neustart des Backup-Servers entfernt das Aufräumen einen Checkpoint, den ein unterbrochenes
@@ -123,7 +126,13 @@ Jede wiederhergestellte VM, auch eine neue, behält die Geräte-IDs ihrer Netzwe
 Einstellungen, etwa eine statische IP-Adresse (siehe
 [Was ein Hyper-V-Restore auslässt](restore-vm.md#what-a-hyper-v-restore-leaves-out)).
 
-Was ein Hyper-V-Restore auslässt, etwa den Inhalt eines virtuellen TPM, steht in
+Ein Restore schreibt die gesicherte Gastzustandsdatei vor dem ersten Start in die neue VM, sodass die UEFI-Variablen
+zurückkommen. Ein vTPM behält seinen Inhalt auf Hosts, die den Key-Protector-Guardian des Originals haben; anderswo
+bekommt die VM einen neuen, leeren vTPM, mit einer Warnung. Auf einem Host älter als Windows Server 2025 kann eine VM
+ohne eigene UEFI-Variablen mit Secure Boot aus angelegt werden. Siehe
+[Secure Boot, UEFI-Variablen und vTPM](restore-vm.md#secure-boot-uefi-variables-and-vtpm).
+
+Was ein Hyper-V-Restore auslässt, etwa Pass-through-Datenträger, steht in
 [Eine ganze VM wiederherstellen](restore-vm.md#what-a-hyper-v-restore-leaves-out).
 
 Wie Sie wiederherstellen: [Eine ganze VM wiederherstellen](restore-vm.md),

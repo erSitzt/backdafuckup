@@ -89,6 +89,9 @@ Windows Server 2016 does not have: let the server install the agent on such host
 - When a disk grew or its reference point is gone, the next backup reads the allocated areas again, with a warning that
   names the reason.
 - Pass-through disks are left out, with a warning: Hyper-V does not take them into a checkpoint.
+- For a generation 2 VM, the job saves the checkpoint's [guest state file](glossary.md#guest-state-file) with the UEFI
+  variables and the vTPM, and for a VM with a vTPM also the checkpoint's configuration. If they cannot be read, the run
+  warns; the disks are backed up all the same.
 - A clustered VM is backed up on the node that owns it at that moment. After a live migration, the backup continues with
   the changed blocks.
 - After a crash or restart of the backup server, the cleanup removes a checkpoint an interrupted backup left behind
@@ -116,7 +119,12 @@ what it created and gives the original its name back.
 Every restored VM, a new one too, keeps the device ids of its network adapters, so the guest keeps their settings, such
 as a static IP address (see [What a Hyper-V restore leaves out](restore-vm.md#what-a-hyper-v-restore-leaves-out)).
 
-What a Hyper-V restore leaves out, such as the contents of a virtual TPM, is listed in
+A restore writes the backed-up guest state file into the new VM before its first start, so the UEFI variables come
+back. A vTPM keeps its contents on hosts that hold the original's key protector guardian; elsewhere the VM gets a new,
+empty vTPM, with a warning. On a host older than Windows Server 2025, a VM without UEFI variables of its own may get
+Secure Boot off. See [Secure Boot, UEFI variables and vTPM](restore-vm.md#secure-boot-uefi-variables-and-vtpm).
+
+What a Hyper-V restore leaves out, such as pass-through disks, is listed in
 [Restore an entire VM](restore-vm.md#what-a-hyper-v-restore-leaves-out).
 
 How to restore: [Restore an entire VM](restore-vm.md),

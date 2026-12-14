@@ -2,7 +2,7 @@
 audience: [administrator]
 group: back-up
 order: 12
-translated-from: 5b51cdbf8885
+translated-from: 43fb2de3c670
 ---
 # VMware vSphere
 
@@ -43,8 +43,9 @@ Sie brauchen die Rolle Administrator und:
 9. Wählen Sie **Connect and add**.
 
 backdafuckup übernimmt die Zertifikate der ESXi-Hosts vom vCenter. Es verwendet sie, um den Agenten über die VMware
-Tools in Gäste zu kopieren und um Datenträger und Seed verwalteter Proxy-VMs hochzuladen. Klappen Sie das vCenter unter **Sources → Virtualization** auf, um jedes vertrauenswürdige
-Zertifikat zu sehen.
+Tools in Gäste zu kopieren, um die UEFI-Variablen von VMs zu lesen und zu schreiben und um Datenträger und Seed
+verwalteter Proxy-VMs hochzuladen. Klappen Sie das vCenter unter **Sources → Virtualization** auf, um jedes
+vertrauenswürdige Zertifikat zu sehen.
 
 **Rescan** und **Remove** funktionieren wie bei einem Pool: siehe [Einen Pool neu scannen](xcp-ng-pools.md#rescan-a-pool)
 und [Einen Pool entfernen](xcp-ng-pools.md#remove-a-pool).
@@ -182,6 +183,10 @@ sind: Schalten Sie sie ab und warten Sie auf die Bereinigung, oder entfernen Sie
   Server auf Port 445 erreicht, installiert der Job den Agenten über die VMware Tools: Die Dateien gehen über den
   ESXi-Host der VM. Bei eingeschalteter Benutzerkontensteuerung verwenden Sie das integrierte Administratorkonto oder ein
   Domänenkonto in der lokalen Gruppe Administratoren.
+- Bei einer UEFI-VM sichert der Job ihre NVRAM-Datei mit den [UEFI-Variablen](glossary.md#uefi-variables), gelesen
+  über HTTPS vom ESXi-Host der VM. Die NVRAM-Datei eines verschlüsselten VM-Verzeichnisses, das ein vTPM braucht, wird
+  so gesichert, wie der Host sie speichert, zusammen mit dem gekapselten Schlüssel der VM. Lässt sich die Datei nicht
+  lesen, warnt der Lauf; die Datenträger werden trotzdem gesichert.
 - Nach einem Absturz des Backup-Servers entfernt die Bereinigung übrig gebliebene Backup-Snapshots und Datenträger, die
   noch an einem Proxy hängen.
 
@@ -195,3 +200,7 @@ VMs auf VMFS6-Datastores eines HPE Alletra MP lassen sich auch aus Array-Snapsho
 Restores schreiben die Datenträger ebenfalls über einen Backup-Proxy oder eine verwaltete Proxy-VM. Wie Sie wiederherstellen:
 [Eine ganze VM wiederherstellen](restore-vm.md), [Instant Recovery](instant-recovery.md) und
 [Dateien und Ordner](file-restore.md).
+
+Ein Restore schreibt die UEFI-Variablen vor dem ersten Start der VM zurück. Eine VM mit vTPM kommt mit ihrem
+ursprünglichen Schlüssel zurück, wo der Key Provider ihn noch hat, sonst mit einem neuen, leeren vTPM; siehe
+[Secure Boot, UEFI-Variablen und vTPM](restore-vm.md#secure-boot-uefi-variables-and-vtpm).

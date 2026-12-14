@@ -2,7 +2,7 @@
 audience: [administrator]
 group: reference
 order: 30
-translated-from: 2f4b6d0f0093
+translated-from: 1109c935361a
 ---
 # Konten und Berechtigungen
 
@@ -62,6 +62,29 @@ Backup-Proxy-VMs eingeschlossen.
 
 Das Konto ist ein Single-Sign-on-Benutzer des vCenters, in dessen Single-Sign-on-Domain. Ein einzelner ESXi-Host kann
 nicht hinzugefügt werden.
+
+Backups von UEFI-VMs lesen die NVRAM-Datei der VM mit ihren UEFI-Variablen, bei einem verschlüsselten VM-Verzeichnis
+auch ihre Konfigurationsdatei, über HTTPS (TCP 443) vom ESXi-Host der VM. Restores schreiben sie auf demselben Weg. Die
+Datastore-Rechte oben decken das ab.
+
+### VMs mit vTPM {#vms-with-a-vtpm}
+
+Unter vSphere braucht ein vTPM ein verschlüsseltes VM-Verzeichnis. Um eine solche VM mit ihrem vTPM wiederherzustellen,
+braucht die Rolle zusätzlich diese Rechte, auf den VM-Ordnern und den VMs, die die Restores anlegen:
+
+| Bereich | Rechte |
+|---|---|
+| Cryptographic operations | Register VM · Encrypt |
+| Virtual machine → Edit Inventory | Register |
+| Virtual machine → Change Configuration | Add or remove device |
+
+- **Register VM** bringt die VM mit ihrem ursprünglichen Schlüssel zurück, sodass der vTPM seinen Inhalt behält. Der
+  Restore prüft das Recht zuerst auf dem VM-Ordner; ohne es bekommt die VM einen neuen vTPM wie unten.
+- **Encrypt** gibt der VM einen neuen, leeren vTPM und verschlüsselt ihr VM-Verzeichnis, wenn der ursprüngliche
+  Schlüssel nicht nutzbar ist. Ohne das Recht warnt der Restore und legt keinen vTPM an; die VM bleibt unverschlüsselt.
+
+Das Session-Log nennt ein fehlendes Recht mit seiner ID, etwa `Cryptographer.RegisterVM` oder `Cryptographer.Encrypt`.
+Siehe [Secure Boot, UEFI-Variablen und vTPM](restore-vm.md#secure-boot-uefi-variables-and-vtpm).
 
 ### Verwaltete Proxy-VMs {#managed-proxy-vms}
 

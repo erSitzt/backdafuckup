@@ -128,7 +128,7 @@ The tables list each connection from the side that opens it. "Outbound only" mea
 | From → to | Port | Used for |
 |---|---|---|
 | Backup server → vCenter | TCP 443 (HTTPS) | The vSphere API. |
-| Backup server → ESXi hosts | TCP 443 (HTTPS) | Only for installing the agent through VMware Tools. |
+| Backup server → ESXi hosts | TCP 443 (HTTPS) | The UEFI variables of VMs; the agent through VMware Tools. |
 | Backup proxy → backup server | TCP 9555 (HTTPS, WebSockets) | The disk data. Outbound only. |
 
 ### Hyper-V hosts

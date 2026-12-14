@@ -2,7 +2,7 @@
 audience: [restore-operator]
 group: restore
 order: 30
-translated-from: b4893efb5e67
+translated-from: 36d2e994e66a
 ---
 # Instant Recovery
 
@@ -26,6 +26,10 @@ Sie brauchen:
   Backup selbst wird nie verändert.
 - Die Restore-Points, aus denen sie läuft, bleiben erhalten, bis die Instant Recovery endet.
 - Eine VM läuft auf der Plattform, von der sie gesichert wurde. Ein Computer läuft auf jeder davon.
+- Die VM startet mit den [UEFI-Variablen](glossary.md#uefi-variables) ihres Restore-Points, wenn er sie enthält, wie
+  nach einem Restore. Ein vTPM behält seinen Inhalt nicht (siehe [Grenzen](#limits)). Ohne eigene UEFI-Variablen kann
+  Secure Boot ausgeschaltet werden (siehe
+  [Secure Boot, UEFI-Variablen und vTPM](restore-vm.md#secure-boot-uefi-variables-and-vtpm)).
 
 Unter Hyper-V gibt es kein NFS. Der [Host-Agent](hyper-v.md#host-agents) des gewählten Hosts liest die Datenträger des
 Restore-Points über seine bestehende Verbindung vom Backup-Server und stellt sie seinem eigenen Host als iSCSI-Datenträger
@@ -193,13 +197,16 @@ endet, sobald keine VM mehr auf ihrem Datastore liegt.
 
 - vSphere: ein Host pro Instant Recovery (**Migrate** kann den Host wechseln). Verschlüsselte Datenträger werden
   abgelehnt. Ein virtuelles TPM wird nicht übernommen: Windows bootet, aber BitLocker mit einer TPM-Schutzvorrichtung
-  fragt nach seinem Wiederherstellungsschlüssel. Datenträger, die im Backup ausgelassen wurden, starten leer; physische
-  Raw Device Mappings sind nicht in Backups enthalten.
-- XCP-ng: ein Host pro Instant Recovery; Datenträger bis 2040 GiB.
+  fragt nach seinem Wiederherstellungsschlüssel. Das VM-Verzeichnis ist nicht verschlüsselt, daher werden die
+  gesicherten UEFI-Variablen eines verschlüsselten VM-Verzeichnisses nicht verwendet: Die VM startet mit den
+  ESXi-Standardwerten. Datenträger, die im Backup ausgelassen wurden, starten leer; physische Raw Device Mappings sind
+  nicht in Backups enthalten.
+- XCP-ng: ein Host pro Instant Recovery; Datenträger bis 2040 GiB. Der Inhalt eines vTPM ist nicht im Backup.
 - Hyper-V: ein Host pro Instant Recovery. Die VM läuft von Pass-through-Datenträgern: Sie nimmt keine Checkpoints, wird
   also nicht gesichert, und lässt sich nicht auf einen anderen Knoten des Clusters verschieben, bis sie migriert ist.
   Starten Sie den Host nicht neu, solange auf ihm eine Instant Recovery läuft: Windows kann die Datenträger danach anders
-  nummerieren.
+  nummerieren. Ein vTPM kommt neu und leer: BitLocker mit einer TPM-Schutzvorrichtung fragt nach seinem
+  Wiederherstellungsschlüssel.
 - Wie viele Instant Recoveries gleichzeitig laufen und wie viele VMs eine haben darf, wird in der Konfiguration
   eingestellt (siehe [Konfigurationsreferenz](configuration.md)).
 

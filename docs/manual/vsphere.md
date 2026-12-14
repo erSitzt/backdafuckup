@@ -39,7 +39,8 @@ You need the Administrator role, and:
 9. Select **Connect and add**.
 
 backdafuckup takes the certificates of the ESXi hosts from the vCenter. It uses them to copy the agent into guests
-through VMware Tools and to upload the disk and seed of managed proxy VMs. Expand the vCenter under **Sources → Virtualization** to see every trusted certificate.
+through VMware Tools, to read and write the UEFI variables of VMs, and to upload the disk and seed of managed proxy VMs.
+Expand the vCenter under **Sources → Virtualization** to see every trusted certificate.
 
 **Rescan** and **Remove** work as for a pool: see [Rescan a pool](xcp-ng-pools.md#rescan-a-pool) and
 [Remove a pool](xcp-ng-pools.md#remove-a-pool).
@@ -166,6 +167,9 @@ them first.
 - A job installs a missing agent with its Windows credentials over SMB. When the VM has no address the server reaches on
   port 445, the job installs the agent through VMware Tools: the files go through the VM's ESXi host. With User Account
   Control on, use the built-in Administrator account or a domain account in the local Administrators group.
+- For a UEFI VM, the job saves its NVRAM file with the [UEFI variables](glossary.md#uefi-variables), read from the VM's
+  ESXi host over HTTPS. The NVRAM file of an encrypted VM home, which a vTPM needs, is saved as the host stores it,
+  with the VM's wrapped key. If the file cannot be read, the run warns; the disks are backed up all the same.
 - After a crash of the backup server, the cleanup removes leftover backup snapshots and disks still attached to a proxy.
 
 The settings of a job are described in [Backup jobs](backup-jobs.md).
@@ -177,3 +181,7 @@ VMs on VMFS6 datastores of an HPE Alletra MP can also be read from array snapsho
 
 Restores write the disks through a backup proxy too, or through a managed proxy VM. How to restore: [Restore an entire VM](restore-vm.md),
 [Instant recovery](instant-recovery.md) and [Files and folders](file-restore.md).
+
+A restore writes the UEFI variables back before the VM's first start. A VM with a vTPM comes back with its original key
+where the key provider still has it, otherwise with a new, empty vTPM; see
+[Secure Boot, UEFI variables and vTPM](restore-vm.md#secure-boot-uefi-variables-and-vtpm).

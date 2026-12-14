@@ -87,6 +87,13 @@ One directory of a scale-out repository, on its own volume of the backup server 
 Jobs write into the scale-out repository, which decides on which extent each chain lives. See
 [Scale-out repositories](scale-out.md).
 
+## Guest state file
+
+The file in which Hyper-V keeps a VM's UEFI variables and its vTPM (`.vmgs`).
+
+backdafuckup saves it from the recovery checkpoint, so that a restore gives the VM its Secure Boot keys and boot entries
+back. See [Secure Boot, UEFI variables and vTPM](restore-vm.md#secure-boot-uefi-variables-and-vtpm).
+
 ## HotAdd
 
 The way a vSphere backup proxy reads and writes a VM's disks: the disk is attached to the proxy VM while it is read or
@@ -121,6 +128,14 @@ Running a VM, or a physical computer as a VM, straight from a restore point with
 
 The backup server serves the disks over NFS and keeps the VM's writes apart; **Migrate** moves the VM to production
 storage while it runs. See [Instant recovery](instant-recovery.md).
+
+## Key provider
+
+The source of the keys with which vCenter encrypts VMs: a key management server (KMS), or vCenter's own native key
+provider.
+
+A vTPM needs an encrypted VM home. A restore brings the vTPM back with its contents only while the key provider still
+has the VM's key. See [Secure Boot, UEFI variables and vTPM](restore-vm.md#secure-boot-uefi-variables-and-vtpm).
 
 ## Key ring
 
@@ -270,6 +285,15 @@ taken and records it as a backup.
 Its restore points are the base for log backups and for publishing from the **SQL Server** pages; other VMs use
 [VSS](#vss). See [Guest agents](guest-agents.md).
 
+## UEFI variables
+
+What the firmware of a UEFI VM keeps between starts: the Secure Boot keys (PK, KEK, db, dbx) and the boot entries.
+
+vSphere keeps them in the VM's NVRAM file, XCP-ng in the VM's configuration, Hyper-V in the
+[guest state file](#guest-state-file). backdafuckup saves them with the restore point and writes them back before the
+restored VM's first start. See
+[Secure Boot, UEFI variables and vTPM](restore-vm.md#secure-boot-uefi-variables-and-vtpm).
+
 ## VolumeSnapshotClass
 
 The Kubernetes object that tells a CSI driver how to take volume snapshots. backdafuckup backs up a PVC through a
@@ -284,6 +308,14 @@ and hold new writes while a snapshot is taken.
 
 The guest agent uses it for application-consistent VM backups and for computer backups. See
 [Guest agents](guest-agents.md).
+
+## vTPM
+
+A virtual Trusted Platform Module: it holds keys of the guest, such as those of BitLocker and Windows Hello.
+
+A restore brings its contents back only where the platform still has the key that protects them; otherwise the VM gets
+a new, empty vTPM, and BitLocker may ask for its recovery key. See
+[Secure Boot, UEFI variables and vTPM](restore-vm.md#secure-boot-uefi-variables-and-vtpm).
 
 ## WORM
 

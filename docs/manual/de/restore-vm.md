@@ -2,7 +2,7 @@
 audience: [restore-operator]
 group: restore
 order: 20
-translated-from: 8de502406091
+translated-from: dc9c4b452422
 ---
 # Eine ganze VM wiederherstellen
 
@@ -218,7 +218,9 @@ vCenter oder auf einen Hyper-V-Host Ihrer Wahl. Mit der Rolle auf einer Objektgr
 16. Wählen Sie **Restore**.
 
 Was die VM bekommt:
-- Die Firmware des Computers (UEFI oder BIOS) und Secure Boot, wenn er es hatte.
+- Die Firmware des Computers (UEFI oder BIOS) und Secure Boot, wenn er es hatte, außer sein Bootmanager braucht ein
+  Zertifikat, das den Standardschlüsseln des Ziels fehlt (siehe
+  [Secure Boot, UEFI-Variablen und vTPM](#secure-boot-uefi-variables-and-vtpm)).
 - Neue MAC-Adressen. Ihre Netzwerkadapter starten ohne Datenverkehr, außer Sie haben sie verbunden: Unter vSphere sind
   sie getrennt (verbinden Sie sie in vCenter); unter XCP-ng lassen sie keinen Verkehr durch, bis Sie ihren Locking Mode
   in Xen Orchestra auf network default stellen; unter Hyper-V starten sie ohne Switch (verbinden Sie sie im
@@ -292,19 +294,125 @@ Der Assistent warnt, wenn dem Restore-Point der Datenträger fehlt, von dem die 
 startet nicht. Er warnt auch, wenn ein Restore am ursprünglichen Ort die VM ersetzt: Die Daten der Datenträger, die
 nicht im Restore-Point sind, liegen dann nur noch auf der ersetzten VM, bis Sie sie löschen.
 
+## Secure Boot, UEFI-Variablen und vTPM {#secure-boot-uefi-variables-and-vtpm}
+
+Eine UEFI-VM bewahrt ihre [UEFI-Variablen](glossary.md#uefi-variables) auf: die Secure-Boot-Schlüssel und die
+Booteinträge. Ein [vTPM](glossary.md#vtpm) hält Schlüssel des Gasts, etwa die von BitLocker und Windows Hello. Ein
+Backup sichert sie, soweit die Plattform es zulässt, mit der Konfiguration der VM im Repository (verschlüsselt, wenn das
+Repository verschlüsselt ist). Ein Restore schreibt sie vor dem ersten Start der VM zurück, sodass sie so bootet wie das
+Original. Der Restore-Assistent und Instant Recovery zeigen unter dem Namen der VM, was der Restore-Point enthält:
+**UEFI variables: saved** oder **not saved** und **vTPM: yes** mit dem Key Provider.
+
+Was ein Backup sichert und ein Restore zurückbringt:
+- **vSphere:** die NVRAM-Datei der VM mit ihren UEFI-Variablen. Ein vTPM braucht ein verschlüsseltes VM-Verzeichnis;
+  dessen NVRAM-Datei wird so gesichert, wie der Host sie speichert, verschlüsselt, zusammen mit dem gekapselten
+  Schlüssel der VM.
+  - Ein Restore bringt ein verschlüsseltes VM-Verzeichnis mit seinem ursprünglichen Schlüssel zurück, wenn der
+    [Key Provider](glossary.md#key-provider) diesen Schlüssel noch hat. Die UEFI-Variablen kommen zurück, und der vTPM
+    behält seinen Inhalt.
+  - Sonst bekommt die VM einen neuen, leeren vTPM, ihr VM-Verzeichnis verschlüsselt vom ursprünglichen Key Provider
+    oder vom Standard-Key-Provider, wenn vCenter den ursprünglichen nicht mehr kennt. Sie startet mit neuen
+    UEFI-Variablen, den ESXi-Standardwerten.
+  - Die Datenträger werden in beiden Fällen unverschlüsselt wiederhergestellt.
+  - Beide Wege brauchen eigene Rechte (siehe [VMs mit vTPM](permissions.md#vms-with-a-vtpm)). Ohne sie nimmt der
+    Restore den nächsten möglichen Weg, bis hin zu gar keinem vTPM, und sagt das im Session-Log.
+- **XCP-ng:** Die UEFI-Variablen sind Teil der Konfiguration der VM, die jedes Backup sichert, auch in älteren
+  Restore-Points. Ein Restore bringt sie zurück. Der Inhalt eines vTPM wird nicht gesichert; der Restore warnt.
+- **Hyper-V:** die [Gastzustandsdatei](glossary.md#guest-state-file) des Recovery-Checkpoints, die die UEFI-Variablen
+  und den vTPM enthält. Bei einer VM mit vTPM sichert das Backup auch die Konfiguration des Checkpoints.
+  - Ein Restore bringt die UEFI-Variablen zurück.
+  - Der vTPM behält seinen Inhalt auf einem Host, der den Key-Protector-Guardian des Originals hat: dem Host, auf dem
+    die VM lief, oder Hosts, die dessen Guardian-Zertifikate teilen. Eine solche VM startet nur auf diesen Hosts; in
+    einem Cluster braucht ein Failover oder eine Livemigration den Guardian auf jedem Knoten.
+  - Auf anderen Hosts bekommt die VM einen neuen Key Protector und einen neuen, leeren vTPM, mit einer Warnung.
+
+Restore-Points von bevor die UEFI-Variablen gesichert wurden enthalten keine (außer unter XCP-ng), Computer ebenso
+wenig. Die VM startet dann mit den Standardschlüsseln und Booteinträgen der Plattform; Windows und Linux booten über
+ihren Fallback-Bootloader.
+
+> [!IMPORTANT]
+> Wenn der Inhalt eines vTPM nicht zurückkommt, fragt BitLocker beim ersten Start unter Umständen nach seinem
+> Wiederherstellungsschlüssel. Halten Sie ihn bereit. An das TPM gebundene Schlüssel, etwa PINs von Windows Hello und
+> Zertifikate, müssen neu eingerichtet werden.
+
+### Secure Boot vom Restore ausgeschaltet {#secure-boot-turned-off-by-the-restore}
+
+Windows ersetzt seinen Bootmanager durch einen, der von der Windows UEFI CA 2023 signiert ist, und trägt dieses
+Zertifikat in die Secure-Boot-Datenbank (db) unter den UEFI-Variablen der VM ein. Eine VM, die ohne eigene
+UEFI-Variablen wiederhergestellt wird, startet mit den Standardschlüsseln der Plattform. Fehlt ihnen das Zertifikat,
+startet die VM mit Secure Boot nicht.
+
+Kann ein Restore der VM ihre eigenen UEFI-Variablen nicht geben, liest er daher den Bootmanager von der
+EFI-Systempartition des Restore-Points. Ist er von der Windows UEFI CA 2023 signiert und fehlt den Standardschlüsseln
+des Ziels das Zertifikat, wird die VM mit Secure Boot aus angelegt, und das Session-Log warnt und nennt den Grund. Die
+Standardschlüssel sind:
+- vSphere: die einer neuen ESXi-VM, bei denen das Zertifikat immer als fehlend gilt;
+- XCP-ng: die UEFI-Zertifikate des Pools (seine eigenen, wenn gesetzt), wenn deren db es nicht enthält;
+- Hyper-V: die Secure-Boot-Vorlage von Hosts älter als Windows Server 2025 (Build 26100). Die Vorlagen von Windows
+  Server 2025 enthalten es, dort bleibt Secure Boot also an.
+
+Das gilt für Restores, für Instant Recovery und für Computer, die als VM wiederhergestellt werden. Lässt sich die
+EFI-Systempartition nicht lesen, bleibt Secure Boot wie gesichert, und das Log sagt das. Ein schnelles Zurücksetzen
+behält die eigenen UEFI-Variablen der VM.
+
+### Secure Boot wieder einschalten {#turn-secure-boot-on-again}
+
+Fügen Sie das Zertifikat aus Windows heraus zur db der VM hinzu und schalten Sie dann Secure Boot ein. Sie brauchen ein
+Administratorkonto im Gast.
+
+1. Fahren Sie die VM herunter. Ist Secure Boot noch an, schalten Sie es aus: unter vSphere in den Einstellungen der VM
+   unter VM Options → Boot Options; unter Hyper-V mit `Set-VMFirmware -VMName <name> -EnableSecureBoot Off`; unter
+   XCP-ng mit `xe vm-param-set uuid=<VM uuid> platform:secureboot=false`.
+2. Starten Sie die VM und melden Sie sich in Windows als Administrator an.
+3. Hängen Sie das signierte db-Update, das Windows mitbringt, `C:\Windows\System32\SecureBootUpdates\dbupdate2024.bin`,
+   an die db an. Es ist mit der Microsoft KEK CA 2011 signiert, die die Standardschlüssel enthalten. Führen Sie dies in
+   einer PowerShell als Administrator aus; es meldet, ob die Firmware das Update angenommen hat:
+
+   ```powershell
+   $file = "$env:SystemRoot\System32\SecureBootUpdates\dbupdate2024.bin"
+   Add-Type -Namespace Uefi -Name Native -MemberDefinition @'
+   [DllImport("ntdll.dll")]
+   public static extern int RtlAdjustPrivilege(int privilege, bool enable, bool currentThread, out bool wasEnabled);
+   [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+   public static extern bool SetFirmwareEnvironmentVariableExW(
+       string name, string guid, byte[] value, int size, int attributes);
+   '@
+   # SeSystemEnvironmentPrivilege (22) allows writing UEFI variables.
+   $enabled = $false
+   $status = [Uefi.Native]::RtlAdjustPrivilege(22, $true, $false, [ref]$enabled)
+   if ($status -ne 0) { throw ("SeSystemEnvironmentPrivilege: NTSTATUS 0x{0:X8}" -f $status) }
+   $update = [IO.File]::ReadAllBytes($file)
+   # 0x67: non-volatile, boot service and runtime access, time-based authenticated write, append.
+   $ok = [Uefi.Native]::SetFirmwareEnvironmentVariableExW(
+       'db', '{d719b2cb-3d3a-4596-a3bc-dad00e67656f}', $update, $update.Length, 0x67)
+   $err = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+   if ($ok) { 'The certificate was appended to the db.' } else { throw "Writing the db failed: Win32 error $err" }
+   ```
+
+   Verwenden Sie nicht `DBUpdate1P2023.bin` aus demselben Ordner: Es ist mit der KEK CA 2023 signiert, die älteren
+   Standardschlüsseln fehlt. Die geplante Aufgabe `\Microsoft\Windows\PI\Secure-Boot-Update` tut das nicht, solange
+   Secure Boot aus ist.
+4. Fahren Sie die VM herunter, schalten Sie Secure Boot wieder ein und starten Sie sie. Windows startet mit seinem
+   Bootmanager von 2023.
+
+Stattdessen können Sie die VM erneut dort wiederherstellen, wo die Standardschlüssel das Zertifikat enthalten: in einen
+XCP-ng-Pool, auf dem ein Administrator aktuelle Zertifikate mit `secureboot-certs install` installiert hat, oder auf
+einen Hyper-V-Host mit Windows Server 2025. Der Restore lässt Secure Boot dann an.
+
 ## Was ein Hyper-V-Restore auslässt {#what-a-hyper-v-restore-leaves-out}
 
 Diese Dinge werden unter Hyper-V nicht wiederhergestellt:
 - Pass-through-Datenträger (sie sind nicht im Backup; das Log nennt sie);
-- der Inhalt eines virtuellen TPM: Ein Gast, dessen BitLocker-Schlüssel im TPM liegen, fragt nach seinem
-  Wiederherstellungsschlüssel;
+- der Inhalt eines vTPM auf einem Host ohne den Key-Protector-Guardian des Originals, und auf jedem Host aus
+  Restore-Points von bevor der Gastzustand gesichert wurde (siehe
+  [Secure Boot, UEFI-Variablen und vTPM](#secure-boot-uefi-variables-and-vtpm));
 - DVD-Laufwerke, Fibre-Channel-Adapter und der VM zugewiesene Geräte;
 - die eigenen Checkpoints der VM, ihre automatischen Start- und Stopp-Aktionen und die Einstellungen ihrer
   Integrationsdienste.
 
-Die wiederhergestellte VM bekommt die gesicherte Generation, die Secure-Boot-Vorlage, die Zahl der Prozessoren, den
-Arbeitsspeicher (mit dynamischem Arbeitsspeicher und seinen Grenzen), die Datenträger an ihren Controllern, die
-Netzwerkadapter mit ihrem VLAN und die Startreihenfolge mit dem ersten Datenträger zuerst.
+Die wiederhergestellte VM bekommt die gesicherte Generation, die Secure-Boot-Vorlage, die UEFI-Variablen, die Zahl der
+Prozessoren, den Arbeitsspeicher (mit dynamischem Arbeitsspeicher und seinen Grenzen), die Datenträger an ihren
+Controllern, die Netzwerkadapter mit ihrem VLAN und die Startreihenfolge mit dem ersten Datenträger zuerst.
 
 Die Netzwerkadapter behalten die Geräte-IDs, unter denen der Gast sie kennt. So behält der Gast ihre Einstellungen, etwa
 eine statische IP-Adresse. Restore-Points von bevor das gesichert wurde haben sie nicht: Der Gast findet dann neue
@@ -315,8 +423,13 @@ verbinden, während das Original läuft, hat ebenfalls die statische IP-Adresse 
 
 Diese Dinge werden unter vSphere nicht wiederhergestellt:
 - Tags und benutzerdefinierte Attribute sowie Storage-Richtlinien;
-- der NVRAM mit den UEFI-Booteinträgen (Windows und Linux booten über ihren Fallback-Bootloader);
-- der Inhalt eines virtuellen TPM;
+- die UEFI-Variablen aus Restore-Points von bevor sie gesichert wurden, und die eines verschlüsselten VM-Verzeichnisses,
+  dessen Schlüssel der Key Provider nicht mehr hat: Die VM startet mit den ESXi-Standardwerten, und Windows und Linux
+  booten über ihren Fallback-Bootloader;
+- der Inhalt eines vTPM, dessen Schlüssel der Key Provider nicht mehr hat, und der vTPM selbst in Restore-Points von
+  bevor die UEFI-Variablen gesichert wurden (siehe
+  [Secure Boot, UEFI-Variablen und vTPM](#secure-boot-uefi-variables-and-vtpm));
+- die Verschlüsselung der Datenträger: Sie werden unverschlüsselt wiederhergestellt;
 - CD-ROM-, USB- und serielle Geräte.
 
 Die Datenträger bekommen neue UUIDs. Eine `/etc/fstab`, die einen Datenträger über
@@ -328,3 +441,7 @@ funktioniert.
 Die Session-Seite zeigt den Fortschritt und das Log; später finden Sie die Session unter **History** als VM-Restore.
 Eine an einem neuen Ort wiederhergestellte VM ist eine gewöhnliche VM: Nehmen Sie sie in einen Backup-Job auf, wenn Sie
 sie behalten (siehe [Einen Backup-Job anlegen](backup-jobs.md#create-a-backup-job)).
+
+Lehnt der Host den Start der wiederhergestellten VM ab, etwa wegen zu wenig Arbeitsspeicher, endet die Session mit
+einer Warnung, die den Grund des Hosts nennt; die VM und ihre Datenträger sind vollständig, starten Sie sie also
+selbst, sobald die Ursache behoben ist.

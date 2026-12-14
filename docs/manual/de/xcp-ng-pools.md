@@ -2,7 +2,7 @@
 audience: [administrator]
 group: back-up
 order: 10
-translated-from: 04edcad179cf
+translated-from: 7abb3c80a838
 ---
 # XCP-ng- und XenServer-Pools
 
@@ -263,6 +263,12 @@ der den Speicher hat. Nur die Teile eines Datenträgers, die Daten enthalten, we
 weder gesendet noch geschrieben. Das Session-Log nennt den Ziel-Host und wie viel gesendet wird. Lehnt ein Host den
 Upload ab, hat die [Konfigurationsreferenz](configuration.md) eine Einstellung, die stattdessen jedes Byte des
 Datenträgers sendet.
+
+Die [UEFI-Variablen](glossary.md#uefi-variables) einer VM sind in jedem Restore-Point Teil ihrer Konfiguration, und ein
+Restore oder eine Instant Recovery bringt sie zurück. Der Inhalt eines vTPM wird nicht gesichert. Eine VM ohne eigene
+UEFI-Variablen, etwa ein als VM wiederhergestellter Computer, startet mit den UEFI-Zertifikaten des Pools; fehlt in
+deren db das Zertifikat, das ihr Bootmanager braucht, wird Secure Boot mit einer Warnung ausgeschaltet (siehe
+[Secure Boot, UEFI-Variablen und vTPM](restore-vm.md#secure-boot-uefi-variables-and-vtpm)).
 
 Wie Sie eine VM wiederherstellen: [Eine ganze VM wiederherstellen](restore-vm.md) und
 [Instant Recovery](instant-recovery.md).
