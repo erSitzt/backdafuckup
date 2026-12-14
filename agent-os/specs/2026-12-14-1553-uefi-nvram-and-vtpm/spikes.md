@@ -49,6 +49,31 @@ lab pool (XCP-ng 8.3). The nested Hyper-V hosts `bdfu-hv01` and `bdfu-hv02` (Win
     normal restore does).
   - The disks are attached afterwards by a reconfigure. Encrypted VM homes also need the disks encrypted, which uses
     the same key provider (`CryptoSpecEncrypt` per disk).
+  - Superseded by V2b, which needs neither the whole `.vmx` nor a disk reconfigure.
+
+## V2b: only the encryption and vTPM lines (vSphere)
+
+- **Steps:**
+  - A source VM as in V2 (encrypted, vTPM, one power cycle).
+  - A target VM created the way a restore creates it today: EFI, Secure Boot, no vTPM, not encrypted.
+  - `UnregisterVM` of the target. Its `.vmx` was downloaded, and its own `encryption.*` and `vtpm.*` lines (there were
+    none) were replaced by the source's five lines: `encryption.keySafe`, `encryption.data`, `vtpm.present`,
+    `vtpm.ekCSR` and `vtpm.ekCRT`.
+  - The `.vmx` was uploaded again, and the source's encrypted `.nvram` was uploaded under the target's NVRAM name from
+    `extraConfig["nvram"]`. Then `RegisterVM_Task` with the same path, folder and pool.
+- **Result:**
+  - The target registered as encrypted, with the source's endorsement key certificates.
+  - It powered on without a question and showed the firmware. ESXi rewrote the `.vmx` on power-on (31 lines grew to
+    6,815 bytes).
+- **Decision (path 1):**
+  - The firmware state keeps exactly these five `.vmx` lines.
+  - The restore creates the VM and restores the disks as today. Before the first power-on it unregisters the VM and
+    merges the five lines into the new `.vmx`. It then uploads the encrypted `.nvram` under the new name and registers
+    the VM again in the same folder, pool and host.
+  - If vCenter asks "moved or copied", the restore answers "copied".
+  - The disks stay unencrypted, as restored: vSphere needs only the VM home encrypted for a vTPM.
+  - If the key provider cannot serve the key, the registered VM stays locked (`runtime.cryptoState` `locked`). The
+    restore then unregisters it and puts back the plain `.vmx`, and path 2 follows.
 
 ## X1: NVRAM in `export_metadata` (XCP-ng)
 
