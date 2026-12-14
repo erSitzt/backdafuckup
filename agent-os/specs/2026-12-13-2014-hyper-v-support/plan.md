@@ -164,7 +164,10 @@ Status 2026-12-13:
   another RCT file, no change data), the `hyperv-rct` token, commit to a reference point (deferred on failure), release
   of superseded reference points, crash clean-up and late commit. Tests: full plus RCT incremental, integration service
   with and without VSS, a cluster VM moved between backups, a grown disk and lost change data, connection refusals.
-- **Open:** our guest agent in a Hyper-V guest (matched by BIOS GUID), the repository on a proxy (direct source kind
+- **Done 2026-12-14, Y8:** our guest agent in a Hyper-V guest, matched by BIOS GUID: application-consistent through the
+  agent's VSS. Fixed on the way: among VMs with the agent's UUID the running one wins (a replaced original keeps it),
+  and a VM restore reads the target's inventory when it is done (it was stale until a rescan).
+- **Open:** SQL Server in a Hyper-V guest (none in the lab guest), the repository on a proxy (direct source kind
   `hyperv-vhdx` for the movers), and several VMs per host at once (limit per host).
 
 ### Task 6: Restore, quick rollback, P2V
@@ -221,8 +224,11 @@ Status 2026-12-13:
   updates and restarts). Restores keep dynamic memory (minimum and maximum), checked live.
 - **Done 2026-12-14, later:** leftovers on Hyper-V whose cleanup failed (no host agent yet at a server start) are
   tried again about 15 s after a host agent connects, not only by the 10-minute retry.
-- **Open:** runbook Y8 and the tape part of Y9 (the copy part passed). The replaced VM keeps its reference point until
-  it is deleted.
+- **Done 2026-12-14, Y8:** restores and instant recoveries keep each network adapter's device id (the first of its
+  WMI `VirtualSystemIdentifiers`, backed up with the VM): the guest knew its adapter by it and lost its static IP
+  address on a new one. The adapter is added through WMI `AddResourceSettings` with that id; checked live.
+- **Open:** the tape part of Y9 (the copy part passed). The replaced VM keeps its reference point until it is
+  deleted.
 
 ### Task 8: Instant recovery
 - The interface generalisation (F) with vSphere and Xen unchanged; their tests stay green.
@@ -266,7 +272,8 @@ each disk 5 s and leaves out one that hangs (its hello waited 162 s on the insta
 server's watch reconnects the disks before it asks Hyper-V for the VM, and an agent connecting wakes the session; an
 instant recovery needs only its own host's agent; removing a VM that is gone already succeeds and the detach fails only
 if sessions or the portal are left; the switch moves the VM's configuration into its folder on the target storage
-(`Move-VMStorage`) before the cluster role is made. Open: the crash cleanup of a running instant recovery, live.
+(`Move-VMStorage`) before the cluster role is made. The crash part passed too: the server stopped for 30 s while an
+instant recovery ran; it resumed, the guest went on without a restart, and its stop left nothing.
 
 ### Task 9: Console
 - `AddPoolWizard` gets a Hyper-V toggle with address, Windows account and the agent install on the nodes.
@@ -292,8 +299,10 @@ Status 2026-12-14:
 Status 2026-12-14:
 - **Done:** `hyper-v.md` and its German file, requirements and ports, the glossary (host agent, RCT, recovery checkpoint,
   reference point) and the Virtualization page help.
-- **Open:** permissions, restore-vm, instant-recovery, backup-jobs, proxies and inventory sections; README, roadmap,
-  third-party notices; demo and screenshots.
+- **Done later:** the restore-vm, instant-recovery and inventory sections; a Hyper-V failover cluster in the demo and
+  five pictures in the chapter (the Inventory and Guest Agents pages now list Hyper-V connections, and the console
+  shows Hyper-V's power states).
+- **Open:** permissions, backup-jobs and proxies sections; README, roadmap, third-party notices.
 
 ### Task 11: Lab run and wrap-up
 - Runbook section "Y. Hyper-V", with rows:
