@@ -81,7 +81,7 @@ public sealed class FakeHyperVHost : IHyperVHost
             vm.Disks.Add(new FakeVmDisk($"scsi0:{i}", 0, i, diskSizes[i], Guid.NewGuid(), Path.Combine(folder, $"{name}-{i}.vhdx")));
         }
 
-        vm.Nics.Add(new HyperVNic("Network Adapter", "00155D0A0B0C", "LAN", null));
+        vm.Nics.Add(new HyperVNic("Network Adapter", "00155D0A0B0C", "LAN", null, DeviceId: Guid.NewGuid().ToString("D")));
         if (_cluster is null)
         {
             _vms[id] = vm;
@@ -275,7 +275,8 @@ public sealed class FakeHyperVHost : IHyperVHost
 
         foreach (var n in definition.Nics)
         {
-            vm.Nics.Add(new HyperVNic(n.Name, n.Mac ?? "00155D000000", definition.ConnectNics ? n.SwitchName : null, n.VlanId));
+            // A new adapter gets a new device id, unless the definition gives the one the guest knows.
+            vm.Nics.Add(new HyperVNic(n.Name, n.Mac ?? "00155D000000", definition.ConnectNics ? n.SwitchName : null, n.VlanId, DeviceId: n.DeviceId ?? Guid.NewGuid().ToString("D")));
         }
 
         // An instant recovery's VM keeps its configuration in its folder, as on a real host (its move takes it along).
@@ -331,12 +332,12 @@ public sealed class FakeHyperVHost : IHyperVHost
                     // Remove-VM deletes the configuration (the files of its disks stay).
                     _vms.TryRemove(vm.Id, out _);
                     _cluster?.Vms.TryRemove(vm.Id, out _);
-                    File.Delete(ConfigurationFile(vm.Folder, vm.Id));
+                    DeleteConfiguration(vm);
                     break;
                 case HyperVStates.Delete:
                     _vms.TryRemove(vm.Id, out _);
                     _cluster?.Vms.TryRemove(vm.Id, out _);
-                    File.Delete(ConfigurationFile(vm.Folder, vm.Id));
+                    DeleteConfiguration(vm);
                     foreach (var disk in vm.Disks)
                     {
                         File.Delete(disk.Path);
@@ -533,6 +534,16 @@ public sealed class FakeHyperVHost : IHyperVHost
 
     /// <summary>Where Hyper-V keeps a VM's configuration in its folder.</summary>
     public static string ConfigurationFile(string folder, string vmId) => Path.Combine(folder, "Virtual Machines", vmId + ".vmcx");
+
+    /// <summary>Only an instant recovery's VM has a configuration file in the fake (see <see cref="DefineVmAsync"/>).</summary>
+    private static void DeleteConfiguration(FakeVm vm)
+    {
+        var file = ConfigurationFile(vm.Folder, vm.Id);
+        if (File.Exists(file))
+        {
+            File.Delete(file);
+        }
+    }
 
     /// <summary>The VM's pass-through disks become the VHDX files (their content is read from the files).</summary>
     public async Task<IReadOnlyList<string>> SwapToVhdxAsync(

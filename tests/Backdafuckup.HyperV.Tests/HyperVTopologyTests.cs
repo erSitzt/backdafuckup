@@ -53,11 +53,11 @@ public sealed class HyperVTopologyTests
         var host = instant.Resolve("HV-NODE1", null);
         Assert.Equal(("HV-NODE1", "hvc"), (host.Agent.Host.ComputerName, host.Cluster));
 
-        var away = Assert.Throws<InvalidOperationException>(() => instant.Resolve("HV-NODE2", null));
+        var away = Assert.Throws<HyperVHostAgentMissingException>(() => instant.Resolve("HV-NODE2", null));
         Assert.Equal("HV-NODE2 is not a host of hvc with a connected host agent (connected: HV-NODE1).", away.Message);
 
         await using var none = await new HyperVProvider(new AgentList()).OpenAsync(Settings("hvc"), TestContext.Current.CancellationToken);
-        Assert.StartsWith("No host agent answers for hvc", Assert.Throws<InvalidOperationException>(() => ((IHyperVInstantPlatform)none).Resolve("HV-NODE1", null)).Message, StringComparison.Ordinal);
+        Assert.StartsWith("No host agent answers for hvc", Assert.Throws<HyperVHostAgentMissingException>(() => ((IHyperVInstantPlatform)none).Resolve("HV-NODE1", null)).Message, StringComparison.Ordinal);
     }
 
     [Fact]

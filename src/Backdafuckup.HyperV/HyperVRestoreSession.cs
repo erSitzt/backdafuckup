@@ -247,7 +247,11 @@ internal sealed partial class HyperVRestoreSession : IVmRestoreSession
             // A computer's NICs are keyed "0", "1", … (MachineVmSpec) and get new MAC addresses.
             var device = _plan.Machine is { } machine ? machine.Nics[i].Key : HyperVHypervisorSession.NicDevice(config.Vm.Nics, i);
             var switchName = map.TryGetValue(device, out var mapped) ? mapped : n.SwitchName;
-            return new HyperVNicDefinition(n.Name, _plan.RegenerateMacs || _plan.Machine is not null ? null : n.Mac, string.IsNullOrEmpty(switchName) ? null : switchName, n.VlanId);
+            // The adapter keeps its device id, so that the guest keeps its settings (a static IP address), as on vSphere where the
+            // adapter keeps its PCI slot.
+            return new HyperVNicDefinition(
+                n.Name, _plan.RegenerateMacs || _plan.Machine is not null ? null : n.Mac, string.IsNullOrEmpty(switchName) ? null : switchName, n.VlanId,
+                _plan.Machine is null ? n.DeviceId : null);
         }).ToList();
 
         var folder = _folders.Values.FirstOrDefault() ?? throw new InvalidOperationException($"No disk of {config.Vm.Name} was restored, so there is no folder for the VM.");

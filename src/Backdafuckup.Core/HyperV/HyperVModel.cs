@@ -308,7 +308,11 @@ public sealed record HyperVDisk(
 
 /// <summary>A network adapter of a VM.</summary>
 /// <param name="Addresses">The guest's IP addresses on it, as its integration services report them.</param>
-public sealed record HyperVNic(string Name, string Mac, string? SwitchName, int? VlanId, IReadOnlyList<string>? Addresses = null);
+/// <param name="DeviceId">
+/// The adapter's device id (the first of its WMI <c>VirtualSystemIdentifiers</c>, lower case without braces): the guest knows
+/// the adapter by it, with its settings such as a static IP address. Null in metadata from before it was backed up.
+/// </param>
+public sealed record HyperVNic(string Name, string Mac, string? SwitchName, int? VlanId, IReadOnlyList<string>? Addresses = null, string? DeviceId = null);
 
 /// <summary>A recovery checkpoint made for a backup.</summary>
 /// <param name="Consistency">1 application-consistent, 2 crash-consistent (what was asked for and given).</param>
@@ -372,7 +376,8 @@ public sealed record HyperVVmDefinition(
 public sealed record HyperVDiskDefinition(string Key, string ControllerType, int Controller, int Location, string Path, int? DiskNumber = null);
 
 /// <param name="SwitchName">The virtual switch to connect to; null leaves the NIC unconnected.</param>
-public sealed record HyperVNicDefinition(string Name, string? Mac, string? SwitchName, int? VlanId);
+/// <param name="DeviceId">The device id to give the adapter (<see cref="HyperVNic.DeviceId"/>), so that the guest finds its own adapter again; null for a new one.</param>
+public sealed record HyperVNicDefinition(string Name, string? Mac, string? SwitchName, int? VlanId, string? DeviceId = null);
 
 /// <summary>A new VHDX for a host agent to write (a restore): its size, id and geometry.</summary>
 public sealed record VhdxCreateRequest(long VirtualSize, Guid DiskId, int LogicalSectorSize = 512, int PhysicalSectorSize = 4096);

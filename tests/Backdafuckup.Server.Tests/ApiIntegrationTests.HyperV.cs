@@ -237,6 +237,9 @@ public sealed partial class ApiIntegrationTests
             Assert.NotEqual(vm.Disk("scsi0:0").DiskId, copied.Disk("scsi0:0").DiskId);
             var copyNic = Assert.Single(copied.Defined.Nics);
             Assert.Equal((null, "LAN"), (copyNic.Mac, copyNic.SwitchName));
+            // The guest finds its adapter again (same device id), with its settings such as a static IP address.
+            Assert.Equal(Assert.Single(vm.Nics).DeviceId, Assert.Single(copied.Nics).DeviceId);
+            Assert.NotNull(copied.Nics[0].DeviceId);
             Assert.Null(Assert.Single(copied.Nics).SwitchName);
             await using (var chain = await Backdafuckup.Vhdx.VhdxChain.OpenFilesAsync(copied.Disk("scsi0:0").Path, Ct))
             {
@@ -268,6 +271,7 @@ public sealed partial class ApiIntegrationTests
             Assert.Equal(originalBios, restored.BiosGuid);
             Assert.Equal(vm.Disk("scsi0:0").DiskId, restored.Disk("scsi0:0").DiskId);
             Assert.Equal((originalMac, "LAN"), (Assert.Single(restored.Nics).Mac, restored.Nics[0].SwitchName));
+            Assert.Equal(vm.Nics[0].DeviceId, restored.Nics[0].DeviceId);
             Assert.Equal($"{Path.Combine(volume, "app02_1")}/Virtual Hard Disks/app02.vhdx", restored.Disk("scsi0:0").Path);
             Assert.True(restored.Disk("scsi0:0").Read(0, 24 << 20).AsSpan().SequenceEqual(backedUp[0]), "disk 0 of the restored VM differs");
             Assert.False(vm.Disk("scsi0:0").Read(0, 24 << 20).AsSpan().SequenceEqual(backedUp[0]), "the replaced original was written to");

@@ -2,7 +2,7 @@
 audience: [restore-operator]
 group: restore
 order: 20
-translated-from: d24d082e54d9
+translated-from: 8de502406091
 ---
 # Eine ganze VM wiederherstellen
 
@@ -305,6 +305,11 @@ Diese Dinge werden unter Hyper-V nicht wiederhergestellt:
 Die wiederhergestellte VM bekommt die gesicherte Generation, die Secure-Boot-Vorlage, die Zahl der Prozessoren, den
 Arbeitsspeicher (mit dynamischem Arbeitsspeicher und seinen Grenzen), die Datenträger an ihren Controllern, die
 Netzwerkadapter mit ihrem VLAN und die Startreihenfolge mit dem ersten Datenträger zuerst.
+
+Die Netzwerkadapter behalten die Geräte-IDs, unter denen der Gast sie kennt. So behält der Gast ihre Einstellungen, etwa
+eine statische IP-Adresse. Restore-Points von bevor das gesichert wurde haben sie nicht: Der Gast findet dann neue
+Adapter und startet mit einer automatischen Adresse; setzen Sie die Adresse im Gast neu. Eine Kopie, deren Netzwerk Sie
+verbinden, während das Original läuft, hat ebenfalls die statische IP-Adresse des Originals.
 
 ## Was ein vSphere-Restore auslässt {#what-a-vsphere-restore-leaves-out}
 

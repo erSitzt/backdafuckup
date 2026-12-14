@@ -278,6 +278,11 @@ These are not restored on Hyper-V:
 The restored VM gets the backed-up generation, Secure Boot template, processor count, memory (with dynamic memory and its
 bounds), disks on their controllers, network adapters with their VLAN and the boot order with the first disk first.
 
+The network adapters keep the device ids the guest knows them by, so the guest keeps their settings, such as a static IP
+address. Restore points from before this was backed up do not have them: the guest then finds new adapters and starts
+with an automatic address; set the address again in the guest. A copy whose network you connect while the original runs
+has the original's static IP address too.
+
 ## What a vSphere restore leaves out
 
 These are not restored on vSphere:

@@ -80,7 +80,7 @@ public sealed partial class HyperVHypervisorSession
         // Only this host's agent is needed: another node's may be away meanwhile (restarting after an update).
         var topology = HyperVTopology.Resolve(Hosts, Address).Answering();
         var agent = topology.Agents.FirstOrDefault(a => string.Equals(a.Host.ComputerName, hostName, StringComparison.OrdinalIgnoreCase))
-            ?? throw new InvalidOperationException($"{hostName} is not a host of {Address} with a connected host agent (connected: {string.Join(", ", topology.Agents.Select(a => a.Host.ComputerName))}).");
+            ?? throw new HyperVHostAgentMissingException($"{hostName} is not a host of {Address} with a connected host agent (connected: {string.Join(", ", topology.Agents.Select(a => a.Host.ComputerName))}).");
         if (string.IsNullOrEmpty(storageId))
         {
             return new HyperVInstantHost(agent, string.Empty, string.Empty, false, topology.Cluster?.Name);
@@ -169,7 +169,7 @@ public sealed partial class HyperVHypervisorSession
                 var nic = config.Vm.Nics[i];
                 var device = machine is not null ? machine.Nics[i].Key : NicDevice(config.Vm.Nics, i);
                 var switchName = map.TryGetValue(device, out var mapped) ? mapped : nic.SwitchName;
-                nics.Add(new HyperVNicDefinition(nic.Name, null, string.IsNullOrEmpty(switchName) ? null : switchName, nic.VlanId));
+                nics.Add(new HyperVNicDefinition(nic.Name, null, string.IsNullOrEmpty(switchName) ? null : switchName, nic.VlanId, machine is null ? nic.DeviceId : null));
             }
         }
 

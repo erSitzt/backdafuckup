@@ -119,8 +119,13 @@ public sealed partial class InstantRecoverySessionRunner
             {
                 if (waiting is null)
                 {
+                    // Right after a restart of this server (or of the agent) the agent is simply not back yet: no install advice then.
                     waiting = ex.Message;
-                    log.Warning($"Waiting for the host agent on {recovery.HostName ?? recovery.HostId} to serve the instant recovery's disks again: {ex.Message} " +
+                    var why = ex is HyperVHostAgentMissingException
+                        ? "it has not connected to this server again yet (it does so within moments after a restart of this server or of the agent; " +
+                          "if it does not, check its service backdafuckup-proxy on the host)."
+                        : ex.Message;
+                    log.Warning($"Waiting for the host agent on {recovery.HostName ?? recovery.HostId} to serve the instant recovery's disks again: {why} " +
                                 "The VMs' reads of data they did not read before wait meanwhile.");
                 }
 

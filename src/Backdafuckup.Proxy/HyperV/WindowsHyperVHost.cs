@@ -100,9 +100,15 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
                 @{ Key = "$(([string]$_.ControllerType).ToLowerInvariant())$($_.ControllerNumber):$($_.ControllerLocation)"; ControllerType = [string]$_.ControllerType
                    Controller = [int]$_.ControllerNumber; Location = [int]$_.ControllerLocation; Kind = $kind; Path = $p; VirtualSize = $size; DiskId = $diskId; LogicalSectorSize = $ls; PhysicalSectorSize = $ps }
             })
+            # The guest knows an adapter by the first of its VirtualSystemIdentifiers (its VMBus device id).
+            $ports = if ($vssd) { @($vssd.GetRelated('Msvm_SyntheticEthernetPortSettingData')) + @($vssd.GetRelated('Msvm_EmulatedEthernetPortSettingData')) } else { @() }
             $nics = @(Get-VMNetworkAdapter -VM $vm | ForEach-Object {
-                $v = Get-VMNetworkAdapterVlan -VMNetworkAdapter $_
-                @{ Name = $_.Name; Mac = $_.MacAddress; SwitchName = $_.SwitchName; VlanId = $(if ([string]$v.OperationMode -eq 'Access') { [int]$v.AccessVlanId } else { $null }); Addresses = @($_.IPAddresses) }
+                $adapter = $_
+                $v = Get-VMNetworkAdapterVlan -VMNetworkAdapter $adapter
+                $port = $ports | Where-Object { $_.InstanceID -eq $adapter.Id } | Select-Object -First 1
+                $device = if ($port -and $port.VirtualSystemIdentifiers) { ([string]@($port.VirtualSystemIdentifiers)[0]).Trim('{', '}').ToLowerInvariant() } else { $null }
+                @{ Name = $adapter.Name; Mac = $adapter.MacAddress; SwitchName = $adapter.SwitchName; VlanId = $(if ([string]$v.OperationMode -eq 'Access') { [int]$v.AccessVlanId } else { $null })
+                   Addresses = @($adapter.IPAddresses); DeviceId = $device }
             })
             @{ Id = $id; Name = $vm.Name; State = [string]$vm.State; Generation = [int]$vm.Generation; ConfigurationVersion = [string]$vm.Version
                ProcessorCount = [int]$vm.ProcessorCount; MemoryBytes = [long]$vm.MemoryStartup; DynamicMemory = [bool]$vm.DynamicMemoryEnabled
@@ -227,7 +233,22 @@ public sealed class WindowsHyperVHost(PowerShellRunner powershell, IVirtualDiskA
                 else { Add-VMHardDiskDrive -VM $vm -ControllerType $k.ControllerType -ControllerNumber $k.Controller -ControllerLocation $k.Location -Path $k.Path }
             }
             foreach ($n in @($d.Nics)) {
-                $a = if ($n.SwitchName -and $d.ConnectNics) { Add-VMNetworkAdapter -VM $vm -Name $n.Name -SwitchName $n.SwitchName -Passthru } else { Add-VMNetworkAdapter -VM $vm -Name $n.Name -Passthru }
+                if ($n.DeviceId) {
+                    # Its device id can only be given when the adapter is added (Add-VMNetworkAdapter makes a new one): the guest then
+                    # finds its adapter again, with its settings such as a static IP address.
+                    $port = Get-WmiObject -Namespace $ns -Class Msvm_SyntheticEthernetPortSettingData -Filter "InstanceID LIKE '%Default'" | Select-Object -First 1
+                    $port.ElementName = $n.Name
+                    $port.VirtualSystemIdentifiers = @("{$($n.DeviceId)}")
+                    $realized = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemSettingData -Filter "VirtualSystemIdentifier='$($vm.Id)' AND VirtualSystemType='Microsoft:Hyper-V:System:Realized'"
+                    $vsms = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemManagementService
+                    $out = $vsms.AddResourceSettings($realized.__PATH, @($port.GetText(2)))
+                    Wait-WmiJob $out "Adding network adapter $($n.Name)" | Out-Null
+                    $added = [wmi]([string]@($out.ResultingResourceSettings)[0])
+                    $a = Get-VMNetworkAdapter -VM $vm | Where-Object { $_.Id -eq $added.InstanceID } | Select-Object -First 1
+                    if ($n.SwitchName -and $d.ConnectNics) { Connect-VMNetworkAdapter -VMNetworkAdapter $a -SwitchName $n.SwitchName }
+                } else {
+                    $a = if ($n.SwitchName -and $d.ConnectNics) { Add-VMNetworkAdapter -VM $vm -Name $n.Name -SwitchName $n.SwitchName -Passthru } else { Add-VMNetworkAdapter -VM $vm -Name $n.Name -Passthru }
+                }
                 if ($n.Mac) { Set-VMNetworkAdapter -VMNetworkAdapter $a -StaticMacAddress $n.Mac }
                 if ($n.VlanId) { Set-VMNetworkAdapterVlan -VMNetworkAdapter $a -Access -VlanId $n.VlanId }
             }
