@@ -41,7 +41,9 @@ Without an account, the dialog adds the host or cluster only when its host agent
 added only when every node has one; the message names the nodes without.
 
 The VMs of the host or cluster are then listed under **Sources → Inventory**, with their node and whether their disks
-have [RCT](glossary.md#rct):
+have [RCT](glossary.md#rct). VMs with a configuration version below 6.2 (made on Windows Server 2012 R2 and not
+upgraded) have none: each backup reads their disks in full. **Upgrade Configuration Version** in Hyper-V Manager, with
+the VM off, gives them RCT.
 
 ![The Inventory with a Hyper-V failover cluster: its VMs with power state, node, size, RCT and their newest backup](images/hyperv-inventory.png)
 
@@ -68,7 +70,8 @@ When a node joins the cluster, install the agent there:
 ![A Hyper-V cluster expanded under Virtualization: Install host agents is open with the Windows administrator of the hosts chosen](images/hyperv-cluster.png)
 
 The session shows each host it installs on. To install the agent by hand instead, add a Windows proxy on the host as
-described in [Add a Windows proxy](proxies.md#add-a-windows-proxy).
+described in [Add a Windows proxy](proxies.md#add-a-windows-proxy). That install script needs `curl.exe`, which
+Windows Server 2016 does not have: let the server install the agent on such hosts.
 
 ## What a Hyper-V backup does
 
@@ -78,6 +81,7 @@ described in [Add a Windows proxy](proxies.md#add-a-windows-proxy).
   SQL Server and Active Directory as for the other platforms (see [Guest agents](guest-agents.md)), or without the agent
   the Hyper-V backup integration service runs VSS in the guest. If Hyper-V cannot quiesce the guest, the checkpoint is
   taken crash-consistent, with a warning. With guest processing off, it is crash-consistent.
+- A VM that is off gets a checkpoint as well, without a guest to ask: its disks are at rest.
 - After the disks are read, the checkpoint becomes a [reference point](glossary.md#reference-point): Hyper-V merges its
   files back, and the next backup asks resilient change tracking ([RCT](glossary.md#rct)) which blocks changed since
   then. The first backup reads only the allocated areas of each disk, later ones only the changed blocks. A VM keeps

@@ -51,7 +51,7 @@ Constraints:
 - **Reading** (decided by spikes H2 and H3): the frozen file of the checkpoint and its differencing parents, read by our own VHDX reader (MS-VHDX: region table, BAT, sector bitmap and differencing chains) while the VM runs. Its results matched Windows bit for bit, so no virtdisk attach is needed.
   - **Server repository:** the host serves the disk as a `Location`, the way HotAdd does.
   - **Repository on a proxy:** the host reads it itself as the new direct-source kind `hyperv-vhdx` (`DirectSourceKinds`, `ProxyDirectDiskBackup`, `ProxyMovers`).
-  - Several VMs at once, limited per host.
+  - Several VMs at once, up to the job's limit; there is no separate limit per host (runbook Y15).
 - **Metadata blob:** generation, secure boot template, CPU, memory, disks with controller and slot, NICs with vSwitch and VLAN, and the cluster role.
 - **Disk keys:** stable from controller and slot. The `SourceDiskId` is the VHDX's virtual disk id, which stays the same across checkpoints.
 
@@ -241,8 +241,8 @@ Status 2026-12-13:
 - **Done 2026-12-14, Y8:** restores and instant recoveries keep each network adapter's device id (the first of its
   WMI `VirtualSystemIdentifiers`, backed up with the VM): the guest knew its adapter by it and lost its static IP
   address on a new one. The adapter is added through WMI `AddResourceSettings` with that id; checked live.
-- **Open:** the tape part of Y9 (the copy part passed). The replaced VM keeps its reference point until it is
-  deleted.
+- **Done 2026-12-14, Y9 tape:** a tape job wrote a Hyper-V point, and a restore straight from tape made a generation 2
+  VM with Secure Boot whose marker file matched. The replaced VM keeps its reference point until it is deleted.
 
 ### Task 8: Instant recovery
 - The interface generalisation (F) with vSphere and Xen unchanged; their tests stay green.

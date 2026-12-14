@@ -2,7 +2,7 @@
 audience: [administrator, operator]
 group: back-up
 order: 18
-translated-from: c2c2c36bb200
+translated-from: fd80e991c896
 ---
 # Gast-Agenten und anwendungskonsistente Backups
 
@@ -20,8 +20,8 @@ Zum Einrichten und Installieren von Agenten brauchen Sie die Rolle Administrator
   Systeme wie Windows Server 2012 R2 bekommen einen Build für .NET Framework 4.8, das installiert sein muss.
 - Die VM erreicht den Backup-Server über HTTPS, Port 9555. Der Agent verbindet sich nur ausgehend; in der VM muss nichts
   geöffnet werden. Siehe [Voraussetzungen und Netzwerk-Ports](requirements.md).
-- Für die Installation aus der Konsole: Die Gast-Tools (XCP-ng oder Citrix VM Tools, VMware Tools) melden die Adressen
-  der VM, und die VM nimmt SMB (Port 445) vom Backup-Server an.
+- Für die Installation aus der Konsole: Die Gast-Tools (XCP-ng oder Citrix VM Tools, VMware Tools, die
+  Hyper-V-Integrationsdienste) melden die Adressen der VM, und die VM nimmt SMB (Port 445) vom Backup-Server an.
 
 Der Agent findet seine VM selbst; zuzuordnen ist nichts.
 

@@ -19,8 +19,8 @@ You need the Administrator role to set up and install agents. An operator can te
   Windows Server 2012 R2, get a build for .NET Framework 4.8, which must be installed.
 - The VM reaches the backup server over HTTPS, port 9555. The agent connects outbound only; nothing has to be opened in
   the VM. See [Requirements and network ports](requirements.md).
-- For the installation from the console: the guest tools (XCP-ng or Citrix VM Tools, VMware Tools) report the VM's
-  addresses, and the VM accepts SMB (port 445) from the backup server.
+- For the installation from the console: the guest tools (XCP-ng or Citrix VM Tools, VMware Tools, the Hyper-V
+  integration services) report the VM's addresses, and the VM accepts SMB (port 445) from the backup server.
 
 The agent finds its VM by itself; there is nothing to map.
 

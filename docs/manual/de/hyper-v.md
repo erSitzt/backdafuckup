@@ -2,7 +2,7 @@
 audience: [administrator]
 group: back-up
 order: 13
-translated-from: c37f6ad5335c
+translated-from: 7c5b8086e943
 ---
 # Microsoft Hyper-V
 
@@ -43,7 +43,9 @@ Ohne Konto fügt der Dialog den Host oder Cluster nur hinzu, wenn seine Host-Age
 nur hinzugefügt, wenn jeder Knoten einen hat; die Meldung nennt die Knoten ohne.
 
 Die VMs des Hosts oder Clusters stehen danach unter **Sources → Inventory**, mit ihrem Knoten und ob ihre Datenträger
-[RCT](glossary.md#rct) haben:
+[RCT](glossary.md#rct) haben. VMs mit einer Konfigurationsversion unter 6.2 (unter Windows Server 2012 R2 erstellt und
+nicht aktualisiert) haben keins: Jedes Backup liest ihre Datenträger vollständig. **Upgrade Configuration Version** im
+Hyper-V-Manager, bei ausgeschalteter VM, gibt ihnen RCT.
 
 ![Das Inventory mit einem Hyper-V-Failovercluster: seine VMs mit Betriebszustand, Knoten, Größe, RCT und ihrem neuesten Backup](images/hyperv-inventory.png)
 
@@ -71,6 +73,8 @@ Wenn ein Knoten dem Cluster beitritt, installieren Sie den Agent dort:
 
 Die Session zeigt jeden Host, auf dem sie installiert. Um den Agent stattdessen von Hand zu installieren, fügen Sie auf
 dem Host einen Windows-Proxy hinzu, wie in [Einen Windows-Proxy hinzufügen](proxies.md#add-a-windows-proxy) beschrieben.
+Dieses Installationsskript braucht `curl.exe`, das Windows Server 2016 nicht hat: Lassen Sie auf solchen Hosts den
+Server den Agent installieren.
 
 ## Was ein Hyper-V-Backup tut {#what-a-hyper-v-backup-does}
 
@@ -82,6 +86,7 @@ dem Host einen Windows-Proxy hinzu, wie in [Einen Windows-Proxy hinzufügen](pro
   oder ohne den Agent führt der Hyper-V-Backup-Integrationsdienst VSS im Gast aus. Kann Hyper-V den Gast nicht
   stilllegen, wird der Checkpoint absturzkonsistent erstellt, mit einer Warnung. Ohne Gastverarbeitung ist er
   absturzkonsistent.
+- Auch eine ausgeschaltete VM bekommt einen Checkpoint, ohne einen Gast zu fragen: Ihre Datenträger ruhen.
 - Nachdem die Datenträger gelesen sind, wird der Checkpoint zu einem [Referenzpunkt](glossary.md#reference-point):
   Hyper-V führt seine Dateien zurück, und das nächste Backup fragt Resilient Change Tracking ([RCT](glossary.md#rct)),
   welche Blöcke sich seitdem geändert haben. Das erste Backup liest nur die belegten Bereiche jedes Datenträgers, die
