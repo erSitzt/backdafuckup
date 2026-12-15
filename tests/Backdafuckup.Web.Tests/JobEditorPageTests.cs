@@ -6,6 +6,8 @@ using Backdafuckup.Web.Components;
 using Backdafuckup.Web.Pages;
 using Backdafuckup.Web.Services;
 using Bunit;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using MudBlazor;
 using MudBlazor.Services;
@@ -106,7 +108,7 @@ public sealed class JobEditorPageTests : BunitContext
     }
 
     [Fact]
-    public void A_folder_job_offers_the_known_folders_of_every_profile_and_needs_one_folder_at_least()
+    public async Task A_folder_job_offers_the_known_folders_of_every_profile_and_needs_one_folder_at_least()
     {
         _api.Answers["api/computers"] = new List<ComputerDto>();
         Job(ComputersId, new JobObjectDto("computer-1", "PC-01"));
@@ -115,30 +117,30 @@ public sealed class JobEditorPageTests : BunitContext
         Render<MudPopoverProvider>();
         var cut = Render<JobEditor>(p => p.Add(e => e.Id, JobId));
         cut.WaitForAssertion(() => Assert.Contains("Nightly", cut.Markup, StringComparison.Ordinal));
-        Button(cut, "Next").Click();
-        Button(cut, "Next").Click();
+        await Button(cut, "Next").ClickAsync(new MouseEventArgs());
+        await Button(cut, "Next").ClickAsync(new MouseEventArgs());
 
         // Desktop and Documents are on; Downloads goes on, Desktop off.
         var known = cut.Find("[data-testid='known-folders']");
         Assert.Contains("also when moved to OneDrive", known.TextContent, StringComparison.Ordinal);
         Assert.Equal(["Desktop", "Documents"], Checked(cut));
-        Box(cut, "Desktop").Change(false);
-        Box(cut, "Downloads").Change(true);
+        await Box(cut, "Desktop").ChangeAsync(new ChangeEventArgs { Value = false });
+        await Box(cut, "Downloads").ChangeAsync(new ChangeEventArgs { Value = true });
         Assert.Equal(["Documents", "Downloads"], Checked(cut));
 
         // Without any folder the step does not go on.
-        Box(cut, "Documents").Change(false);
-        Box(cut, "Downloads").Change(false);
-        cut.FindAll("textarea").First(t => t.TextContent.Contains("Data", StringComparison.Ordinal) || t.GetAttribute("value")?.Contains("Data", StringComparison.Ordinal) == true).Change(string.Empty);
-        Button(cut, "Next").Click();
+        await Box(cut, "Documents").ChangeAsync(new ChangeEventArgs { Value = false });
+        await Box(cut, "Downloads").ChangeAsync(new ChangeEventArgs { Value = false });
+        await cut.FindAll("textarea").First(t => t.TextContent.Contains("Data", StringComparison.Ordinal) || t.GetAttribute("value")?.Contains("Data", StringComparison.Ordinal) == true).ChangeAsync(new ChangeEventArgs { Value = string.Empty });
+        await Button(cut, "Next").ClickAsync(new MouseEventArgs());
         Assert.Contains("Choose a known folder or enter a folder.", cut.Markup, StringComparison.Ordinal);
 
-        Box(cut, "Documents").Change(true);
-        Box(cut, "Downloads").Change(true);
-        Button(cut, "Next").Click();
-        Button(cut, "Next").Click();
-        Assert.Contains("folders, file by file: Documents, Downloads of every profile", cut.Markup, StringComparison.Ordinal);
-        Button(cut, "Save job").Click();
+        await Box(cut, "Documents").ChangeAsync(new ChangeEventArgs { Value = true });
+        await Box(cut, "Downloads").ChangeAsync(new ChangeEventArgs { Value = true });
+        await Button(cut, "Next").ClickAsync(new MouseEventArgs());
+        await Button(cut, "Next").ClickAsync(new MouseEventArgs());
+        cut.WaitForAssertion(() => Assert.Contains("folders, file by file: Documents, Downloads of every profile", cut.Markup, StringComparison.Ordinal));
+        await Button(cut, "Save job").ClickAsync(new MouseEventArgs());
         cut.WaitForAssertion(() => Assert.Contains(_api.Changes, c => c.StartsWith($"PUT api/jobs/{JobId} ", StringComparison.Ordinal)));
         var computer = JsonNode.Parse(_api.Changes.Single(c => c.StartsWith("PUT", StringComparison.Ordinal)).Split(' ', 3)[2])!["computer"]!;
         Assert.Equal(["Documents", "Downloads"], computer["knownFolders"]!.AsArray().Select(n => n!.GetValue<string>()));
