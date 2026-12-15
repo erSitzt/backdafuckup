@@ -212,23 +212,24 @@ A repository is one copy of your backups. Losing its volume loses its restore po
 
 ## Delete backups from a repository
 
-Delete all restore points of a job, of one VM, computer or namespace of a job, or all restore points without a job,
-from one repository at once. You need the Administrator role. Deleted restore points cannot be restored or brought
-back.
+Delete all restore points of a job, of one VM, computer or namespace of a job, or all backups without a job, from one
+repository at once. You need the Administrator role. Deleted backups cannot be restored or brought back.
 
 1. Open the repository (see [Open a repository](#open-a-repository)).
 2. Under **Contents**, open the menu (**⋮**) of the job, or of the object in it, and select **Delete from disk…**.
-3. The preview shows how many restore points go and about how much they stored. Under **Kept**, it names those that
-   stay and why: an instant recovery runs from them, or they are immutable
+3. The preview shows how many restore points and SQL Server backups go and about how much they stored. Under
+   **Kept**, it names those that stay and why: an instant recovery runs from them, or they are immutable
    ([Object Lock](s3-repositories.md#object-lock)).
-4. Select **Delete *n* restore point(s)**.
+4. Select **Delete…**; the button names what goes.
 
-The restore points leave the lists at once. A **Maintenance** session of the repository (one per extent of a scale-out
-repository) deletes them and then removes the data no other restore point uses. It starts when no backup runs. Its log
-names each deleted restore point, and those kept because a session started using them meanwhile. If the backups
-changed since the preview, nothing is deleted and the preview shows the new numbers.
+The backups leave the lists at once. A **Maintenance** session of the repository (one per extent of a scale-out
+repository) deletes them and then removes the data no other backup uses. It starts when no backup runs. Its log names
+each deleted restore point, the SQL Server backups per VM, and those kept because a session started using them
+meanwhile. If the backups changed since the preview, nothing is deleted and the preview shows the new numbers.
 
-SQL Server backups are not deleted: they follow their own retention (see [SQL Server backups](sql-server.md)).
+SQL Server backups go only when no job keeps them any more: those under **Without job**, and those of a removed copy
+job. The SQL Server backups of an existing job stay and follow its retention (see [SQL Server backups](sql-server.md));
+the preview says so.
 
 ## Import restore points missing in the catalog
 

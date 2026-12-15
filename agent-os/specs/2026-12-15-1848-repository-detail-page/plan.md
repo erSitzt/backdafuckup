@@ -78,8 +78,9 @@ On 2026-12-15 the user asked whether repositories can be browsed, and how a comp
   union of `DeletePoints` and keeps `ConvertToPacks` if either asks for it.
 - **Timing:** maintenance still waits until no backup runs. The points leave the lists at once, because they are
   marked Deleting.
-- **Scope:** SQL Server backups (`SqlBackups`) follow their own retention and are not deleted by this. The contents
-  only show them.
+- **Scope:** SQL Server backups (`SqlBackups`) of an existing job follow its SQL retention and are not deleted by this.
+  Those no job keeps any more (without a job, or of a removed copy job) are deleted with the restore points
+  (`MaintenanceRequest.DeleteSqlBackups`, added 2026-12-15 on the user's choice after the live check).
 
 ### C. Console
 - **Routing:** new page `Pages/RepositoryDetail.razor` on `/infrastructure/repositories/{Id:guid}`.

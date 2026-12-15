@@ -32,12 +32,13 @@ public static class RepositoryContentEndpoints
                     return Results.NotFound();
                 }
 
-                var (delete, skipped) = await BackupDeletions.PlanAsync(db, id, request, ct);
-                return Results.Ok(new DeleteBackupsPreviewDto(delete.Count, delete.Sum(p => p.NewStoredBytes), skipped));
+                var plan = await BackupDeletions.PlanAsync(db, id, request, ct);
+                return Results.Ok(new DeleteBackupsPreviewDto(plan.Points.Count, plan.StoredBytes, plan.Skipped, plan.SqlBackups.Count));
             })
             .WithDescription(
                 "What deleting backups from the repository would do: the restore points of a backup job (jobId), of a copy job (copyJobId) or without a job " +
-                "(withoutJob), optionally of one object (objectNativeId, scope for namespaces and computers), with their ≈ stored size and those it keeps and why.");
+                "(withoutJob), optionally of one object (objectNativeId, scope for namespaces and computers), with their ≈ stored size and those it keeps and why. " +
+                "SQL Server backups go with them when no job keeps them any more (without a job, or of a removed copy job); a job's own follow its SQL retention.");
 
         repositories.MapPost("/{id:guid}/delete-backups", async (Guid id, DeleteBackupsDto request, AppDbContext db, SessionQueue queue, CancellationToken ct) =>
             {
@@ -51,27 +52,31 @@ public static class RepositoryContentEndpoints
                     return Results.NotFound();
                 }
 
-                var (delete, skipped) = await BackupDeletions.PlanAsync(db, id, request, ct);
-                if (request.ExpectedCount is { } expected && expected != delete.Count)
+                var plan = await BackupDeletions.PlanAsync(db, id, request, ct);
+                var changed = (request.ExpectedCount is { } expected && expected != plan.Points.Count)
+                    || (request.ExpectedSqlBackups is { } expectedSql && expectedSql != plan.SqlBackups.Count);
+                if (changed)
                 {
+                    var before = BackupDeletions.Describe(request.ExpectedCount ?? plan.Points.Count, request.ExpectedSqlBackups ?? plan.SqlBackups.Count);
                     return Results.Problem(
-                        $"The backups changed since the preview: {delete.Count} restore point(s) to delete now instead of {expected}. Look at the preview again.",
+                        $"The backups changed since the preview: {BackupDeletions.Describe(plan.Points.Count, plan.SqlBackups.Count)} to delete now instead of {before}. " +
+                        "Look at the preview again.",
                         statusCode: StatusCodes.Status409Conflict);
                 }
 
-                if (delete.Count == 0)
+                if (plan.Points.Count == 0 && plan.SqlBackups.Count == 0)
                 {
                     return Results.Problem(
-                        skipped.Count == 0 ? "There is no restore point to delete." : $"All {skipped.Count} restore point(s) are kept: {skipped[0].Reason}",
+                        plan.Skipped.Count == 0 ? "There is nothing to delete." : $"All {plan.Skipped.Count} backup(s) are kept: {plan.Skipped[0].Reason}",
                         statusCode: StatusCodes.Status409Conflict);
                 }
 
-                return Results.Ok(await BackupDeletions.StartAsync(db, queue, delete, ct));
+                return Results.Ok(await BackupDeletions.StartAsync(db, queue, plan, ct));
             })
             .WithDescription(
-                "Deletes backups from the repository (the same choice as the preview; expectedCount: the count the preview showed, else 409). " +
-                "The restore points leave the lists at once; a maintenance session per repository or extent deletes them and then removes the data no " +
-                "other restore point uses. It runs when no backup runs.");
+                "Deletes backups from the repository (the same choice as the preview; expectedCount and expectedSqlBackups: the counts the preview showed, " +
+                "else 409). The backups leave the lists at once; a maintenance session per repository or extent deletes them and then removes the data no " +
+                "other backup uses. It runs when no backup runs.");
     }
 }
 
@@ -244,7 +249,8 @@ internal static class RepositoryContents
 
 /// <summary>
 /// Deleting whole backups from a repository: the choice (a backup job's, a copy job's or those without a job, optionally
-/// one object's), what is kept and why, and the start (marked at once, deleted by maintenance sessions).
+/// one object's), with the SQL Server backups no job keeps any more, what is kept and why, and the start (marked at once,
+/// deleted by maintenance sessions).
 /// </summary>
 internal static class BackupDeletions
 {
@@ -259,14 +265,35 @@ internal static class BackupDeletions
         return request.Scope is not null && string.IsNullOrEmpty(request.ObjectNativeId) ? "A scope needs the object it belongs to (objectNativeId)." : null;
     }
 
-    /// <summary>The available restore points of the choice (tracked, with their disks), and those of them that are kept and why.</summary>
-    public static async Task<(List<RestorePointEntity> Delete, List<SkippedRestorePointDto> Skipped)> PlanAsync(AppDbContext db, Guid repositoryId, DeleteBackupsDto request, CancellationToken cancellationToken)
+    /// <summary>What a deletion takes: restore points (tracked, with their disks), SQL Server backups (tracked), and those kept and why.</summary>
+    public sealed record Plan(List<RestorePointEntity> Points, List<SqlBackupEntity> SqlBackups, List<SkippedRestorePointDto> Skipped)
+    {
+        public long StoredBytes => Points.Sum(p => p.NewStoredBytes) + SqlBackups.Sum(b => b.NewStoredBytes);
+    }
+
+    /// <summary>"3 restore point(s)", "3 restore point(s) and 2 SQL Server backup(s)" or "2 SQL Server backup(s)".</summary>
+    public static string Describe(int restorePoints, int sqlBackups) =>
+        sqlBackups == 0 ? $"{restorePoints} restore point(s)"
+        : restorePoints == 0 ? $"{sqlBackups} SQL Server backup(s)"
+        : $"{restorePoints} restore point(s) and {sqlBackups} SQL Server backup(s)";
+
+    /// <summary>
+    /// The available restore points of the choice, and its SQL Server backups when no job keeps them any more (those
+    /// without a job, or of a removed copy job; a job's own follow its SQL retention), and those of them that are kept and why.
+    /// </summary>
+    public static async Task<Plan> PlanAsync(AppDbContext db, Guid repositoryId, DeleteBackupsDto request, CancellationToken cancellationToken)
     {
         var members = await db.Repositories.Where(r => r.Id == repositoryId || r.ScaleOutId == repositoryId).Select(r => r.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
         var points = db.RestorePoints.Include(r => r.Disks).Where(r => members.Contains(r.RepositoryId) && r.State == RestorePointState.Available);
+        IQueryable<SqlBackupEntity>? sqlBackups = null;
+        var available = db.SqlBackups.Where(b => members.Contains(b.RepositoryId) && b.State == SqlBackupState.Available);
         if (request.CopyJobId is { } copyJobId)
         {
             points = points.Where(r => r.CopyJobId == copyJobId);
+            if (!await db.CopyJobs.AnyAsync(c => c.Id == copyJobId, cancellationToken).ConfigureAwait(false))
+            {
+                sqlBackups = available.Where(b => b.CopyJobId == copyJobId);
+            }
         }
         else if (request.JobId is { } jobId)
         {
@@ -276,6 +303,7 @@ internal static class BackupDeletions
         {
             var jobs = db.Jobs.Select(j => j.Id);
             points = points.Where(r => r.CopyJobId == null && (r.JobId == null || !jobs.Contains(r.JobId.Value)));
+            sqlBackups = available.Where(b => b.CopyJobId == null && (b.JobId == null || !jobs.Contains(b.JobId.Value)));
         }
 
         if (!string.IsNullOrEmpty(request.ObjectNativeId))
@@ -284,48 +312,66 @@ internal static class BackupDeletions
             points = request.Scope is { } scope
                 ? points.Where(r => r.VmNativeId == objectId && r.ObjectKind != RestorePointObjectKinds.Vm && r.PlatformId == scope)
                 : points.Where(r => r.VmNativeId == objectId && r.ObjectKind == RestorePointObjectKinds.Vm);
+
+            // SQL Server backups belong to the object of the same id (as in the contents).
+            sqlBackups = sqlBackups?.Where(b => b.VmNativeId == objectId);
         }
 
         var all = await points.OrderBy(r => r.CreatedUtc).ToListAsync(cancellationToken).ConfigureAwait(false);
         var inUse = await InstantRecovery.InstantRecoveryCatalog.RestorePointsInUseAsync(db, cancellationToken).ConfigureAwait(false);
         var now = DateTimeOffset.UtcNow;
-        var delete = new List<RestorePointEntity>(all.Count);
-        var skipped = new List<SkippedRestorePointDto>();
+        var plan = new Plan(new List<RestorePointEntity>(all.Count), [], []);
         foreach (var point in all)
         {
             var reason = inUse.Contains(point.Id) ? "An instant recovery runs from it; stop or migrate it first."
-                : point.ImmutableUntilUtc is { } until && until > now ? $"Immutable until {until:yyyy-MM-dd HH:mm} UTC (S3 Object Lock of its repository)."
-                : null;
+                : Immutable(point.ImmutableUntilUtc, now);
             if (reason is null)
             {
-                delete.Add(point);
+                plan.Points.Add(point);
             }
             else
             {
-                skipped.Add(new SkippedRestorePointDto(point.Id, point.VmName, point.CreatedUtc, reason));
+                plan.Skipped.Add(new SkippedRestorePointDto(point.Id, point.VmName, point.CreatedUtc, reason));
             }
         }
 
-        return (delete, skipped);
+        foreach (var backup in sqlBackups is null ? [] : await sqlBackups.OrderBy(b => b.CreatedUtc).ToListAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (Immutable(backup.ImmutableUntilUtc, now) is { } reason)
+            {
+                plan.Skipped.Add(new SkippedRestorePointDto(backup.Id, $"{backup.VmName} ({backup.Instance})", backup.CreatedUtc, reason, SqlBackup: true));
+            }
+            else
+            {
+                plan.SqlBackups.Add(backup);
+            }
+        }
+
+        return plan;
     }
+
+    private static string? Immutable(DateTimeOffset? until, DateTimeOffset now) =>
+        until is { } at && at > now ? $"Immutable until {at:yyyy-MM-dd HH:mm} UTC (S3 Object Lock of its repository)." : null;
 
     /// <summary>
     /// Queues a maintenance session per repository or extent that deletes them (merged into one that is waiting), then
-    /// marks them, so they leave the lists at once. A point the session reaches first is marked by the session itself.
+    /// marks them, so they leave the lists at once. A backup the session reaches first is marked by the session itself.
     /// </summary>
-    public static async Task<DeleteBackupsStartedDto> StartAsync(AppDbContext db, SessionQueue queue, IReadOnlyList<RestorePointEntity> delete, CancellationToken cancellationToken)
+    public static async Task<DeleteBackupsStartedDto> StartAsync(AppDbContext db, SessionQueue queue, Plan plan, CancellationToken cancellationToken)
     {
-        var repositoryIds = delete.Select(p => p.RepositoryId).Distinct().ToList();
+        var repositoryIds = plan.Points.Select(p => p.RepositoryId).Concat(plan.SqlBackups.Select(b => b.RepositoryId)).Distinct().ToList();
         var names = await db.Repositories.Where(r => repositoryIds.Contains(r.Id)).ToDictionaryAsync(r => r.Id, r => r.Name, cancellationToken).ConfigureAwait(false);
         var sessions = new List<Guid>();
-        foreach (var repository in delete.GroupBy(p => p.RepositoryId))
+        foreach (var repositoryId in repositoryIds)
         {
-            var request = new MaintenanceRequest(false, 0, [.. repository.Select(p => p.Id)]);
-            sessions.Add(await queue.EnqueueMaintenanceAsync(repository.Key, names.GetValueOrDefault(repository.Key) ?? repository.Key.ToString(), "Backups deleted", cancellationToken, request).ConfigureAwait(false));
+            List<Guid> points = [.. plan.Points.Where(p => p.RepositoryId == repositoryId).Select(p => p.Id)];
+            List<Guid> sqlBackups = [.. plan.SqlBackups.Where(b => b.RepositoryId == repositoryId).Select(b => b.Id)];
+            var request = new MaintenanceRequest(false, 0, points.Count > 0 ? points : null, sqlBackups.Count > 0 ? sqlBackups : null);
+            sessions.Add(await queue.EnqueueMaintenanceAsync(repositoryId, names.GetValueOrDefault(repositoryId) ?? repositoryId.ToString(), "Backups deleted", cancellationToken, request).ConfigureAwait(false));
         }
 
         var marked = 0;
-        foreach (var point in delete)
+        foreach (var point in plan.Points)
         {
             if (await CatalogDeletes.MarkRestorePointAsync(db, point.Id, cancellationToken).ConfigureAwait(false) is not null)
             {
@@ -333,6 +379,15 @@ internal static class BackupDeletions
             }
         }
 
-        return new DeleteBackupsStartedDto(sessions, marked);
+        var markedSql = 0;
+        foreach (var backup in plan.SqlBackups)
+        {
+            if (await CatalogDeletes.MarkSqlBackupAsync(db, backup.Id, cancellationToken).ConfigureAwait(false) is not null)
+            {
+                markedSql++;
+            }
+        }
+
+        return new DeleteBackupsStartedDto(sessions, marked, markedSql);
     }
 }

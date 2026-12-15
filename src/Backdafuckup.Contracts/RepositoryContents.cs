@@ -69,7 +69,8 @@ public sealed record RepositoryContentObjectDto(
 
 /// <summary>
 /// Which backups of a repository to delete: those of a backup job, of a copy job, or those without a job (exactly one),
-/// optionally only of one object. <paramref name="ExpectedCount"/>: the count the preview showed (start only).
+/// optionally only of one object. <paramref name="ExpectedCount"/> and <paramref name="ExpectedSqlBackups"/>: the
+/// counts the preview showed (start only).
 /// </summary>
 public sealed record DeleteBackupsDto(
     Guid? JobId = null,
@@ -77,12 +78,17 @@ public sealed record DeleteBackupsDto(
     bool WithoutJob = false,
     string? ObjectNativeId = null,
     string? Scope = null,
-    int? ExpectedCount = null);
+    int? ExpectedCount = null,
+    int? ExpectedSqlBackups = null);
 
-/// <summary>What deleting would do: the restore points it deletes, their ≈ stored size, and those it skips and why.</summary>
-public sealed record DeleteBackupsPreviewDto(int RestorePoints, long StoredBytes, IReadOnlyList<SkippedRestorePointDto> Skipped);
+/// <summary>
+/// What deleting would do: the restore points it deletes, the SQL Server backups it deletes with them (those no job
+/// keeps any more: without a job, or of a removed copy job), their ≈ stored size together, and those it skips and why.
+/// </summary>
+public sealed record DeleteBackupsPreviewDto(int RestorePoints, long StoredBytes, IReadOnlyList<SkippedRestorePointDto> Skipped, int SqlBackups = 0);
 
-public sealed record SkippedRestorePointDto(Guid Id, string ObjectName, DateTimeOffset CreatedUtc, string Reason);
+/// <param name="SqlBackup">A SQL Server backup rather than a restore point.</param>
+public sealed record SkippedRestorePointDto(Guid Id, string ObjectName, DateTimeOffset CreatedUtc, string Reason, bool SqlBackup = false);
 
-/// <summary>The maintenance sessions that delete the restore points (one per repository or extent).</summary>
-public sealed record DeleteBackupsStartedDto(IReadOnlyList<Guid> SessionIds, int RestorePoints);
+/// <summary>The maintenance sessions that delete the backups (one per repository or extent).</summary>
+public sealed record DeleteBackupsStartedDto(IReadOnlyList<Guid> SessionIds, int RestorePoints, int SqlBackups = 0);

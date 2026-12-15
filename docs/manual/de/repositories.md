@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 10
-translated-from: f417cebe8f74
+translated-from: 097c8455d0da
 ---
 # Repositories
 
@@ -226,25 +226,26 @@ Sie eine zweite Kopie an einem anderen Ort:
 ## Backups aus einem Repository löschen {#delete-backups-from-a-repository}
 
 Löschen Sie alle Restore-Points eines Jobs, einer VM, eines Computers oder eines Namespaces eines Jobs oder alle
-Restore-Points ohne Job auf einmal aus einem Repository. Sie brauchen die Rolle Administrator. Gelöschte Restore-Points
-lassen sich weder wiederherstellen noch zurückholen.
+Backups ohne Job auf einmal aus einem Repository. Sie brauchen die Rolle Administrator. Gelöschte Backups lassen sich
+weder wiederherstellen noch zurückholen.
 
 1. Öffnen Sie das Repository (siehe [Ein Repository öffnen](#open-a-repository)).
 2. Öffnen Sie unter **Contents** das Menü (**⋮**) des Jobs oder des Objekts darin und wählen Sie
    **Delete from disk…**.
-3. Die Vorschau zeigt, wie viele Restore-Points gehen und etwa wie viel sie gespeichert haben. Unter **Kept** nennt sie
-   die, die bleiben, und warum: Eine Instant Recovery läuft aus ihnen, oder sie sind unveränderlich
-   ([Object Lock](s3-repositories.md#object-lock)).
-4. Wählen Sie **Delete *n* restore point(s)**.
+3. Die Vorschau zeigt, wie viele Restore-Points und SQL-Server-Backups gehen und etwa wie viel sie gespeichert haben.
+   Unter **Kept** nennt sie die, die bleiben, und warum: Eine Instant Recovery läuft aus ihnen, oder sie sind
+   unveränderlich ([Object Lock](s3-repositories.md#object-lock)).
+4. Wählen Sie **Delete…**; die Schaltfläche nennt, was geht.
 
-Die Restore-Points verschwinden sofort aus den Listen. Eine **Maintenance**-Session des Repositorys (eine pro Extent
-eines Scale-out-Repositorys) löscht sie und entfernt danach die Daten, die kein anderer Restore-Point nutzt. Sie
-startet, wenn kein Backup läuft. Ihr Log nennt jeden gelöschten Restore-Point und die, die bleiben, weil eine Session
-sie inzwischen benutzt. Haben sich die Backups seit der Vorschau geändert, wird nichts gelöscht, und die Vorschau zeigt
-die neuen Zahlen.
+Die Backups verschwinden sofort aus den Listen. Eine **Maintenance**-Session des Repositorys (eine pro Extent eines
+Scale-out-Repositorys) löscht sie und entfernt danach die Daten, die kein anderes Backup nutzt. Sie startet, wenn kein
+Backup läuft. Ihr Log nennt jeden gelöschten Restore-Point, die SQL-Server-Backups je VM und die, die bleiben, weil
+eine Session sie inzwischen benutzt. Haben sich die Backups seit der Vorschau geändert, wird nichts gelöscht, und die
+Vorschau zeigt die neuen Zahlen.
 
-SQL-Server-Backups werden nicht gelöscht: Sie folgen ihrer eigenen Aufbewahrung (siehe
-[SQL-Server-Datenbanken](sql-server.md)).
+SQL-Server-Backups gehen nur mit, wenn kein Job sie mehr behält: die unter **Without job** und die eines entfernten
+Kopier-Jobs. Die SQL-Server-Backups eines bestehenden Jobs bleiben und folgen seiner Aufbewahrung (siehe
+[SQL-Server-Datenbanken](sql-server.md)); die Vorschau sagt das.
 
 ## Im Katalog fehlende Restore-Points importieren {#import-restore-points-missing-in-the-catalog}
 

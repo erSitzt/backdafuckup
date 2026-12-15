@@ -187,7 +187,106 @@ public sealed partial class ApiIntegrationTests
 
         var nothing = await client.PostAsJsonAsync($"/api/repositories/{repositoryId}/delete-backups", new DeleteBackupsDto(JobId: jobId), Ct);
         Assert.Equal(HttpStatusCode.Conflict, nothing.StatusCode);
-        Assert.Contains("All 1 restore point(s) are kept: Immutable until", await nothing.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Contains("All 1 backup(s) are kept: Immutable until", await nothing.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Deleting_backups_without_a_job_takes_their_sql_server_backups_and_a_jobs_own_stay_with_its_retention()
+    {
+        var client = await SignedInClientAsync();
+        var connection = await Read<ConnectionDto>(client.PostAsJsonAsync("/api/connections", new CreateConnectionDto { DisplayName = "Lab pool", Address = "xcp1", UserName = "root", Password = "secret" }, Ct));
+        var repository = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "Local", Path = Path.Combine(_root, "repo") }, Ct));
+        async Task<Guid> JobAsync(string name, string vm, string vmName) =>
+            (await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", new SaveJobDto
+            {
+                Name = name,
+                ConnectionId = connection.Id,
+                RepositoryId = repository.Id,
+                RetentionPoints = 7,
+                Schedule = new ScheduleDto("None", "22:00", [], "UTC"),
+                Objects = [new JobObjectDto(vm, vmName)],
+                RetryCount = 0,
+            }, Ct))).Id;
+        var nightly = await JobAsync("Nightly", "vm-a", "sql01");
+        var retired = await JobAsync("Retired", "vm-c", "sql03");
+        var removedCopyJob = Guid.NewGuid();
+
+        var now = DateTimeOffset.UtcNow;
+        SqlBackupEntity Sql(Guid? job, string vm, string name, DateTimeOffset created, Guid? copyJob = null, DateTimeOffset? immutableUntil = null) => new()
+        {
+            Id = Guid.CreateVersion7(),
+            RepositoryId = repository.Id,
+            JobId = job,
+            CopyJobId = copyJob,
+            PlatformId = "lab-pool",
+            VmNativeId = vm,
+            VmName = name,
+            Instance = "MSSQLSERVER",
+            Kind = SqlBackupKind.Log,
+            State = SqlBackupState.Available,
+            CreatedUtc = created,
+            NewStoredBytes = 1 << 20,
+            ImmutableUntilUtc = immutableUntil,
+        };
+        var own = Sql(nightly, "vm-a", "sql01", now.AddHours(-1));
+        var immutable = Sql(retired, "vm-c", "sql03", now.AddHours(-5), immutableUntil: now.AddDays(1));
+        var copy = Sql(null, "vm-a", "sql01", now.AddHours(-2), removedCopyJob);
+        var retiredPoint = NewPoint(repository.Id, connection.Id, retired, "Retired", "vm-c", "sql03", now.AddDays(-1));
+        await using (var db = await _factory!.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync(Ct))
+        {
+            db.RestorePoints.Add(retiredPoint);
+            db.SqlBackups.AddRange(
+                own,
+                immutable,
+                copy,
+                Sql(retired, "vm-c", "sql03", now.AddHours(-4)),
+                Sql(retired, "vm-c", "sql03", now.AddHours(-3)),
+                Sql(null, "vm-d", "sql04", now.AddHours(-6)));
+            await db.SaveChangesAsync(Ct);
+        }
+
+        await Ok(client.DeleteAsync($"/api/jobs/{retired}", Ct));
+        Task<DeleteBackupsPreviewDto> PreviewAsync(DeleteBackupsDto request) =>
+            Read<DeleteBackupsPreviewDto>(client.PostAsJsonAsync($"/api/repositories/{repository.Id}/delete-backups/preview", request, Ct));
+
+        // Without a job: the restore point and the SQL Server backups no job keeps any more, except the immutable one.
+        var preview = await PreviewAsync(new DeleteBackupsDto(WithoutJob: true));
+        Assert.Equal((1, 3), (preview.RestorePoints, preview.SqlBackups));
+        Assert.Equal(retiredPoint.NewStoredBytes + (3L << 20), preview.StoredBytes);
+        var skipped = Assert.Single(preview.Skipped);
+        Assert.Equal((immutable.Id, true, "sql03 (MSSQLSERVER)"), (skipped.Id, skipped.SqlBackup, skipped.ObjectName));
+        Assert.Equal((0, 1), ((await PreviewAsync(new DeleteBackupsDto(WithoutJob: true, ObjectNativeId: "vm-d"))).RestorePoints, (await PreviewAsync(new DeleteBackupsDto(WithoutJob: true, ObjectNativeId: "vm-d"))).SqlBackups));
+
+        // A job's own follow its SQL retention; those of a removed copy job have none left and go.
+        Assert.Equal(0, (await PreviewAsync(new DeleteBackupsDto(JobId: nightly))).SqlBackups);
+        Assert.Equal(1, (await PreviewAsync(new DeleteBackupsDto(CopyJobId: removedCopyJob))).SqlBackups);
+
+        // The start checks both counts of the preview.
+        var changed = await client.PostAsJsonAsync($"/api/repositories/{repository.Id}/delete-backups", new DeleteBackupsDto(WithoutJob: true, ExpectedCount: 1, ExpectedSqlBackups: 2), Ct);
+        Assert.Equal(HttpStatusCode.Conflict, changed.StatusCode);
+        Assert.Contains(
+            "1 restore point(s) and 3 SQL Server backup(s) to delete now instead of 1 restore point(s) and 2 SQL Server backup(s)",
+            await changed.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+
+        var started = await Read<DeleteBackupsStartedDto>(client.PostAsJsonAsync($"/api/repositories/{repository.Id}/delete-backups", new DeleteBackupsDto(WithoutJob: true, ExpectedCount: 1, ExpectedSqlBackups: 3), Ct));
+        Assert.Equal((1, 3), (started.RestorePoints, started.SqlBackups));
+        var run = await WaitForSessionAsync(client, Assert.Single(started.SessionIds));
+        Assert.Equal(("Succeeded", "Delete 1 restore point(s) and 3 SQL Server backup(s) from Local"), (run.Session.State, run.Session.Name));
+        Assert.StartsWith("1 restore point(s) deleted; 3 SQL Server backup(s) deleted; ", run.Session.Summary, StringComparison.Ordinal);
+        var log = (await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{run.Session.Id}/log", Ct))!.Select(l => l.Message).ToList();
+        Assert.Contains(log, l => l.StartsWith("Deleted 2 SQL Server backup(s) of sql03 (MSSQLSERVER) from ", StringComparison.Ordinal));
+        Assert.Contains(log, l => l.StartsWith("Deleted 1 SQL Server backup(s) of sql04 (MSSQLSERVER) from ", StringComparison.Ordinal));
+
+        // The job's own, the immutable one and the removed copy job's are left.
+        await using (var db = await _factory!.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync(Ct))
+        {
+            Assert.Equal(new[] { own.Id, immutable.Id, copy.Id }.Order(), (await db.SqlBackups.Select(b => b.Id).ToListAsync(Ct)).Order());
+            Assert.Empty(await db.RestorePoints.Where(r => r.Id == retiredPoint.Id).ToListAsync(Ct));
+        }
+
+        var contents = (await client.GetFromJsonAsync<RepositoryContentsDto>($"/api/repositories/{repository.Id}/contents", Ct))!;
+        var without = Assert.Single(contents.Groups, g => g.Kind == RepositoryContentGroupKinds.None);
+        Assert.Equal((0, 1), (without.RestorePoints, without.SqlBackups));
     }
 
     [Fact]
@@ -201,6 +300,14 @@ public sealed partial class ApiIntegrationTests
         Assert.Equal("Delete 3 restore point(s) from Local", merged.SessionName("Local"));
         Assert.Equal("Convert Local to pack files", converting.SessionName("Local"));
         Assert.Equal("Maintenance Local", new MaintenanceRequest(false, 0).SessionName("Local"));
+
+        // SQL Server backups to delete are merged the same way.
+        var (x, y) = (Guid.NewGuid(), Guid.NewGuid());
+        var withSql = MaintenanceRequest.Merge(merged, new MaintenanceRequest(false, 0, null, [x, y]));
+        Assert.Equal([a, b, c], withSql.DeletePoints!);
+        Assert.Equal([x, y], withSql.DeleteSqlBackups!);
+        Assert.Equal("Delete 3 restore point(s) and 2 SQL Server backup(s) from Local", withSql.SessionName("Local"));
+        Assert.Equal("Delete 1 SQL Server backup(s) from Local", new MaintenanceRequest(false, 0, null, [x]).SessionName("Local"));
     }
 
     private static RestorePointEntity NewPoint(Guid repositoryId, Guid connectionId, Guid job, string jobName, string vm, string name, DateTimeOffset created, Guid? copyJob = null, RestorePointState state = RestorePointState.Available) => new()

@@ -18,8 +18,8 @@ What one repository holds, per job and object; for a scale-out repository also i
 - **Import missing restore points** adds the restore points the repository holds but the console does not know.
 
 ## Administrator
-- **Delete from disk…** in a row's menu (**⋮**) deletes all restore points of a job, of one object or without a job,
-  after a preview of what goes and what stays.
+- **Delete from disk…** in a row's menu (**⋮**) deletes all restore points of a job or of one object, or all backups
+  without a job (their SQL Server backups too), after a preview of what goes and what stays.
 - **Remove unreferenced data now** frees the space of deleted restore points at once.
 - On a scale-out repository, **Add extent** adds a directory on another volume and **Rebalance…** shows a plan first.
   An extent's menu (**⋮**) seals it, puts it into maintenance or evacuates it; a chain's menu moves it to another

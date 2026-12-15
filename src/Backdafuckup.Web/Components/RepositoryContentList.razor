@@ -8,13 +8,13 @@
     <MudPaper Class="pa-4 mb-3" Elevation="2" data-testid="delete-backups">
         <MudText Typo="Typo.h6" Class="mb-1">Delete from disk: @deleting.What</MudText>
         <Hint Manual="repositories#delete-backups-from-a-repository" Class="mb-3">
-            The restore points leave the lists at once. A maintenance session of the repository deletes them when no backup runs and then removes the
-            data no other restore point uses. Deleted restore points cannot be restored.
+            The backups leave the lists at once. A maintenance session of the repository deletes them when no backup runs and then removes the data no
+            other backup uses. Deleted backups cannot be restored. SQL Server backups go with them only when no job keeps them any more.
         </Hint>
         @if (_started is { } started)
         {
             <MudAlert Severity="Severity.Success" Dense="true" Class="mb-3" data-testid="delete-backups-started">
-                @started.RestorePoints restore point(s) are being deleted:
+                @Describe(started.RestorePoints, started.SqlBackups) are being deleted:
                 @foreach (var session in started.SessionIds)
                 {
                     <MudLink Href="@($"/sessions/{session}")" Class="ml-1">maintenance session</MudLink>
@@ -29,17 +29,23 @@
         else
         {
             <MudText Typo="Typo.body1" Class="mb-2" data-testid="delete-backups-count">
-                @(_preview.RestorePoints == 0 ? "Nothing to delete." : $"{_preview.RestorePoints} restore point(s), ≈ {Fmt.Bytes(_preview.StoredBytes)} stored.")
+                @(Nothing(_preview) ? "Nothing to delete." : $"{Describe(_preview.RestorePoints, _preview.SqlBackups)}, ≈ {Fmt.Bytes(_preview.StoredBytes)} stored.")
             </MudText>
+            @if (deleting.SqlBackups > 0 && _preview.SqlBackups == 0)
+            {
+                <MudText Typo="Typo.body2" Class="mb-2" data-testid="delete-backups-sql-stay">
+                    Its @deleting.SqlBackups SQL Server backup(s) stay: they follow the SQL retention of the job.
+                </MudText>
+            }
             @if (_preview.Skipped.Count > 0)
             {
-                <MudText Typo="Typo.body2" Class="mb-1">Kept: @_preview.Skipped.Count restore point(s)</MudText>
+                <MudText Typo="Typo.body2" Class="mb-1">Kept: @_preview.Skipped.Count backup(s)</MudText>
                 <MudSimpleTable Dense="true" Elevation="0" Class="mb-3" data-testid="delete-backups-kept">
                     <thead><tr><th>Object</th><th>Made</th><th>Why it stays</th></tr></thead>
                     <tbody>
                         @foreach (var kept in _preview.Skipped)
                         {
-                            <tr><td>@kept.ObjectName</td><td>@Fmt.Time(kept.CreatedUtc)</td><td>@kept.Reason</td></tr>
+                            <tr><td>@kept.ObjectName<span class="cell-sub">@(kept.SqlBackup ? " · SQL Server backup" : string.Empty)</span></td><td>@Fmt.Time(kept.CreatedUtc)</td><td>@kept.Reason</td></tr>
                         }
                     </tbody>
                 </MudSimpleTable>
@@ -48,7 +54,7 @@
                 <MudButton OnClick="Close">Cancel</MudButton>
                 <MudSpacer />
                 <RoleGate Min="@UserRoles.Administrator">
-                    <MudButton Variant="Variant.Filled" Color="Color.Error" Disabled="@(_busy || _preview.RestorePoints == 0)" OnClick="DeleteAsync">Delete @_preview.RestorePoints restore point(s)</MudButton>
+                    <MudButton Variant="Variant.Filled" Color="Color.Error" Disabled="@(_busy || Nothing(_preview))" OnClick="DeleteAsync">Delete @Describe(_preview.RestorePoints, _preview.SqlBackups)</MudButton>
                 </RoleGate>
             </div>
         }
@@ -131,8 +137,15 @@ else
     private DeleteBackupsStartedDto? _started;
     private bool _busy;
 
-    /// <summary>What is being deleted: the request and how it is named.</summary>
-    private sealed record Deleting(DeleteBackupsDto Request, string What);
+    /// <summary>What is being deleted: the request, how it is named, and the SQL Server backups its row shows.</summary>
+    private sealed record Deleting(DeleteBackupsDto Request, string What, int SqlBackups);
+
+    private static bool Nothing(DeleteBackupsPreviewDto preview) => preview.RestorePoints == 0 && preview.SqlBackups == 0;
+
+    private static string Describe(int restorePoints, int sqlBackups) =>
+        sqlBackups == 0 ? $"{restorePoints} restore point(s)"
+        : restorePoints == 0 ? $"{sqlBackups} SQL Server backup(s)"
+        : $"{restorePoints} restore point(s) and {sqlBackups} SQL Server backup(s)";
 
     private static string Key(RepositoryContentGroupDto group) => $"{group.Kind}:{group.JobId}{group.CopyJobId}";
 
@@ -196,9 +209,9 @@ else
             ObjectNativeId: item?.ObjectNativeId,
             Scope: item?.Scope);
         var what = item is null
-            ? group.Kind == RepositoryContentGroupKinds.None ? "the restore points without a job" : $"the backups of {group.Name}"
+            ? group.Kind == RepositoryContentGroupKinds.None ? "the backups without a job" : $"the backups of {group.Name}"
             : $"the backups of {item.Name} in {group.Name}";
-        (_deleting, _preview, _started) = (new Deleting(request, what), null, null);
+        (_deleting, _preview, _started) = (new Deleting(request, what, item?.SqlBackups ?? group.SqlBackups), null, null);
         try
         {
             _preview = await Api.PostAsync<DeleteBackupsPreviewDto>($"api/repositories/{Contents!.RepositoryId}/delete-backups/preview", request);
@@ -221,7 +234,7 @@ else
         try
         {
             _started = await Api.PostAsync<DeleteBackupsStartedDto>(
-                $"api/repositories/{Contents!.RepositoryId}/delete-backups", deleting.Request with { ExpectedCount = _preview.RestorePoints });
+                $"api/repositories/{Contents!.RepositoryId}/delete-backups", deleting.Request with { ExpectedCount = _preview.RestorePoints, ExpectedSqlBackups = _preview.SqlBackups });
             await Changed.InvokeAsync();
         }
         catch (ApiException ex)

@@ -714,9 +714,10 @@ public sealed partial class RestoreSessionRunner(
 /// <param name="ConvertToPacks">Switch a format 1 repository to pack files before the garbage collection.</param>
 /// <param name="PackTargetSize">Size of the packs, in bytes.</param>
 /// <param name="DeletePoints">Restore points to delete before the garbage collection (whole backups the user deleted, spec 2026-12-15-1848).</param>
-public sealed record MaintenanceRequest(bool ConvertToPacks, long PackTargetSize, IReadOnlyList<Guid>? DeletePoints = null)
+/// <param name="DeleteSqlBackups">SQL Server backups to delete with them (those no job keeps any more).</param>
+public sealed record MaintenanceRequest(bool ConvertToPacks, long PackTargetSize, IReadOnlyList<Guid>? DeletePoints = null, IReadOnlyList<Guid>? DeleteSqlBackups = null)
 {
-    /// <summary>A waiting session's request with another one added: converting if either converts, all restore points of both.</summary>
+    /// <summary>A waiting session's request with another one added: converting if either converts, all backups of both.</summary>
     public static MaintenanceRequest Merge(MaintenanceRequest? waiting, MaintenanceRequest added)
     {
         if (waiting is null)
@@ -725,17 +726,32 @@ public sealed record MaintenanceRequest(bool ConvertToPacks, long PackTargetSize
         }
 
         var points = (waiting.DeletePoints ?? []).Concat(added.DeletePoints ?? []).Distinct().ToList();
+        var sqlBackups = (waiting.DeleteSqlBackups ?? []).Concat(added.DeleteSqlBackups ?? []).Distinct().ToList();
         return new MaintenanceRequest(
             waiting.ConvertToPacks || added.ConvertToPacks,
             added.ConvertToPacks ? added.PackTargetSize : waiting.PackTargetSize,
-            points.Count > 0 ? points : null);
+            points.Count > 0 ? points : null,
+            sqlBackups.Count > 0 ? sqlBackups : null);
     }
 
     /// <summary>The name of the session that runs it.</summary>
-    public string SessionName(string repositoryName) =>
-        DeletePoints is { Count: > 0 } points ? $"Delete {points.Count} restore point(s) from {repositoryName}"
-        : ConvertToPacks ? $"Convert {repositoryName} to pack files"
-        : $"Maintenance {repositoryName}";
+    public string SessionName(string repositoryName)
+    {
+        var deletes = new List<string>();
+        if (DeletePoints is { Count: > 0 } points)
+        {
+            deletes.Add($"{points.Count} restore point(s)");
+        }
+
+        if (DeleteSqlBackups is { Count: > 0 } sqlBackups)
+        {
+            deletes.Add($"{sqlBackups.Count} SQL Server backup(s)");
+        }
+
+        return deletes.Count > 0 ? $"Delete {string.Join(" and ", deletes)} from {repositoryName}"
+            : ConvertToPacks ? $"Convert {repositoryName} to pack files"
+            : $"Maintenance {repositoryName}";
+    }
 }
 
 /// <summary>
@@ -764,6 +780,11 @@ public sealed class MaintenanceSessionRunner(
         if (request?.DeletePoints is { Count: > 0 } deletes)
         {
             parts.Add(await DeletePointsAsync(deletes, log, cancellationToken).ConfigureAwait(false));
+        }
+
+        if (request?.DeleteSqlBackups is { Count: > 0 } sqlDeletes)
+        {
+            parts.Add(await DeleteSqlBackupsAsync(sqlDeletes, log, cancellationToken).ConfigureAwait(false));
         }
 
         if (await HeldForCopiesAsync(repositoryId, session.TriggeredBy == "User", log, cancellationToken).ConfigureAwait(false) is { } postponed)
@@ -882,6 +903,82 @@ public sealed class MaintenanceSessionRunner(
         }
 
         return kept == 0 ? $"{deleted} restore point(s) deleted" : $"{deleted} restore point(s) deleted, {kept} kept (see the log)";
+    }
+
+    /// <summary>
+    /// Deletes the SQL Server backups the user chose with them (those no job keeps any more), one log line per VM and
+    /// instance. One that is immutable, read by a running restore or unreachable is kept (available again) and named.
+    /// </summary>
+    private async Task<string> DeleteSqlBackupsAsync(IReadOnlyList<Guid> ids, IOperationLog log, CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var backups = await db.SqlBackups.Where(b => ids.Contains(b.Id)).OrderBy(b => b.CreatedUtc).ToListAsync(cancellationToken).ConfigureAwait(false);
+        log.Info($"Deleting {ids.Count} SQL Server backup(s) that no job keeps any more, chosen in the console.");
+        if (backups.Count < ids.Count)
+        {
+            log.Info($"{ids.Count - backups.Count} of them were deleted meanwhile.");
+        }
+
+        var kept = 0;
+        var deleted = new Dictionary<(string Vm, string Instance), (int Count, DateTimeOffset Oldest, DateTimeOffset Newest)>();
+        foreach (var backup in backups)
+        {
+            var reason = await DeleteSqlBackupAsync(db, backup, cancellationToken).ConfigureAwait(false);
+            if (reason is null)
+            {
+                var key = (backup.VmName, backup.Instance);
+                deleted[key] = deleted.TryGetValue(key, out var so) ? (so.Count + 1, so.Oldest, backup.CreatedUtc) : (1, backup.CreatedUtc, backup.CreatedUtc);
+                continue;
+            }
+
+            kept++;
+            log.Warning($"Kept the SQL Server backup of {backup.VmName} ({backup.Instance}) from {backup.CreatedUtc.ToLocalTime():g}: {reason}");
+        }
+
+        foreach (var ((vm, instance), (count, oldest, newest)) in deleted.OrderBy(d => d.Key.Vm, StringComparer.OrdinalIgnoreCase).ThenBy(d => d.Key.Instance, StringComparer.OrdinalIgnoreCase))
+        {
+            log.Info($"Deleted {count} SQL Server backup(s) of {vm} ({instance}) from {oldest.ToLocalTime():g} to {newest.ToLocalTime():g}.");
+        }
+
+        var total = deleted.Values.Sum(d => d.Count);
+        return kept == 0 ? $"{total} SQL Server backup(s) deleted" : $"{total} SQL Server backup(s) deleted, {kept} kept (see the log)";
+    }
+
+    /// <summary>Deletes one SQL Server backup from its repository and the catalog; returns why it stays, or null.</summary>
+    private async Task<string?> DeleteSqlBackupAsync(AppDbContext db, SqlBackupEntity backup, CancellationToken cancellationToken)
+    {
+        // An available backup is marked first (compare-and-set, so a scale-out move cannot switch it); one marked by the start is deleted as it is.
+        var repositoryId = backup.RepositoryId;
+        if (backup.State == SqlBackupState.Available)
+        {
+            if (await CatalogDeletes.MarkSqlBackupAsync(db, backup.Id, cancellationToken).ConfigureAwait(false) is not { } marked)
+            {
+                return "it is being moved or deleted right now.";
+            }
+
+            repositoryId = marked;
+        }
+
+        if (backup.ImmutableUntilUtc is { } until && until > time.GetUtcNow())
+        {
+            await CatalogDeletes.UnmarkSqlBackupAsync(db, backup.Id, cancellationToken).ConfigureAwait(false);
+            return $"it is immutable until {until:yyyy-MM-dd HH:mm} UTC (S3 Object Lock of its repository).";
+        }
+
+        try
+        {
+            var repository = await repositories.GetAsync(repositoryId, cancellationToken).ConfigureAwait(false);
+            await repository.DeleteSqlBackupAsync(backup.Id, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is SqlBackupPinnedException or ImmutableObjectException or IOException or UnauthorizedAccessException)
+        {
+            await CatalogDeletes.UnmarkSqlBackupAsync(db, backup.Id, cancellationToken).ConfigureAwait(false);
+            return ex is SqlBackupPinnedException ? "a restore reads it right now." : $"it could not be deleted: {ex.Message}";
+        }
+
+        db.SqlBackups.Remove(backup);
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return null;
     }
 
     private async Task<string> RepositoryNameAsync(Guid repositoryId, CancellationToken cancellationToken)

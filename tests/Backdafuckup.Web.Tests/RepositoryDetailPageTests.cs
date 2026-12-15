@@ -101,14 +101,43 @@ public sealed class RepositoryDetailPageTests : BunitContext
         cut.WaitForAssertion(() => Assert.Contains($"2 restore point(s), ≈ {Fmt.Bytes(3L << 20)} stored.", cut.Find("[data-testid='delete-backups-count']").TextContent, StringComparison.Ordinal));
         Assert.Contains("Delete from disk: the backups of Nightly", cut.Find("[data-testid='delete-backups']").TextContent, StringComparison.Ordinal);
         Assert.Contains("Immutable until", cut.Find("[data-testid='delete-backups-kept']").TextContent, StringComparison.Ordinal);
+        Assert.Contains("Its 1 SQL Server backup(s) stay: they follow the SQL retention of the job.", cut.Find("[data-testid='delete-backups-sql-stay']").TextContent, StringComparison.Ordinal);
         Assert.Equal(new DeleteBackupsDto(JobId: JobId), _api.Posted.Single().Body);
 
         var loads = _api.Loads;
         cut.FindAll("button").Single(b => b.TextContent.Trim() == "Delete 2 restore point(s)").Click();
         cut.WaitForAssertion(() => Assert.Contains("2 restore point(s) are being deleted", cut.Find("[data-testid='delete-backups-started']").TextContent, StringComparison.Ordinal));
-        Assert.Equal(("delete-backups", new DeleteBackupsDto(JobId: JobId, ExpectedCount: 2)), (_api.Posted[^1].Path.Split('/')[^1], _api.Posted[^1].Body));
+        Assert.Equal(("delete-backups", new DeleteBackupsDto(JobId: JobId, ExpectedCount: 2, ExpectedSqlBackups: 0)), (_api.Posted[^1].Path.Split('/')[^1], _api.Posted[^1].Body));
         Assert.Equal($"/sessions/{SessionId}", cut.Find("[data-testid='delete-backups-started'] a").GetAttribute("href"));
         Assert.True(_api.Loads > loads, "The contents were not loaded again.");
+    }
+
+    [Fact]
+    public void Deleting_the_backups_without_a_job_takes_their_sql_server_backups_too()
+    {
+        TestAuth.SignedIn(Services, UserRoles.Administrator);
+        _api.Answers[$"api/repositories/{RepositoryId}/delete-backups/preview"] = new DeleteBackupsPreviewDto(1, 5L << 20,
+            [new SkippedRestorePointDto(Guid.NewGuid(), "app03 (MSSQLSERVER)", DateTimeOffset.UtcNow.AddDays(-1), "Immutable until 2026-12-20 10:00 UTC (S3 Object Lock of its repository).", SqlBackup: true)],
+            SqlBackups: 2);
+        _api.Answers[$"api/repositories/{RepositoryId}/delete-backups"] = new DeleteBackupsStartedDto([SessionId], 1, 2);
+        var menus = Render<MudPopoverProvider>();
+        var cut = Render<RepositoryDetail>(p => p.Add(x => x.Id, RepositoryId));
+        cut.WaitForAssertion(() => Assert.Contains("app03", cut.Markup, StringComparison.Ordinal));
+
+        cut.Find("button[aria-label='Actions for Without job']").Click();
+        menus.WaitForAssertion(() => Assert.Contains("Delete from disk", menus.Markup, StringComparison.Ordinal));
+        menus.FindAll(".mud-menu-item").Single(i => i.TextContent.Contains("Delete from disk", StringComparison.Ordinal)).Click();
+
+        cut.WaitForAssertion(() => Assert.Contains(
+            $"1 restore point(s) and 2 SQL Server backup(s), ≈ {Fmt.Bytes(5L << 20)} stored.", cut.Find("[data-testid='delete-backups-count']").TextContent, StringComparison.Ordinal));
+        Assert.Contains("Delete from disk: the backups without a job", cut.Find("[data-testid='delete-backups']").TextContent, StringComparison.Ordinal);
+        Assert.Contains("app03 (MSSQLSERVER) · SQL Server backup", cut.Find("[data-testid='delete-backups-kept']").TextContent, StringComparison.Ordinal);
+        Assert.Empty(cut.FindAll("[data-testid='delete-backups-sql-stay']"));
+
+        cut.FindAll("button").Single(b => b.TextContent.Trim() == "Delete 1 restore point(s) and 2 SQL Server backup(s)").Click();
+        cut.WaitForAssertion(() => Assert.Contains(
+            "1 restore point(s) and 2 SQL Server backup(s) are being deleted", cut.Find("[data-testid='delete-backups-started']").TextContent, StringComparison.Ordinal));
+        Assert.Equal(new DeleteBackupsDto(WithoutJob: true, ExpectedCount: 1, ExpectedSqlBackups: 2), _api.Posted[^1].Body);
     }
 
     [Fact]

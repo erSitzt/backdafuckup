@@ -36,6 +36,9 @@ points without a job. One session does it, with a preview first and one garbage 
   - It skips immutable points (S3 Object Lock), points an instant recovery runs from, and pinned points, each with its
     reason.
   - SQL Server backups follow their own retention: the page counts them but does not delete them.
+  - Changed by the user on 2026-12-15 after the live check: SQL Server backups that no job keeps any more (those
+    without a job, and those of a removed copy job) are deleted with them; nothing else would ever remove them. A
+    job's own still follow its SQL retention, and the preview says so.
 - **No raw file browser** of the repository folder. Its chunks and pack files (opaque names when encrypted) explain
   nothing; the logical view replaces it.
 - **No vendor names** in committed texts.
