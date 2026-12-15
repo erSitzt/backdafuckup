@@ -246,11 +246,11 @@ public sealed partial class ApiIntegrationTests
             lab.NvramUploadFails = true;
             sessionId = await control.StartAsync(request, "test", Ct);
             await WaitForRecoveryAsync(sessionId, InstantRecoveryState.Running);
-            vm = lab.FindVm("app05 (instant)")!.Value;
-            Assert.NotEqual("true", lab.Vcenter.Get(vm, "config.bootOptions.efiSecureBootEnabled")?.Value);
             await Ok(client.PostAsync($"/api/sessions/{sessionId}/stop", null, Ct));
             Assert.Equal("Stopped", (await WaitForSessionAsync(client, sessionId)).Session.State);
             log = await SessionLogAsync(client, sessionId);
+            // The vCenter's record rather than the VM looked up by name, and with the log when it fails (seen once in a full suite).
+            Assert.True(lab.Events.Contains("secure boot off app05 (instant)"), "Secure Boot was not turned off: " + string.Join(" | ", log));
             Assert.Contains(log, l => l.StartsWith("Warning: ", StringComparison.Ordinal) && l.Contains(
                 "The backed-up UEFI variables of VM app05 (instant) could not be written as", StringComparison.Ordinal));
             Assert.Contains(log, l => l.StartsWith("Warning: ", StringComparison.Ordinal) && l.Contains(
