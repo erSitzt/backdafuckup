@@ -510,6 +510,13 @@ public sealed class MachineVolume
     public string Read { get; set; } = MachineProtocol.VolumeReads.Snapshot;
 
     public string? Note { get; set; }
+
+    /// <summary>
+    /// FAT and exFAT volumes read from a shadow copy with their bitmap of clusters in use: the byte offset of the data area,
+    /// where that bitmap starts. Agents before 2026-12-15 did not set it: they laid the bitmap over the volume from its
+    /// start, so part of the volume's data (on an EFI system partition, boot files) came into the backup as zeros.
+    /// </summary>
+    public long? DataAreaOffset { get; set; }
 }
 
 public sealed class MachineNic

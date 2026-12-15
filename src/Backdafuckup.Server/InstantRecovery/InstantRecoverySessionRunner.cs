@@ -528,6 +528,7 @@ public sealed partial class InstantRecoverySessionRunner(
         }
 
         var descriptor = Computers.MachineRestore.Descriptor(metadata);
+        Computers.MachineRestore.WarnIncompleteFatVolumes(descriptor, log);
         var machine = Computers.MachineRestore.Spec(manifest, descriptor, null);
         log.Info($"{vm.Name}: the computer {manifest.Vm.Name} runs as a VM with {machine.Cpus} CPUs, {machine.MemoryBytes / (1L << 20)} MiB memory, " +
                  $"{machine.Firmware.ToUpperInvariant()}, " +

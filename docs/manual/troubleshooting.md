@@ -115,6 +115,7 @@ ss -ltnp | grep 10809
 | A SQL Server restore as a new database stops: a file exists. | Existing files are never replaced. | Choose other folders or another name. |
 | A restored or published database cannot be opened by its account. | The account has `dbcreator` only. | A `sysadmin` gives it the database; the session log names the command. |
 | Overwriting a database is refused. | It does not have exactly the files of the backup any more. | Restore it as a new database instead. |
+| A computer restored as a VM stops at the firmware's boot menu; the session log warns about its EFI system partition. | The restore point was taken by an agent from before 2026-12-15, which stored part of FAT volumes, such as the EFI system partition, as zeros. | Back the computer up again and restore the new restore point. To repair the restored VM, start it from Windows installation media, press Shift+F10, and run `mountvol S: /s`, then `bcdboot C:\Windows /s S: /f UEFI` (with the drive letter Windows has there). |
 
 ## Instant recovery
 

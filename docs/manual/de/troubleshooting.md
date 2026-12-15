@@ -2,7 +2,7 @@
 audience: [administrator, operator]
 group: reference
 order: 50
-translated-from: 22e92e3699ae
+translated-from: f786bb2cf9f0
 ---
 # Fehlerbehebung
 
@@ -118,6 +118,7 @@ ss -ltnp | grep 10809
 | Ein SQL-Server-Restore als neue Datenbank hält an: Eine Datei existiert. | Vorhandene Dateien werden nie ersetzt. | Wählen Sie andere Ordner oder einen anderen Namen. |
 | Eine wiederhergestellte oder bereitgestellte Datenbank lässt sich von ihrem Konto nicht öffnen. | Das Konto hat nur `dbcreator`. | Ein `sysadmin` gibt ihm die Datenbank; das Session-Log nennt den Befehl. |
 | Das Überschreiben einer Datenbank wird abgelehnt. | Sie hat nicht mehr genau die Dateien des Backups. | Stellen Sie sie stattdessen als neue Datenbank wieder her. |
+| Ein als VM wiederhergestellter Computer bleibt im Bootmenü der Firmware stehen; das Sitzungsprotokoll warnt vor seiner EFI-Systempartition. | Der Wiederherstellungspunkt stammt von einem Agenten vor dem 15.12.2026, der Teile von FAT-Volumes wie der EFI-Systempartition als Nullen gespeichert hat. | Sichern Sie den Computer erneut und stellen Sie den neuen Wiederherstellungspunkt wieder her. Um die wiederhergestellte VM zu reparieren, starten Sie sie vom Windows-Installationsmedium, drücken Shift+F10 und führen `mountvol S: /s` und dann `bcdboot C:\Windows /s S: /f UEFI` aus (mit dem Laufwerksbuchstaben, den Windows dort hat). |
 
 ## Instant Recovery {#instant-recovery}
 

@@ -27,6 +27,46 @@ internal static class MachineRestore
             ?? throw new InvalidDataException("The restore point's computer facts are empty.");
     }
 
+    private const string EspType = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b";
+
+    /// <summary>
+    /// Warns about FAT and exFAT volumes that an agent before 2026-12-15 read from their shadow copy with the bitmap of
+    /// clusters in use laid over the volume from its start (FAT counts it from its data area): part of their data is
+    /// zeros in the restore point. On an EFI system partition these are boot files, and the restored computer stops at
+    /// the firmware's boot menu.
+    /// </summary>
+    public static void WarnIncompleteFatVolumes(MachineDescriptor descriptor, IOperationLog log)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        ArgumentNullException.ThrowIfNull(log);
+        foreach (var disk in descriptor.Disks.Where(d => d.Skipped is null))
+        {
+            foreach (var partition in disk.Partitions)
+            {
+                if (partition.Volume is not { } volume || volume.Read != MachineProtocol.VolumeReads.Snapshot || volume.Note is not null || volume.DataAreaOffset is not null
+                    || volume.FileSystem is not { } fileSystem
+                    || !(fileSystem.StartsWith("FAT", StringComparison.OrdinalIgnoreCase) || string.Equals(fileSystem, "exFAT", StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                var name = string.Join(", ", volume.MountPoints.DefaultIfEmpty(volume.Label ?? $"partition {partition.Number}"));
+                if (string.Equals(partition.Type, EspType, StringComparison.OrdinalIgnoreCase))
+                {
+                    log.Warning($"The EFI system partition ({name}, {fileSystem}, disk #{disk.Number}) was backed up by an agent that stored part of FAT volumes as zeros " +
+                                "(fixed in agents from 2026-12-15): its boot files can be damaged, and the restored computer may stop at the firmware's boot menu. " +
+                                "Repair them from Windows installation media (Shift+F10: mountvol S: /s, then bcdboot <Windows drive>:\\Windows /s S: /f UEFI), " +
+                                "or restore a restore point taken by a newer agent.");
+                }
+                else
+                {
+                    log.Warning($"Volume {name} ({fileSystem}, disk #{disk.Number}) was backed up by an agent that stored part of FAT volumes as zeros " +
+                                "(fixed in agents from 2026-12-15): files on it can be zeros. Restore them from a restore point taken by a newer agent.");
+                }
+            }
+        }
+    }
+
     public static MachineVmSpec Spec(RestorePointManifest manifest, MachineDescriptor descriptor, MachineRestoreDto? request)
     {
         ArgumentNullException.ThrowIfNull(manifest);

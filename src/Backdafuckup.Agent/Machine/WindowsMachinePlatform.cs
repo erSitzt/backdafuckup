@@ -150,13 +150,25 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
                 // The shadow copy ends with the volume, which can be a few sectors shorter than its partition: the rest is read live.
                 var (bitmap, clusters, clusterSize, _) = UsedClusters(device, volume, warnings);
                 var inShadow = ReadableLength(device, partition.Length);
-                regions.Add(new DiskRegion(partition.Offset, inShadow, DiskRegionKind.Snapshot, device, 0, clusterSize, bitmap, clusters));
+
+                // FAT and exFAT count the bitmap's clusters from their data area, not from the volume's start.
+                long? dataArea = null;
+                if (bitmap is not null && VolumeBitmapLayout.CountsFromDataArea(volume.FileSystem))
+                {
+                    dataArea = DataAreaOffset(device, volume, warnings);
+                    if (dataArea is null)
+                    {
+                        bitmap = null;
+                    }
+                }
+
+                regions.AddRange(VolumeBitmapLayout.SnapshotRegions(partition.Offset, inShadow, device, clusterSize, bitmap, clusters, dataArea ?? 0));
                 if (inShadow < partition.Length)
                 {
                     regions.Add(new DiskRegion(partition.Offset + inShadow, partition.Length - inShadow, DiskRegionKind.Live, physical, partition.Offset + inShadow));
                 }
 
-                Mark(descriptor, key, partition.Offset, MachineProtocol.VolumeReads.Snapshot, bitmap is null ? "read in full (no volume bitmap)" : null);
+                Mark(descriptor, key, partition.Offset, MachineProtocol.VolumeReads.Snapshot, bitmap is null ? "read in full (no volume bitmap)" : null, dataArea);
             }
             else
             {
@@ -175,14 +187,41 @@ internal sealed class WindowsMachinePlatform : IMachinePlatform
         return new DiskPlan(key, disk.Size, regions);
     }
 
-    private static void Mark(MachineDescriptor descriptor, string key, long offset, string read, string? note)
+    private static void Mark(MachineDescriptor descriptor, string key, long offset, string read, string? note, long? dataAreaOffset = null)
     {
         var volume = descriptor.Disks.FirstOrDefault(d => d.Key == key)?.Partitions.FirstOrDefault(p => p.Offset == offset)?.Volume;
         if (volume is not null)
         {
             volume.Read = read;
             volume.Note = note;
+            volume.DataAreaOffset = dataAreaOffset;
         }
+    }
+
+    /// <summary>Where the data area of a FAT or exFAT shadow copy starts, from its boot sector; null (with a warning) when unknown.</summary>
+    private static long? DataAreaOffset(string device, WindowsDisks.Volume volume, List<string> warnings)
+    {
+        try
+        {
+            var sector = new byte[4096];
+            using (var raw = new WindowsRawDevice(device))
+            {
+                raw.Read(0, sector, 0, sector.Length);
+            }
+
+            if (VolumeBitmapLayout.DataAreaOffset(sector) is { } offset)
+            {
+                return offset;
+            }
+
+            warnings.Add($"volume {volume.Label ?? volume.Path} ({volume.FileSystem}): its boot sector does not show where the data area starts; it is read in full.");
+        }
+        catch (Exception ex) when (ex is IOException or Win32Exception)
+        {
+            warnings.Add($"volume {volume.Label ?? volume.Path} ({volume.FileSystem}): its boot sector cannot be read ({ex.Message}); it is read in full.");
+        }
+
+        return null;
     }
 
     /// <summary>

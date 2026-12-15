@@ -88,6 +88,11 @@ public sealed partial class RestoreSessionRunner(
             // A physical computer comes back as a new VM built from its facts.
             var computer = manifest.Source.Provider == HypervisorKind.Computers;
             var descriptor = computer ? Computers.MachineRestore.Descriptor(new VmMetadataBlob(metadataBlob.Format, metadata)) : null;
+            if (descriptor is not null)
+            {
+                Computers.MachineRestore.WarnIncompleteFatVolumes(descriptor, log);
+            }
+
             var originalLocation = request.Mode == RestoreModeDto.OriginalLocation && !computer;
             // A namespace's volumes go to the StorageClasses the restore maps them to; only a class chosen for a disk is fixed here.
             var storage = manifest.Kubernetes is not null

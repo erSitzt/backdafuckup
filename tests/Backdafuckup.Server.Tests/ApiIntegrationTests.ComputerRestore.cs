@@ -44,6 +44,12 @@ public sealed partial class ApiIntegrationTests
                     Number = 1, Offset = offset, Length = length, Type = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7",
                     Volume = new MachineVolume { Path = @"\\?\Volume{00000000-0000-0000-0000-0000000000c1}\", MountPoints = [@"C:\"], FileSystem = "NTFS", IsSystem = true },
                 },
+                // An EFI system partition an agent before 2026-12-15 read with the FAT bitmap from the volume's start.
+                new MachinePartition
+                {
+                    Number = 2, Offset = 0, Length = 0, Type = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B",
+                    Volume = new MachineVolume { Path = @"\\?\Volume{00000000-0000-0000-0000-0000000000e1}\", Label = "SYSTEM", FileSystem = "FAT32" },
+                },
             ];
             await agent.StartAsync(Ct);
             var computer = Assert.Single((await client.GetFromJsonAsync<List<ComputerDto>>("/api/computers", Ct))!);
@@ -68,7 +74,7 @@ public sealed partial class ApiIntegrationTests
                 RestorePointId = point.Id, Mode = RestoreModeDto.AlternateLocation, TargetConnectionId = vcenter.Id, VmName = "pc-07-vm",
                 TargetFolderId = lab.TestFolder.Value, TargetResourcePoolId = lab.ResourcePool.Value,
                 DiskStorage = new() { ["disk0"] = lab.Datastore.Value }, NetworkMap = new() { ["0"] = lab.Network.Value },
-            });
+            }, "Warning");
             var restoredLog = string.Join("\n", restored.Log);
 
             // The data path of the restore: from the repository through the server to the vCenter, with the bytes written.
@@ -88,6 +94,7 @@ public sealed partial class ApiIntegrationTests
             Assert.Contains(restored.Log, l => l.Contains(@"Windows on C:\ on disk #0 is adapted to boot as a VM (storahci: start at boot; storahci: StartOverride removed; LSI_SAS: start at boot; " +
                 "xenbus: off (Xen PV driver); xenfilt: off (Xen PV driver); class System: XENFILT removed from UpperFilters)", StringComparison.Ordinal));
             Assert.Contains(restored.Log, l => l.Contains("The NICs of pc-07-vm start disconnected: the computer PC-07 may still be on the network", StringComparison.Ordinal));
+            Assert.Contains(restored.Log, l => l.Contains("The EFI system partition (SYSTEM, FAT32, disk #0) was backed up by an agent that stored part of FAT volumes as zeros", StringComparison.Ordinal));
 
             // The VM: one socket with the computer's CPUs, its memory, EFI with Secure Boot, LSI Logic SAS, E1000E without the computer's MAC.
             var vm = lab.FindVm("pc-07-vm")!.Value;
@@ -119,7 +126,7 @@ public sealed partial class ApiIntegrationTests
                 TargetFolderId = lab.TestFolder.Value, TargetResourcePoolId = lab.ResourcePool.Value,
                 DiskStorage = new() { ["disk0"] = lab.Datastore.Value }, NetworkMap = new() { ["0"] = lab.Network.Value },
                 Machine = new MachineRestoreDto { Controller = "sata", Cpus = 2, MemoryBytes = 4L << 30, ApplyBootFixups = false },
-            });
+            }, "Warning");
             Assert.DoesNotContain(plain.Log, l => l.Contains("adapted to boot", StringComparison.Ordinal));
             var plainVm = lab.FindVm("pc-07-plain")!.Value;
             Assert.Equal(("2", "4096"), (lab.Vcenter.Get(plainVm, "config.hardware.numCPU")!.Value, lab.Vcenter.Get(plainVm, "config.hardware.memoryMB")!.Value));
@@ -162,6 +169,12 @@ public sealed partial class ApiIntegrationTests
                     Number = 1, Offset = offset, Length = length, Type = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7",
                     Volume = new MachineVolume { Path = @"\\?\Volume{00000000-0000-0000-0000-0000000000c1}\", MountPoints = [@"C:\"], FileSystem = "NTFS", IsSystem = true },
                 },
+                // An EFI system partition a newer agent read with the FAT bitmap from its data area.
+                new MachinePartition
+                {
+                    Number = 2, Offset = 0, Length = 0, Type = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b",
+                    Volume = new MachineVolume { Path = @"\\?\Volume{00000000-0000-0000-0000-0000000000e1}\", Label = "SYSTEM", FileSystem = "FAT32", DataAreaOffset = 4L << 20 },
+                },
             ];
             await agent.StartAsync(Ct);
             var computer = Assert.Single((await client.GetFromJsonAsync<List<ComputerDto>>("/api/computers", Ct))!);
@@ -184,6 +197,7 @@ public sealed partial class ApiIntegrationTests
             Assert.Contains(@"Windows on C:\ on disk #0 is adapted to boot as a VM (storahci: start at boot; storahci: StartOverride removed; LSI_SAS: start at boot; storvsc: start at boot;", log, StringComparison.Ordinal);
             Assert.Contains("The NICs of pc-07-vm start without a switch: the computer PC-07 may still be on the network", log, StringComparison.Ordinal);
             Assert.Contains("on HV01 from the facts of the computer PC-07; its files are in", log, StringComparison.Ordinal);
+            Assert.DoesNotContain("stored part of FAT volumes as zeros", log, StringComparison.Ordinal);
 
             // Generation 2 with the computer's CPUs and memory, Secure Boot with the Windows template, the disk on SCSI 0:0,
             // the synthetic NIC with a new MAC, not connected yet.
