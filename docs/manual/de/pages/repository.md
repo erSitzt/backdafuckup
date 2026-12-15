@@ -1,15 +1,15 @@
 ---
 routes: [/infrastructure/repositories/{Id:guid}]
 manual: repositories#open-a-repository
-translated-from: d3283528e86d
+translated-from: 0ac7bb92128b
 ---
 # Repository
 
 Was ein Repository enthält, nach Job und Objekt; bei einem Scale-out-Repository auch seine Extents und Ketten.
 
 ## Alle {#everyone}
-- Die Kacheln zeigen den freien Platz, die Restore-Points, was sie gespeichert haben, die Datenreduktion und die letzte
-  Wartung.
+- Die Kacheln zeigen den freien Platz, die Restore-Points, was sie gespeichert haben, und die Datenreduktion; darunter
+  folgen die Einstellungen des Repositorys und seine letzte Wartung.
 - **Contents** listet die Backups nach Backup-Job, Kopier-Job und **Without job**, mit den Restore-Points und dem
   Anteil jeder VM, jedes Computers oder Namespaces; **Show in Backups** im Menü (**⋮**) einer Zeile öffnet sie auf der
   Seite Backups.

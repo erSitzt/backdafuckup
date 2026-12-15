@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 10
-translated-from: d47075575e4e
+translated-from: f417cebe8f74
 ---
 # Repositories
 
@@ -61,10 +61,9 @@ Seite. Ein Scale-out-Repository hat eine eigene Seite mit demselben Inhalt (sieh
   - den freien Platz;
   - die Restore-Points, mit den Objekten, zu denen sie gehören, und den SQL-Server-Backups;
   - was die Backups gespeichert haben (≈, nach Deduplizierung und Kompression);
-  - die Datenreduktion: die Größe der gesicherten Datenträger geteilt durch das, was sie gespeichert haben;
-  - die letzte Wartungs-Session.
-- Darunter folgen der Pfad oder Bucket, wer das Repository hält, sein Speicherformat und seine Blockgröße und seine
-  Verschlüsselung.
+  - die Datenreduktion: die Größe der gesicherten Datenträger geteilt durch das, was sie gespeichert haben.
+- Darunter folgen der Pfad oder Bucket, wer das Repository hält, sein Speicherformat und seine Blockgröße, seine
+  Verschlüsselung und seine letzte Wartungs-Session.
 - **Contents** listet die Backups des Repositorys nach **Backup-Job**, dann nach **Kopier-Job**, dann **Without job**
   (Restore-Points gelöschter Jobs oder von Band zurückgeholte). Jeder Job listet seine VMs, Computer und Namespaces mit:
   - ihren Restore-Points (und SQL-Server-Backups);

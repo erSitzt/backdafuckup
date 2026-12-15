@@ -7,7 +7,8 @@ manual: repositories#open-a-repository
 What one repository holds, per job and object; for a scale-out repository also its extents and chains.
 
 ## Everyone
-- The tiles show the free space, the restore points, what they stored, the data reduction and the last maintenance.
+- The tiles show the free space, the restore points, what they stored and the data reduction; below them follow the
+  repository's settings and its last maintenance.
 - **Contents** lists the backups per backup job, copy job and **Without job**, with the restore points and share of
   each VM, computer or namespace; **Show in Backups** in a row's menu (**⋮**) opens them on the Backups page.
 - On a scale-out repository, **Extents** shows each extent's state, free space and chains; **Chains** shows on which

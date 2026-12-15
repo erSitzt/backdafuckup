@@ -161,9 +161,10 @@ else
     private RenderFragment Share(long bytes)
     {
         var share = Contents is { StoredBytes: > 0 } c ? (double)bytes / c.StoredBytes : 0;
-        return @<div class="repo-contents-share" title="@($"{Fmt.Percent(share)} of what this repository's backups stored")">
+        var text = share is > 0 and < 0.005 ? "< 1 %" : Fmt.Percent(share);
+        return @<div class="repo-contents-share" title="@($"{text} of what this repository's backups stored")">
             <MudProgressLinear Value="@(share * 100)" Rounded="true" Size="Size.Small" Color="Color.Primary" />
-            <span class="cell-sub">@Fmt.Percent(share)</span>
+            <span class="cell-sub">@text</span>
         </div>;
     }
 
@@ -181,7 +182,7 @@ else
     }
 
     private RenderFragment Menu(RepositoryContentGroupDto group, RepositoryContentObjectDto? item) =>
-        @<MudMenu Icon="@Icons.Material.Filled.MoreVert" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Dense="true" AriaLabel="@($"Actions for {(item is null ? group.Name : $"{item.Name} in {group.Name}")}")">
+        @<MudMenu Icon="@Icons.Material.Filled.MoreVert" Size="Size.Small" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Dense="true" AriaLabel="@($"Actions for {(item is null ? group.Name : $"{item.Name} in {group.Name}")}")">
             <MudMenuItem Icon="@AppIcons.Backups" Href="@BackupsLink(group, item)">Show in Backups</MudMenuItem>
             <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.DeleteForever" OnClick="@(() => PreviewAsync(group, item))">Delete from disk…</MudMenuItem>
         </MudMenu>;

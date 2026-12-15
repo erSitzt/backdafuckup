@@ -13,9 +13,12 @@ else
     <PageTitle>@(_repository?.Name ?? "Repository") – backdafuckup</PageTitle>
     <PageHeader Title="@(_repository?.Name ?? "Repository")">
         <DescriptionContent>
-            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-1">
-                @(_repository is null ? string.Empty : KindText(_repository)): what this <Term Key="repository">repository</Term> holds, per job and object.
-            </MudText>
+            @if (_repository is not null)
+            {
+                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-1">
+                    @KindText(_repository): what this <Term Key="repository">repository</Term> holds, per job and object.
+                </MudText>
+            }
         </DescriptionContent>
         <Actions>
             <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack" Href="/infrastructure/repositories">Repositories</MudButton>
@@ -33,36 +36,21 @@ else
     {
         var contents = _contents;
         <MudGrid Class="mb-3" Spacing="2">
-            <MudItem xs="12" sm="6" md="4" lg="2">
+            <MudItem xs="12" sm="6" lg="3">
                 <StatTile Title="Space" Icon="@AppIcons.Repository" Value="@(repository.FreeBytes is { } free ? $"{Fmt.Bytes(free)} free" : "–")"
                           Detail="@(repository.TotalBytes is > 0 and var total ? $"of {Fmt.Bytes(total)}" : "no limit")" />
             </MudItem>
-            <MudItem xs="12" sm="6" md="4" lg="2">
+            <MudItem xs="12" sm="6" lg="3">
                 <StatTile Title="Restore points" Icon="@AppIcons.Backups" Value="@(contents?.RestorePoints.ToString(System.Globalization.CultureInfo.CurrentCulture) ?? "–")"
                           Detail="@(contents is null ? null : $"{contents.Objects} object(s){(contents.SqlBackups > 0 ? $", {contents.SqlBackups} SQL Server backup(s)" : "")}{(contents.Deleting > 0 ? $", {contents.Deleting} being deleted" : "")}")" />
             </MudItem>
-            <MudItem xs="12" sm="6" md="4" lg="2">
+            <MudItem xs="12" sm="6" lg="3">
                 <StatTile Title="Stored" Icon="@Icons.Material.Filled.Storage" Value="@(contents is null ? "–" : $"≈ {Fmt.Bytes(contents.StoredBytes)}")"
                           Detail="@(contents is null ? null : $"for {Fmt.Bytes(contents.LogicalBytes)} of VM disks")" />
             </MudItem>
-            <MudItem xs="12" sm="6" md="4" lg="2">
+            <MudItem xs="12" sm="6" lg="3">
                 <StatTile Title="Data reduction" Icon="@Icons.Material.Filled.Compress" Value="@(contents is { StoredBytes: > 0 } c ? $"{(double)c.LogicalBytes / c.StoredBytes:0.0}×" : "–")"
                           Detail="deduplicated and compressed" />
-            </MudItem>
-            <MudItem xs="12" sm="12" md="8" lg="4">
-                <MudPaper Class="pa-4" Elevation="1" Style="height:100%" data-testid="last-maintenance">
-                    <MudText Typo="Typo.body2" Color="Color.Secondary">Last maintenance</MudText>
-                    @if (contents?.LastMaintenance is { } maintenance)
-                    {
-                        <MudLink Href="@($"/sessions/{maintenance.SessionId}")">@Fmt.Time(maintenance.EndedUtc ?? maintenance.CreatedUtc)</MudLink>
-                        <StateChip State="@maintenance.State" />
-                        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block">@maintenance.Summary</MudText>
-                    }
-                    else
-                    {
-                        <MudText Typo="Typo.body1">none yet</MudText>
-                    }
-                </MudPaper>
             </MudItem>
         </MudGrid>
 
@@ -82,6 +70,19 @@ else
                     · blocks of @Fmt.Bytes(repository.ChunkSize) · compression level @repository.CompressionLevel · @repository.MaxConcurrentTasks task(s) at once
                 </dd>
                 <dt>Encryption</dt><dd>@(repository.EncryptionFingerprint is { } fingerprint ? $"encrypted with the key {fingerprint}" : "not encrypted")</dd>
+                <dt>Last maintenance</dt>
+                <dd data-testid="last-maintenance">
+                    @if (contents?.LastMaintenance is { } maintenance)
+                    {
+                        <MudLink Href="@($"/sessions/{maintenance.SessionId}")">@Fmt.Time(maintenance.EndedUtc ?? maintenance.CreatedUtc)</MudLink>
+                        <StateChip State="@maintenance.State" />
+                        <span class="cell-sub">@maintenance.Summary</span>
+                    }
+                    else
+                    {
+                        <span>none yet</span>
+                    }
+                </dd>
             </dl>
         </MudPaper>
 

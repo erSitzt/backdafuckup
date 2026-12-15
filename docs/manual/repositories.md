@@ -58,9 +58,9 @@ extent opens its scale-out repository.
   - the free space;
   - the restore points, with the objects they belong to and the SQL Server backups;
   - what the backups stored (≈, after deduplication and compression);
-  - the data reduction: the size of the backed-up disks divided by what they stored;
-  - the last maintenance session.
-- Below follow the path or bucket, who holds the repository, its storage format and block size, and its encryption.
+  - the data reduction: the size of the backed-up disks divided by what they stored.
+- Below follow the path or bucket, who holds the repository, its storage format and block size, its encryption, and
+  its last maintenance session.
 - **Contents** lists the repository's backups by **backup job**, then by **copy job**, then **Without job** (restore
   points of deleted jobs, or brought back from tape). Each job lists its VMs, computers and namespaces with:
   - their restore points (and SQL Server backups);
