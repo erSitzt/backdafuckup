@@ -82,7 +82,7 @@
   - Placement: each chain (one job's restore points of a VM or namespace, with its SQL Server backups) lives on one extent; new chains go where there is most room; a chain whose extent is sealed, in maintenance or offline starts a new full elsewhere
   - Operations: move chains between extents (same ids, only missing chunks copied), seal, maintenance, evacuate, add and remove extents, convert an existing repository by adding an extent
   - Balancing: by hand with a preview, or automatically in a time window when an extent runs low or the extents are too unequal
-- **Repository detail page (in progress since 2026-12-15, user request; spec `2026-12-15-1848-repository-detail-page`):**
+- **Repository detail page (done 2026-12-15, user request; spec `2026-12-15-1848-repository-detail-page`):**
   a page per repository of every kind with an overview (space, restore points, stored size, data reduction, last
   maintenance, settings) and its content per backup job, copy job and "Without job", down to the objects; an
   administrator deletes whole backups there (a job's, an object's or those without a job) in one maintenance session
@@ -90,6 +90,10 @@
   - Done before (96ac801): the repository list links its restore point count to the Backups page filtered to it
   - Code done 2026-12-15: the contents API and the deletion through maintenance sessions (6395ef3), the page for
     every repository with tiles, facts and contents, the Contents tab of scale-out repositories, the manual (en and de)
+  - Checked live 2026-12-15: the contents of every repository match the catalog; a throwaway job's two restore
+    points deleted in one maintenance session; their 2.6 GB freed once they were older than the garbage collection's
+    10-minute safety window
+  - Open: SQL Server backups of removed jobs stay in "Without job" with no retention left to remove them
 - **Offsite / immutable copy (user decisions 2026-11-26), in three steps:**
   - **Backup copy jobs and GFS retention (spec `2026-11-26-1108-backup-copy-jobs`, done 2026-11-26):** copy the restore points and SQL Server backups of selected backup jobs into another repository (server, proxy, scale-out; in-house or a proxy at another site), immediately or on a schedule, with a bandwidth limit, a time window and cheap resume; own retention with weekly/monthly/yearly points, GFS for backup jobs too; data path automatic (on one proxy, proxy to proxy, through the server)
   - **S3 repositories (spec `2026-11-27-0924-s3-repositories`, done 2026-11-27):** a second fire compartment at an internet provider; held by the server or a proxy; copy jobs work against them unchanged; tested against RustFS and SILO, and on 2026-12-07 at an internet provider (a copy job from a proxy, 397 GB in 5 hours)
