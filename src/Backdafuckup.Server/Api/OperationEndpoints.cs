@@ -247,6 +247,11 @@ public static class OperationEndpoints
 
         jobs.MapPost("/", async (SaveJobDto request, AppDbContext db, TimeProvider time, CancellationToken ct) =>
         {
+            if (MissingParts(request) is { } missing)
+            {
+                return missing;
+            }
+
             var settings = request.Objects.Select(o => o.Settings).ToList();
             var problem = await ValidateAsync(request, null, settings, db, ct);
             if (problem is not null)
@@ -267,6 +272,11 @@ public static class OperationEndpoints
             if (job is null)
             {
                 return Results.NotFound();
+            }
+
+            if (MissingParts(request) is { } missing)
+            {
+                return missing;
             }
 
             // A VM sent without settings keeps its own (consoles that do not know them); an empty object clears them.
@@ -896,6 +906,26 @@ public static class OperationEndpoints
     private static async Task<HashSet<Guid>> RunningJobIdsAsync(AppDbContext db, CancellationToken ct) =>
         (await db.Sessions.Where(s => s.JobId != null && (s.State == SessionState.Queued || s.State == SessionState.Running || s.State == SessionState.Stopping))
             .Select(s => s.JobId!.Value).ToListAsync(ct)).ToHashSet();
+
+    /// <summary>
+    /// A request whose schedule or VM list is null (JSON null passes the required check): a validation problem, not a
+    /// failure further on.
+    /// </summary>
+    private static IResult? MissingParts(SaveJobDto request)
+    {
+        var errors = new Dictionary<string, string[]>();
+        if (request.Schedule is null)
+        {
+            errors["schedule"] = ["A schedule is required; kind None runs the job only by hand or after another job."];
+        }
+
+        if (request.Objects is null)
+        {
+            errors["objects"] = ["The list of VMs is required."];
+        }
+
+        return errors.Count == 0 ? null : Results.ValidationProblem(errors);
+    }
 
     /// <param name="settings">The VMs' own settings, by the position of <see cref="SaveJobDto.Objects"/> (those kept on a PUT included).</param>
     private static async Task<IResult?> ValidateAsync(SaveJobDto request, Guid? id, IReadOnlyList<JobObjectSettingsDto?> settings, AppDbContext db, CancellationToken ct)

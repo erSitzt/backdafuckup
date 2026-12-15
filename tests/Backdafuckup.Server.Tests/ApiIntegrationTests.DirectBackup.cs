@@ -118,6 +118,15 @@ public sealed partial class ApiIntegrationTests
             };
 
             Assert.Equal(System.Net.HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/jobs", Job(Guid.NewGuid()), Ct)).StatusCode);
+            // A JSON null for the schedule or the VMs is a validation problem, not a server error (seen on 2026-12-15).
+            foreach (var part in new[] { "schedule", "objects" })
+            {
+                var body = System.Text.Json.JsonSerializer.SerializeToNode(Job(proxy02), System.Text.Json.JsonSerializerOptions.Web)!.AsObject();
+                body[part] = null;
+                var nulled = await client.PostAsJsonAsync("/api/jobs", body, Ct);
+                Assert.Equal(System.Net.HttpStatusCode.BadRequest, nulled.StatusCode);
+                Assert.Contains($"\"{part}\"", await nulled.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+            }
 
             // Only proxy02, which is not connected: the VM fails with the reason; proxy01 is not used.
             var job = await Read<IdOnly>(client.PostAsJsonAsync("/api/jobs", Job(proxy02), Ct));
