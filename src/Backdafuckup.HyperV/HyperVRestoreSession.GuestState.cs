@@ -1,5 +1,6 @@
 using Backdafuckup.Core.HyperV;
 using Backdafuckup.Core.Hypervisor;
+using System.Text.RegularExpressions;
 using Backdafuckup.Core.Operations;
 
 namespace Backdafuckup.HyperV;
@@ -12,6 +13,24 @@ namespace Backdafuckup.HyperV;
 /// </summary>
 internal sealed partial class HyperVRestoreSession
 {
+    /// <summary>
+    /// Hyper-V's reasons for a refused start, as one short text: it repeats them per component with the VM's name and id
+    /// ("'x (key protector test)' could not initialize. … (Virtual machine ID …)"). Without names and ids, each sentence
+    /// once, those about the key protector and its event log if there are any.
+    /// </summary>
+    internal static string KeyProtectorReason(string message)
+    {
+        var plain = Regex.Replace(Regex.Replace(message, @"\s*\(Virtual machine ID [0-9A-Fa-f-]+\)", string.Empty), "'[^']*'", "the copy");
+        var sentences = Regex.Split(plain, @"(?<=\.)\s+")
+            .Select(s => s.Trim().TrimStart('.', ' '))
+            .Where(s => s.Length > 1)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var about = sentences.Where(s => s.Contains("key protector", StringComparison.OrdinalIgnoreCase) || s.Contains("HostGuardianService", StringComparison.OrdinalIgnoreCase)).ToList();
+        var chosen = (about.Count > 0 ? about : sentences).Take(2).ToList();
+        return chosen.Count > 0 ? string.Join(" ", chosen) : message.Trim();
+    }
+
     /// <summary>
     /// Imports the VM from <paramref name="state"/>'s files into <paramref name="folder"/>, set up as
     /// <paramref name="definition"/> says. Null and why, when it did not: the host cannot unwrap the key protector, or the
@@ -31,7 +50,7 @@ internal sealed partial class HyperVRestoreSession
                     _log.Warning($"The host agent on {host} about {_plan.VmName}: {warning}");
                 }
 
-                return (null, $"the original's key protector does not unwrap on {host}, which does not hold its guardian (Hyper-V refused a test start of a copy without disks: {refused})");
+                return (null, $"the original's key protector does not unwrap on {host}, which does not hold its guardian (Hyper-V refused a test start of a copy without disks: {KeyProtectorReason(refused)})");
             }
 
             if (result.TestStartFailed is { } failed)
