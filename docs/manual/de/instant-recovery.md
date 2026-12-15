@@ -2,7 +2,7 @@
 audience: [restore-operator]
 group: restore
 order: 30
-translated-from: 36d2e994e66a
+translated-from: 2c7914979f16
 ---
 # Instant Recovery
 
@@ -196,8 +196,10 @@ endet, sobald keine VM mehr auf ihrem Datastore liegt.
 ## Grenzen {#limits}
 
 - vSphere: ein Host pro Instant Recovery (**Migrate** kann den Host wechseln). Verschlüsselte Datenträger werden
-  abgelehnt. Ein virtuelles TPM wird nicht übernommen: Windows bootet, aber BitLocker mit einer TPM-Schutzvorrichtung
-  fragt nach seinem Wiederherstellungsschlüssel. Das VM-Verzeichnis ist nicht verschlüsselt, daher werden die
+  abgelehnt. Ein virtuelles TPM wird nicht übernommen: Windows auf einem Volume, das BitLocker mit dem TPM schützt,
+  startet nicht ohne seinen Wiederherstellungsschlüssel. Eine vollständige Wiederherstellung behält den vTPM (siehe
+  [Secure Boot, UEFI-Variablen und vTPM](restore-vm.md#secure-boot-uefi-variables-and-vtpm)). Das VM-Verzeichnis ist
+  nicht verschlüsselt, daher werden die
   gesicherten UEFI-Variablen eines verschlüsselten VM-Verzeichnisses nicht verwendet: Die VM startet mit den
   ESXi-Standardwerten. Datenträger, die im Backup ausgelassen wurden, starten leer; physische Raw Device Mappings sind
   nicht in Backups enthalten.

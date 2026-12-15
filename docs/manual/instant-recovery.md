@@ -181,7 +181,9 @@ is left on its datastore.
 ## Limits
 
 - vSphere: one host per instant recovery (**Migrate** can change the host). Encrypted disks are refused. A virtual TPM
-  is not carried over: Windows boots, but BitLocker with a TPM protector asks for its recovery key. The VM home is not
+  is not carried over: Windows on a volume that BitLocker protects with the TPM does not start without its recovery key.
+  A full restore keeps the vTPM (see
+  [Secure Boot, UEFI variables and vTPM](restore-vm.md#secure-boot-uefi-variables-and-vtpm)). The VM home is not
   encrypted, so the saved UEFI variables of an encrypted VM home are not used: the VM starts with the ESXi defaults.
   Disks left out of the backup start empty; physical raw device mappings are not in backups.
 - XCP-ng: one host per instant recovery; disks up to 2040 GiB. The contents of a vTPM are not in the backup.

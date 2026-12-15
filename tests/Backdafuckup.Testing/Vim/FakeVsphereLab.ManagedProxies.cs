@@ -45,6 +45,9 @@ public sealed partial class FakeVsphereLab
     /// <summary>Uploading a template's flat disk fails (the host answers 500), so its making stops half-way.</summary>
     public bool FlatUploadFails { get; set; }
 
+    /// <summary>The host answers HTTP 500 to a PUT of any <c>.nvram</c> file.</summary>
+    public bool NvramUploadFails { get; set; }
+
     /// <summary>vCenter's question when a locked CD-ROM is disconnected: Yes overrides the lock, No keeps the CD.</summary>
     private void AskCdromLocked((string Type, string Value) vm)
     {
@@ -220,6 +223,11 @@ public sealed partial class FakeVsphereLab
 
             FolderPuts++;
             Events.Add($"put {name} ({data.Length} bytes)");
+            if (NvramUploadFails && path.EndsWith(".nvram", StringComparison.Ordinal))
+            {
+                return HttpStatusCode.InternalServerError;
+            }
+
             if (path.EndsWith("-flat.vmdk", StringComparison.Ordinal))
             {
                 if (FlatUploadFails)

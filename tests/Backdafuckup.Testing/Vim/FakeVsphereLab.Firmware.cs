@@ -35,6 +35,11 @@ public sealed partial class FakeVsphereLab
     /// <summary>A VM registered from its files waits on "moved or copied?" (as when its <c>.vmx</c> names another location).</summary>
     public bool AskMovedOrCopied { get; set; }
 
+    /// <summary>
+    /// A new VM's <c>.nvram</c> is named after its <c>.vmx</c> whatever its configuration's nvram option says (vCenter 7, runbook Q6).
+    /// </summary>
+    public bool NvramNamedAfterVm { get; set; }
+
     /// <summary>Files read through a host's <c>/folder</c>, in order ("[datastore] path").</summary>
     public List<string> DatastoreReads { get; } = [];
 
@@ -177,7 +182,7 @@ public sealed partial class FakeVsphereLab
     private XElement WithNvramOption(XElement extraConfig, string vmx)
     {
         var name = Path.GetFileNameWithoutExtension(vmx[(vmx.LastIndexOf('/') + 1)..]) + ".nvram";
-        return extraConfig.Elements().Any(o => o.Element(FakeVcenter.Ns + "key")?.Value == "nvram")
+        return extraConfig.Elements().Any(o => o.Element(FakeVcenter.Ns + "key")?.Value == "nvram") && !NvramNamedAfterVm
             ? extraConfig
             : MergeExtraConfig(extraConfig, [new XElement(FakeVcenter.Ns + "option", Val.F("key", "nvram"), Val.F("value", name))]);
     }

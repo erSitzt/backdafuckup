@@ -258,6 +258,12 @@ public sealed partial class FakeVsphereLab
         Vcenter.Set(vm, "config.annotation", Val.Str(config.Element(FakeVcenter.Ns + "annotation")?.Value ?? string.Empty));
         SetFiles(vm, vmx);
         Vcenter.Set(vm, "config.extraConfig", WithNvramOption(Vcenter.Get(vm, "config.extraConfig")!, vmx));
+        lock (_lock)
+        {
+            // The VM's folder on the instant recovery's datastore: files go there through the host's /folder.
+            DatastoreFolders.Add(vmx[..vmx.LastIndexOf('/')]);
+        }
+
         WriteVmx(vm);
         UpdateLayout(vm);
         RefreshDatastoreVms();

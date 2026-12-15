@@ -207,6 +207,63 @@ public sealed partial class ApiIntegrationTests
     }
 
     [Fact]
+    public async Task The_uefi_variables_go_under_the_name_vcenter_gives_the_file_and_secure_boot_goes_off_when_they_cannot()
+    {
+        var client = await SignedInClientAsync();
+        await _factory!.Services.GetRequiredService<AgentSettingsStore>().SetServerUrlAsync("https://localhost/", Ct);
+        var lab = Vsphere;
+        // Secure Boot with a boot manager signed by the Windows UEFI CA 2023; the UEFI variables are saved with the restore point.
+        var (app05, _, app05Disks) = lab.AddVm("app05", 64L << 20);
+        lab.Vcenter.Set(app05, "config.bootOptions.efiSecureBootEnabled", Val.Bool(true));
+        lab.Write(app05Disks[0], 0, TestBootManagers.EfiDisk(64L << 20, ("EFI/Microsoft/Boot/bootmgfw.efi", TestBootManagers.Signed(BootManagerSigner.WindowsUefiCa2023))));
+        var nvram = lab.Nvram(app05)!;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var (vcenter, repository, running) = await StartVsphereAsync(client, stop.Token);
+        try
+        {
+            var point = await BackUpVsphereAsync(client, vcenter, repository, "app05");
+            var control = _factory!.Services.GetRequiredService<InstantRecoveryControl>();
+            var request = new InstantRecoveryRequest(vcenter.Id, lab.Host.Value, [new InstantRecoveryVmRequest(point.Id, "app05 (instant)")]) { FolderId = lab.TestFolder.Value };
+
+            // vCenter names the .nvram after the VM whatever its nvram option says: the backed-up variables go there, through the host,
+            // before the first start, and Secure Boot stays on.
+            lab.NvramNamedAfterVm = true;
+            var sessionId = await control.StartAsync(request, "test", Ct);
+            var recovery = await WaitForRecoveryAsync(sessionId, InstantRecoveryState.Running);
+            var vm = lab.FindVm("app05 (instant)")!.Value;
+            Assert.Equal($"[{recovery.DatastoreName}] app05 (instant)/app05 (instant).nvram", lab.NvramPath(vm));
+            Assert.True(nvram.AsSpan().SequenceEqual(lab.Nvram(vm)), "the VM's .nvram is the backed-up one");
+            Assert.Equal("true", lab.Vcenter.Get(vm, "config.bootOptions.efiSecureBootEnabled")?.Value);
+            Assert.Contains($"put [{recovery.DatastoreName}] app05 (instant)/app05 (instant).nvram (8192 bytes)", lab.Events);
+            await Ok(client.PostAsync($"/api/sessions/{sessionId}/stop", null, Ct));
+            Assert.Equal("Stopped", (await WaitForSessionAsync(client, sessionId)).Session.State);
+            var log = await SessionLogAsync(client, sessionId);
+            Assert.Contains(log, l => l.Contains(
+                $"UEFI variables (Secure Boot keys, boot entries) restored: VM app05 (instant) starts with the backed-up ones, [{recovery.DatastoreName}] app05 (instant)/app05 (instant).nvram " +
+                "(8,192 bytes), written through ESXi host esx01.corp.example under the name vCenter gave the file.", StringComparison.Ordinal));
+
+            // The host refuses the upload: the VM starts with the ESXi defaults, so Secure Boot goes off, with the reason and the warning.
+            lab.NvramUploadFails = true;
+            sessionId = await control.StartAsync(request, "test", Ct);
+            await WaitForRecoveryAsync(sessionId, InstantRecoveryState.Running);
+            vm = lab.FindVm("app05 (instant)")!.Value;
+            Assert.NotEqual("true", lab.Vcenter.Get(vm, "config.bootOptions.efiSecureBootEnabled")?.Value);
+            await Ok(client.PostAsync($"/api/sessions/{sessionId}/stop", null, Ct));
+            Assert.Equal("Stopped", (await WaitForSessionAsync(client, sessionId)).Session.State);
+            log = await SessionLogAsync(client, sessionId);
+            Assert.Contains(log, l => l.StartsWith("Warning: ", StringComparison.Ordinal) && l.Contains(
+                "The backed-up UEFI variables of VM app05 (instant) could not be written as", StringComparison.Ordinal));
+            Assert.Contains(log, l => l.StartsWith("Warning: ", StringComparison.Ordinal) && l.Contains(
+                @"app05 (instant) gets Secure Boot off: its boot manager \EFI\Microsoft\Boot\bootmgfw.efi (disk Hard disk 1) is signed by the Windows UEFI CA 2023", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await running;
+        }
+    }
+
+    [Fact]
     public async Task A_vm_paused_on_a_question_is_named_in_the_log_and_stop_answers_cancel()
     {
         var client = await SignedInClientAsync();

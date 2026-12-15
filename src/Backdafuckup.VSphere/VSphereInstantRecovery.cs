@@ -122,7 +122,7 @@ internal sealed class VSphereInstantRecovery(VSphereHypervisorSession owner)
         var builder = new VSphereVmSpecBuilder(Vim, config, NullOperationLog.Instance);
         if (builder.Devices.Any(d => d.Type == "VirtualTPM"))
         {
-            warnings.Add($"{config.Name} has a virtual TPM; the instant recovery VM has none (a vTPM needs VM encryption). Windows boots, but BitLocker with a TPM protector asks for its recovery key.");
+            warnings.Add($"{config.Name} has a virtual TPM; the instant recovery VM has none (a vTPM needs VM encryption). Windows on a volume that BitLocker protects with the TPM does not start without its recovery key; a full restore keeps the vTPM.");
         }
 
         foreach (var disk in builder.Devices.Where(d => d.Type == "VirtualDisk"))
@@ -281,7 +281,7 @@ internal sealed class VSphereInstantRecovery(VSphereHypervisorSession owner)
         }
 
         await ledger.UpdateAsync(artifact, ArtifactState.Active, vm.Value, cancellationToken).ConfigureAwait(false);
-        var row = await PropertiesAsync(vm, ["config.instanceUuid", "config.extraConfig"], cancellationToken).ConfigureAwait(false);
+        var row = await PropertiesAsync(vm, ["config.instanceUuid", "config.extraConfig", "config.files.vmPathName"], cancellationToken).ConfigureAwait(false);
         var instanceUuid = row?.Str("config.instanceUuid") ?? throw new InvalidDataException($"vCenter {Vim.Endpoint}: the new VM {vm.Value} has no instance UUID.");
         log.Info($"Created VM {spec.Name} ({vm.Value}) on ESXi host {hostName} from {(spec.Machine is null ? "the backed-up configuration" : "the facts of the computer")} {config.Name}: {spec.Disks.Count} disk(s) and its files in " +
                  $"[{spec.DatastoreName}] {spec.Directory}; NICs start {(spec.ConnectNics ? "connected" : "disconnected")}, with new MAC addresses.");
@@ -292,20 +292,67 @@ internal sealed class VSphereInstantRecovery(VSphereHypervisorSession owner)
 
         if (nvram is not null)
         {
-            var used = VSphereFirmware.ExtraConfig(row["config.extraConfig"], "nvram");
-            if (string.Equals(used, NvramFile, StringComparison.Ordinal))
-            {
-                log.Info($"UEFI variables (Secure Boot keys, boot entries) restored: VM {spec.Name} starts with the backed-up ones, [{spec.DatastoreName}] {spec.Directory}/{NvramFile} " +
-                         $"({VSphereFirmware.Size(nvram.LongLength)}).");
-            }
-            else
-            {
-                log.Warning($"vCenter {Vim.Endpoint} gave VM {spec.Name} the UEFI variables file {used ?? "(none)"} instead of {NvramFile}: it starts with fresh UEFI variables, " +
-                            "the ESXi defaults, not the backed-up ones.");
-            }
+            await PlaceNvramAsync(vm, row?["config.extraConfig"], row?.Str("config.files.vmPathName"), spec, config, nvram, host, hostName, log, cancellationToken).ConfigureAwait(false);
         }
 
         return new InstantRecoveryVm(vm.Value, instanceUuid, spec.Name);
+    }
+
+    /// <summary>
+    /// Gives the VM its backed-up UEFI variables before its first start. The export holds them as <see cref="NvramFile"/>,
+    /// which the VM's nvram option asks for; vCenter 7 names the file after the VM whatever the option says (spike V1, runbook
+    /// Q6), so then they go under the name vCenter gave, through the ESXi host, as a restore writes them. If that fails, the
+    /// VM starts with the ESXi defaults: a boot manager that needs the Windows UEFI CA 2023 then needs Secure Boot off.
+    /// </summary>
+    private async Task PlaceNvramAsync(ManagedObjectReference vm, VimObject? extraConfig, string? vmxPath, InstantRecoveryVmSpec spec, VSphereConfig config, byte[] nvram,
+        ManagedObjectReference host, string hostName, IOperationLog log, CancellationToken cancellationToken)
+    {
+        var used = VSphereFirmware.ExtraConfig(extraConfig, "nvram");
+        if (string.Equals(used, NvramFile, StringComparison.Ordinal))
+        {
+            log.Info($"UEFI variables (Secure Boot keys, boot entries) restored: VM {spec.Name} starts with the backed-up ones, [{spec.DatastoreName}] {spec.Directory}/{NvramFile} " +
+                     $"({VSphereFirmware.Size(nvram.LongLength)}).");
+            return;
+        }
+
+        if (VSphereFirmware.NvramPath(vmxPath, used) is { } target)
+        {
+            try
+            {
+                using var stream = new MemoryStream(nvram, writable: false);
+                await VSphereDatastoreHttp.PutAsync(owner, host, target.Datastore, target.Path, stream, nvram.LongLength, cancellationToken).ConfigureAwait(false);
+                log.Info($"UEFI variables (Secure Boot keys, boot entries) restored: VM {spec.Name} starts with the backed-up ones, [{target.Datastore}] {target.Path} " +
+                         $"({VSphereFirmware.Size(nvram.LongLength)}), written through ESXi host {hostName} under the name vCenter gave the file.");
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or HttpRequestException or VimFaultException or VimTaskException)
+            {
+                log.Warning($"The backed-up UEFI variables of VM {spec.Name} could not be written as [{target.Datastore}] {target.Path} through ESXi host {hostName}: {ex.Message}");
+            }
+        }
+        else
+        {
+            log.Warning($"vCenter {Vim.Endpoint} names no UEFI variables file for VM {spec.Name} (its nvram option is {used ?? "not set"}).");
+        }
+
+        if (config.EfiSecureBoot != true || spec.BootManager is not { NeedsWindowsUefiCa2023: true } boot)
+        {
+            log.Warning($"VM {spec.Name} starts with fresh UEFI variables, the ESXi defaults, not the backed-up ones.");
+            return;
+        }
+
+        try
+        {
+            var off = VimXml.E("spec", VimXml.E("bootOptions", VimXml.E("efiSecureBootEnabled", "false")));
+            await Vim.WaitForTaskAsync(await Vim.StartTaskAsync("ReconfigVM_Task", vm, cancellationToken, off).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+            log.Warning(SecureBootFallback.Warning(spec.Name, boot, "the default Secure Boot keys of a new ESXi VM"));
+        }
+        catch (Exception ex) when (ex is VimFaultException or VimTaskException)
+        {
+            log.Warning($"VM {spec.Name} starts with the default Secure Boot keys of a new ESXi VM, which lack the {BootManagerSigner.WindowsUefiCa2023} its boot manager " +
+                        $"{boot.Path} is signed by, and vCenter {Vim.Endpoint} refused to turn Secure Boot off ({ex.Message}): with Secure Boot on it will not start. " +
+                        $"Turn Secure Boot off in its VM options; see {SecureBootFallback.ManualSection}.");
+        }
     }
 
     public async Task PowerOnAsync(string vmId, CancellationToken cancellationToken)
