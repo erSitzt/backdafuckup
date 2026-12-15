@@ -218,6 +218,19 @@ public sealed class ProxyDataPortTests : IAsyncDisposable
         await Until(() => _log.Any(l => l.Contains("(the server's writer ended)", StringComparison.Ordinal)));
     }
 
+    [Fact]
+    public async Task A_writer_that_ends_between_the_claim_and_the_upload_ends_it_with_that_reason()
+    {
+        // The data port answers the claim, then serves the upload: the server's writer can end in between (seen on a slow
+        // CI runner, where the upload then ended as "the token is unknown here").
+        var (_, writer, grant) = await LendAsync();
+        Assert.Null(_host.Claim(grant.Token, Guid.NewGuid()));
+        await writer.DisposeAsync();
+        await using var agent = new MemoryStream();
+        var summary = await _host.ServeAgentUploadAsync(grant.Token, agent, Ct).WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        Assert.Contains("(the server's writer ended)", summary, StringComparison.Ordinal);
+    }
+
     private static async Task Until(Func<bool> condition)
     {
         for (var i = 0; i < 300 && !condition(); i++)

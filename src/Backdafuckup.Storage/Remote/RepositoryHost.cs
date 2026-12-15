@@ -133,7 +133,8 @@ public sealed class RepositoryHost(
         ArgumentNullException.ThrowIfNull(stream);
         if (!_grants.TryGetValue(token, out var grant))
         {
-            throw new UnauthorizedAccessException("The token is unknown here.");
+            // The data port calls this only after Claim accepted the token: gone since then, it was revoked.
+            return "nothing stored (the server's writer ended)";
         }
 
         if (grant.Lent is not IRepositoryWriter writer)
@@ -142,7 +143,19 @@ public sealed class RepositoryHost(
         }
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        grant.Uploads.Add(stop);
+        lock (grant)
+        {
+            // Revoked between the claim and now: the upload ends at once, as a running one would.
+            if (grant.Revoked)
+            {
+                stop.Cancel();
+            }
+            else
+            {
+                grant.Uploads.Add(stop);
+            }
+        }
+
         Interlocked.Increment(ref _sessions);
         using var send = new SemaphoreSlim(1, 1);
         using var slots = new SemaphoreSlim(AgentUploadPutsInFlight, AgentUploadPutsInFlight);
@@ -238,7 +251,14 @@ public sealed class RepositoryHost(
                     await served.StopAsync().ConfigureAwait(false);
                 }
 
-                foreach (var upload in grant.Uploads)
+                CancellationTokenSource[] uploads;
+                lock (grant)
+                {
+                    grant.Revoked = true;
+                    uploads = [.. grant.Uploads];
+                }
+
+                foreach (var upload in uploads)
                 {
                     try
                     {
@@ -529,6 +549,9 @@ public sealed class RepositoryHost(
 
         /// <summary>Agent uploads made with the token (<see cref="ServeAgentUploadAsync"/>): cancelled when it is revoked.</summary>
         public ConcurrentBag<CancellationTokenSource> Uploads { get; } = [];
+
+        /// <summary>The owner's writer ended (under the grant's lock, as <see cref="Uploads"/> grows): an upload starting later ends at once.</summary>
+        public bool Revoked { get; set; }
     }
 
     /// <summary>The granted writer as a connection on the data port holds it: releasing it there does not end it.</summary>
