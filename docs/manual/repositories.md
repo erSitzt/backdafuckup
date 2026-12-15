@@ -43,6 +43,8 @@ Open **Backup Infrastructure → Repositories**.
   volume (or its quota on S3). **Restore points** counts them with the size of the disks they hold. **Storage** says how
   the repository keeps its data: **Pack files**, or **One file per chunk** for an older repository (see
   [Convert an older repository to pack files](#convert-an-older-repository-to-pack-files)).
+- The number of restore points opens **Backups** with only this repository's backups; for a scale-out repository, those
+  of all its extents. **Backups in this repository** in the row's menu does the same.
 - The menu (**⋮**) at the end of each row holds the actions described below.
 
 ## Prepare a volume on the backup server

@@ -214,6 +214,38 @@ public sealed class RepositoriesPageTests : BunitContext
         Assert.Equal("true", cut.FindAll(".repo-filter").Single(b => b.TextContent.Trim().StartsWith("S3", StringComparison.Ordinal)).GetAttribute("aria-pressed"));
     }
 
+    [Fact]
+    public void The_restore_point_count_opens_the_backups_of_the_repository()
+    {
+        TestAuth.SignedIn(Services, UserRoles.ReadOnly);
+        var primary = Guid.NewGuid();
+        var empty = Guid.NewGuid();
+        var scaleOut = Guid.NewGuid();
+        var extent = Guid.NewGuid();
+        RepositoryDto Directory(Guid id, string name, int points, Guid? scaleOutId = null) =>
+            new(id, name, "LocalDirectory", $"/srv/{name}", Guid.NewGuid(), 1 << 20, 3, 4, "Online", 4L << 40, 2L << 40, points, 10L << 30, null, 2, 64L << 20, ScaleOutId: scaleOutId);
+        _api.Answers["api/repositories"] = new List<RepositoryDto>
+        {
+            Directory(primary, "primary", 5),
+            Directory(empty, "spare", 0),
+            new(scaleOut, "archive", "ScaleOut", string.Empty, Guid.NewGuid(), 1 << 20, 3, 4, "Online", 40L << 40, 20L << 40, 30, 1L << 40, null, 2, 64L << 20, Chains: 9, Extents: 1),
+            Directory(extent, "ext-1", 30, scaleOutId: scaleOut),
+        };
+        var menus = Render<MudPopoverProvider>();
+        var cut = Render<Repositories>();
+        cut.WaitForAssertion(() => Assert.Contains("primary", cut.Markup, StringComparison.Ordinal));
+
+        // The count links to Backups filtered to the repository; a scale-out repository as a whole, not per extent.
+        string[] Links() => [.. cut.FindAll("a[href^='/backups?repo=']").Select(a => a.GetAttribute("href")!)];
+        Assert.Equal([$"/backups?repo={primary}", $"/backups?repo={scaleOut}"], Links());
+        Assert.Contains("30 restore point(s)", cut.Find($"a[href='/backups?repo={scaleOut}']").TextContent, StringComparison.Ordinal);
+
+        // The row menu has it too, for every repository but an extent.
+        cut.Find("button[aria-label='Actions for spare']").Click();
+        menus.WaitForAssertion(() => Assert.Contains("Backups in this repository", menus.Markup, StringComparison.Ordinal));
+        Assert.Equal($"/backups?repo={empty}", menus.FindAll(".mud-menu-item").Single(i => i.TextContent.Contains("Backups in this repository", StringComparison.Ordinal)).GetAttribute("href"));
+    }
+
     private sealed class FakeApi : HttpMessageHandler
     {
         public Dictionary<string, object> Answers { get; } = new(StringComparer.Ordinal);

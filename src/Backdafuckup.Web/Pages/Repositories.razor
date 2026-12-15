@@ -256,7 +256,7 @@ else
                                 <td>@r.Name<span class="cell-sub mono">@r.Path</span></td>
                                 <td><StateChip State="@r.State" /></td>
                                 <td class="c-560"><CapacityBar Repository="r" /></td>
-                                <td class="c-760 num">@r.RestorePoints<span class="cell-sub">@Fmt.Bytes(r.LogicalBytes) of VM disks</span></td>
+                                <td class="c-760 num">@Points(r, r.RestorePoints.ToString(System.Globalization.CultureInfo.CurrentCulture))<span class="cell-sub">@Fmt.Bytes(r.LogicalBytes) of VM disks</span></td>
                                 <td class="c-950">@Storage(r)</td>
                                 <td class="repo-actions">@Actions(r)</td>
                             </tr>
@@ -283,7 +283,7 @@ else
                                 <td class="c-560">@ProxyName(r.HostProxyId)</td>
                                 <td><StateChip State="@r.State" /></td>
                                 <td class="c-560"><CapacityBar Repository="r" /></td>
-                                <td class="c-760 num">@r.RestorePoints<span class="cell-sub">@Fmt.Bytes(r.LogicalBytes) of VM disks</span></td>
+                                <td class="c-760 num">@Points(r, r.RestorePoints.ToString(System.Globalization.CultureInfo.CurrentCulture))<span class="cell-sub">@Fmt.Bytes(r.LogicalBytes) of VM disks</span></td>
                                 <td class="c-950">@Storage(r)</td>
                                 <td class="repo-actions">@Actions(r)</td>
                             </tr>
@@ -312,7 +312,7 @@ else
                                 <td class="c-560">@(r.HostProxyId is null ? "this server" : ProxyName(r.HostProxyId))</td>
                                 <td><StateChip State="@r.State" /></td>
                                 <td class="c-560"><CapacityBar Repository="r" /></td>
-                                <td class="c-760 num">@r.RestorePoints<span class="cell-sub">@Fmt.Bytes(r.LogicalBytes) of VM disks</span></td>
+                                <td class="c-760 num">@Points(r, r.RestorePoints.ToString(System.Globalization.CultureInfo.CurrentCulture))<span class="cell-sub">@Fmt.Bytes(r.LogicalBytes) of VM disks</span></td>
                                 <td class="c-950">
                                     @if (r.EncryptionFingerprint is null)
                                     {
@@ -350,7 +350,7 @@ else
                     <div class="repo-scaleout-head">
                         <div class="repo-scaleout-name">
                             <MudLink Href="@($"/infrastructure/repositories/{so.Id}")">@so.Name</MudLink>
-                            <span class="cell-sub">@so.Extents extent(s) · @so.Chains chain(s) · @so.RestorePoints restore point(s)</span>
+                            <span class="cell-sub">@so.Extents extent(s) · @so.Chains chain(s) · @Points(so, $"{so.RestorePoints} restore point(s)")</span>
                         </div>
                         <div class="repo-extent-bars" role="img" aria-label="@string.Join(", ", extents.Select(e => $"{e.Name} {Used(e):P0} used"))">
                             @foreach (var e in extents)
@@ -443,8 +443,20 @@ else
 
     private static string Host(string endpoint) => Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) ? uri.Authority : endpoint;
 
+    /// <summary>Backups, filtered to the repository (a scale-out repository as a whole: its extents are not a filter there).</summary>
+    private static string BackupsOf(RepositoryDto repository) => $"/backups?repo={repository.Id}";
+
+    /// <summary>A repository's restore point count, as a link to what it holds when it holds any.</summary>
+    private static RenderFragment Points(RepositoryDto repository, string text) => repository.RestorePoints > 0
+        ? @<MudLink Href="@BackupsOf(repository)" title="@($"Backups in {repository.Name}")">@text</MudLink>
+        : @<text>@text</text>;
+
     /// <summary>The actions of a repository (a menu at the end of its row).</summary>
     private RenderFragment Actions(RepositoryDto context) => @<MudMenu Icon="@Icons.Material.Filled.MoreVert" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Dense="true" AriaLabel="@($"Actions for {context.Name}")">
+            @if (context.ScaleOutId is null)
+            {
+                <MudMenuItem Icon="@Icons.Material.Filled.Inventory" Href="@BackupsOf(context)">Backups in this repository</MudMenuItem>
+            }
             @if (context.Kind == "ScaleOut")
             {
                 <MudMenuItem Icon="@Icons.Material.Filled.OpenInNew" Href="@($"/infrastructure/repositories/{context.Id}")">Open: chains, rebalance, settings</MudMenuItem>

@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 10
-translated-from: bc7c7cd5178a
+translated-from: 64759e88f028
 ---
 # Repositories
 
@@ -46,6 +46,8 @@ nachdem der Backup-Server oder seine Datenbank verloren ging (siehe
   enthalten. **Storage** sagt, wie das Repository seine Daten ablegt: **Pack files** oder **One file per chunk** bei
   einem älteren Repository (siehe
   [Ein älteres Repository auf Pack-Dateien umstellen](#convert-an-older-repository-to-pack-files)).
+- Die Zahl der Restore-Punkte öffnet **Backups** mit nur den Backups dieses Repositorys; bei einem Scale-out-Repository
+  mit denen aller seiner Extents. **Backups in this repository** im Menü der Zeile macht dasselbe.
 - Das Menü (**⋮**) am Ende jeder Zeile enthält die unten beschriebenen Aktionen.
 
 ## Ein Volume auf dem Backup-Server vorbereiten {#prepare-a-volume-on-the-backup-server}
