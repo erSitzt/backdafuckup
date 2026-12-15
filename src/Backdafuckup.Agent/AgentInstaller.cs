@@ -151,6 +151,17 @@ internal static class AgentInstaller
                 Directory.Delete(TargetDirectory, true);
             }
         }
+        catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException) && AgentFiles.RunsFrom(Process.GetCurrentProcess().MainModule?.FileName, TargetDirectory))
+        {
+            // The documented command runs this program from the folder: what is left goes once it has exited.
+            Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), AgentFiles.RemoveLaterArguments(TargetDirectory))
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            })?.Dispose();
+            Console.WriteLine($"Agent removed. {TargetDirectory} goes in a few seconds, once this program has exited.");
+            return 0;
+        }
         catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
         {
             Console.Error.WriteLine($"The folder {TargetDirectory} could not be removed completely: {ex.Message}");

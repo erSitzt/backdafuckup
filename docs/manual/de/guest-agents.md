@@ -2,7 +2,7 @@
 audience: [administrator, operator]
 group: back-up
 order: 18
-translated-from: fd80e991c896
+translated-from: 348d61afbccb
 ---
 # Gast-Agenten und anwendungskonsistente Backups
 
@@ -276,7 +276,7 @@ Um den Agenten zu entfernen, führen Sie dies in der VM als Administrator aus:
 "%ProgramFiles%\backdafuckup Agent\backdafuckup-agent.exe" uninstall
 ```
 
-Es entfernt den Dienst, den VSS-Provider und den Ordner.
+Es entfernt den Dienst, den VSS-Provider und den Ordner (den Ordner einige Sekunden nach dem Ende des Befehls).
 
 ## Microsoft Defender for Endpoint {#microsoft-defender-for-endpoint}
 

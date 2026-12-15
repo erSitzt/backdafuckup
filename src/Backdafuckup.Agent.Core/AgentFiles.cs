@@ -160,6 +160,26 @@ public static class AgentFiles
         }
     }
 
+    /// <summary>Whether <paramref name="program"/> lies directly in <paramref name="folder"/> (Windows paths, case-insensitive).</summary>
+    public static bool RunsFrom(string? program, string folder)
+    {
+        if (string.IsNullOrEmpty(program))
+        {
+            return false;
+        }
+
+        // Split by hand: Path.GetDirectoryName knows no '\' off Windows (the tests).
+        var cut = program!.LastIndexOfAny(new[] { '\\', '/' });
+        return cut > 0 && string.Equals(program.Substring(0, cut).TrimEnd('\\', '/'), folder.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The arguments of a cmd.exe that removes <paramref name="folder"/> a few seconds later: the removal runs the program
+    /// from the folder, and Windows keeps a running program's file until it has exited.
+    /// </summary>
+    public static string RemoveLaterArguments(string folder) =>
+        $"/d /c ping -n 6 127.0.0.1 >nul & rmdir /s /q \"{folder.TrimEnd('\\', '/')}\"";
+
     public static string Hex(byte[] bytes)
     {
         var builder = new StringBuilder(bytes.Length * 2);

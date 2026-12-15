@@ -255,7 +255,7 @@ To remove the agent, run this in the VM as administrator:
 "%ProgramFiles%\backdafuckup Agent\backdafuckup-agent.exe" uninstall
 ```
 
-It removes the service, the VSS provider and the folder.
+It removes the service, the VSS provider and the folder (the folder a few seconds after the command has ended).
 
 ## Microsoft Defender for Endpoint
 

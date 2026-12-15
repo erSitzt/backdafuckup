@@ -160,6 +160,21 @@ public sealed class AgentCoreTests : IDisposable
     }
 
     [Fact]
+    public void The_documented_removal_runs_from_the_folder_so_its_rest_goes_after_the_program_has_exited()
+    {
+        // As "%ProgramFiles%\backdafuckup Agent\backdafuckup-agent.exe" uninstall runs it (seen on 2026-12-15: the folder stayed).
+        Assert.True(AgentFiles.RunsFrom(@"C:\Program Files\backdafuckup Agent\backdafuckup-agent.exe", @"C:\Program Files\backdafuckup Agent"));
+        Assert.True(AgentFiles.RunsFrom(@"c:\program files\BACKDAFUCKUP AGENT\backdafuckup-agent.exe", @"C:\Program Files\backdafuckup Agent\"));
+        // The setup package's copy elsewhere deletes the folder at once, and reports a failure as before.
+        Assert.False(AgentFiles.RunsFrom(@"C:\Setup\agent\backdafuckup-agent.exe", @"C:\Program Files\backdafuckup Agent"));
+        Assert.False(AgentFiles.RunsFrom(@"C:\Program Files\backdafuckup Agent\sub\backdafuckup-agent.exe", @"C:\Program Files\backdafuckup Agent"));
+        Assert.False(AgentFiles.RunsFrom(null, @"C:\Program Files\backdafuckup Agent"));
+
+        Assert.Equal("/d /c ping -n 6 127.0.0.1 >nul & rmdir /s /q \"C:\\Program Files\\backdafuckup Agent\"",
+            AgentFiles.RemoveLaterArguments(@"C:\Program Files\backdafuckup Agent\"));
+    }
+
+    [Fact]
     public void A_program_file_in_use_is_moved_aside_when_the_setup_installs_over_it()
     {
         var source = Path.Combine(_root, "new-bdfu-vss.dll");
