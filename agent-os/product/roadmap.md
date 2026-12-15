@@ -115,7 +115,7 @@
   - Still open: a UEFI computer restored and booted as generation 2
   - Done 2026-12-14: a start that fails after a complete restore is a warning, not a failed restore (vSphere, XCP-ng
     and Hyper-V; the VM and its disks stay)
-- **UEFI variables and vTPM in VM restores (in progress since 2026-12-14, user request):** a restored Windows VM whose
+- **UEFI variables and vTPM in VM restores (done 2026-12-15, user request 2026-12-14):** a restored Windows VM whose
   boot manager is signed by the Windows UEFI CA 2023 did not boot, because the restore created a fresh NVRAM without
   that CA in the Secure Boot db; the vTPM and the VM-home encryption were lost too
   - Spec `2026-12-14-1553-uefi-nvram-and-vtpm`: back up the NVRAM (vSphere), check `VM.NVRAM` (XCP-ng) and the guest
@@ -127,7 +127,10 @@
     UEFI variables; XCP-ng keeps `VM.NVRAM` in the exported metadata; Hyper-V guest state files with the vTPM imported
     on hosts that hold its guardian; the Secure Boot fallback on all platforms and for computers to VMs; restore point
     details, wizard hints and the manual (en and de) with the steps to turn Secure Boot on again
-  - Still open: live tests (runbook Q), then deploy
+  - Live (runbook Q, 2026-12-15): vSphere, Hyper-V and the fallback passed; it found the FAT bitmap of computer
+    backups (FAT counts it from its data area) and the instant recovery's UEFI variables file name (vCenter 7 names it
+    after the VM), both fixed. Open in the lab: XCP-ng restores with a vTPM (Q7), a restricted vCenter account (Q5) and
+    a tape copy (Q12)
 - **Storage snapshots for vSphere and Hyper-V:**
   - vSphere (in progress, spec `2026-11-18-1713-storage-snapshot-backup`): the snapshot LUN is mounted on an ESXi host as a resignatured datastore and read through the HotAdd proxy; opt-in, our own VMFS6 reader reads it directly on the proxy
   - Hyper-V: the array's VSS hardware provider plus transportable shadow copies
