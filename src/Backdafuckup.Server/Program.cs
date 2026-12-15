@@ -252,6 +252,7 @@ try
     app.MapSignInSourceEndpoints();
     app.MapInfrastructureEndpoints();
     app.MapScaleOutEndpoints();
+    app.MapRepositoryContentEndpoints();
     app.MapOperationEndpoints();
     app.UseWebSockets();
     app.MapAgentEndpoints();

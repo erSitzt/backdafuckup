@@ -713,7 +713,30 @@ public sealed partial class RestoreSessionRunner(
 
 /// <param name="ConvertToPacks">Switch a format 1 repository to pack files before the garbage collection.</param>
 /// <param name="PackTargetSize">Size of the packs, in bytes.</param>
-public sealed record MaintenanceRequest(bool ConvertToPacks, long PackTargetSize);
+/// <param name="DeletePoints">Restore points to delete before the garbage collection (whole backups the user deleted, spec 2026-12-15-1848).</param>
+public sealed record MaintenanceRequest(bool ConvertToPacks, long PackTargetSize, IReadOnlyList<Guid>? DeletePoints = null)
+{
+    /// <summary>A waiting session's request with another one added: converting if either converts, all restore points of both.</summary>
+    public static MaintenanceRequest Merge(MaintenanceRequest? waiting, MaintenanceRequest added)
+    {
+        if (waiting is null)
+        {
+            return added;
+        }
+
+        var points = (waiting.DeletePoints ?? []).Concat(added.DeletePoints ?? []).Distinct().ToList();
+        return new MaintenanceRequest(
+            waiting.ConvertToPacks || added.ConvertToPacks,
+            added.ConvertToPacks ? added.PackTargetSize : waiting.PackTargetSize,
+            points.Count > 0 ? points : null);
+    }
+
+    /// <summary>The name of the session that runs it.</summary>
+    public string SessionName(string repositoryName) =>
+        DeletePoints is { Count: > 0 } points ? $"Delete {points.Count} restore point(s) from {repositoryName}"
+        : ConvertToPacks ? $"Convert {repositoryName} to pack files"
+        : $"Maintenance {repositoryName}";
+}
 
 /// <summary>
 /// Garbage collection of a repository (after retention or on demand); in a repository with pack files also the
@@ -721,6 +744,7 @@ public sealed record MaintenanceRequest(bool ConvertToPacks, long PackTargetSize
 /// </summary>
 public sealed class MaintenanceSessionRunner(
     RepositoryManager repositories,
+    ConnectionManager connections,
     SessionEventWriter events,
     SessionQueue queue,
     IDbContextFactory<AppDbContext> dbFactory,
@@ -735,16 +759,22 @@ public sealed class MaintenanceSessionRunner(
     {
         var log = new WarningTrackingLog(events.CreateLog(session.Id, null));
         var repositoryId = session.RepositoryId ?? throw new InvalidOperationException("No repository.");
+        var request = session.Parameters is { Length: > 0 } json ? JsonSerializer.Deserialize<MaintenanceRequest>(json) : null;
+        var parts = new List<string>();
+        if (request?.DeletePoints is { Count: > 0 } deletes)
+        {
+            parts.Add(await DeletePointsAsync(deletes, log, cancellationToken).ConfigureAwait(false));
+        }
+
         if (await HeldForCopiesAsync(repositoryId, session.TriggeredBy == "User", log, cancellationToken).ConfigureAwait(false) is { } postponed)
         {
-            return (SessionState.Succeeded, postponed);
+            // The summary starts with the wait: a copy that ends queues the collection again by it.
+            return (log.Warned ? SessionState.Warning : SessionState.Succeeded, parts.Count == 0 ? postponed : $"{postponed} {string.Join("; ", parts)}.");
         }
 
         var repository = await repositories.GetAsync(repositoryId, cancellationToken).ConfigureAwait(false);
-        var request = session.Parameters is { Length: > 0 } json ? JsonSerializer.Deserialize<MaintenanceRequest>(json) : null;
         var local = repository as IRepositoryMaintenance;
         var where = repository.Info.Location;
-        var parts = new List<string>();
 
         if (request is { ConvertToPacks: true } && local is { FormatVersion: 1 })
         {
@@ -805,6 +835,53 @@ public sealed class MaintenanceSessionRunner(
 
         var summary = string.Join("; ", parts) + ".";
         return (log.Warned ? SessionState.Warning : SessionState.Succeeded, summary);
+    }
+
+    /// <summary>
+    /// Deletes the restore points the user chose (whole backups of a repository), before the garbage collection frees
+    /// their data. One an instant recovery runs from, one that is immutable, pinned by a running session or unreachable
+    /// is kept (available again) and named with the reason.
+    /// </summary>
+    private async Task<string> DeletePointsAsync(IReadOnlyList<Guid> ids, IOperationLog log, CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var points = await db.RestorePoints.Include(r => r.Disks).Where(r => ids.Contains(r.Id)).OrderBy(r => r.CreatedUtc).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var inUse = await InstantRecovery.InstantRecoveryCatalog.RestorePointsInUseAsync(db, cancellationToken).ConfigureAwait(false);
+        log.Info($"Deleting {ids.Count} restore point(s) chosen in the console, then removing the data no other restore point uses.");
+        if (points.Count < ids.Count)
+        {
+            log.Info($"{ids.Count - points.Count} of them were deleted meanwhile.");
+        }
+
+        var (deleted, kept) = (0, 0);
+        foreach (var point in points)
+        {
+            var what = $"{point.VmName} from {point.CreatedUtc.ToLocalTime():g} ({point.JobName})";
+            var reason = inUse.Contains(point.Id) ? "an instant recovery runs from it; stop or migrate it first."
+                : point.ImmutableUntilUtc is { } until && until > time.GetUtcNow() ? $"it is immutable until {until:yyyy-MM-dd HH:mm} UTC (S3 Object Lock of its repository)."
+                : null;
+            if (reason is null)
+            {
+                var outcome = await RestorePointDeletion.DeleteAsync(db, repositories, connections, point, cancellationToken).ConfigureAwait(false);
+                if (outcome.Result == RestorePointDeletion.Result.Deleted)
+                {
+                    deleted++;
+                    log.Info($"Deleted the restore point of {what}.");
+                    continue;
+                }
+
+                reason = outcome.Reason ?? "it could not be deleted.";
+            }
+            else
+            {
+                await CatalogDeletes.UnmarkRestorePointAsync(db, point.Id, cancellationToken).ConfigureAwait(false);
+            }
+
+            kept++;
+            log.Warning($"Kept the restore point of {what}: {char.ToLowerInvariant(reason[0])}{reason[1..]}");
+        }
+
+        return kept == 0 ? $"{deleted} restore point(s) deleted" : $"{deleted} restore point(s) deleted, {kept} kept (see the log)";
     }
 
     private async Task<string> RepositoryNameAsync(Guid repositoryId, CancellationToken cancellationToken)

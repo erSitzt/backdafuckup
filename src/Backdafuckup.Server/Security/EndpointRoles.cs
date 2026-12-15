@@ -169,6 +169,9 @@ public static class EndpointRoles
         ["PUT /api/repositories/{id:guid}/object-store"] = Security.Policies.Administer,
         ["DELETE /api/repositories/{id:guid}"] = Security.Policies.Administer,
         ["GET /api/repositories/{id:guid}/chains"] = Security.Policies.ReadOnly,
+        ["GET /api/repositories/{id:guid}/contents"] = Security.Policies.ReadOnly,
+        ["POST /api/repositories/{id:guid}/delete-backups"] = Security.Policies.Administer, // deletes restore points, like DELETE /api/restore-points/{id}
+        ["POST /api/repositories/{id:guid}/delete-backups/preview"] = Security.Policies.Administer,
         ["DELETE /api/repositories/{id:guid}/evacuate"] = Security.Policies.Administer,
         ["POST /api/repositories/{id:guid}/evacuate"] = Security.Policies.Administer,
         ["PUT /api/repositories/{id:guid}/extent"] = Security.Policies.Administer,

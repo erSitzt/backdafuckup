@@ -261,7 +261,8 @@ public sealed class SessionQueue(IDbContextFactory<AppDbContext> dbFactory, Runn
 
     /// <summary>
     /// Queues garbage collection of a repository unless one is already waiting; <paramref name="request"/> adds the
-    /// conversion to pack files (also to a session that is already waiting).
+    /// conversion to pack files or restore points to delete first (also to a session that is already waiting: the
+    /// requests are merged).
     /// </summary>
     public async Task<Guid> EnqueueMaintenanceAsync(Guid repositoryId, string repositoryName, string triggeredBy, CancellationToken cancellationToken, MaintenanceRequest? request = null)
     {
@@ -273,7 +274,9 @@ public sealed class SessionQueue(IDbContextFactory<AppDbContext> dbFactory, Runn
         {
             if (request is not null)
             {
-                queued.Parameters = JsonSerializer.Serialize(request);
+                var merged = MaintenanceRequest.Merge(queued.Parameters is { Length: > 0 } json ? JsonSerializer.Deserialize<MaintenanceRequest>(json) : null, request);
+                queued.Parameters = JsonSerializer.Serialize(merged);
+                queued.Name = merged.SessionName(repositoryName);
                 await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             }
 
@@ -284,7 +287,7 @@ public sealed class SessionQueue(IDbContextFactory<AppDbContext> dbFactory, Runn
         {
             Kind = SessionKind.RepositoryMaintenance,
             RepositoryId = repositoryId,
-            Name = request?.ConvertToPacks == true ? $"Convert {repositoryName} to pack files" : $"Maintenance {repositoryName}",
+            Name = request?.SessionName(repositoryName) ?? $"Maintenance {repositoryName}",
             TriggeredBy = triggeredBy,
             State = SessionState.Queued,
             CreatedUtc = time.GetUtcNow(),

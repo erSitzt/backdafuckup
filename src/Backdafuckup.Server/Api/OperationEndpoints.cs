@@ -850,52 +850,14 @@ public static class OperationEndpoints
                     $"The restore point is immutable until {until:yyyy-MM-dd HH:mm} UTC (S3 Object Lock of its repository); it cannot be deleted before.", statusCode: StatusCodes.Status409Conflict);
             }
 
-            // An available point is marked first (compare-and-set), so a scale-out move cannot switch it meanwhile.
-            var repositoryId = point.RepositoryId;
-            if (point.State == RestorePointState.Available)
+            var outcome = await RestorePointDeletion.DeleteAsync(db, repositories, connections, point, ct);
+            if (outcome.Result != RestorePointDeletion.Result.Deleted)
             {
-                if (await CatalogDeletes.MarkRestorePointAsync(db, id, ct) is not { } marked)
-                {
-                    return Results.Problem("The restore point is being moved or deleted right now; try again in a moment.", statusCode: StatusCodes.Status409Conflict);
-                }
-
-                repositoryId = marked;
+                return Results.Problem(outcome.Reason, statusCode: outcome.Result == RestorePointDeletion.Result.Unreachable ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status409Conflict);
             }
 
-            try
-            {
-                var repository = await repositories.GetAsync(repositoryId, ct);
-                await repository.DeleteRestorePointAsync(id, ct);
-            }
-            catch (Exception ex) when (ex is RestorePointPinnedException or ImmutableObjectException)
-            {
-                await CatalogDeletes.UnmarkRestorePointAsync(db, id, ct);
-                return Results.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                await CatalogDeletes.UnmarkRestorePointAsync(db, id, ct);
-                return Results.Problem($"The restore point could not be deleted: {ex.Message}", statusCode: StatusCodes.Status503ServiceUnavailable);
-            }
-
-            var tokens = point.Disks.Where(d => d.ChangeTokenValue is not null).Select(d => new ChangeToken(d.ChangeTokenKind!, d.ChangeTokenValue!)).ToList();
-            if (tokens.Count > 0 && point.ConnectionId is { } connectionId)
-            {
-                try
-                {
-                    await using var session = await connections.OpenAsync(connectionId, ct);
-                    await session.ReleaseChangeTokensAsync(tokens, Core.Operations.NullOperationLog.Instance, ct);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    // The next backup of this VM simply makes a full read.
-                }
-            }
-
-            db.RestorePoints.Remove(point);
-            await db.SaveChangesAsync(ct);
-            var repositoryName = (await db.Repositories.FindAsync([repositoryId], ct))?.Name ?? "repository";
-            await queue.EnqueueMaintenanceAsync(repositoryId, repositoryName, "Restore point deleted", ct);
+            var repositoryName = (await db.Repositories.FindAsync([outcome.RepositoryId], ct))?.Name ?? "repository";
+            await queue.EnqueueMaintenanceAsync(outcome.RepositoryId, repositoryName, "Restore point deleted", ct);
             return Results.NoContent();
         });
     }
