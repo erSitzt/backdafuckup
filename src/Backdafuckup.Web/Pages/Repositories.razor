@@ -253,7 +253,7 @@ else
                         @foreach (var r in onServer)
                         {
                             <tr>
-                                <td>@r.Name<span class="cell-sub mono">@r.Path</span></td>
+                                <td><MudLink Href="@($"/infrastructure/repositories/{r.Id}")">@r.Name</MudLink><span class="cell-sub mono">@r.Path</span></td>
                                 <td><StateChip State="@r.State" /></td>
                                 <td class="c-560"><CapacityBar Repository="r" /></td>
                                 <td class="c-760 num">@Points(r, r.RestorePoints.ToString(System.Globalization.CultureInfo.CurrentCulture))<span class="cell-sub">@Fmt.Bytes(r.LogicalBytes) of VM disks</span></td>
@@ -279,7 +279,7 @@ else
                         @foreach (var r in onProxies)
                         {
                             <tr>
-                                <td>@r.Name<span class="cell-sub mono">@r.Path</span></td>
+                                <td><MudLink Href="@($"/infrastructure/repositories/{r.Id}")">@r.Name</MudLink><span class="cell-sub mono">@r.Path</span></td>
                                 <td class="c-560">@ProxyName(r.HostProxyId)</td>
                                 <td><StateChip State="@r.State" /></td>
                                 <td class="c-560"><CapacityBar Repository="r" /></td>
@@ -307,7 +307,7 @@ else
                         {
                             var store = r.ObjectStore!;
                             <tr>
-                                <td>@r.Name<span class="cell-sub mono">@r.Path</span></td>
+                                <td><MudLink Href="@($"/infrastructure/repositories/{r.Id}")">@r.Name</MudLink><span class="cell-sub mono">@r.Path</span></td>
                                 <td class="c-760">@Host(store.Endpoint)<span class="cell-sub">@store.Region · @(store.TrustMode == "Pinned" ? "pinned key" : "system CA")</span></td>
                                 <td class="c-560">@(r.HostProxyId is null ? "this server" : ProxyName(r.HostProxyId))</td>
                                 <td><StateChip State="@r.State" /></td>
@@ -457,10 +457,7 @@ else
             {
                 <MudMenuItem Icon="@Icons.Material.Filled.Inventory" Href="@BackupsOf(context)">Backups in this repository</MudMenuItem>
             }
-            @if (context.Kind == "ScaleOut")
-            {
-                <MudMenuItem Icon="@Icons.Material.Filled.OpenInNew" Href="@($"/infrastructure/repositories/{context.Id}")">Open: chains, rebalance, settings</MudMenuItem>
-            }
+            <MudMenuItem Icon="@Icons.Material.Filled.OpenInNew" Href="@($"/infrastructure/repositories/{context.Id}")">@(context.Kind == "ScaleOut" ? "Open: contents, chains, rebalance, settings" : "Open: contents and settings")</MudMenuItem>
             @if (context.ObjectStore is { } objectStore)
             {
                 <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.Settings" OnClick="@(() => StartEditingStore(context, objectStore))">Object storage settings…</MudMenuItem>

@@ -88,6 +88,8 @@
   administrator deletes whole backups there (a job's, an object's or those without a job) in one maintenance session
   with a preview and one garbage collection
   - Done before (96ac801): the repository list links its restore point count to the Backups page filtered to it
+  - Code done 2026-12-15: the contents API and the deletion through maintenance sessions (6395ef3), the page for
+    every repository with tiles, facts and contents, the Contents tab of scale-out repositories, the manual (en and de)
 - **Offsite / immutable copy (user decisions 2026-11-26), in three steps:**
   - **Backup copy jobs and GFS retention (spec `2026-11-26-1108-backup-copy-jobs`, done 2026-11-26):** copy the restore points and SQL Server backups of selected backup jobs into another repository (server, proxy, scale-out; in-house or a proxy at another site), immediately or on a schedule, with a bandwidth limit, a time window and cheap resume; own retention with weekly/monthly/yearly points, GFS for backup jobs too; data path automatic (on one proxy, proxy to proxy, through the server)
   - **S3 repositories (spec `2026-11-27-0924-s3-repositories`, done 2026-11-27):** a second fire compartment at an internet provider; held by the server or a proxy; copy jobs work against them unchanged; tested against RustFS and SILO, and on 2026-12-07 at an internet provider (a copy job from a proxy, 397 GB in 5 hours)

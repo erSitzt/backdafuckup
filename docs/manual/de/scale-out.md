@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 14
-translated-from: 7d461e08a978
+translated-from: 361d9863cfb3
 ---
 # Scale-out-Repositories
 
@@ -69,7 +69,11 @@ mischen sich nicht.
 
 ## Die Scale-out-Seite {#the-scale-out-page}
 
-Die Seite eines Scale-out-Repositorys hat drei Reiter:
+Die Seite eines Scale-out-Repositorys hat vier Reiter:
+- **Contents:** seine Backups nach Job und Objekt, wie bei jedem Repository (siehe
+  [Ein Repository öffnen](repositories.md#open-a-repository)); **on …** nennt die Extents, auf denen die Daten eines
+  Objekts liegen. Von hier löschen Sie ganze Backups (siehe
+  [Backups aus einem Repository löschen](repositories.md#delete-backups-from-a-repository)).
 - **Extents:** jeder Extent mit seinem Zustand, freiem Platz, Ketten und Restore-Points sowie seinem Menü (**⋮**).
 - **Chains:** jede Kette mit ihrem Job, dem Extent, auf den ihre neuen Daten gehen (und warum), und wie viel von ihr auf
   welchem Extent liegt. Tippen Sie in den Filter, um eine VM, einen Namespace oder einen Job zu finden.

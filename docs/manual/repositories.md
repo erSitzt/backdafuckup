@@ -43,9 +43,37 @@ Open **Backup Infrastructure → Repositories**.
   volume (or its quota on S3). **Restore points** counts them with the size of the disks they hold. **Storage** says how
   the repository keeps its data: **Pack files**, or **One file per chunk** for an older repository (see
   [Convert an older repository to pack files](#convert-an-older-repository-to-pack-files)).
+- The name opens the repository's own page (see [Open a repository](#open-a-repository)).
 - The number of restore points opens **Backups** with only this repository's backups; for a scale-out repository, those
   of all its extents. **Backups in this repository** in the row's menu does the same.
 - The menu (**⋮**) at the end of each row holds the actions described below.
+
+## Open a repository
+
+Select a repository's name, or **Open** in its menu (**⋮**). Everyone with a global role sees the page. A scale-out
+repository has a page of its own with the same contents (see [The scale-out page](scale-out.md#the-scale-out-page)); an
+extent opens its scale-out repository.
+
+- The tiles show:
+  - the free space;
+  - the restore points, with the objects they belong to and the SQL Server backups;
+  - what the backups stored (≈, after deduplication and compression);
+  - the data reduction: the size of the backed-up disks divided by what they stored;
+  - the last maintenance session.
+- Below follow the path or bucket, who holds the repository, its storage format and block size, and its encryption.
+- **Contents** lists the repository's backups by **backup job**, then by **copy job**, then **Without job** (restore
+  points of deleted jobs, or brought back from tape). Each job lists its VMs, computers and namespaces with:
+  - their restore points (and SQL Server backups);
+  - what they stored, and their share of the repository;
+  - their oldest and newest restore point.
+
+  Select a job's name to fold it up.
+- **Show in Backups** in a row's menu (**⋮**) opens **Backups** with only that job or object of this repository. There
+  you restore, verify or delete single restore points.
+- At the top, **Backups** opens all of the repository's backups, **Import missing restore points** imports what the
+  catalog lacks (see [Import restore points missing in the catalog](#import-restore-points-missing-in-the-catalog)),
+  and **Remove unreferenced data now** starts a cleanup (see
+  [Remove unreferenced data now](#remove-unreferenced-data-now)).
 
 ## Prepare a volume on the backup server
 
@@ -181,6 +209,26 @@ A repository is one copy of your backups. Losing its volume loses its restore po
 - copy restore points into another repository (another volume, another building, S3) with a
   [backup copy job](copy-jobs.md);
 - write them to [tape](tape.md).
+
+## Delete backups from a repository
+
+Delete all restore points of a job, of one VM, computer or namespace of a job, or all restore points without a job,
+from one repository at once. You need the Administrator role. Deleted restore points cannot be restored or brought
+back.
+
+1. Open the repository (see [Open a repository](#open-a-repository)).
+2. Under **Contents**, open the menu (**⋮**) of the job, or of the object in it, and select **Delete from disk…**.
+3. The preview shows how many restore points go and about how much they stored. Under **Kept**, it names those that
+   stay and why: an instant recovery runs from them, or they are immutable
+   ([Object Lock](s3-repositories.md#object-lock)).
+4. Select **Delete *n* restore point(s)**.
+
+The restore points leave the lists at once. A **Maintenance** session of the repository (one per extent of a scale-out
+repository) deletes them and then removes the data no other restore point uses. It starts when no backup runs. Its log
+names each deleted restore point, and those kept because a session started using them meanwhile. If the backups
+changed since the preview, nothing is deleted and the preview shows the new numbers.
+
+SQL Server backups are not deleted: they follow their own retention (see [SQL Server backups](sql-server.md)).
 
 ## Import restore points missing in the catalog
 

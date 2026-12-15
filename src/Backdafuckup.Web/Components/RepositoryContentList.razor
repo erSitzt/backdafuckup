@@ -1,0 +1,239 @@
+@* What a repository holds, per backup job, copy job and "Without job", with deleting whole backups (spec 2026-12-15-1848). *@
+@inject ApiClient Api
+@inject AuthState Auth
+@inject ISnackbar Snackbar
+
+@if (_deleting is { } deleting)
+{
+    <MudPaper Class="pa-4 mb-3" Elevation="2" data-testid="delete-backups">
+        <MudText Typo="Typo.h6" Class="mb-1">Delete from disk: @deleting.What</MudText>
+        <Hint Manual="repositories#delete-backups-from-a-repository" Class="mb-3">
+            The restore points leave the lists at once. A maintenance session of the repository deletes them when no backup runs and then removes the
+            data no other restore point uses. Deleted restore points cannot be restored.
+        </Hint>
+        @if (_started is { } started)
+        {
+            <MudAlert Severity="Severity.Success" Dense="true" Class="mb-3" data-testid="delete-backups-started">
+                @started.RestorePoints restore point(s) are being deleted:
+                @foreach (var session in started.SessionIds)
+                {
+                    <MudLink Href="@($"/sessions/{session}")" Class="ml-1">maintenance session</MudLink>
+                }
+            </MudAlert>
+            <div class="d-flex"><MudSpacer /><MudButton OnClick="Close">Close</MudButton></div>
+        }
+        else if (_preview is null)
+        {
+            <MudProgressLinear Indeterminate="true" />
+        }
+        else
+        {
+            <MudText Typo="Typo.body1" Class="mb-2" data-testid="delete-backups-count">
+                @(_preview.RestorePoints == 0 ? "Nothing to delete." : $"{_preview.RestorePoints} restore point(s), ≈ {Fmt.Bytes(_preview.StoredBytes)} stored.")
+            </MudText>
+            @if (_preview.Skipped.Count > 0)
+            {
+                <MudText Typo="Typo.body2" Class="mb-1">Kept: @_preview.Skipped.Count restore point(s)</MudText>
+                <MudSimpleTable Dense="true" Elevation="0" Class="mb-3" data-testid="delete-backups-kept">
+                    <thead><tr><th>Object</th><th>Made</th><th>Why it stays</th></tr></thead>
+                    <tbody>
+                        @foreach (var kept in _preview.Skipped)
+                        {
+                            <tr><td>@kept.ObjectName</td><td>@Fmt.Time(kept.CreatedUtc)</td><td>@kept.Reason</td></tr>
+                        }
+                    </tbody>
+                </MudSimpleTable>
+            }
+            <div class="d-flex gap-2">
+                <MudButton OnClick="Close">Cancel</MudButton>
+                <MudSpacer />
+                <RoleGate Min="@UserRoles.Administrator">
+                    <MudButton Variant="Variant.Filled" Color="Color.Error" Disabled="@(_busy || _preview.RestorePoints == 0)" OnClick="DeleteAsync">Delete @_preview.RestorePoints restore point(s)</MudButton>
+                </RoleGate>
+            </div>
+        }
+    </MudPaper>
+}
+
+@if (Contents is null)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else if (Contents.Groups.Count == 0)
+{
+    <EmptyState Title="No restore points in this repository yet." Text="Backup jobs and copy jobs that write here leave their restore points in it; they appear here per job." Icon="@AppIcons.Backups" Manual="repositories#open-a-repository" />
+}
+else
+{
+    <div class="cq">
+        <MudSimpleTable Dense="true" Hover="true" Elevation="1" Class="repo-contents">
+            <thead>
+                <tr>
+                    <th>Job · object</th><th class="num">Restore points</th><th class="num">≈ Stored</th><th class="c-560">Share</th><th class="c-760">Oldest – newest</th>
+                    <th><span class="sr-only">Actions</span></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var group in Contents.Groups)
+                {
+                    var key = Key(group);
+                    var open = !_collapsed.Contains(key);
+                    <tr class="repo-contents-group" @key="key">
+                        <td>
+                            <button type="button" class="repo-contents-toggle" aria-expanded="@(open ? "true" : "false")" @onclick="@(() => Toggle(key))">
+                                <MudIcon Icon="@(open ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)" Size="Size.Small" />
+                                <span>@group.Name</span>
+                            </button>
+                            <span class="cell-sub">@Describe(group) · @group.Objects.Count object(s)</span>
+                        </td>
+                        <td class="num">@Points(group.RestorePoints, group.SqlBackups)</td>
+                        <td class="num">@Fmt.Bytes(group.StoredBytes)</td>
+                        <td class="c-560">@Share(group.StoredBytes)</td>
+                        <td class="c-760">@Span(group.OldestUtc, group.NewestUtc)</td>
+                        <td class="repo-actions">@Menu(group, null)</td>
+                    </tr>
+                    @if (open)
+                    {
+                        @foreach (var item in group.Objects)
+                        {
+                            <tr class="repo-contents-object" @key="@($"{key}|{item.ObjectNativeId}|{item.Scope}")">
+                                <td>
+                                    <span class="repo-contents-name">@AppIcons.Svg(ObjectKindUi.Icon(item.ObjectKind), $"kind-icon {ObjectKindUi.Css(item.ObjectKind)}")@item.Name</span>
+                                    @if (item.Extents.Count > 0)
+                                    {
+                                        <span class="cell-sub">on @string.Join(", ", item.Extents)</span>
+                                    }
+                                </td>
+                                <td class="num">@Points(item.RestorePoints, item.SqlBackups)</td>
+                                <td class="num">@Fmt.Bytes(item.StoredBytes)</td>
+                                <td class="c-560">@Share(item.StoredBytes)</td>
+                                <td class="c-760">@Span(item.OldestUtc, item.NewestUtc)</td>
+                                <td class="repo-actions">@Menu(group, item)</td>
+                            </tr>
+                        }
+                    }
+                }
+            </tbody>
+        </MudSimpleTable>
+    </div>
+}
+
+@code {
+    /// <summary>The repository's contents (loaded by the page); null while loading.</summary>
+    [Parameter] public RepositoryContentsDto? Contents { get; set; }
+
+    /// <summary>Raised after a deletion started, for the page to load the contents again.</summary>
+    [Parameter] public EventCallback Changed { get; set; }
+
+    private readonly HashSet<string> _collapsed = [];
+    private Deleting? _deleting;
+    private DeleteBackupsPreviewDto? _preview;
+    private DeleteBackupsStartedDto? _started;
+    private bool _busy;
+
+    /// <summary>What is being deleted: the request and how it is named.</summary>
+    private sealed record Deleting(DeleteBackupsDto Request, string What);
+
+    private static string Key(RepositoryContentGroupDto group) => $"{group.Kind}:{group.JobId}{group.CopyJobId}";
+
+    private void Toggle(string key)
+    {
+        if (!_collapsed.Remove(key))
+        {
+            _collapsed.Add(key);
+        }
+    }
+
+    private static string Describe(RepositoryContentGroupDto group) => group.Kind switch
+    {
+        RepositoryContentGroupKinds.Job => "backup job",
+        RepositoryContentGroupKinds.Copy => group.Exists ? "copy job" : "copies of a removed copy job",
+        _ => "restore points of deleted jobs",
+    };
+
+    private static string Points(int points, int sqlBackups) =>
+        sqlBackups == 0 ? points.ToString(System.Globalization.CultureInfo.CurrentCulture) : $"{points} + {sqlBackups} SQL";
+
+    private static string Span(DateTimeOffset? oldest, DateTimeOffset? newest) =>
+        oldest is null ? "–" : oldest == newest ? Fmt.Time(newest) : $"{Fmt.Time(oldest)} – {Fmt.Time(newest)}";
+
+    /// <summary>A share of what the repository's restore points and SQL Server backups stored.</summary>
+    private RenderFragment Share(long bytes)
+    {
+        var share = Contents is { StoredBytes: > 0 } c ? (double)bytes / c.StoredBytes : 0;
+        return @<div class="repo-contents-share" title="@($"{Fmt.Percent(share)} of what this repository's backups stored")">
+            <MudProgressLinear Value="@(share * 100)" Rounded="true" Size="Size.Small" Color="Color.Primary" />
+            <span class="cell-sub">@Fmt.Percent(share)</span>
+        </div>;
+    }
+
+    /// <summary>The Backups page filtered to this repository and the group (and object).</summary>
+    private string BackupsLink(RepositoryContentGroupDto group, RepositoryContentObjectDto? item)
+    {
+        var link = $"/backups?repo={Contents!.RepositoryId}";
+        link += group.Kind switch
+        {
+            RepositoryContentGroupKinds.Job => $"&job={group.JobId}",
+            RepositoryContentGroupKinds.None => $"&job={Guid.Empty}",
+            _ => item is null ? $"&q={Uri.EscapeDataString(group.Name)}" : string.Empty,
+        };
+        return item is null ? link : link + $"&q={Uri.EscapeDataString(item.Name)}";
+    }
+
+    private RenderFragment Menu(RepositoryContentGroupDto group, RepositoryContentObjectDto? item) =>
+        @<MudMenu Icon="@Icons.Material.Filled.MoreVert" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Dense="true" AriaLabel="@($"Actions for {(item is null ? group.Name : $"{item.Name} in {group.Name}")}")">
+            <MudMenuItem Icon="@AppIcons.Backups" Href="@BackupsLink(group, item)">Show in Backups</MudMenuItem>
+            <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Disabled="@(!Auth.Can(UserRoles.Administrator))" Icon="@Icons.Material.Filled.DeleteForever" OnClick="@(() => PreviewAsync(group, item))">Delete from disk…</MudMenuItem>
+        </MudMenu>;
+
+    private async Task PreviewAsync(RepositoryContentGroupDto group, RepositoryContentObjectDto? item)
+    {
+        var request = new DeleteBackupsDto(
+            JobId: group.Kind == RepositoryContentGroupKinds.Job ? group.JobId : null,
+            CopyJobId: group.Kind == RepositoryContentGroupKinds.Copy ? group.CopyJobId : null,
+            WithoutJob: group.Kind == RepositoryContentGroupKinds.None,
+            ObjectNativeId: item?.ObjectNativeId,
+            Scope: item?.Scope);
+        var what = item is null
+            ? group.Kind == RepositoryContentGroupKinds.None ? "the restore points without a job" : $"the backups of {group.Name}"
+            : $"the backups of {item.Name} in {group.Name}";
+        (_deleting, _preview, _started) = (new Deleting(request, what), null, null);
+        try
+        {
+            _preview = await Api.PostAsync<DeleteBackupsPreviewDto>($"api/repositories/{Contents!.RepositoryId}/delete-backups/preview", request);
+        }
+        catch (ApiException ex)
+        {
+            _deleting = null;
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (_deleting is not { } deleting || _preview is null)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            _started = await Api.PostAsync<DeleteBackupsStartedDto>(
+                $"api/repositories/{Contents!.RepositoryId}/delete-backups", deleting.Request with { ExpectedCount = _preview.RestorePoints });
+            await Changed.InvokeAsync();
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+            _preview = await Api.PostAsync<DeleteBackupsPreviewDto>($"api/repositories/{Contents!.RepositoryId}/delete-backups/preview", deleting.Request);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Close() => (_deleting, _preview, _started) = (null, null, null);
+
+}

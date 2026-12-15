@@ -327,6 +327,16 @@ html, body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helveti
 .repo-extent-bars > div { min-width: 160px; display: flex; flex-direction: column; gap: 2px; }
 .repo-extent-bars .cell-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .repo-scaleout-menu { margin-left: auto; }
+/* A repository's page (spec 2026-12-15-1848): facts, and its contents per job and object */
+.repo-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
+.repo-facts dt { color: var(--mud-palette-text-secondary); }
+.repo-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.repo-contents-group td { background: var(--mud-palette-background-gray); }
+.repo-contents-toggle { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: inherit; cursor: pointer; text-align: left; }
+.repo-contents-toggle:focus-visible { outline: 2px solid var(--mud-palette-primary); outline-offset: 2px; }
+.repo-contents-object td:first-child { padding-left: 36px; }
+.repo-contents-name { display: inline-flex; align-items: center; gap: 6px; }
+.repo-contents-share { display: flex; flex-direction: column; gap: 2px; min-width: 90px; }
 
 /* ---- Help (spec 2026-11-29-1617): drawer, manual text, terms, empty states ---- */
 .help-drawer, .help-page, .manual, .empty-state, .manual-link { font-family: var(--mud-typography-default-family, Roboto, Helvetica, Arial, sans-serif); }

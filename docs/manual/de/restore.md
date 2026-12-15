@@ -2,7 +2,7 @@
 audience: [restore-operator, sql-publisher]
 group: restore
 order: 10
-translated-from: 40398a20d589
+translated-from: 2f9218d5b514
 ---
 # Restore
 
@@ -136,7 +136,8 @@ sich nicht zurückholen.
 
 Das brauchen Sie selten: Jeder Job löscht seine älteren Restore-Points nach jedem Lauf selbst, gemäß seiner Aufbewahrung
 (siehe [Backup-Jobs](backup-jobs.md)). Wird ein Job gelöscht, bleiben seine Restore-Points unter **Without job**, bis
-Sie sie löschen.
+Sie sie löschen. Wie Sie alle Restore-Points eines Jobs, eines Objekts oder ohne Job auf einmal löschen, steht unter
+[Backups aus einem Repository löschen](repositories.md#delete-backups-from-a-repository).
 
 > [!NOTE]
 > Ein Restore-Point, den ein offener Dateibrowser oder eine laufende Instant Recovery nutzt, bleibt erhalten, bis diese

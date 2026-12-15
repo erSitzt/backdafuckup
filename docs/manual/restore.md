@@ -130,6 +130,8 @@ You need the Administrator role. A deleted restore point cannot be restored or b
 
 You rarely need this: each job deletes its older restore points itself after every run, by its retention (see
 [Backup jobs](backup-jobs.md)). Deleting a job keeps its restore points under **Without job** until you delete them.
+To delete all restore points of a job, of one object or without a job at once, see
+[Delete backups from a repository](repositories.md#delete-backups-from-a-repository).
 
 > [!NOTE]
 > A restore point that an open file browser or a running instant recovery uses is kept until they end.

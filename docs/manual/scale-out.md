@@ -64,7 +64,11 @@ another key, or without encryption, is refused: extents do not mix.
 
 ## The scale-out page
 
-The page of a scale-out repository has three tabs:
+The page of a scale-out repository has four tabs:
+- **Contents:** its backups by job and object, as for every repository (see
+  [Open a repository](repositories.md#open-a-repository)); **on …** names the extents an object's data is on. From
+  here you delete whole backups (see
+  [Delete backups from a repository](repositories.md#delete-backups-from-a-repository)).
 - **Extents:** each extent with its state, free space, chains and restore points, and its menu (**⋮**).
 - **Chains:** each chain with its job, the extent its new data goes to (and why), and how much of it lies on which
   extent. Type in the filter to find a VM, namespace or job.

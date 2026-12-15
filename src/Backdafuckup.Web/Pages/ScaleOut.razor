@@ -1,4 +1,4 @@
-@page "/infrastructure/repositories/{Id:guid}"
+@* A scale-out repository: its extents, chains and settings (shown by RepositoryDetail for a scale-out repository's id). *@
 @implements IDisposable
 @inject ApiClient Api
 @inject ISnackbar Snackbar
@@ -101,6 +101,10 @@
 else
 {
     <MudTabs Elevation="0" Rounded="true" TabPanelsClass="pt-3" @bind-ActivePanelIndex="_tab">
+        <MudTabPanel Text="@($"Contents ({_contents?.RestorePoints ?? 0})")">
+            <RepositoryContentList Contents="_contents" Changed="LoadAsync" />
+        </MudTabPanel>
+
         <MudTabPanel Text="@($"Extents ({_extents.Count})")">
             <div class="cq">
                 <MudTable Items="_extents" Hover="true" Dense="true" Elevation="1" Breakpoint="Breakpoint.None">
@@ -210,6 +214,7 @@ else
     private RepositoryDto? _scaleOut;
     private List<RepositoryDto>? _extents;
     private ChainPageDto? _chains;
+    private RepositoryContentsDto? _contents;
     private RebalancePlanDto? _plan;
     private ScaleOutSettingsDto? _settings;
     private string? _query;
@@ -284,6 +289,7 @@ else
         }
 
         await LoadChainsAsync();
+        _contents = await Api.GetAsync<RepositoryContentsDto>($"api/repositories/{Id}/contents");
         if (!keepSettings && _scaleOut?.Settings is { } s)
         {
             _settings = s;

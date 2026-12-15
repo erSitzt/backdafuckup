@@ -1,0 +1,199 @@
+@page "/infrastructure/repositories/{Id:guid}"
+@inject ApiClient Api
+@inject ISnackbar Snackbar
+@inject NavigationManager Navigation
+
+@* A repository of any kind (spec 2026-12-15-1848): a scale-out repository has its own page; an extent leads to it. *@
+@if (_repository is { Kind: "ScaleOut" })
+{
+    <ScaleOut Id="Id" />
+}
+else
+{
+    <PageTitle>@(_repository?.Name ?? "Repository") – backdafuckup</PageTitle>
+    <PageHeader Title="@(_repository?.Name ?? "Repository")">
+        <DescriptionContent>
+            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-1">
+                @(_repository is null ? string.Empty : KindText(_repository)): what this <Term Key="repository">repository</Term> holds, per job and object.
+            </MudText>
+        </DescriptionContent>
+        <Actions>
+            <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack" Href="/infrastructure/repositories">Repositories</MudButton>
+            <MudButton Variant="Variant.Outlined" StartIcon="@AppIcons.Backups" Href="@($"/backups?repo={Id}")">Backups</MudButton>
+            <RoleGate Min="@UserRoles.Operator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Sync" OnClick="RescanAsync" Disabled="_busy">Import missing restore points</MudButton></RoleGate>
+            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.CleaningServices" OnClick="CollectGarbageAsync" Disabled="_busy">Remove unreferenced data now</MudButton></RoleGate>
+        </Actions>
+    </PageHeader>
+
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error">@_error</MudAlert>
+    }
+    else if (_repository is { } repository)
+    {
+        var contents = _contents;
+        <MudGrid Class="mb-3" Spacing="2">
+            <MudItem xs="12" sm="6" md="4" lg="2">
+                <StatTile Title="Space" Icon="@AppIcons.Repository" Value="@(repository.FreeBytes is { } free ? $"{Fmt.Bytes(free)} free" : "–")"
+                          Detail="@(repository.TotalBytes is > 0 and var total ? $"of {Fmt.Bytes(total)}" : "no limit")" />
+            </MudItem>
+            <MudItem xs="12" sm="6" md="4" lg="2">
+                <StatTile Title="Restore points" Icon="@AppIcons.Backups" Value="@(contents?.RestorePoints.ToString(System.Globalization.CultureInfo.CurrentCulture) ?? "–")"
+                          Detail="@(contents is null ? null : $"{contents.Objects} object(s){(contents.SqlBackups > 0 ? $", {contents.SqlBackups} SQL Server backup(s)" : "")}{(contents.Deleting > 0 ? $", {contents.Deleting} being deleted" : "")}")" />
+            </MudItem>
+            <MudItem xs="12" sm="6" md="4" lg="2">
+                <StatTile Title="Stored" Icon="@Icons.Material.Filled.Storage" Value="@(contents is null ? "–" : $"≈ {Fmt.Bytes(contents.StoredBytes)}")"
+                          Detail="@(contents is null ? null : $"for {Fmt.Bytes(contents.LogicalBytes)} of VM disks")" />
+            </MudItem>
+            <MudItem xs="12" sm="6" md="4" lg="2">
+                <StatTile Title="Data reduction" Icon="@Icons.Material.Filled.Compress" Value="@(contents is { StoredBytes: > 0 } c ? $"{(double)c.LogicalBytes / c.StoredBytes:0.0}×" : "–")"
+                          Detail="deduplicated and compressed" />
+            </MudItem>
+            <MudItem xs="12" sm="12" md="8" lg="4">
+                <MudPaper Class="pa-4" Elevation="1" Style="height:100%" data-testid="last-maintenance">
+                    <MudText Typo="Typo.body2" Color="Color.Secondary">Last maintenance</MudText>
+                    @if (contents?.LastMaintenance is { } maintenance)
+                    {
+                        <MudLink Href="@($"/sessions/{maintenance.SessionId}")">@Fmt.Time(maintenance.EndedUtc ?? maintenance.CreatedUtc)</MudLink>
+                        <StateChip State="@maintenance.State" />
+                        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block">@maintenance.Summary</MudText>
+                    }
+                    else
+                    {
+                        <MudText Typo="Typo.body1">none yet</MudText>
+                    }
+                </MudPaper>
+            </MudItem>
+        </MudGrid>
+
+        <MudPaper Class="pa-3 mb-3" Elevation="1">
+            <dl class="repo-facts" data-testid="repository-facts">
+                <dt>@(repository.ObjectStore is null ? "Path" : "Bucket · folder")</dt><dd class="mono">@repository.Path</dd>
+                <dt>@(repository.ObjectStore is null ? "Held by" : "Reached by")</dt><dd>@(repository.HostProxyId is { } proxy ? $"backup proxy {_proxies.FirstOrDefault(p => p.Id == proxy)?.Name ?? proxy.ToString()}" : "this server")</dd>
+                @if (repository.ObjectStore is { } store)
+                {
+                    <dt>Endpoint</dt><dd>@store.Endpoint<span class="cell-sub">@store.Region</span></dd>
+                    <dt>Object Lock</dt><dd>@(store.ObjectLockMode is { } mode ? $"immutable {store.ImmutableDays} days ({mode})" : "off")</dd>
+                }
+                <dt>State</dt><dd><StateChip State="@repository.State" /></dd>
+                <dt>Storage</dt>
+                <dd>
+                    @(repository.Format == 1 ? "One file per chunk" : $"Pack files of {Fmt.Bytes(repository.PackSize)}")
+                    · blocks of @Fmt.Bytes(repository.ChunkSize) · compression level @repository.CompressionLevel · @repository.MaxConcurrentTasks task(s) at once
+                </dd>
+                <dt>Encryption</dt><dd>@(repository.EncryptionFingerprint is { } fingerprint ? $"encrypted with the key {fingerprint}" : "not encrypted")</dd>
+            </dl>
+        </MudPaper>
+
+        <MudText Typo="Typo.h6" Class="mb-2">Contents</MudText>
+        <RepositoryContentList Contents="_contents" Changed="LoadAsync" />
+    }
+    else
+    {
+        <MudProgressLinear Indeterminate="true" />
+    }
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private RepositoryDto? _repository;
+    private RepositoryContentsDto? _contents;
+    private List<ProxyDto> _proxies = [];
+    private string? _error;
+    private bool _busy;
+    private Guid _loaded;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loaded != Id)
+        {
+            (_loaded, _repository, _contents, _error) = (Id, null, null, null);
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            var all = await Api.GetAsync<List<RepositoryDto>>("api/repositories");
+            var repository = all.FirstOrDefault(r => r.Id == Id);
+            if (repository is null)
+            {
+                _error = $"Repository {Id} does not exist (any more).";
+                return;
+            }
+
+            // An extent is shown as part of its scale-out repository.
+            if (repository.ScaleOutId is { } scaleOut)
+            {
+                Navigation.NavigateTo($"/infrastructure/repositories/{scaleOut}", replace: true);
+                return;
+            }
+
+            _repository = repository;
+            if (repository.Kind == "ScaleOut")
+            {
+                return;
+            }
+
+            if (repository.HostProxyId is not null && _proxies.Count == 0)
+            {
+                _proxies = await Api.GetAsync<List<ProxyDto>>("api/proxies");
+            }
+
+            _contents = await Api.GetAsync<RepositoryContentsDto>($"api/repositories/{Id}/contents");
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private static string KindText(RepositoryDto repository) =>
+        repository.ObjectStore is not null ? "S3 object storage"
+        : repository.HostProxyId is not null ? "A directory on a backup proxy"
+        : "A directory on the backup server";
+
+    private async Task CollectGarbageAsync()
+    {
+        _busy = true;
+        try
+        {
+            var started = await Api.PostAsync<StartedDto>($"api/repositories/{Id}/gc");
+            Navigation.NavigateTo($"/sessions/{started.SessionId}");
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RescanAsync()
+    {
+        _busy = true;
+        try
+        {
+            var result = await Api.PostAsync<RescanResult>($"api/repositories/{Id}/rescan");
+            var imported = result.Imported == 0 ? "Nothing was missing in the catalog." : $"{result.Imported} restore point(s) or SQL Server backup(s) imported.";
+            Snackbar.Add(result.Elsewhere > 0 ? $"{imported} {result.Elsewhere} left out: the catalog has them in another repository." : imported, Severity.Success);
+            await LoadAsync();
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>What the import of missing restore points found (the rescan endpoint's answer).</summary>
+    private sealed record RescanResult(int Imported, int Elsewhere);
+}

@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 10
-translated-from: 64759e88f028
+translated-from: d47075575e4e
 ---
 # Repositories
 
@@ -46,9 +46,38 @@ nachdem der Backup-Server oder seine Datenbank verloren ging (siehe
   enthalten. **Storage** sagt, wie das Repository seine Daten ablegt: **Pack files** oder **One file per chunk** bei
   einem älteren Repository (siehe
   [Ein älteres Repository auf Pack-Dateien umstellen](#convert-an-older-repository-to-pack-files)).
-- Die Zahl der Restore-Punkte öffnet **Backups** mit nur den Backups dieses Repositorys; bei einem Scale-out-Repository
+- Der Name öffnet die eigene Seite des Repositorys (siehe [Ein Repository öffnen](#open-a-repository)).
+- Die Zahl der Restore-Points öffnet **Backups** mit nur den Backups dieses Repositorys; bei einem Scale-out-Repository
   mit denen aller seiner Extents. **Backups in this repository** im Menü der Zeile macht dasselbe.
 - Das Menü (**⋮**) am Ende jeder Zeile enthält die unten beschriebenen Aktionen.
+
+## Ein Repository öffnen {#open-a-repository}
+
+Wählen Sie den Namen eines Repositorys oder **Open** in seinem Menü (**⋮**). Jeder mit einer globalen Rolle sieht die
+Seite. Ein Scale-out-Repository hat eine eigene Seite mit demselben Inhalt (siehe
+[Die Scale-out-Seite](scale-out.md#the-scale-out-page)); ein Extent öffnet sein Scale-out-Repository.
+
+- Die Kacheln zeigen:
+  - den freien Platz;
+  - die Restore-Points, mit den Objekten, zu denen sie gehören, und den SQL-Server-Backups;
+  - was die Backups gespeichert haben (≈, nach Deduplizierung und Kompression);
+  - die Datenreduktion: die Größe der gesicherten Datenträger geteilt durch das, was sie gespeichert haben;
+  - die letzte Wartungs-Session.
+- Darunter folgen der Pfad oder Bucket, wer das Repository hält, sein Speicherformat und seine Blockgröße und seine
+  Verschlüsselung.
+- **Contents** listet die Backups des Repositorys nach **Backup-Job**, dann nach **Kopier-Job**, dann **Without job**
+  (Restore-Points gelöschter Jobs oder von Band zurückgeholte). Jeder Job listet seine VMs, Computer und Namespaces mit:
+  - ihren Restore-Points (und SQL-Server-Backups);
+  - dem, was sie gespeichert haben, und ihrem Anteil am Repository;
+  - ihrem ältesten und neuesten Restore-Point.
+
+  Wählen Sie den Namen eines Jobs, um ihn einzuklappen.
+- **Show in Backups** im Menü (**⋮**) einer Zeile öffnet **Backups** mit nur diesem Job oder Objekt dieses
+  Repositorys. Dort stellen Sie einzelne Restore-Points wieder her, prüfen oder löschen sie.
+- Oben öffnet **Backups** alle Backups des Repositorys, **Import missing restore points** importiert, was dem Katalog
+  fehlt (siehe [Im Katalog fehlende Restore-Points importieren](#import-restore-points-missing-in-the-catalog)), und
+  **Remove unreferenced data now** startet einen Aufräumlauf (siehe
+  [Nicht referenzierte Daten jetzt entfernen](#remove-unreferenced-data-now)).
 
 ## Ein Volume auf dem Backup-Server vorbereiten {#prepare-a-volume-on-the-backup-server}
 
@@ -194,6 +223,29 @@ Sie eine zweite Kopie an einem anderen Ort:
 - Kopieren Sie Restore-Points mit einem [Backup-Copy-Job](copy-jobs.md) in ein anderes Repository (ein anderes Volume,
   ein anderes Gebäude, S3);
 - schreiben Sie sie auf [Tape](tape.md).
+
+## Backups aus einem Repository löschen {#delete-backups-from-a-repository}
+
+Löschen Sie alle Restore-Points eines Jobs, einer VM, eines Computers oder eines Namespaces eines Jobs oder alle
+Restore-Points ohne Job auf einmal aus einem Repository. Sie brauchen die Rolle Administrator. Gelöschte Restore-Points
+lassen sich weder wiederherstellen noch zurückholen.
+
+1. Öffnen Sie das Repository (siehe [Ein Repository öffnen](#open-a-repository)).
+2. Öffnen Sie unter **Contents** das Menü (**⋮**) des Jobs oder des Objekts darin und wählen Sie
+   **Delete from disk…**.
+3. Die Vorschau zeigt, wie viele Restore-Points gehen und etwa wie viel sie gespeichert haben. Unter **Kept** nennt sie
+   die, die bleiben, und warum: Eine Instant Recovery läuft aus ihnen, oder sie sind unveränderlich
+   ([Object Lock](s3-repositories.md#object-lock)).
+4. Wählen Sie **Delete *n* restore point(s)**.
+
+Die Restore-Points verschwinden sofort aus den Listen. Eine **Maintenance**-Session des Repositorys (eine pro Extent
+eines Scale-out-Repositorys) löscht sie und entfernt danach die Daten, die kein anderer Restore-Point nutzt. Sie
+startet, wenn kein Backup läuft. Ihr Log nennt jeden gelöschten Restore-Point und die, die bleiben, weil eine Session
+sie inzwischen benutzt. Haben sich die Backups seit der Vorschau geändert, wird nichts gelöscht, und die Vorschau zeigt
+die neuen Zahlen.
+
+SQL-Server-Backups werden nicht gelöscht: Sie folgen ihrer eigenen Aufbewahrung (siehe
+[SQL-Server-Datenbanken](sql-server.md)).
 
 ## Im Katalog fehlende Restore-Points importieren {#import-restore-points-missing-in-the-catalog}
 
