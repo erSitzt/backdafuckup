@@ -113,7 +113,7 @@ public sealed class HomeTests : BunitContext
     }
 
     [Fact]
-    public void An_attention_items_action_calls_the_api()
+    public async Task An_attention_items_action_calls_the_api()
     {
         _api.Answers["api/home/layout"] = Layout(HomeStyles.Overview, cards: [(HomeCards.Attention, true)]);
         _api.Answers["api/jobs/01a1f31e-0000-7000-8000-0000000000a1/run"] = new StartedDto(Guid.NewGuid());
@@ -121,7 +121,10 @@ public sealed class HomeTests : BunitContext
         Render<MudSnackbarProvider>();
         var cut = Render<Dashboard>();
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll("button"), b => b.TextContent.Trim() == "Retry"));
-        cut.FindAll("button").Single(b => b.TextContent.Trim() == "Retry").Click();
+
+        // The other cards may still render after Retry shows; finding and clicking on the renderer's thread keeps a
+        // render from replacing the button in between.
+        await cut.InvokeAsync(() => cut.FindAll("button").Single(b => b.TextContent.Trim() == "Retry").Click());
         cut.WaitForAssertion(() => Assert.Contains(_api.Changes, c => c.StartsWith("POST api/jobs/01a1f31e-0000-7000-8000-0000000000a1/run ", StringComparison.Ordinal) && c.Contains("vm-7", StringComparison.Ordinal)));
     }
 
