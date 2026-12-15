@@ -54,6 +54,24 @@ public static class HyperVStorage
         return string.Join(separator, [root.TrimEnd('\\', '/'), .. parts]);
     }
 
+    /// <summary>
+    /// The path New-VM gets for a VM whose folder is <paramref name="folder"/>: New-VM adds a folder named after the VM, so
+    /// the folder's parent when the folder has the VM's name (no _1), else the folder itself. A drive's root keeps its
+    /// separator: "C:" alone means the current folder on drive C: (C:\Windows\System32 for the host agent).
+    /// </summary>
+    public static string NewVmPath(string folder, string name)
+    {
+        var trimmed = folder.TrimEnd('\\', '/');
+        var cut = trimmed.LastIndexOfAny(['\\', '/']);
+        if (cut <= 0 || !string.Equals(trimmed[(cut + 1)..], name, StringComparison.Ordinal))
+        {
+            return folder;
+        }
+
+        var parent = trimmed[..cut];
+        return parent.EndsWith(':') ? parent + trimmed[cut] : parent;
+    }
+
     /// <summary>A VM name as a folder and file name on Windows.</summary>
     public static string SafeName(string name)
     {

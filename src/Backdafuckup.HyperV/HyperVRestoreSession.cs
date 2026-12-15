@@ -538,15 +538,8 @@ internal sealed partial class HyperVRestoreSession : IVmRestoreSession
         }
     }
 
-    /// <summary>
-    /// Where New-VM puts the configuration: it adds a folder named after the VM to the path, so the VM's own folder's
-    /// parent when that folder has the VM's name (no _1), else the folder itself.
-    /// </summary>
-    private string ConfigFolder(string folder)
-    {
-        var cut = folder.TrimEnd('\\', '/').LastIndexOfAny(['\\', '/']);
-        return cut > 0 && string.Equals(folder[(cut + 1)..], _plan.VmName, StringComparison.Ordinal) ? folder[..cut] : folder;
-    }
+    /// <summary>Where New-VM puts the configuration (<see cref="HyperVStorage.NewVmPath"/>).</summary>
+    private string ConfigFolder(string folder) => HyperVStorage.NewVmPath(folder, _plan.VmName);
 
     /// <summary>The new file keeps the virtual disk id at the original location (a new one for a copy) and the disk's sector sizes.</summary>
     private VhdxCreateRequest CreateRequest(RestoreDiskTarget target)

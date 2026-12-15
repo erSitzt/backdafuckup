@@ -310,12 +310,8 @@ public sealed partial class InstantRecoverySessionRunner
         }
     }
 
-    /// <summary>Where New-VM puts the configuration: it adds a folder named after the VM, so the parent when the folder has the VM's name.</summary>
-    private static string ConfigFolder(string folder, string name)
-    {
-        var cut = folder.TrimEnd('\\', '/').LastIndexOfAny(['\\', '/']);
-        return cut > 0 && string.Equals(folder[(cut + 1)..], name, StringComparison.Ordinal) ? folder[..cut] : folder;
-    }
+    /// <summary>Where New-VM puts the configuration (<see cref="HyperVStorage.NewVmPath"/>).</summary>
+    private static string ConfigFolder(string folder, string name) => HyperVStorage.NewVmPath(folder, name);
 
     private async Task<(SessionState State, string Summary)> LiveHyperVAsync(Guid sessionId, HyperVServed served, PlatformHandle handle, IOperationLog log, CancellationToken cancellationToken)
     {
