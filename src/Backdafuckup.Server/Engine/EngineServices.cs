@@ -549,6 +549,27 @@ public sealed class StartupRecovery(
             }
         }
 
+        // SQL Server backups marked for deletion whose delete was cut off (or whose session never got to them) are deleted now.
+        foreach (var backup in await db.SqlBackups.Where(b => b.State == SqlBackupState.Deleting).ToListAsync(cancellationToken).ConfigureAwait(false))
+        {
+            try
+            {
+                var repository = await repositories.GetAsync(backup.RepositoryId, cancellationToken).ConfigureAwait(false);
+                await repository.DeleteSqlBackupAsync(backup.Id, cancellationToken).ConfigureAwait(false);
+                db.SqlBackups.Remove(backup);
+            }
+            catch (Core.Repository.ImmutableObjectException ex)
+            {
+                // Immutable (S3 Object Lock): it stays until its time.
+                backup.State = SqlBackupState.Available;
+                backup.ImmutableUntilUtc = ex.Until;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or KeyNotFoundException)
+            {
+                logger.LogWarning(ex, "Could not recover SQL Server backup {SqlBackup}.", backup.Id);
+            }
+        }
+
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
         // What instant recoveries made (datastore, VMs) stays: they resume.

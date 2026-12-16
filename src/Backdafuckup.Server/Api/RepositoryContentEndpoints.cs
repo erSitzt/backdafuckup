@@ -354,40 +354,62 @@ internal static class BackupDeletions
         until is { } at && at > now ? $"Immutable until {at:yyyy-MM-dd HH:mm} UTC (S3 Object Lock of its repository)." : null;
 
     /// <summary>
-    /// Queues a maintenance session per repository or extent that deletes them (merged into one that is waiting), then
-    /// marks them, so they leave the lists at once. A backup the session reaches first is marked by the session itself.
+    /// Marks them, so they leave the lists at once, then queues a maintenance session per repository or extent that
+    /// deletes them (merged into one that is waiting). Marking comes first: a session that started meanwhile must find
+    /// them marked, or it would take them for another delete's and leave them. Only what this call marked goes into the
+    /// sessions; if queuing fails, the marks no session takes are taken back.
     /// </summary>
     public static async Task<DeleteBackupsStartedDto> StartAsync(AppDbContext db, SessionQueue queue, Plan plan, CancellationToken cancellationToken)
     {
-        var repositoryIds = plan.Points.Select(p => p.RepositoryId).Concat(plan.SqlBackups.Select(b => b.RepositoryId)).Distinct().ToList();
-        var names = await db.Repositories.Where(r => repositoryIds.Contains(r.Id)).ToDictionaryAsync(r => r.Id, r => r.Name, cancellationToken).ConfigureAwait(false);
-        var sessions = new List<Guid>();
-        foreach (var repositoryId in repositoryIds)
-        {
-            List<Guid> points = [.. plan.Points.Where(p => p.RepositoryId == repositoryId).Select(p => p.Id)];
-            List<Guid> sqlBackups = [.. plan.SqlBackups.Where(b => b.RepositoryId == repositoryId).Select(b => b.Id)];
-            var request = new MaintenanceRequest(false, 0, points.Count > 0 ? points : null, sqlBackups.Count > 0 ? sqlBackups : null);
-            sessions.Add(await queue.EnqueueMaintenanceAsync(repositoryId, names.GetValueOrDefault(repositoryId) ?? repositoryId.ToString(), "Backups deleted", cancellationToken, request).ConfigureAwait(false));
-        }
-
-        var marked = 0;
+        var points = new List<(Guid Id, Guid RepositoryId)>(plan.Points.Count);
         foreach (var point in plan.Points)
         {
-            if (await CatalogDeletes.MarkRestorePointAsync(db, point.Id, cancellationToken).ConfigureAwait(false) is not null)
+            if (await CatalogDeletes.MarkRestorePointAsync(db, point.Id, cancellationToken).ConfigureAwait(false) is { } repositoryId)
             {
-                marked++;
+                points.Add((point.Id, repositoryId));
             }
         }
 
-        var markedSql = 0;
+        var sqlBackups = new List<(Guid Id, Guid RepositoryId)>(plan.SqlBackups.Count);
         foreach (var backup in plan.SqlBackups)
         {
-            if (await CatalogDeletes.MarkSqlBackupAsync(db, backup.Id, cancellationToken).ConfigureAwait(false) is not null)
+            if (await CatalogDeletes.MarkSqlBackupAsync(db, backup.Id, cancellationToken).ConfigureAwait(false) is { } repositoryId)
             {
-                markedSql++;
+                sqlBackups.Add((backup.Id, repositoryId));
             }
         }
 
-        return new DeleteBackupsStartedDto(sessions, marked, markedSql);
+        var sessions = new List<Guid>();
+        var queued = new HashSet<Guid>();
+        try
+        {
+            var repositoryIds = points.Select(p => p.RepositoryId).Concat(sqlBackups.Select(b => b.RepositoryId)).Distinct().ToList();
+            var names = await db.Repositories.Where(r => repositoryIds.Contains(r.Id)).ToDictionaryAsync(r => r.Id, r => r.Name, cancellationToken).ConfigureAwait(false);
+            foreach (var repositoryId in repositoryIds)
+            {
+                List<Guid> pointIds = [.. points.Where(p => p.RepositoryId == repositoryId).Select(p => p.Id)];
+                List<Guid> sqlIds = [.. sqlBackups.Where(b => b.RepositoryId == repositoryId).Select(b => b.Id)];
+                var request = new MaintenanceRequest(false, 0, pointIds.Count > 0 ? pointIds : null, sqlIds.Count > 0 ? sqlIds : null);
+                sessions.Add(await queue.EnqueueMaintenanceAsync(repositoryId, names.GetValueOrDefault(repositoryId) ?? repositoryId.ToString(), "Backups deleted", cancellationToken, request).ConfigureAwait(false));
+                queued.Add(repositoryId);
+            }
+        }
+        catch
+        {
+            // What no session deletes is available again.
+            foreach (var (id, _) in points.Where(p => !queued.Contains(p.RepositoryId)))
+            {
+                await CatalogDeletes.UnmarkRestorePointAsync(db, id, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            foreach (var (id, _) in sqlBackups.Where(b => !queued.Contains(b.RepositoryId)))
+            {
+                await CatalogDeletes.UnmarkSqlBackupAsync(db, id, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            throw;
+        }
+
+        return new DeleteBackupsStartedDto(sessions, points.Count, sqlBackups.Count);
     }
 }
