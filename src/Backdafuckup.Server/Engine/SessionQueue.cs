@@ -267,20 +267,33 @@ public sealed class SessionQueue(IDbContextFactory<AppDbContext> dbFactory, Runn
     public async Task<Guid> EnqueueMaintenanceAsync(Guid repositoryId, string repositoryName, string triggeredBy, CancellationToken cancellationToken, MaintenanceRequest? request = null)
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
-        var queued = await db.Sessions.FirstOrDefaultAsync(
-            s => s.Kind == SessionKind.RepositoryMaintenance && s.RepositoryId == repositoryId && s.State == SessionState.Queued,
-            cancellationToken).ConfigureAwait(false);
-        if (queued is not null)
+        for (var attempt = 0; attempt < 3; attempt++)
         {
-            if (request is not null)
+            var queued = await db.Sessions.AsNoTracking().FirstOrDefaultAsync(
+                s => s.Kind == SessionKind.RepositoryMaintenance && s.RepositoryId == repositoryId && s.State == SessionState.Queued,
+                cancellationToken).ConfigureAwait(false);
+            if (queued is null)
             {
-                var merged = MaintenanceRequest.Merge(queued.Parameters is { Length: > 0 } json ? JsonSerializer.Deserialize<MaintenanceRequest>(json) : null, request);
-                queued.Parameters = JsonSerializer.Serialize(merged);
-                queued.Name = merged.SessionName(repositoryName);
-                await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                break;
             }
 
-            return queued.Id;
+            if (request is null)
+            {
+                return queued.Id;
+            }
+
+            // Compare-and-set: the session may start, be stopped or take in another request meanwhile. Only a session
+            // that is still waiting with what was read gets these backups, or they would be marked for nothing.
+            var before = queued.Parameters;
+            var merged = MaintenanceRequest.Merge(before is { Length: > 0 } json ? JsonSerializer.Deserialize<MaintenanceRequest>(json) : null, request);
+            var parameters = JsonSerializer.Serialize(merged);
+            var name = merged.SessionName(repositoryName);
+            if (await db.Sessions.Where(s => s.Id == queued.Id && s.State == SessionState.Queued && s.Parameters == before).ExecuteUpdateAsync(u => u
+                    .SetProperty(s => s.Parameters, parameters)
+                    .SetProperty(s => s.Name, name), cancellationToken).ConfigureAwait(false) == 1)
+            {
+                return queued.Id;
+            }
         }
 
         var session = new SessionEntity
@@ -333,9 +346,27 @@ public sealed class SessionQueue(IDbContextFactory<AppDbContext> dbFactory, Runn
 
         if (session.State == SessionState.Queued)
         {
-            session.State = SessionState.Stopped;
-            session.EndedUtc = time.GetUtcNow();
-            session.Summary = "Stopped before it started.";
+            // Compare-and-set: the dispatcher may be starting it right now; then it is stopped as a running session.
+            var now = time.GetUtcNow();
+            if (await db.Sessions.Where(s => s.Id == sessionId && s.State == SessionState.Queued).ExecuteUpdateAsync(u => u
+                    .SetProperty(s => s.State, SessionState.Stopped)
+                    .SetProperty(s => s.EndedUtc, now)
+                    .SetProperty(s => s.Summary, "Stopped before it started."), cancellationToken).ConfigureAwait(false) == 0)
+            {
+                return await RequestStopAsync(sessionId, cancellationToken).ConfigureAwait(false);
+            }
+
+            // Read again: a waiting maintenance may have taken in more backups to delete until the stop.
+            await db.Entry(session).ReloadAsync(cancellationToken).ConfigureAwait(false);
+            if (session.Kind == SessionKind.RepositoryMaintenance
+                && session.Parameters is { Length: > 0 } json
+                && JsonSerializer.Deserialize<MaintenanceRequest>(json) is { } request
+                && await request.ReleaseAsync(db, cancellationToken).ConfigureAwait(false) is { } released)
+            {
+                // The backups it was to delete were marked for it alone.
+                session.Summary = $"Stopped before it started; {released}.";
+            }
+
             if (session.Kind == SessionKind.InstantRecovery)
             {
                 // Nothing was made yet; the instant recovery ends with its session (and no longer holds its restore points).

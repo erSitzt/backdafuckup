@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 10
-translated-from: 097c8455d0da
+translated-from: 609d532f7bca
 ---
 # Repositories
 
@@ -242,6 +242,10 @@ Scale-out-Repositorys) löscht sie und entfernt danach die Daten, die kein ander
 Backup läuft. Ihr Log nennt jeden gelöschten Restore-Point, die SQL-Server-Backups je VM und die, die bleiben, weil
 eine Session sie inzwischen benutzt. Haben sich die Backups seit der Vorschau geändert, wird nichts gelöscht, und die
 Vorschau zeigt die neuen Zahlen.
+
+Wenn Sie die Session stoppen, stehen die Backups, die sie noch nicht gelöscht hat, wieder in den Listen; ihre
+Zusammenfassung sagt, wie viele. Hält der Backup-Server inzwischen an, bleiben sie markiert und werden gelöscht, sobald
+er wieder startet.
 
 SQL-Server-Backups gehen nur mit, wenn kein Job sie mehr behält: die unter **Without job** und die eines entfernten
 Kopier-Jobs. Die SQL-Server-Backups eines bestehenden Jobs bleiben und folgen seiner Aufbewahrung (siehe

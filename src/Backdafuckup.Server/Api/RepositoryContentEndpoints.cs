@@ -397,16 +397,11 @@ internal static class BackupDeletions
         catch
         {
             // What no session deletes is available again.
-            foreach (var (id, _) in points.Where(p => !queued.Contains(p.RepositoryId)))
-            {
-                await CatalogDeletes.UnmarkRestorePointAsync(db, id, CancellationToken.None).ConfigureAwait(false);
-            }
-
-            foreach (var (id, _) in sqlBackups.Where(b => !queued.Contains(b.RepositoryId)))
-            {
-                await CatalogDeletes.UnmarkSqlBackupAsync(db, id, CancellationToken.None).ConfigureAwait(false);
-            }
-
+            await CatalogDeletes.UnmarkAsync(
+                db,
+                points.Where(p => !queued.Contains(p.RepositoryId)).Select(p => p.Id),
+                sqlBackups.Where(b => !queued.Contains(b.RepositoryId)).Select(b => b.Id),
+                CancellationToken.None).ConfigureAwait(false);
             throw;
         }
 

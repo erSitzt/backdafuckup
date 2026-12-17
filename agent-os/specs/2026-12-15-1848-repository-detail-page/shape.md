@@ -39,6 +39,9 @@ points without a job. One session does it, with a preview first and one garbage 
   - Changed by the user on 2026-12-15 after the live check: SQL Server backups that no job keeps any more (those
     without a job, and those of a removed copy job) are deleted with them; nothing else would ever remove them. A
     job's own still follow its SQL retention, and the preview says so.
+  - Decided by the user on 2026-12-17: the marks belong to the session through its list of ids. A stopped or
+    failed session makes what it did not get to available again (also when stopped while waiting); when the service
+    stops they stay marked and its next start deletes them. No owner column on the rows.
 - **No raw file browser** of the repository folder. Its chunks and pack files (opaque names when encrypted) explain
   nothing; the logical view replaces it.
 - **No vendor names** in committed texts.

@@ -227,6 +227,9 @@ repository) deletes them and then removes the data no other backup uses. It star
 each deleted restore point, the SQL Server backups per VM, and those kept because a session started using them
 meanwhile. If the backups changed since the preview, nothing is deleted and the preview shows the new numbers.
 
+If you stop the session, the backups it has not deleted yet are back in the lists; its summary says how many. If the
+backup server stops meanwhile, they stay marked and are deleted when it starts again.
+
 SQL Server backups go only when no job keeps them any more: those under **Without job**, and those of a removed copy
 job. The SQL Server backups of an existing job stay and follow its retention (see [SQL Server backups](sql-server.md));
 the preview says so.

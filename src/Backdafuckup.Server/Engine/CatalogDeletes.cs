@@ -42,4 +42,28 @@ internal static class CatalogDeletes
         db.SqlBackups
             .Where(b => b.Id == sqlBackupId && b.State == SqlBackupState.Deleting)
             .ExecuteUpdateAsync(s => s.SetProperty(b => b.State, SqlBackupState.Available), cancellationToken);
+
+    /// <summary>
+    /// Back to available, many at once: what a deletion marked and did not get to (its session was stopped, failed, or
+    /// its queuing failed). Returns how many of each are available again.
+    /// </summary>
+    public static async Task<(int RestorePoints, int SqlBackups)> UnmarkAsync(AppDbContext db, IEnumerable<Guid> restorePoints, IEnumerable<Guid> sqlBackups, CancellationToken cancellationToken)
+    {
+        var (points, backups) = (0, 0);
+        foreach (var chunk in restorePoints.Distinct().Chunk(1000))
+        {
+            points += await db.RestorePoints
+                .Where(r => chunk.Contains(r.Id) && r.State == RestorePointState.Deleting)
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.State, RestorePointState.Available), cancellationToken).ConfigureAwait(false);
+        }
+
+        foreach (var chunk in sqlBackups.Distinct().Chunk(1000))
+        {
+            backups += await db.SqlBackups
+                .Where(b => chunk.Contains(b.Id) && b.State == SqlBackupState.Deleting)
+                .ExecuteUpdateAsync(s => s.SetProperty(b => b.State, SqlBackupState.Available), cancellationToken).ConfigureAwait(false);
+        }
+
+        return (points, backups);
+    }
 }

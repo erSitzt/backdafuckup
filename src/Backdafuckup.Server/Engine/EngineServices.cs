@@ -84,7 +84,7 @@ public sealed class SessionRunnerService(
     {
         _active.RemoveAll(t => t.IsCompleted);
         await using var db = await dbFactory.CreateDbContextAsync(stoppingToken).ConfigureAwait(false);
-        var queued = await db.Sessions.Where(s => s.State == SessionState.Queued).OrderBy(s => s.CreatedUtc)
+        var queued = await db.Sessions.AsNoTracking().Where(s => s.State == SessionState.Queued).OrderBy(s => s.CreatedUtc)
             .ToListAsync(stoppingToken).ConfigureAwait(false);
         foreach (var session in queued)
         {
@@ -93,15 +93,24 @@ public sealed class SessionRunnerService(
                 continue;
             }
 
-            session.State = SessionState.Running;
-            if (session.Kind != SessionKind.InstantRecovery || session.StartedUtc is null)
+            // A resumed instant recovery keeps when it started.
+            var startedUtc = session.Kind != SessionKind.InstantRecovery || session.StartedUtc is null ? time.GetUtcNow() : session.StartedUtc;
+            var instance = options.Value.ServerInstanceId;
+
+            // Compare-and-set: a stop may have ended it since it was read.
+            if (await db.Sessions.Where(s => s.Id == session.Id && s.State == SessionState.Queued).ExecuteUpdateAsync(u => u
+                    .SetProperty(s => s.State, SessionState.Running)
+                    .SetProperty(s => s.StartedUtc, startedUtc)
+                    .SetProperty(s => s.ServerInstanceId, instance), stoppingToken).ConfigureAwait(false) == 0)
             {
-                // A resumed instant recovery keeps when it started.
-                session.StartedUtc = time.GetUtcNow();
+                continue;
             }
 
-            session.ServerInstanceId = options.Value.ServerInstanceId;
-            await db.SaveChangesAsync(stoppingToken).ConfigureAwait(false);
+            // What it runs with is read once nothing can change it any more: a waiting maintenance takes in more backups to delete.
+            var current = await db.Sessions.AsNoTracking().Where(s => s.Id == session.Id).Select(s => new { s.Name, s.Parameters })
+                .FirstAsync(stoppingToken).ConfigureAwait(false);
+            (session.Name, session.Parameters) = (current.Name, current.Parameters);
+            (session.State, session.StartedUtc, session.ServerInstanceId) = (SessionState.Running, startedUtc, instance);
             var cts = running.Register(session.Id, session.Kind, stoppingToken, session.ObjectKind);
             _active.Add(Task.Run(() => RunAsync(session, cts.Token), CancellationToken.None));
         }

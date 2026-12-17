@@ -735,22 +735,36 @@ public sealed record MaintenanceRequest(bool ConvertToPacks, long PackTargetSize
     }
 
     /// <summary>The name of the session that runs it.</summary>
-    public string SessionName(string repositoryName)
+    public string SessionName(string repositoryName) =>
+        Describe(DeletePoints?.Count ?? 0, DeleteSqlBackups?.Count ?? 0) is { } deletes ? $"Delete {deletes} from {repositoryName}"
+        : ConvertToPacks ? $"Convert {repositoryName} to pack files"
+        : $"Maintenance {repositoryName}";
+
+    /// <summary>"3 restore point(s) and 12 SQL Server backup(s)"; null for none.</summary>
+    public static string? Describe(int restorePoints, int sqlBackups)
     {
-        var deletes = new List<string>();
-        if (DeletePoints is { Count: > 0 } points)
+        var what = new List<string>();
+        if (restorePoints > 0)
         {
-            deletes.Add($"{points.Count} restore point(s)");
+            what.Add($"{restorePoints} restore point(s)");
         }
 
-        if (DeleteSqlBackups is { Count: > 0 } sqlBackups)
+        if (sqlBackups > 0)
         {
-            deletes.Add($"{sqlBackups.Count} SQL Server backup(s)");
+            what.Add($"{sqlBackups} SQL Server backup(s)");
         }
 
-        return deletes.Count > 0 ? $"Delete {string.Join(" and ", deletes)} from {repositoryName}"
-            : ConvertToPacks ? $"Convert {repositoryName} to pack files"
-            : $"Maintenance {repositoryName}";
+        return what.Count > 0 ? string.Join(" and ", what) : null;
+    }
+
+    /// <summary>
+    /// Makes what it was to delete available again when its session ends before it got to them (stopped while waiting);
+    /// returns the summary's note on them, or null.
+    /// </summary>
+    internal async Task<string?> ReleaseAsync(AppDbContext db, CancellationToken cancellationToken)
+    {
+        var (points, sqlBackups) = await CatalogDeletes.UnmarkAsync(db, DeletePoints ?? [], DeleteSqlBackups ?? [], cancellationToken).ConfigureAwait(false);
+        return Describe(points, sqlBackups) is { } released ? $"{released} not deleted, available again" : null;
     }
 }
 
@@ -766,7 +780,8 @@ public sealed class MaintenanceSessionRunner(
     IDbContextFactory<AppDbContext> dbFactory,
     Microsoft.Extensions.Options.IOptions<EngineOptions> options,
     Telemetry.BackupMetrics metrics,
-    TimeProvider time)
+    TimeProvider time,
+    IHostApplicationLifetime lifetime)
 {
     /// <summary>How the summary of a maintenance run starts that waited for interrupted copies.</summary>
     public const string HeldForCopies = "Garbage collection waits:";
@@ -777,14 +792,40 @@ public sealed class MaintenanceSessionRunner(
         var repositoryId = session.RepositoryId ?? throw new InvalidOperationException("No repository.");
         var request = session.Parameters is { Length: > 0 } json ? JsonSerializer.Deserialize<MaintenanceRequest>(json) : null;
         var parts = new List<string>();
-        if (request?.DeletePoints is { Count: > 0 } deletes)
+
+        // The backups to delete were marked for this session; what it does not get to is made available again when it
+        // is stopped or fails. When the service stops they stay marked: its next start finishes deleting them.
+        var pending = new PendingDeletes([.. request?.DeletePoints ?? []], [.. request?.DeleteSqlBackups ?? []]);
+        try
         {
-            parts.Add(await DeletePointsAsync(deletes, log, cancellationToken).ConfigureAwait(false));
+            if (request?.DeletePoints is { Count: > 0 } deletes)
+            {
+                parts.Add(await DeletePointsAsync(deletes, pending.RestorePoints, log, cancellationToken).ConfigureAwait(false));
+            }
+
+            if (request?.DeleteSqlBackups is { Count: > 0 } sqlDeletes && !cancellationToken.IsCancellationRequested)
+            {
+                parts.Add(await DeleteSqlBackupsAsync(sqlDeletes, pending.SqlBackups, log, cancellationToken).ConfigureAwait(false));
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Stopped while it read what to delete; handled below.
+        }
+        catch (Exception) when (!lifetime.ApplicationStopping.IsCancellationRequested)
+        {
+            await ReleaseAsync(pending, log).ConfigureAwait(false);
+            throw;
         }
 
-        if (request?.DeleteSqlBackups is { Count: > 0 } sqlDeletes)
+        if (cancellationToken.IsCancellationRequested)
         {
-            parts.Add(await DeleteSqlBackupsAsync(sqlDeletes, log, cancellationToken).ConfigureAwait(false));
+            if (await ReleaseAsync(pending, log).ConfigureAwait(false) is { } released)
+            {
+                parts.Add(released);
+            }
+
+            return (SessionState.Stopped, parts.Count == 0 ? "Stopped." : $"Stopped. {string.Join("; ", parts)}.");
         }
 
         if (await HeldForCopiesAsync(repositoryId, session.TriggeredBy == "User", log, cancellationToken).ConfigureAwait(false) is { } postponed)
@@ -863,7 +904,7 @@ public sealed class MaintenanceSessionRunner(
     /// their data. One an instant recovery runs from, one that is immutable, pinned by a running session or unreachable
     /// is kept (available again) and named with the reason.
     /// </summary>
-    private async Task<string> DeletePointsAsync(IReadOnlyList<Guid> ids, IOperationLog log, CancellationToken cancellationToken)
+    private async Task<string> DeletePointsAsync(IReadOnlyList<Guid> ids, HashSet<Guid> pending, IOperationLog log, CancellationToken cancellationToken)
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         var points = await db.RestorePoints.Include(r => r.Disks).Where(r => ids.Contains(r.Id)).OrderBy(r => r.CreatedUtc).ToListAsync(cancellationToken).ConfigureAwait(false);
@@ -877,13 +918,20 @@ public sealed class MaintenanceSessionRunner(
         var (deleted, kept) = (0, 0);
         foreach (var point in points)
         {
+            // A stop comes between two restore points: one begun is deleted to the end.
+            if (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+
+            pending.Remove(point.Id);
             var what = $"{point.VmName} from {point.CreatedUtc.ToLocalTime():g} ({point.JobName})";
             var reason = inUse.Contains(point.Id) ? "an instant recovery runs from it; stop or migrate it first."
                 : point.ImmutableUntilUtc is { } until && until > time.GetUtcNow() ? $"it is immutable until {until:yyyy-MM-dd HH:mm} UTC (S3 Object Lock of its repository)."
                 : null;
             if (reason is null)
             {
-                var outcome = await RestorePointDeletion.DeleteAsync(db, repositories, connections, point, cancellationToken).ConfigureAwait(false);
+                var outcome = await RestorePointDeletion.DeleteAsync(db, repositories, connections, point, CancellationToken.None).ConfigureAwait(false);
                 if (outcome.Result == RestorePointDeletion.Result.Deleted)
                 {
                     deleted++;
@@ -895,7 +943,7 @@ public sealed class MaintenanceSessionRunner(
             }
             else
             {
-                await CatalogDeletes.UnmarkRestorePointAsync(db, point.Id, cancellationToken).ConfigureAwait(false);
+                await CatalogDeletes.UnmarkRestorePointAsync(db, point.Id, CancellationToken.None).ConfigureAwait(false);
             }
 
             kept++;
@@ -909,7 +957,7 @@ public sealed class MaintenanceSessionRunner(
     /// Deletes the SQL Server backups the user chose with them (those no job keeps any more), one log line per VM and
     /// instance. One that is immutable, read by a running restore or unreachable is kept (available again) and named.
     /// </summary>
-    private async Task<string> DeleteSqlBackupsAsync(IReadOnlyList<Guid> ids, IOperationLog log, CancellationToken cancellationToken)
+    private async Task<string> DeleteSqlBackupsAsync(IReadOnlyList<Guid> ids, HashSet<Guid> pending, IOperationLog log, CancellationToken cancellationToken)
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         var backups = await db.SqlBackups.Where(b => ids.Contains(b.Id)).OrderBy(b => b.CreatedUtc).ToListAsync(cancellationToken).ConfigureAwait(false);
@@ -923,7 +971,14 @@ public sealed class MaintenanceSessionRunner(
         var deleted = new Dictionary<(string Vm, string Instance), (int Count, DateTimeOffset Oldest, DateTimeOffset Newest)>();
         foreach (var backup in backups)
         {
-            var reason = await DeleteSqlBackupAsync(db, backup, cancellationToken).ConfigureAwait(false);
+            // A stop comes between two backups: one begun is deleted to the end.
+            if (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+
+            pending.Remove(backup.Id);
+            var reason = await DeleteSqlBackupAsync(db, backup, CancellationToken.None).ConfigureAwait(false);
             if (reason is null)
             {
                 var key = (backup.VmName, backup.Instance);
@@ -979,6 +1034,37 @@ public sealed class MaintenanceSessionRunner(
         db.SqlBackups.Remove(backup);
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         return null;
+    }
+
+    /// <summary>The restore points and SQL Server backups a deletion has not begun yet.</summary>
+    private sealed record PendingDeletes(HashSet<Guid> RestorePoints, HashSet<Guid> SqlBackups);
+
+    /// <summary>
+    /// After a stop or a failure: what the session did not get to is available again (the one it was deleting when it
+    /// failed stays marked; the next start of the service finishes it). Returns the summary's note, or null.
+    /// </summary>
+    private async Task<string?> ReleaseAsync(PendingDeletes pending, IOperationLog log)
+    {
+        if (pending.RestorePoints.Count == 0 && pending.SqlBackups.Count == 0)
+        {
+            return null;
+        }
+
+        if (lifetime.ApplicationStopping.IsCancellationRequested)
+        {
+            log.Info($"The backup service stops; the {MaintenanceRequest.Describe(pending.RestorePoints.Count, pending.SqlBackups.Count)} not deleted yet stay marked and are deleted when it starts again.");
+            return null;
+        }
+
+        await using var db = await dbFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false);
+        var (points, sqlBackups) = await CatalogDeletes.UnmarkAsync(db, pending.RestorePoints, pending.SqlBackups, CancellationToken.None).ConfigureAwait(false);
+        if (MaintenanceRequest.Describe(points, sqlBackups) is not { } released)
+        {
+            return null;
+        }
+
+        log.Info($"{released} not deleted yet are available again.");
+        return $"{released} not deleted, available again";
     }
 
     private async Task<string> RepositoryNameAsync(Guid repositoryId, CancellationToken cancellationToken)

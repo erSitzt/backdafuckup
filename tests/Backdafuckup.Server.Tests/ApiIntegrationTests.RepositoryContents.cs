@@ -359,6 +359,108 @@ public sealed partial class ApiIntegrationTests
     }
 
     [Fact]
+    public async Task A_deletion_stopped_while_it_waits_makes_its_backups_available_again()
+    {
+        var client = await SignedInClientAsync();
+        var repository = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "Local", Path = Path.Combine(_root, "repo") }, Ct));
+        var ids = await AddSqlBackupsAsync(repository.Id, 3, SqlBackupState.Available);
+
+        // A running backup keeps the maintenance waiting.
+        var running = _factory!.Services.GetRequiredService<RunningSessions>();
+        var backup = Guid.NewGuid();
+        running.Register(backup, SessionKind.Backup, CancellationToken.None);
+        try
+        {
+            var started = await Read<DeleteBackupsStartedDto>(client.PostAsJsonAsync($"/api/repositories/{repository.Id}/delete-backups", new DeleteBackupsDto(WithoutJob: true, ExpectedSqlBackups: 3), Ct));
+            var sessionId = Assert.Single(started.SessionIds);
+            Assert.Equal(0, (await client.GetFromJsonAsync<RepositoryContentsDto>($"/api/repositories/{repository.Id}/contents", Ct))!.SqlBackups);
+
+            Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"/api/sessions/{sessionId}/stop", null, Ct)).StatusCode);
+            var run = await WaitForSessionAsync(client, sessionId);
+            Assert.Equal(("Stopped", "Stopped before it started; 3 SQL Server backup(s) not deleted, available again."), (run.Session.State, run.Session.Summary));
+        }
+        finally
+        {
+            running.Unregister(backup);
+        }
+
+        Assert.Equal(3, (await client.GetFromJsonAsync<RepositoryContentsDto>($"/api/repositories/{repository.Id}/contents", Ct))!.SqlBackups);
+        await using var db = await _factory.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync(Ct);
+        Assert.All(await db.SqlBackups.Where(b => ids.Contains(b.Id)).Select(b => b.State).ToListAsync(Ct), state => Assert.Equal(SqlBackupState.Available, state));
+    }
+
+    [Fact]
+    public async Task A_deletion_stopped_while_it_runs_makes_what_it_did_not_get_to_available_again()
+    {
+        var client = await SignedInClientAsync();
+        var repository = await Read<RepositoryDto>(client.PostAsJsonAsync("/api/repositories", new CreateRepositoryDto { Name = "Local", Path = Path.Combine(_root, "repo") }, Ct));
+        var ids = await AddSqlBackupsAsync(repository.Id, 1000, SqlBackupState.Deleting);
+        var session = new SessionEntity
+        {
+            Kind = SessionKind.RepositoryMaintenance,
+            RepositoryId = repository.Id,
+            Name = "Delete 1000 SQL Server backup(s) from Local",
+            TriggeredBy = "Backups deleted",
+            State = SessionState.Running,
+            CreatedUtc = DateTimeOffset.UtcNow,
+            StartedUtc = DateTimeOffset.UtcNow,
+            Parameters = System.Text.Json.JsonSerializer.Serialize(new MaintenanceRequest(false, 0, null, ids)),
+        };
+        var dbFactory = _factory!.Services.GetRequiredService<IDbContextFactory<AppDbContext>>();
+        await using (var db = await dbFactory.CreateDbContextAsync(Ct))
+        {
+            db.Sessions.Add(session);
+            await db.SaveChangesAsync(Ct);
+        }
+
+        // The stop comes once the first backups are gone.
+        using var stop = new CancellationTokenSource();
+        var run = _factory.Services.GetRequiredService<MaintenanceSessionRunner>().RunAsync(session, stop.Token);
+        while (!run.IsCompleted)
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(Ct);
+            if (await db.SqlBackups.CountAsync(Ct) < ids.Count)
+            {
+                await stop.CancelAsync();
+                break;
+            }
+
+            await Task.Delay(20, Ct);
+        }
+
+        var (state, summary) = await run;
+        Assert.Equal(SessionState.Stopped, state);
+        await using (var db = await dbFactory.CreateDbContextAsync(Ct))
+        {
+            var left = await db.SqlBackups.Select(b => b.State).ToListAsync(Ct);
+            Assert.All(left, s => Assert.Equal(SqlBackupState.Available, s));
+            Assert.InRange(left.Count, 1, ids.Count - 1);
+            Assert.Equal($"Stopped. {ids.Count - left.Count} SQL Server backup(s) deleted; {left.Count} SQL Server backup(s) not deleted, available again.", summary);
+        }
+    }
+
+    private async Task<List<Guid>> AddSqlBackupsAsync(Guid repositoryId, int count, SqlBackupState state)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var backups = Enumerable.Range(0, count).Select(i => new SqlBackupEntity
+        {
+            Id = Guid.CreateVersion7(),
+            RepositoryId = repositoryId,
+            PlatformId = "lab-pool",
+            VmNativeId = "vm-a",
+            VmName = "sql01",
+            Instance = "MSSQLSERVER",
+            Kind = SqlBackupKind.Log,
+            State = state,
+            CreatedUtc = now.AddMinutes(-15 * (count - i)),
+        }).ToList();
+        await using var db = await _factory!.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync(Ct);
+        db.SqlBackups.AddRange(backups);
+        await db.SaveChangesAsync(Ct);
+        return [.. backups.Select(b => b.Id)];
+    }
+
+    [Fact]
     public void A_waiting_maintenance_takes_more_restore_points_to_delete_and_keeps_a_conversion()
     {
         var (a, b, c) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
