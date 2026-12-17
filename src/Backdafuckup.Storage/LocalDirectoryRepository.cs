@@ -528,18 +528,19 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
                 ? await CollectPacksAsync(packs, marked, cutoff, progress, cancellationToken).ConfigureAwait(false)
                 : default;
             var warnings = new List<string>();
+            var notes = new List<string>();
             if (_remote is { } remote)
             {
                 var (leftovers, note, warning) = await remote.RemoveLeftoversAsync(
                     new DateTimeOffset(cutoff, TimeSpan.Zero), name => TryParseObjectName(name, out var id) && _activeWriters.ContainsKey(id), cancellationToken).ConfigureAwait(false);
                 if (leftovers > 0)
                 {
-                    progress?.Report($"Removed {leftovers} leftover(s) of interrupted backups or deletes in {remote.Location}.");
+                    notes.Add($"Removed {leftovers} leftover(s) of interrupted backups or deletes in {remote.Location}.");
                 }
 
                 if (note is not null)
                 {
-                    progress?.Report(note);
+                    notes.Add(note);
                 }
 
                 if (warning is not null)
@@ -562,7 +563,8 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
                 packResult.PacksDeleted,
                 packResult.BytesRepacked,
                 packResult.UnusedBytes,
-                warnings.Count > 0 ? warnings : null);
+                warnings.Count > 0 ? warnings : null,
+                notes.Count > 0 ? notes : null);
             progress?.Report(
                 $"Garbage collection finished: {result.DeletedChunks} of {result.ScannedChunks} chunks removed, {result.FreedBytes} bytes freed" +
                 (_packs is null ? "." : $", {result.PacksDeleted} pack(s) deleted, {result.BytesRepacked} bytes repacked, {result.UnusedBytes} unused bytes left in packs."));

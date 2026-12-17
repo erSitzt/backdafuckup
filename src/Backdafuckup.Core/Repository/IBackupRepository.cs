@@ -63,8 +63,12 @@ public sealed record VerifyResult(bool Ok, long CheckedChunks, IReadOnlyList<str
 /// <param name="BytesRepacked">Bytes of still referenced chunks copied out of repacked packs.</param>
 /// <param name="UnusedBytes">Bytes of unreferenced chunks left in packs that were not worth repacking yet.</param>
 /// <param name="Warnings">What it could not do and was not needed for the result (the session warns about each).</param>
+/// <param name="Notes">
+/// What the session log keeps as lines of their own, unlike progress, which the next progress message replaces: leftovers
+/// removed, or a step the service does not allow.
+/// </param>
 public sealed record GcResult(long ScannedChunks, long DeletedChunks, long FreedBytes, long MarkedChunks, long PacksDeleted = 0, long BytesRepacked = 0, long UnusedBytes = 0,
-    IReadOnlyList<string>? Warnings = null);
+    IReadOnlyList<string>? Warnings = null, IReadOnlyList<string>? Notes = null);
 
 public sealed record StorageStats(long TotalBytes, long FreeBytes);
 

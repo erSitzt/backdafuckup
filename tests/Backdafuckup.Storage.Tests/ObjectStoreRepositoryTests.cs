@@ -1,7 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Backdafuckup.Core.Hypervisor;
 using Backdafuckup.Core.Repository;
+using Backdafuckup.Storage.Remote;
 using Backdafuckup.Testing.ObjectStores;
 using Microsoft.Extensions.Time.Testing;
 
@@ -127,14 +129,20 @@ public sealed class ObjectStoreRepositoryTests : IAsyncDisposable
         await repo.DeleteRestorePointAsync(gone, Ct);
         _time.Advance(TimeSpan.FromMinutes(11));
 
-        // A key that may write but not list uploads (403): a note, no warning, and the packs are gone all the same.
+        // A key that may write but not list uploads (403): a note for the session log (not progress, which the next
+        // progress message replaces), no warning, and the packs are gone all the same.
         store.Fault = (operation, _) => operation == "uploads" ? new UnauthorizedAccessException("s3://bucket: list uploads of '' failed: 403 AccessDenied: ") : null;
-        var notes = new ListProgress();
-        var refused = await repo.CollectGarbageAsync(notes, Ct);
+        var progress = new ListProgress();
+        var refused = await repo.CollectGarbageAsync(progress, Ct);
         Assert.Null(refused.Warnings);
         Assert.Empty(PackKeys(store));
-        Assert.Contains(notes.Messages, m => m.StartsWith("Unfinished multipart uploads are not looked at: s3://bucket: list uploads of '' failed: 403 AccessDenied. Uploads cut off", StringComparison.Ordinal)
+        Assert.DoesNotContain(progress.Messages, m => m.StartsWith("Unfinished", StringComparison.Ordinal));
+        Assert.Contains(refused.Notes!, m => m.StartsWith("Unfinished multipart uploads are not looked at: s3://bucket: list uploads of '' failed: 403 AccessDenied. Uploads cut off", StringComparison.Ordinal)
                                              && m.Contains("lifecycle rule", StringComparison.Ordinal));
+
+        // A proxy holding the repository sends the result to the server: the note comes along.
+        var sent = JsonSerializer.Deserialize<GcResult>(JsonSerializer.Serialize(refused, RemoteJson.Options), RemoteJson.Options)!;
+        Assert.Equal(refused.Notes, sent.Notes);
 
         // Any other failure there is a warning; the garbage collection is still done.
         store.Fault = (operation, _) => operation == "uploads" ? new IOException("The connection was reset.") : null;

@@ -850,6 +850,11 @@ public sealed class MaintenanceSessionRunner(
         log.Info("Removing data that is no longer referenced by any restore point.");
         var progress = new Progress<string>(message => log.Info(message, "gc"));
         var result = await repository.CollectGarbageAsync(progress, cancellationToken).ConfigureAwait(false);
+        foreach (var note in result.Notes ?? [])
+        {
+            log.Info(note);
+        }
+
         foreach (var warning in result.Warnings ?? [])
         {
             log.Warning(warning);
