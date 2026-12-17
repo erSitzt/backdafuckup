@@ -119,6 +119,31 @@ public sealed class ObjectStoreRepositoryTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Garbage_collection_finishes_when_the_service_does_not_let_it_look_at_unfinished_uploads()
+    {
+        var store = new FakeObjectStore(_time);
+        var repo = await CreateAsync(store, "cache");
+        var gone = await BackupAsync(repo, "vm-1", RandomNumberGenerator.GetBytes(ChunkSize * 4));
+        await repo.DeleteRestorePointAsync(gone, Ct);
+        _time.Advance(TimeSpan.FromMinutes(11));
+
+        // A key that may write but not list uploads (403): a note, no warning, and the packs are gone all the same.
+        store.Fault = (operation, _) => operation == "uploads" ? new UnauthorizedAccessException("s3://bucket: list uploads of '' failed: 403 AccessDenied: ") : null;
+        var notes = new ListProgress();
+        var refused = await repo.CollectGarbageAsync(notes, Ct);
+        Assert.Null(refused.Warnings);
+        Assert.Empty(PackKeys(store));
+        Assert.Contains(notes.Messages, m => m.StartsWith("Unfinished multipart uploads are not looked at: s3://bucket: list uploads of '' failed: 403 AccessDenied. Uploads cut off", StringComparison.Ordinal)
+                                             && m.Contains("lifecycle rule", StringComparison.Ordinal));
+
+        // Any other failure there is a warning; the garbage collection is still done.
+        store.Fault = (operation, _) => operation == "uploads" ? new IOException("The connection was reset.") : null;
+        var failed = await repo.CollectGarbageAsync(null, Ct);
+        var warning = Assert.Single(failed.Warnings!);
+        Assert.Equal("Unfinished multipart uploads older than a day were not removed: The connection was reset. The next garbage collection tries again.", warning);
+    }
+
+    [Fact]
     public async Task A_pack_that_could_not_be_uploaded_fails_the_commit_and_is_uploaded_at_the_next_open()
     {
         var store = new FakeObjectStore(_time);
@@ -222,6 +247,30 @@ public sealed class ObjectStoreRepositoryTests : IAsyncDisposable
         new() { OwnerId = new Guid(MD5.HashData(Encoding.UTF8.GetBytes(owner))), OwnerName = owner, TakeOver = takeOver };
 
     private static int Reads(FakeObjectStore store) => store.Requests.GetValueOrDefault("range") + store.Requests.GetValueOrDefault("get") + store.Requests.GetValueOrDefault("head");
+
+    private sealed class ListProgress : IProgress<string>
+    {
+        private readonly List<string> _messages = [];
+
+        public IReadOnlyList<string> Messages
+        {
+            get
+            {
+                lock (_messages)
+                {
+                    return [.. _messages];
+                }
+            }
+        }
+
+        public void Report(string value)
+        {
+            lock (_messages)
+            {
+                _messages.Add(value);
+            }
+        }
+    }
 
     private static List<string> PackKeys(FakeObjectStore store) => [.. store.Keys.Where(k => k.StartsWith("packs/", StringComparison.Ordinal))];
 

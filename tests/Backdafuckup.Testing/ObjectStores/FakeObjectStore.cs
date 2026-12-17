@@ -38,7 +38,7 @@ public sealed class FakeObjectStore(TimeProvider? time = null, string location =
     /// <summary>Called with (operation, key) before each request; an exception it returns is thrown.</summary>
     public Func<string, string, Exception?>? Fault { get; set; }
 
-    /// <summary>Requests so far by operation ("put", "get", "range", "head", "delete", "list", "lock", "versions", "delete version", "copy").</summary>
+    /// <summary>Requests so far by operation ("put", "get", "range", "head", "delete", "list", "lock", "versions", "delete version", "copy", "uploads").</summary>
     public IReadOnlyDictionary<string, int> Requests => _requests;
 
     public IReadOnlyCollection<string> Keys => [.. _objects.Keys.Order(StringComparer.Ordinal)];
@@ -147,7 +147,11 @@ public sealed class FakeObjectStore(TimeProvider? time = null, string location =
         }
     }
 
-    public Task<int> AbortStaleUploadsAsync(DateTimeOffset startedBefore, CancellationToken cancellationToken) => Task.FromResult(0);
+    public Task<int> AbortStaleUploadsAsync(DateTimeOffset startedBefore, CancellationToken cancellationToken)
+    {
+        Request("uploads", string.Empty, cancellationToken);
+        return Task.FromResult(0);
+    }
 
     public Task<ObjectVersionInfo?> HeadVersionAsync(string key, string? versionId, CancellationToken cancellationToken)
     {

@@ -502,7 +502,10 @@ repositories; encryption of repositories follows in a later version.
   **folder** in it. The bucket must exist; backdafuckup never creates or deletes a bucket and only touches objects below
   its folder. A folder with other objects is refused.
 - **Access key and secret:** the secret is kept encrypted with the server's key ring and never shown again. The keys
-  need to list, read, write and delete objects in the folder, and to abort multipart uploads.
+  need to list, read, write and delete objects in the folder, and to list and abort multipart uploads. Garbage
+  collection aborts uploads older than a day; when the service refuses to list them (403), it notes that in the session
+  log and finishes (a lifecycle rule that aborts incomplete multipart uploads does it then); any other failure there is
+  a warning, and the next run tries again.
 - **Certificate:** trusted by the system's certificate authorities, or (a service with its own certificate) by its
   pinned key. *Test* shows the certificate; *Pin this key* takes it.
 - **Bucket in the path** (path-style addressing; most S3-compatible services) and **checksums only where S3 requires

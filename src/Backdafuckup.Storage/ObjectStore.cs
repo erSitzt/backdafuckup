@@ -42,7 +42,10 @@ public interface IObjectStore : IAsyncDisposable
     /// <summary>Every object whose key starts with <paramref name="prefix"/>, in key order.</summary>
     IAsyncEnumerable<ObjectInfo> ListAsync(string prefix, CancellationToken cancellationToken);
 
-    /// <summary>Aborts the unfinished multipart uploads below the prefix started before <paramref name="startedBefore"/>; returns how many.</summary>
+    /// <summary>
+    /// Aborts the unfinished multipart uploads below the prefix started before <paramref name="startedBefore"/>; returns
+    /// how many. <see cref="UnauthorizedAccessException"/> when the service does not let the key list them.
+    /// </summary>
     Task<int> AbortStaleUploadsAsync(DateTimeOffset startedBefore, CancellationToken cancellationToken);
 }
 

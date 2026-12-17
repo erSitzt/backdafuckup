@@ -397,9 +397,19 @@ public sealed class S3ObjectStore : IVersionedObjectStore
         string? keyMarker = null, uploadMarker = null;
         do
         {
-            var page = await CallAsync("list uploads", string.Empty, () => _client.ListMultipartUploadsAsync(
-                new ListMultipartUploadsRequest { BucketName = _settings.Bucket, Prefix = _root, KeyMarker = keyMarker, UploadIdMarker = uploadMarker },
-                cancellationToken)).ConfigureAwait(false);
+            ListMultipartUploadsResponse page;
+            try
+            {
+                page = await CallAsync("list uploads", string.Empty, () => _client.ListMultipartUploadsAsync(
+                    new ListMultipartUploadsRequest { BucketName = _settings.Bucket, Prefix = _root, KeyMarker = keyMarker, UploadIdMarker = uploadMarker },
+                    cancellationToken)).ConfigureAwait(false);
+            }
+            catch (IOException ex) when (ex.InnerException is AmazonS3Exception { StatusCode: System.Net.HttpStatusCode.Forbidden })
+            {
+                // Some services (or the key's policy) allow uploads but not listing them.
+                throw new UnauthorizedAccessException(ex.Message, ex);
+            }
+
             foreach (var upload in page.MultipartUploads ?? [])
             {
                 if (upload.Initiated is { } initiated && Utc(initiated) < startedBefore)

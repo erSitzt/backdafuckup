@@ -525,10 +525,12 @@ internal sealed class ObjectStoreBackend : IAsyncDisposable
 
     /// <summary>
     /// Garbage collection: deletes leftovers without a manifest whose newest part is older than <paramref name="cutoff"/>
-    /// and that no active writer owns, and aborts multipart uploads older than a day. Returns how many objects it removed.
+    /// and that no active writer owns, and aborts multipart uploads older than a day. Returns how many objects it removed
+    /// and, when the uploads could not be looked at, why: a note when the service does not allow it (nothing to fix
+    /// here, so no warning), a warning for any other failure. Neither fails the garbage collection, which is done.
     /// </summary>
     /// <param name="active">Whether the object directory of this name belongs to an active writer.</param>
-    public async Task<int> RemoveLeftoversAsync(DateTimeOffset cutoff, Func<string, bool> active, CancellationToken cancellationToken)
+    public async Task<(int Removed, string? Note, string? Warning)> RemoveLeftoversAsync(DateTimeOffset cutoff, Func<string, bool> active, CancellationToken cancellationToken)
     {
         var removed = 0;
         foreach (var area in ObjectAreas)
@@ -556,8 +558,23 @@ internal sealed class ObjectStoreBackend : IAsyncDisposable
             }
         }
 
-        await Store.AbortStaleUploadsAsync(_time.GetUtcNow() - TimeSpan.FromDays(1), cancellationToken).ConfigureAwait(false);
-        return removed;
+        try
+        {
+            await Store.AbortStaleUploadsAsync(_time.GetUtcNow() - TimeSpan.FromDays(1), cancellationToken).ConfigureAwait(false);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return (removed, $"Unfinished multipart uploads are not looked at: {Reason(ex)}. Uploads cut off by a failure stay in the bucket " +
+                "until a lifecycle rule of the bucket (abort incomplete multipart uploads) removes them, or until the key may list and abort them.", null);
+        }
+        catch (IOException ex)
+        {
+            return (removed, null, $"Unfinished multipart uploads older than a day were not removed: {Reason(ex)}. The next garbage collection tries again.");
+        }
+
+        return (removed, null, null);
+
+        static string Reason(Exception ex) => ex.Message.TrimEnd(' ', '.', ':');
     }
 
     /// <summary>

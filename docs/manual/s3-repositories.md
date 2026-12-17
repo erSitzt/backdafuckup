@@ -21,7 +21,9 @@ This chapter is for administrators. You need the Administrator role, a bucket an
 
 - The bucket exists. backdafuckup never creates or deletes a bucket. It works only below the folder you give it. A
   folder that holds other objects is refused; use an empty folder, or the folder of an existing backdafuckup repository.
-- The access key may list, read, write and delete objects in that folder, and abort multipart uploads.
+- The access key may list, read, write and delete objects in that folder, and list and abort multipart uploads.
+  Without the right to list them, uploads cut off by a failure stay in the bucket and the repository's maintenance log
+  says so; a lifecycle rule of the bucket that aborts incomplete multipart uploads removes them then.
 - The endpoint is reached over HTTPS from the backup server, or from the backup proxy that holds the repository.
   Its certificate is trusted by the system's certificate authorities, or you pin its key (a service with its own
   certificate).

@@ -2,7 +2,7 @@
 audience: [administrator]
 group: administration
 order: 12
-translated-from: af70d0262524
+translated-from: 6deb3ea7d202
 ---
 # S3-Repositories
 
@@ -26,7 +26,9 @@ dafür.
   Ordners, den Sie ihm geben. Ein Ordner, der andere Objekte enthält, wird abgelehnt; verwenden Sie einen leeren Ordner
   oder den Ordner eines vorhandenen backdafuckup-Repositorys.
 - Der Zugriffsschlüssel darf in diesem Ordner Objekte auflisten, lesen, schreiben und löschen sowie Multipart-Uploads
-  abbrechen.
+  auflisten und abbrechen. Darf er sie nicht auflisten, bleiben Uploads, die ein Fehler abgebrochen hat, im Bucket, und
+  das Log der Wartung des Repositorys sagt das; eine Lifecycle-Regel des Buckets, die unvollständige Multipart-Uploads
+  abbricht, entfernt sie dann.
 - Der Endpunkt ist vom Backup-Server oder von dem Backup-Proxy, der das Repository hält, über HTTPS erreichbar. Sein
   Zertifikat wird von den Zertifizierungsstellen des Systems als vertrauenswürdig anerkannt, oder Sie pinnen seinen
   Schlüssel (ein Dienst mit eigenem Zertifikat).

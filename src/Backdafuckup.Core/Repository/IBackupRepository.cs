@@ -62,7 +62,9 @@ public sealed record VerifyResult(bool Ok, long CheckedChunks, IReadOnlyList<str
 /// <param name="PacksDeleted">Packs deleted (unreferenced or repacked).</param>
 /// <param name="BytesRepacked">Bytes of still referenced chunks copied out of repacked packs.</param>
 /// <param name="UnusedBytes">Bytes of unreferenced chunks left in packs that were not worth repacking yet.</param>
-public sealed record GcResult(long ScannedChunks, long DeletedChunks, long FreedBytes, long MarkedChunks, long PacksDeleted = 0, long BytesRepacked = 0, long UnusedBytes = 0);
+/// <param name="Warnings">What it could not do and was not needed for the result (the session warns about each).</param>
+public sealed record GcResult(long ScannedChunks, long DeletedChunks, long FreedBytes, long MarkedChunks, long PacksDeleted = 0, long BytesRepacked = 0, long UnusedBytes = 0,
+    IReadOnlyList<string>? Warnings = null);
 
 public sealed record StorageStats(long TotalBytes, long FreeBytes);
 
