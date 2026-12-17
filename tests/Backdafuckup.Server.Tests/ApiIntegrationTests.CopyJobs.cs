@@ -45,6 +45,10 @@ public sealed partial class ApiIntegrationTests
         // The first copy: a new restore point in the copy repository, of no backup job, from the same time.
         var run = await WaitForSessionAsync(client, (await Read<StartedDto>(client.PostAsync($"/api/copy-jobs/{job.Id}/run", null, Ct))).SessionId);
         Assert.True(run.Session.State == "Succeeded", run.Session.Summary);
+
+        // The job list opens this run; it is the copy job's first.
+        Assert.Equal(run.Session.Id, Assert.Single((await client.GetFromJsonAsync<List<CopyJobDto>>("/api/copy-jobs", Ct))!).LastSessionId);
+        Assert.Equal(new SessionJobRunsDto(job.Id, true, 1, 1, null, null, null, null), run.Runs);
         var copy = Assert.Single((await client.GetFromJsonAsync<List<RestorePointDto>>($"/api/restore-points?copyJobId={job.Id}", Ct))!);
         Assert.NotEqual(first.Id, copy.Id);
         Assert.Equal((copies.Id, (Guid?)null, first.Id, "Offsite", first.CreatedUtc, first.VmNativeId), (copy.RepositoryId, copy.JobId, copy.CopiedFromId, copy.JobName, copy.CreatedUtc, copy.VmNativeId));

@@ -228,8 +228,11 @@ public static class OperationEndpoints
         {
             var running = await RunningJobIdsAsync(db, ct);
             var sqlNext = await SqlNextRunsAsync(db, null, ct);
+            var last = await JobRuns.LastBackupRunsAsync(db, null, ct);
             var scope = await http.ScopeAsync();
-            return (await JobQuery(db).OrderBy(j => j.Name).ToListAsync(ct)).Select(j => Shape(scope, j.ToDto(running.Contains(j.Id), sqlNext.GetValueOrDefault(j.Id)))).OfType<JobDto>();
+            return (await JobQuery(db).OrderBy(j => j.Name).ToListAsync(ct))
+                .Select(j => Shape(scope, j.ToDto(running.Contains(j.Id), sqlNext.GetValueOrDefault(j.Id)) with { LastSessionId = last.TryGetValue(j.Id, out var s) ? s : null }))
+                .OfType<JobDto>();
         });
 
         jobs.MapGet("/{id:guid}", async (Guid id, AppDbContext db, HttpContext http, CancellationToken ct) =>
@@ -240,7 +243,8 @@ public static class OperationEndpoints
             }
 
             var scope = await http.ScopeAsync();
-            return Shape(scope, job.ToDto((await RunningJobIdsAsync(db, ct)).Contains(id), (await SqlNextRunsAsync(db, id, ct)).GetValueOrDefault(id))) is { } dto
+            var last = await JobRuns.LastBackupRunsAsync(db, id, ct);
+            return Shape(scope, job.ToDto((await RunningJobIdsAsync(db, ct)).Contains(id), (await SqlNextRunsAsync(db, id, ct)).GetValueOrDefault(id)) with { LastSessionId = last.TryGetValue(id, out var s) ? s : null }) is { } dto
                 ? Results.Ok(dto)
                 : ObjectScopeExtensions.Forbidden(scope.Refusal(UserRoles.ReadOnly, $"see the job {job.Name}"));
         });
@@ -447,7 +451,7 @@ public static class OperationEndpoints
             // A job of several teams: the tasks of the user's VMs only.
             var scope = await http.ScopeAsync();
             var tasks = SessionScope.Trims(scope, session, http.User.Identity?.Name) ? session.Tasks.Where(t => scope.Sees(t.ObjectNativeId)) : session.Tasks;
-            return Results.Ok(new SessionDetailDto(session.ToDto(), tasks.OrderBy(t => t.ObjectName).Select(t => t.ToDto()).ToList()));
+            return Results.Ok(new SessionDetailDto(session.ToDto(), tasks.OrderBy(t => t.ObjectName).Select(t => t.ToDto()).ToList(), await JobRuns.PlaceAsync(db, session, ct)));
         });
 
         sessions.MapGet("/{id:guid}/throughput", async (Guid id, AppDbContext db, TimeProvider time, CancellationToken ct) =>

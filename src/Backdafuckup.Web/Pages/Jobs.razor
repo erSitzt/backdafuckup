@@ -28,7 +28,7 @@ else
                 <span class="kind-icon @ObjectKindUi.Css(ObjectKind(context))" title="@(IsCluster(context) ? "Kubernetes namespaces" : IsComputers(context) ? "Computers" : "VMs")">
                     <MudIcon Icon="@ObjectKindUi.Icon(ObjectKind(context))" Size="Size.Small" Style="vertical-align: middle" />
                 </span>
-                <MudLink Href="@($"/jobs/{context.Id}")">@context.Name</MudLink>
+                <MudLink Href="@RunsLink(context.LastSessionId, $"/jobs/{context.Id}")" title="@(context.LastSessionId is null ? "Not run yet: opens the settings" : "Opens the last run")">@context.Name</MudLink>
                 @if (!context.Enabled) { <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Icon="@Icons.Material.Filled.PauseCircle">disabled</MudChip> }
                 <span class="cell-sub n-560">@Describe(context.Schedule) · next @Fmt.Time(context.NextRunUtc)@(SqlLine(context) is { } sql ? $" · {sql}" : "")</span>
             </MudTd>
@@ -148,7 +148,7 @@ else
                 <RowTemplate>
                     <MudTd>
                         <MudIcon Icon="@Icons.Material.Filled.FileCopy" Size="Size.Small" Style="vertical-align: middle" />
-                        <MudLink Href="@($"/copy-jobs/{context.Id}")">@context.Name</MudLink>
+                        <MudLink Href="@RunsLink(context.LastSessionId, $"/copy-jobs/{context.Id}")" title="@(context.LastSessionId is null ? "Not run yet: opens the settings" : "Opens the last run")">@context.Name</MudLink>
                         @if (!context.Enabled) { <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Icon="@Icons.Material.Filled.PauseCircle">disabled</MudChip> }
                         <span class="cell-sub n-560">@CopyRuns(context)</span>
                     </MudTd>
@@ -173,7 +173,12 @@ else
                         }
                     </MudTd>
                     <MudTd Style="white-space:nowrap; text-align:right">
+                        <div class="d-flex align-center justify-end">
                         <MudTooltip Text="@(Auth.Can(UserRoles.Operator) ? "Run now" : "Running a job needs the Operator role")"><MudIconButton Icon="@Icons.Material.Filled.PlayArrow" Color="Color.Primary" Disabled="@(!Auth.Can(UserRoles.Operator) || context.IsRunning)" OnClick="@(() => RunCopyAsync(context))" aria-label="@($"Run {context.Name} now")" /></MudTooltip>
+                        <MudMenu Icon="@Icons.Material.Filled.MoreVert" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Dense="true" AriaLabel="@($"Actions for {context.Name}")">
+                            <MudMenuItem Icon="@Icons.Material.Filled.Edit" Href="@($"/copy-jobs/{context.Id}")">@(Auth.Can(UserRoles.Administrator) ? "Edit" : "Settings")</MudMenuItem>
+                        </MudMenu>
+                        </div>
                     </MudTd>
                 </RowTemplate>
             </MudTable>
@@ -385,6 +390,9 @@ else
             Snackbar.Add(ex.Message, Severity.Error);
         }
     }
+
+    /// <summary>A job's name opens its last run (from the job list, so its page leads back here); one not run yet its settings.</summary>
+    private static string RunsLink(Guid? lastSession, string settings) => lastSession is { } id ? $"/sessions/{id}?from=jobs" : settings;
 
     private async Task OpenRunningAsync(JobDto job)
     {

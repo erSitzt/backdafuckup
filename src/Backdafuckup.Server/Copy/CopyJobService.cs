@@ -30,6 +30,7 @@ public sealed class CopyJobService(IDbContextFactory<AppDbContext> dbFactory, Ti
         var copies = await db.RestorePoints.Where(r => r.CopyJobId != null && r.State == RestorePointState.Available)
             .GroupBy(r => r.CopyJobId!.Value).Select(g => new { g.Key, Count = g.Count() })
             .ToDictionaryAsync(g => g.Key, g => g.Count, cancellationToken).ConfigureAwait(false);
+        var last = await Api.JobRuns.LastCopyRunsAsync(db, cancellationToken).ConfigureAwait(false);
         var now = time.GetUtcNow();
         var result = new List<CopyJobDto>();
         foreach (var job in jobs)
@@ -41,7 +42,7 @@ public sealed class CopyJobService(IDbContextFactory<AppDbContext> dbFactory, Ti
                 job.TargetRepositoryId, repositories.GetValueOrDefault(job.TargetRepositoryId) ?? "?", job.Mode.ToString(), job.IncludeSqlBackups, job.Schedule.ToDto(),
                 job.Window is { } w ? new CopyWindowDto(w.Days, w.Start, w.End, w.TimeZoneId) : null, job.MaxMBps,
                 job.RetentionPoints, job.RetentionWeekly, job.RetentionMonthly, job.RetentionYearly,
-                job.LastRunUtc, job.LastResult?.ToString(), next, running.Contains(job.Id), pending, since, copies.GetValueOrDefault(job.Id)));
+                job.LastRunUtc, job.LastResult?.ToString(), next, running.Contains(job.Id), pending, since, copies.GetValueOrDefault(job.Id), last.TryGetValue(job.Id, out var session) ? session : null));
         }
 
         return result;

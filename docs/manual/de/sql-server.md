@@ -2,7 +2,7 @@
 audience: [restore-operator, operator, administrator]
 group: restore
 order: 50
-translated-from: d661155b0dc4
+translated-from: 041010bc868a
 ---
 # SQL-Server-Datenbanken
 
@@ -49,7 +49,7 @@ SQL-Server-Backups.
 
 Sie brauchen die Rolle Administrator.
 
-1. Öffnen Sie **Backup Jobs** und wählen Sie den Namen des Jobs.
+1. Öffnen Sie **Backup Jobs** und wählen Sie **Edit** im Menü des Jobs (**⋮**).
 2. Gehen Sie zum Schritt **Storage and processing**.
 3. Öffnen Sie den Abschnitt **SQL Server backups (log chain)**.
 4. Schalten Sie **Log, full and system database backups through the agent in the VMs** ein.

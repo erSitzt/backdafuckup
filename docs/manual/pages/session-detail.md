@@ -12,6 +12,8 @@ One session with its figures, throughput, data path, objects and log.
   is named at the top.
 - **Throughput** draws the rates over the run time; **As a table** lists them.
 - In **Disks**, a full read is marked `*`; hover over it for the reason.
+- A run of a job shows **Run n of m**: the arrows open the run before and after it, and **Edit job** (**Job settings**)
+  opens the job.
 
 ## SQL publisher
 - **Unpublish** removes a database you published; changes made to it are discarded.

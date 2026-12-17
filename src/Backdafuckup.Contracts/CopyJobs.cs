@@ -24,6 +24,7 @@ public sealed record CopyJobRequestDto(
 
 /// <param name="Pending">Restore points of the source jobs not copied yet.</param>
 /// <param name="PendingSinceUtc">How old the oldest of them is (how far the copies lag behind).</param>
+/// <param name="LastSessionId">The job's newest run; the job list opens it.</param>
 public sealed record CopyJobDto(
     Guid Id,
     string Name,
@@ -48,4 +49,5 @@ public sealed record CopyJobDto(
     bool IsRunning,
     int Pending,
     DateTimeOffset? PendingSinceUtc,
-    int Copies);
+    int Copies,
+    Guid? LastSessionId = null);

@@ -2,7 +2,7 @@
 audience: [administrator]
 group: back-up
 order: 25
-translated-from: 7d95dfdc54d3
+translated-from: 6281edde2bbd
 ---
 # Backup aus Storage-Snapshots
 
@@ -49,7 +49,7 @@ sagt, warum.
 
 ## In einem Job einschalten {#turn-it-on-in-a-job}
 
-1. Öffnen Sie **Backup Jobs** und wählen Sie den Namen des Jobs.
+1. Öffnen Sie **Backup Jobs** und wählen Sie **Edit** im Menü des Jobs (**⋮**).
 2. Gehen Sie zum Schritt **Storage and processing** und öffnen Sie den Abschnitt **Transport and performance**.
 3. Schalten Sie **Backup from storage snapshots** ein.
 4. Um Gruppen klein zu halten, haken Sie **Limit VMs per array snapshot to** an und geben Sie die Zahl der VMs ein.

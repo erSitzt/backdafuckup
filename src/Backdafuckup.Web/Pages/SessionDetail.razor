@@ -14,7 +14,7 @@
 }
 else
 {
-    <PageHeader Title="@_session.Name" Back="/sessions">
+    <PageHeader Title="@_session.Name" Back="@(From == "jobs" ? "/jobs" : "/sessions")">
         <TitleContent><StateChip State="@_session.State" /></TitleContent>
         <DescriptionContent>
             <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-1">
@@ -40,6 +40,23 @@ else
             else
             {
                 <RoleGate Min="@stopMin" OrScoped="@sqlPublisher" Allow="@canStop" Title="@stopNeeds"><MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Stop" OnClick="StopAsync">Stop</MudButton></RoleGate>
+            }
+        }
+        @if (_runs is { } runs)
+        {
+            @* The job's other runs, as on the job list: older to the left, newer to the right. *@
+            <div class="d-flex align-center" data-testid="job-runs">
+                <MudTooltip Text="@(runs.OlderId is null ? $"No older {RunWord}" : $"Older {RunWord}: {Fmt.Time(runs.OlderUtc)}")">
+                    <MudIconButton Icon="@Icons.Material.Filled.ChevronLeft" Href="@(runs.OlderId is { } older ? RunLink(older) : null)" Disabled="@(runs.OlderId is null)" aria-label="@($"Older {RunWord}")" />
+                </MudTooltip>
+                <MudText Typo="Typo.body2" Class="nowrap">@(char.ToUpperInvariant(RunWord[0]) + RunWord[1..]) @runs.Number of @runs.Count</MudText>
+                <MudTooltip Text="@(runs.NewerId is null ? $"No newer {RunWord}" : $"Newer {RunWord}: {Fmt.Time(runs.NewerUtc)}")">
+                    <MudIconButton Icon="@Icons.Material.Filled.ChevronRight" Href="@(runs.NewerId is { } newer ? RunLink(newer) : null)" Disabled="@(runs.NewerId is null)" aria-label="@($"Newer {RunWord}")" />
+                </MudTooltip>
+            </div>
+            @if (runs.JobId is { } jobId)
+            {
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Edit" Href="@(runs.CopyJob ? $"/copy-jobs/{jobId}" : $"/jobs/{jobId}")">@(Auth.Can(UserRoles.Administrator) ? "Edit job" : "Job settings")</MudButton>
             }
         }
         </Actions>
@@ -415,7 +432,16 @@ else
 @code {
     [Parameter] public Guid Id { get; set; }
 
+    /// <summary>"jobs" when opened from the job list: back leads there, and so do the other runs.</summary>
+    [SupplyParameterFromQuery] public string? From { get; set; }
+
     private SessionSummaryDto? _session;
+    private SessionJobRunsDto? _runs;
+
+    private string RunLink(Guid id) => From is { Length: > 0 } from ? $"/sessions/{id}?from={Uri.EscapeDataString(from)}" : $"/sessions/{id}";
+
+    /// <summary>A day of SQL Server backups counts days; a backup or copy session runs.</summary>
+    private string RunWord => _session?.Kind == "SqlBackup" ? "day" : "run";
     private SqlExportFileDto? _exportFile;
     private SqlBackupDayDto? _day;
     private readonly HashSet<DateTimeOffset> _openRuns = [];
@@ -472,29 +498,68 @@ else
     private readonly SortedDictionary<long, LogEntryDto> _log = [];
     private DataPathDto? _path;
 
-    protected override async Task OnInitializedAsync()
+    /// <summary>The session shown; stepping to another run of the job keeps the page and loads that one.</summary>
+    private Guid _loaded;
+
+    protected override void OnInitialized()
     {
         Live.SessionUpdated += OnSession;
         Live.TaskUpdated += OnTask;
         Live.LogEntryUpserted += OnLog;
         Live.DataPathUpdated += OnDataPath;
-        try
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Id == _loaded)
         {
-            await Live.JoinSessionAsync(Id);
-        }
-        catch (Exception)
-        {
-            // Without live updates the page shows the state at load time.
+            return;
         }
 
-        var detail = await Api.GetAsync<SessionDetailDto>($"api/sessions/{Id}");
+        if (_loaded != Guid.Empty)
+        {
+            try
+            {
+                await Live.LeaveSessionAsync(_loaded);
+            }
+            catch (Exception)
+            {
+                // The next join still works.
+            }
+
+            (_session, _runs, _exportFile, _day, _throughput, _throughputLoaded, _path, _runsShown, _allLines) = (null, null, null, null, null, default, null, 12, false);
+            _tasks.Clear();
+            _log.Clear();
+            _openRuns.Clear();
+            _runLines.Clear();
+        }
+
+        _loaded = Id;
+        var id = Id;
+
+        // Live updates are asked for first, without waiting for them: the page loads even when they are slow to come.
+        _ = JoinAsync(id);
+        var detail = await Api.GetAsync<SessionDetailDto>($"api/sessions/{id}");
+        if (id != _loaded)
+        {
+            // Another run was chosen meanwhile.
+            return;
+        }
+
         _session = detail.Session;
+        _runs = detail.Runs;
         foreach (var t in detail.Tasks)
         {
             _tasks[t.Id] = t;
         }
 
-        foreach (var e in await Api.GetAsync<List<LogEntryDto>>($"api/sessions/{Id}/log"))
+        var log = await Api.GetAsync<List<LogEntryDto>>($"api/sessions/{id}/log");
+        if (id != _loaded)
+        {
+            return;
+        }
+
+        foreach (var e in log)
         {
             _log[e.Id] = e;
         }
@@ -503,6 +568,18 @@ else
         await LoadDayAsync();
         await LoadThroughputAsync();
         await LoadDataPathAsync();
+    }
+
+    private async Task JoinAsync(Guid id)
+    {
+        try
+        {
+            await Live.JoinSessionAsync(id);
+        }
+        catch (Exception)
+        {
+            // Without live updates the page shows the state at load time.
+        }
     }
 
     /// <summary>The session's data path (none for kinds without one, or from before it was recorded).</summary>
@@ -675,7 +752,7 @@ else
         Live.DataPathUpdated -= OnDataPath;
         try
         {
-            await Live.LeaveSessionAsync(Id);
+            await Live.LeaveSessionAsync(_loaded);
         }
         catch (Exception)
         {

@@ -332,8 +332,10 @@ You need the Operator role, globally or on object groups that hold every VM of t
 The session of the run opens. The run is incremental. You can also run a job that is disabled. A job that is already
 queued or running cannot be started again.
 
-While a job runs, its eye button (**Open running session**) opens the session. **Last result** and **Last run** show how
-the latest run went; **History** lists every session with its log (see [History and sessions](history.md)).
+Select a job's name to see its last run: what it backed up, what failed and its log (see
+[Read a session](history.md#read-a-session)). A job that has not run yet opens its settings instead. While a job runs,
+its eye button (**Open running session**) opens the session too. **Last result** and **Last run** show how the latest
+run went; **History** lists every session with its log (see [History and sessions](history.md)).
 
 ### Run an active full
 
@@ -361,7 +363,7 @@ starts the schedule again.
 You need the Administrator role.
 
 1. Open **Backup Jobs**.
-2. Select the job's name, or **Edit** in its menu (**⋮**).
+2. Select **Edit** in the job's menu (**⋮**), or **Edit job** in the head of one of its sessions.
 3. Change the settings; the steps are the same as when you created the job.
 4. In the step **Summary**, select **Save job**.
 

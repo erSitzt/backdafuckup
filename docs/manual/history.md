@@ -75,6 +75,10 @@ is done. Below it:
   failed.
 - **Log:** every line of the session with its time. Warnings and errors stand out.
 
+A run of a backup or copy job shows **Run n of m** in its head: the arrows open the job's run before and after it, and
+**Edit job** opens the job (**Job settings** without the Administrator role). A day of a job's SQL Server backups
+counts days the same way. Opened from **Backup Jobs**, the back arrow leads there.
+
 The figures are kept with the session. Each disk also writes a summary line to the log.
 
 ## What the figures mean

@@ -2,7 +2,7 @@
 audience: [everyone]
 group: back-up
 order: 50
-translated-from: b02707cd04de
+translated-from: ac808c5b6b8f
 ---
 # History und Sessions
 
@@ -79,6 +79,11 @@ kurzen Zusammenfassung, wenn sie fertig ist. Darunter:
 - **Objects:** jede VM, jeder Computer oder Namespace der Session mit Zustand, Fortschritt und Kennzahlen und, wenn sie
   fehlschlug, ihrem Fehler.
 - **Log:** jede Zeile der Session mit ihrer Zeit. Warnungen und Fehler sind hervorgehoben.
+
+Ein Lauf eines Backup- oder Copy-Jobs zeigt in seinem Kopf **Run n of m**: Die Pfeile öffnen den Lauf des Jobs davor
+und danach, und **Edit job** öffnet den Job (**Job settings** ohne die Rolle Administrator). Ein Tag der
+SQL-Server-Backups eines Jobs zählt Tage auf dieselbe Weise. Aus **Backup Jobs** geöffnet, führt der Zurück-Pfeil
+dorthin.
 
 Die Kennzahlen werden mit der Session aufbewahrt. Jeder Datenträger schreibt außerdem eine Zusammenfassungszeile ins
 Log.

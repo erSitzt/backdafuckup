@@ -2,7 +2,7 @@
 audience: [administrator, operator]
 group: back-up
 order: 20
-translated-from: ddd4c296a15d
+translated-from: ed231c5634cc
 ---
 # Backup-Jobs
 
@@ -364,9 +364,11 @@ Sie brauchen die Rolle Operator, global oder auf Objektgruppen, die jede VM des 
 Die Session des Laufs öffnet sich. Der Lauf ist inkrementell. Sie können auch einen deaktivierten Job starten. Ein Job,
 der schon wartet oder läuft, lässt sich nicht erneut starten.
 
-Während ein Job läuft, öffnet sein Augen-Knopf (**Open running session**) die Session. **Last result** und **Last run**
-zeigen, wie der letzte Lauf ausging; **History** listet jede Session mit ihrem Log (siehe
-[History und Sessions](history.md)).
+Wählen Sie den Namen eines Jobs, um seinen letzten Lauf zu sehen: was er gesichert hat, was fehlschlug, und sein Log
+(siehe [Eine Session lesen](history.md#read-a-session)). Ein Job, der noch nicht gelaufen ist, öffnet stattdessen
+seine Einstellungen. Während ein Job läuft, öffnet auch sein Augen-Knopf (**Open running session**) die Session.
+**Last result** und **Last run** zeigen, wie der letzte Lauf ausging; **History** listet jede Session mit ihrem Log
+(siehe [History und Sessions](history.md)).
 
 ### Ein Active Full starten {#run-an-active-full}
 
@@ -394,7 +396,7 @@ ihn weiterhin von Hand starten. **Enable** im selben Menü startet den Zeitplan 
 Sie brauchen die Rolle Administrator.
 
 1. Öffnen Sie **Backup Jobs**.
-2. Wählen Sie den Namen des Jobs oder **Edit** in seinem Menü (**⋮**).
+2. Wählen Sie **Edit** im Menü des Jobs (**⋮**) oder **Edit job** im Kopf einer seiner Sessions.
 3. Ändern Sie die Einstellungen; die Schritte sind dieselben wie beim Anlegen des Jobs.
 4. Wählen Sie im Schritt **Summary** **Save job**.
 

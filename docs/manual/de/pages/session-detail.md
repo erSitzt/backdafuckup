@@ -1,7 +1,7 @@
 ---
 routes: [/sessions/{Id:guid}]
 manual: history#read-a-session
-translated-from: 456a9a8725f2
+translated-from: 867670485806
 ---
 # Session
 
@@ -13,6 +13,8 @@ Eine Session mit ihren Kennzahlen, ihrem Durchsatz, Datenpfad, ihren Objekten un
   **Networks**. Der Engpass ist oben genannt.
 - **Throughput** zeichnet die Raten über die Laufzeit; **As a table** listet sie.
 - In **Disks** ist ein vollständiges Lesen mit `*` markiert; fahren Sie mit der Maus darüber, um den Grund zu sehen.
+- Ein Lauf eines Jobs zeigt **Run n of m**: Die Pfeile öffnen den Lauf davor und danach, und **Edit job**
+  (**Job settings**) öffnet den Job.
 
 ## SQL publisher {#sql-publisher}
 - **Unpublish** entfernt eine Datenbank, die Sie bereitgestellt haben; Änderungen an ihr werden verworfen.

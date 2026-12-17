@@ -111,6 +111,39 @@ public sealed class JobsPageTests : BunitContext
     }
 
     [Fact]
+    public void A_jobs_name_opens_its_last_run_and_before_its_first_run_its_settings()
+    {
+        TestAuth.SignedIn(Services, UserRoles.Administrator);
+        var lastRun = Guid.NewGuid();
+        var copyRun = Guid.NewGuid();
+        var copyJob = Guid.NewGuid();
+        _api.Answers["api/jobs"] = new List<JobDto>
+        {
+            Job(OwnJob, "dev nightly", 0, ("vm-dev1", "dev-web01")) with { LastSessionId = lastRun },
+            Job(RestoreJob, "qa nightly", 0, ("vm-qa1", "qa-web01")),
+        };
+        _api.Answers["api/tape/jobs"] = new List<TapeJobDto>();
+        _api.Answers["api/sql/schedules"] = new List<SqlScheduleDto>();
+        _api.Answers["api/copy-jobs"] = new List<CopyJobDto>
+        {
+            new(copyJob, "Offsite", null, true, [OwnJob], ["dev nightly"], Guid.NewGuid(), "Second site", "Immediate", false,
+                new ScheduleDto("None", "20:00", [], "UTC"), null, null, 14, 0, 0, 0, DateTimeOffset.UtcNow, "Success", null, false, 0, null, 3, copyRun),
+        };
+        var menus = Render<MudPopoverProvider>();
+        var cut = Render<Jobs>();
+        cut.WaitForAssertion(() => Assert.Contains("Offsite", cut.Markup, StringComparison.Ordinal));
+
+        Assert.Equal($"/sessions/{lastRun}?from=jobs", NameLink(cut, "dev nightly").GetAttribute("href"));
+        Assert.Equal($"/jobs/{RestoreJob}", NameLink(cut, "qa nightly").GetAttribute("href"));
+        Assert.Equal($"/sessions/{copyRun}?from=jobs", NameLink(cut, "Offsite").GetAttribute("href"));
+
+        // The settings are in the menu, for copy jobs too.
+        cut.Find("button[aria-label='Actions for Offsite']").Click();
+        menus.WaitForAssertion(() => Assert.Contains("Edit", menus.Markup, StringComparison.Ordinal));
+        Assert.Equal($"/copy-jobs/{copyJob}", MenuItem(menus, "Edit").GetAttribute("href"));
+    }
+
+    [Fact]
     public void A_computer_job_counts_computers_with_the_computer_icon()
     {
         TestAuth.SignedIn(Services, UserRoles.Operator);
@@ -135,6 +168,8 @@ public sealed class JobsPageTests : BunitContext
             [.. vms.Select(v => new JobObjectDto(v.Id, v.Name))], null, null, null, false, 4, 2, 1, "auto", 4, false, "Fail", null, HiddenObjects: hidden);
 
     private static IElement RunButton(IRenderedComponent<Jobs> cut, string job) => cut.Find($"button[aria-label='Run {job} now']");
+
+    private static IElement NameLink(IRenderedComponent<Jobs> cut, string job) => cut.FindAll("tbody tr td a").First(a => a.TextContent.Trim() == job);
 
     private static IElement MenuItem(IRenderedComponent<MudPopoverProvider> menus, string text) =>
         menus.FindAll(".mud-menu-item").Single(i => i.TextContent.Trim() == text);

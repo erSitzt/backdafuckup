@@ -443,7 +443,8 @@ public sealed record JobDto(
     IReadOnlyList<Guid>? ProxyIds = null,
     int RetentionWeekly = 0,
     int RetentionMonthly = 0,
-    int RetentionYearly = 0);
+    int RetentionYearly = 0,
+    Guid? LastSessionId = null);
 
 /// <summary>
 /// SQL Server backups the agent runs in the job's VMs (the log chain): transaction log backups every
@@ -559,7 +560,15 @@ public static class TransportModes
 public sealed record RunJobDto(bool ActiveFull = false, IReadOnlyList<string>? Objects = null);
 
 // ---- Sessions ----
-public sealed record SessionDetailDto(SessionSummaryDto Session, IReadOnlyList<SessionTaskDto> Tasks);
+/// <param name="Runs">For a run of a backup or copy job (or a day of its SQL Server backups): its place among the job's runs.</param>
+public sealed record SessionDetailDto(SessionSummaryDto Session, IReadOnlyList<SessionTaskDto> Tasks, SessionJobRunsDto? Runs = null);
+
+/// <summary>A session's place among the runs of its job, to step to the run before and after it.</summary>
+/// <param name="JobId">The backup or copy job; null when it was removed.</param>
+/// <param name="CopyJob">The job is a copy job.</param>
+/// <param name="Number">The how-manieth run of the job this is (1 is the oldest kept).</param>
+/// <param name="Count">How many runs of the job the server keeps.</param>
+public sealed record SessionJobRunsDto(Guid? JobId, bool CopyJob, int Number, int Count, Guid? OlderId, DateTimeOffset? OlderUtc, Guid? NewerId, DateTimeOffset? NewerUtc);
 
 /// <summary>
 /// A session's throughput over its run time: one point per <see cref="BucketSeconds"/> (at most about 150 points), each with

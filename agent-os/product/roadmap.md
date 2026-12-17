@@ -95,6 +95,11 @@
     10-minute safety window
   - Added 2026-12-15 on the user's choice: deleting the backups without a job (or of a removed copy job) takes their
     SQL Server backups too, which no retention removes any more; a job's own follow its SQL retention
+  - Fixed 2026-12-16/17: the start marks the backups before it queues their session (28f72be); a stopped or failed
+    deletion makes what it did not get to available again, and waiting sessions start and stop atomically (70a10ad)
+- **A job's name opens its last run (done 2026-12-17, user request):** in the job list, a backup or copy job's name
+  opens its newest session; the session page steps to the job's run before and after it and leads to the job's
+  settings; a job that has not run yet opens its settings
 - **Offsite / immutable copy (user decisions 2026-11-26), in three steps:**
   - **Backup copy jobs and GFS retention (spec `2026-11-26-1108-backup-copy-jobs`, done 2026-11-26):** copy the restore points and SQL Server backups of selected backup jobs into another repository (server, proxy, scale-out; in-house or a proxy at another site), immediately or on a schedule, with a bandwidth limit, a time window and cheap resume; own retention with weekly/monthly/yearly points, GFS for backup jobs too; data path automatic (on one proxy, proxy to proxy, through the server)
   - **S3 repositories (spec `2026-11-27-0924-s3-repositories`, done 2026-11-27):** a second fire compartment at an internet provider; held by the server or a proxy; copy jobs work against them unchanged; tested against RustFS and SILO, and on 2026-12-07 at an internet provider (a copy job from a proxy, 397 GB in 5 hours)
