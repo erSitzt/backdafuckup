@@ -7,7 +7,9 @@ program. All numbers are big-endian. Readers refuse blocks of a newer version.
 
 - A tape holds **files**. Every file ends with one **filemark**. File 0 is the label.
 - A file is a run of **blocks**: variable-length tape blocks of up to the set's block size (256 KiB by default; written in the label).
-  Every block but the last of a file is full.
+  The block size counts the 32-byte header: a full block carries block size − 32 bytes of payload. Every block but the
+  last of a file is full. The last block may carry no payload at all: when the trailer fills a block exactly, that
+  block goes out as it is and an empty block flagged last follows it.
 - Each block starts with a 32-byte header:
 
   | Offset | Size | Field |
@@ -43,7 +45,7 @@ Every file starts with `FHDR` and ends with `FTRL`; both are never encrypted.
 | `FHDR` | JSON: `type` (`label`, `archive`, `restore-point`, `sql`, `catalog`), `fileId`, `setId`, `sequence` (the tape's number in its set, from 1), `fileNumber` (on this tape; the label is 0), `createdUtc`, `copyId` (restore-point and SQL files) |
 | `FTRL` | record count (8 bytes, `FHDR` counted, `FTRL` not) and the SHA-256 (32 bytes) of every record before it, headers and bodies as stored |
 | `LABL` | the label (below) |
-| `CHNK` | a chunk: its id (32 bytes, SHA-256 of its content) and its stored record as in the repository (`BDCK` header, zstd) |
+| `CHNK` | a chunk: its id (32 bytes, SHA-256 of its content) and its record (`BDCK` header, zstd or uncompressed; see [repository-format.md](repository-format.md#chunk-records-bdck)). From an encrypted repository the plain id and the plain record, never the repository's sealed form |
 | `AIDX` | where the chunks of this archive file are: chunk locations (below) |
 | `ENTR` | a file of a copy: name length (2 bytes), name (UTF-8), content |
 | `LOCS` | where every chunk of a copy is: chunk locations (below) |
@@ -83,15 +85,17 @@ block; without it, space forward by filemarks to the file), skip the offset, rea
 }
 ```
 
-`set` is null on a free tape; `encryption` is null on an unencrypted set.
+Members without a value are left out (not written as null): `encryption` on an unencrypted set, `barcode` on a
+standalone drive's tape. `encryption.mode` is `software` or `hardware` (drive encryption).
 
 ## Files of a set
 
 - **Archive** (`archive`): `CHNK` records of chunks the set did not have yet, then `AIDX`.
 - **Restore point** (`restore-point`): `ENTR` records: `copy.json` (the copy's id, the original restore point, repository,
-  job, VM, its time, the set), `manifest.json`, then the restore point's indexes (`disk-*.idx`, `tree-*.idx`) and blobs
-  (`*.zst`) byte for byte as in the repository; then `LOCS` with every chunk the restore point needs, wherever in the
-  set it is. A copy exists once this file is complete; its archives come before it.
+  job, VM, its time, the set, the pool's name), `manifest.json`, then the restore point's indexes (`disk-*.idx`,
+  `tree-*.idx`) and blobs (`*.zst`) in name order, as an unencrypted repository holds them (from an encrypted one:
+  opened, under their plain names); then `LOCS` with every chunk the restore point needs, wherever in the set it is. A
+  copy exists once this file is complete; its archives come before it.
 - **SQL backup** (`sql`): the same for a SQL Server backup object.
 - **Catalog** (`catalog`), after every run and before every tape change: the set (id, pool, time), its tapes
   (sequence, medium id, name, barcode), every complete file (tape, file number, first block, file id, type, blocks,
@@ -119,6 +123,7 @@ in a new archive on the next tape.
 ## Reading without the server
 
 1. Read the label: format, block size, set, encryption.
-2. Space to the end of data and read back to the last complete catalog of the highest tape.
+2. From the start of the highest tape, read each file's first block and space one filemark at a time; then read its
+   catalog files, newest first, until one is complete.
 3. Pick a copy; read its restore-point file; read `LOCS`; read the chunks from the archives.
 4. Without a catalog, read every file's `FHDR` to find the restore-point files (a scan).

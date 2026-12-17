@@ -311,7 +311,7 @@ public sealed class TapeFileReader(ITapeBlockReader source, int maxBlockSize, IT
                     throw new InvalidDataException($"File {stream.FileId:X16}: its trailer does not match its records (count or SHA-256).");
                 }
 
-                if (!stream.AtLastBlockEnd)
+                if (!await stream.EndsAfterTrailerAsync(cancellationToken).ConfigureAwait(false))
                 {
                     throw new InvalidDataException($"File {stream.FileId:X16}: data after its trailer.");
                 }
@@ -415,7 +415,25 @@ public sealed class TapeFileReader(ITapeBlockReader source, int maxBlockSize, IT
             }
         }
 
-        public bool AtLastBlockEnd => _last && _read == _payloadEnd;
+        /// <summary>
+        /// Whether the file ends where its trailer did: at the end of its last block, or at the end of a full block
+        /// followed by an empty last block (what the writer sends when the trailer fills a block exactly).
+        /// </summary>
+        public async Task<bool> EndsAfterTrailerAsync(CancellationToken cancellationToken)
+        {
+            if (_read != _payloadEnd)
+            {
+                return false;
+            }
+
+            if (_last)
+            {
+                return true;
+            }
+
+            await NextBlockAsync(cancellationToken).ConfigureAwait(false);
+            return _last && _read == _payloadEnd;
+        }
 
         public async Task<byte[]> ReadExactlyAsync(int count, CancellationToken cancellationToken)
         {

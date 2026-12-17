@@ -104,6 +104,9 @@
   maintenance of an S3 repository at an internet provider failed every day after its work was done, because the key may
   not list multipart uploads (403); the garbage collection now notes that in the session log and finishes (a lifecycle
   rule of the bucket aborts such uploads); another failure there is a warning
+- **Tape files whose trailer fills a block exactly (fixed 2026-12-17, found while documenting the formats):** the writer
+  then ends the file with an empty last block, which the reader took for data after the trailer, so such a restore
+  point, SQL backup, label or catalog file could not be read; the reader now accepts it (also on tapes written before)
 - **Offsite / immutable copy (user decisions 2026-11-26), in three steps:**
   - **Backup copy jobs and GFS retention (spec `2026-11-26-1108-backup-copy-jobs`, done 2026-11-26):** copy the restore points and SQL Server backups of selected backup jobs into another repository (server, proxy, scale-out; in-house or a proxy at another site), immediately or on a schedule, with a bandwidth limit, a time window and cheap resume; own retention with weekly/monthly/yearly points, GFS for backup jobs too; data path automatic (on one proxy, proxy to proxy, through the server)
   - **S3 repositories (spec `2026-11-27-0924-s3-repositories`, done 2026-11-27):** a second fire compartment at an internet provider; held by the server or a proxy; copy jobs work against them unchanged; tested against RustFS and SILO, and on 2026-12-07 at an internet provider (a copy job from a proxy, 397 GB in 5 hours)

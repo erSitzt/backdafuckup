@@ -45,6 +45,31 @@ public sealed class TapeFormatTests
     }
 
     [Fact]
+    public async Task A_file_whose_trailer_fills_a_block_exactly_ends_with_an_empty_block_and_reads_back()
+    {
+        // How many payload bytes a file with an empty entry takes, to size the entry so that the trailer ends a block.
+        var probe = new MemoryTape();
+        var first = await TapeFileWriter.BeginAsync(probe, BlockSize, Header(TapeFileTypes.RestorePoint, 5), null, Ct);
+        await first.WriteRecordAsync(TapeFormat.Entry, Array.Empty<byte>(), encrypt: false, Ct);
+        var probed = await first.FinishAsync(synchronize: true, Ct);
+        var payload = BlockSize - TapeFormat.BlockHeaderSize;
+        var used = probed.Bytes - (probed.Blocks * TapeFormat.BlockHeaderSize);
+        var body = RandomNumberGenerator.GetBytes((int)((2 * payload) - used));
+
+        var tape = new MemoryTape();
+        var writer = await TapeFileWriter.BeginAsync(tape, BlockSize, Header(TapeFileTypes.RestorePoint, 5), null, Ct);
+        await writer.WriteRecordAsync(TapeFormat.Entry, body, encrypt: false, Ct);
+        var summary = await writer.FinishAsync(synchronize: true, Ct);
+        Assert.Equal(3u, summary.Blocks);
+        Assert.Equal(BlockSize, tape.Files[0][1].Length);
+        Assert.Equal(TapeFormat.BlockHeaderSize, tape.Files[0][2].Length);
+
+        tape.Rewind();
+        var records = await new TapeFileReader(tape, BlockSize).ReadAllAsync(Ct).ToListAsync(Ct);
+        Assert.Equal(body, records[1].Body);
+    }
+
+    [Fact]
     public async Task A_file_without_its_trailer_is_torn_and_damage_is_found()
     {
         // Cut off: the filemark came before the trailer.
