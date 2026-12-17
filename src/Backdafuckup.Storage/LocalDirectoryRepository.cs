@@ -13,7 +13,7 @@ namespace Backdafuckup.Storage;
 /// &lt;root&gt;/repo.json                         self-description (format, chunk size, compression, pack size)
 /// &lt;root&gt;/.owner.lock                       held exclusively by the owning server process
 /// &lt;root&gt;/packs/&lt;hh&gt;/&lt;id&gt;.pack            format 2: sealed, immutable packs of chunks (see PackFormat)
-/// &lt;root&gt;/incoming/                         format 2: packs being written (removed when the repository opens)
+/// &lt;root&gt;/incoming/                         format 2: packs being written (their complete records salvaged when the repository opens)
 /// &lt;root&gt;/index/                            format 2: index segments, chunk id → pack and offset (see PackStore)
 /// &lt;root&gt;/chunks/&lt;hex[0..4]&gt;/&lt;sha256hex&gt;    format 1 (and not yet packed chunks of a converted repository): one file per chunk
 /// &lt;root&gt;/restore-points/&lt;vm&gt;/&lt;ts&gt;_&lt;id&gt;/   manifest.json (commit point), disk-*.idx, blobs

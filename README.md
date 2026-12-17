@@ -151,6 +151,8 @@ The log prints the setup token for the first administrator. Lab tests against a 
 - **User manual:** `docs/manual/`, also in the console under **Help**. How it is written: `docs/manual-style.md`.
   The German version is in `docs/manual/de/`; each user picks the language under **Your Account**.
 - **Developer reference:** how it works inside, in `docs/internals.md`.
+- **Formats:** how a repository stores backups, byte by byte, with diagrams and a reader in Python:
+  [`docs/repository-format.md`](docs/repository-format.md); the tape format: [`docs/tape-format.md`](docs/tape-format.md).
 - **Product:** mission, roadmap, tech stack and integration policy in `agent-os/product/`.
 - **Specs:** `agent-os/specs/`.
 

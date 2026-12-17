@@ -394,13 +394,16 @@ needs attention.
 
 ### Repository format and pack files
 
-New repositories keep their chunks (the deduplicated, compressed pieces of disks, file trees and SQL Server backups) in **pack files** of 64 MiB (format 2). Repositories made by versions before pack files keep one file per chunk (format 1). About 20 million chunk files per 10 TB make garbage collection, verify, copies and tape slow; packs bring that down to a few hundred thousand files.
+The byte-level format (every file, header and field, with diagrams, examples and a reader in Python) is documented in
+[repository-format.md](repository-format.md).
+
+New repositories keep their chunks (the deduplicated, compressed pieces of disks, file trees and SQL Server backups) in **pack files** of 64 MiB (format 2; format 3 when encrypted or with Object Lock). Repositories made by versions before pack files keep one file per chunk (format 1). About 20 million chunk files per 10 TB make garbage collection, verify, copies and tape slow; packs bring that down to a few hundred thousand files.
 
 | Path in the repository | Content |
 |---|---|
 | `packs/<hh>/<id>.pack` | Chunks, written once. Each pack ends with a list of its chunks, so the index can always be rebuilt from the packs. |
 | `index/` | Which chunk is in which pack and where. Rebuilt from the packs when it is damaged or missing. |
-| `incoming/` | Packs being written; removed when the repository opens after a crash (nothing refers to them yet). |
+| `incoming/` | Packs being written. When the repository opens after a crash, their complete records are kept (the pack gets its trailer and moves to `packs/`); a pack without a complete record is deleted. |
 | `chunks/` | Format 1: one file per chunk. In a converted repository, chunks that are not packed yet. |
 | `restore-points/`, `sql-backups/` | Manifests and indexes, as in format 1. |
 
@@ -494,8 +497,10 @@ IONOS, Wasabi, Backblaze B2 and others) as a second fire compartment, or a servi
 fork of MinIO, Ceph, a NAS's S3 service). It is a full repository: backup jobs write into it, copy jobs copy into and
 out of it, and every restore, verify, garbage collection and tape job reads from it directly.
 
-**Its data lies at the provider unencrypted** for now: only TLS protects it on the way. The console marks such
-repositories; encryption of repositories follows in a later version.
+**Encrypt it** when you add it (a key from *Settings → Keys*): then the provider sees only sizes and counts. Without
+a key, its data lies at the provider unencrypted and only TLS protects it on the way; the console marks such
+repositories. The keys under the bucket's folder are listed in
+[repository-format.md](repository-format.md#s3-repositories).
 
 **Add** one under *Infrastructure → Repositories → Add repository → S3-compatible object storage* (Administrator):
 - **Endpoint** (https only), **region** (services without regions take any, e.g. `us-east-1`), **bucket** and a
