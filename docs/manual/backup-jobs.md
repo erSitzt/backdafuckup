@@ -339,7 +339,7 @@ run went; **History** lists every session with its log (see [History and session
 
 ### Run an active full
 
-Open the job's menu (**⋮**) and select **Run an active full**. The job reads every disk completely instead of only what
+Select the job's fast-forward button (**Run an active full**). The job reads every disk completely instead of only what
 changed ([active full](glossary.md#active-full)). Use it for a new start of a chain, for example after a disk failed or
 change tracking was reset.
 
@@ -354,8 +354,8 @@ You need the Operator role.
 
 You need the Operator role, globally or on object groups that hold every VM of the job.
 
-Open the job's menu (**⋮**) and select **Disable**. A disabled job does not run on its schedule, and its SQL Server log
-and full backups pause too. The list marks it **disabled**. You can still run it by hand. **Enable** in the same menu
+Select the job's pause button (**Disable**). A disabled job does not run on its schedule, and its SQL Server log and
+full backups pause too. The list marks it **disabled**. You can still run it by hand. The same button, now **Enable**,
 starts the schedule again.
 
 ## Change a job
@@ -363,18 +363,18 @@ starts the schedule again.
 You need the Administrator role.
 
 1. Open **Backup Jobs**.
-2. Select **Edit** in the job's menu (**⋮**), or **Edit job** in the head of one of its sessions.
+2. Select the job's pencil button (**Edit**), or **Edit job** in the head of one of its sessions.
 3. Change the settings; the steps are the same as when you created the job.
 4. In the step **Summary**, select **Save job**.
 
-What the job backs up (VMs, namespaces or computers) cannot be changed. Users without the Administrator role see
-**Settings** in the menu instead of **Edit**: they can look at the settings, but not save them.
+What the job backs up (VMs, namespaces or computers) cannot be changed. Users without the Administrator role see a gear
+button (**Settings**) instead of **Edit**: they can look at the settings, but not save them.
 
 ## Delete a job
 
 You need the Administrator role.
 
-1. Open the job's menu (**⋮**) and select **Delete**.
+1. Select the job's bin button (**Delete**).
 2. Confirm with **Delete**.
 
 A running job cannot be deleted; stop it first. Its restore points stay available for restores, and its SQL Server

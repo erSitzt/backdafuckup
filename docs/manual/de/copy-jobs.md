@@ -2,7 +2,7 @@
 audience: [administrator, operator]
 group: back-up
 order: 30
-translated-from: 19bc483b0769
+translated-from: 959f5f550ea5
 ---
 # Backup-Copy-Jobs
 
@@ -130,8 +130,8 @@ wie viele Restore-Points noch zu kopieren sind und seit wann. Läufe sind Sessio
 
 Sie brauchen die Rolle Administrator.
 
-1. Öffnen Sie **Backup Jobs** und wählen Sie unter **Copy jobs** **Edit** im Menü des Copy-Jobs (**⋮**). Der Name des
-   Copy-Jobs öffnet seinen letzten Lauf, wie bei einem Backup-Job.
+1. Öffnen Sie **Backup Jobs** und wählen Sie unter **Copy jobs** den Stift-Knopf des Copy-Jobs (**Edit**). Der Name
+   des Copy-Jobs öffnet seinen letzten Lauf, wie bei einem Backup-Job.
 2. Ändern Sie die Einstellungen, oder schalten Sie **Enabled** aus, um ihn zu pausieren.
 3. Wählen Sie **Save**.
 

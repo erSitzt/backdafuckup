@@ -2,7 +2,7 @@
 audience: [administrator, operator]
 group: back-up
 order: 20
-translated-from: ed231c5634cc
+translated-from: ae5c4a510d41
 ---
 # Backup-Jobs
 
@@ -372,7 +372,7 @@ seine Einstellungen. Während ein Job läuft, öffnet auch sein Augen-Knopf (**O
 
 ### Ein Active Full starten {#run-an-active-full}
 
-Öffnen Sie das Menü des Jobs (**⋮**) und wählen Sie **Run an active full**. Der Job liest jeden Datenträger vollständig
+Wählen Sie den Vorspul-Knopf des Jobs (**Run an active full**). Der Job liest jeden Datenträger vollständig
 statt nur das, was sich geändert hat ([Active Full](glossary.md#active-full)). Nutzen Sie es, um eine Kette neu zu
 beginnen, zum Beispiel nachdem ein Datenträger ausgefallen ist oder die Änderungsverfolgung zurückgesetzt wurde.
 
@@ -387,27 +387,27 @@ Sie brauchen die Rolle Operator.
 
 Sie brauchen die Rolle Operator, global oder auf Objektgruppen, die jede VM des Jobs enthalten.
 
-Öffnen Sie das Menü des Jobs (**⋮**) und wählen Sie **Disable**. Ein deaktivierter Job läuft nicht nach seinem
-Zeitplan, und auch seine SQL-Server-Log- und Vollbackups pausieren. Die Liste markiert ihn mit **disabled**. Sie können
-ihn weiterhin von Hand starten. **Enable** im selben Menü startet den Zeitplan wieder.
+Wählen Sie den Pause-Knopf des Jobs (**Disable**). Ein deaktivierter Job läuft nicht nach seinem Zeitplan, und auch
+seine SQL-Server-Log- und Vollbackups pausieren. Die Liste markiert ihn mit **disabled**. Sie können ihn weiterhin von
+Hand starten. Derselbe Knopf, jetzt **Enable**, startet den Zeitplan wieder.
 
 ## Einen Job ändern {#change-a-job}
 
 Sie brauchen die Rolle Administrator.
 
 1. Öffnen Sie **Backup Jobs**.
-2. Wählen Sie **Edit** im Menü des Jobs (**⋮**) oder **Edit job** im Kopf einer seiner Sessions.
+2. Wählen Sie den Stift-Knopf des Jobs (**Edit**) oder **Edit job** im Kopf einer seiner Sessions.
 3. Ändern Sie die Einstellungen; die Schritte sind dieselben wie beim Anlegen des Jobs.
 4. Wählen Sie im Schritt **Summary** **Save job**.
 
 Was der Job sichert (VMs, Namespaces oder Computer), lässt sich nicht ändern. Benutzer ohne die Rolle Administrator
-sehen im Menü **Settings** statt **Edit**: Sie können die Einstellungen ansehen, aber nicht speichern.
+sehen einen Zahnrad-Knopf (**Settings**) statt **Edit**: Sie können die Einstellungen ansehen, aber nicht speichern.
 
 ## Einen Job löschen {#delete-a-job}
 
 Sie brauchen die Rolle Administrator.
 
-1. Öffnen Sie das Menü des Jobs (**⋮**) und wählen Sie **Delete**.
+1. Wählen Sie den Papierkorb-Knopf des Jobs (**Delete**).
 2. Bestätigen Sie mit **Delete**.
 
 Ein laufender Job lässt sich nicht löschen; stoppen Sie ihn zuerst. Seine Restore-Points bleiben für Restores

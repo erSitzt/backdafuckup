@@ -2,7 +2,7 @@
 audience: [administrator, operator]
 group: back-up
 order: 14
-translated-from: 92d6b6fe8df3
+translated-from: 5b63ed7d44c5
 ---
 # Kubernetes-Cluster
 
@@ -218,7 +218,8 @@ Was behalten wird: Dateien, Ordner, symbolische Links, Hardlinks, FIFOs und Ger�
 und Statusänderungszeiten sowie Sparse-Bereiche. Erweiterte Attribute und ACLs werden nicht behalten.
 
 Spätere Läufe vergleichen jedes Volume mit dem neuesten Restore-Point des Jobs. Eine Datei, deren Größe, Zeiten und
-Inode unverändert sind, wird nicht noch einmal gelesen. **Run an active full** im Menü des Jobs liest jede Datei.
+Inode unverändert sind, wird nicht noch einmal gelesen. Der Vorspul-Knopf des Jobs (**Run an active full**) liest jede
+Datei.
 
 Dateien, die sich ändern, während sie gelesen werden, werden in der Konsistenz des Restore-Points markiert und vom
 nächsten Lauf erneut gelesen. Diese Volumes werden gelesen, während sie in Gebrauch sind, nicht zu einem Zeitpunkt.

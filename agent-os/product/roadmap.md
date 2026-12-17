@@ -100,6 +100,8 @@
 - **A job's name opens its last run (done 2026-12-17, user request):** in the job list, a backup or copy job's name
   opens its newest session; the session page steps to the job's run before and after it and leads to the job's
   settings; a job that has not run yet opens its settings
+- **A job's actions as buttons (done 2026-12-17, user request):** the job list shows run, active full, edit, pause and
+  delete as buttons in the row instead of a menu; those the role does not allow are greyed out and say which role
 - **Maintenance of S3 repositories without the right to list uploads (fixed 2026-12-17, user report):** the
   maintenance of an S3 repository at an internet provider failed every day after its work was done, because the key may
   not list multipart uploads (403); the garbage collection now notes that in the session log and finishes (a lifecycle

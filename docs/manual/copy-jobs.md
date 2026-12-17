@@ -121,7 +121,7 @@ restore points are still to be copied and since when. Runs are sessions of the k
 
 You need the Administrator role.
 
-1. Open **Backup Jobs** and, under **Copy jobs**, select **Edit** in the copy job's menu (**⋮**). The copy job's name
+1. Open **Backup Jobs** and, under **Copy jobs**, select the copy job's pencil button (**Edit**). The copy job's name
    opens its last run, as for a backup job.
 2. Change the settings, or turn off **Enabled** to pause it.
 3. Select **Save**.

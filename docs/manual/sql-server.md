@@ -45,7 +45,7 @@ processing that froze it consistently, with either method, or after the first ru
 
 You need the Administrator role.
 
-1. Open **Backup Jobs** and select **Edit** in the job's menu (**⋮**).
+1. Open **Backup Jobs** and select the job's pencil button (**Edit**).
 2. Go to the step **Storage and processing**.
 3. Open the section **SQL Server backups (log chain)**.
 4. Switch on **Log, full and system database backups through the agent in the VMs**.

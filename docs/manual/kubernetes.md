@@ -210,7 +210,7 @@ What is kept: files, folders, symbolic links, hard links, FIFOs and device files
 times, and sparse regions. Extended attributes and ACLs are not kept.
 
 Later runs compare each volume with the job's newest restore point. A file whose size, times and inode are unchanged
-is not read again. **Run an active full** in the job's menu reads every file.
+is not read again. The job's fast-forward button (**Run an active full**) reads every file.
 
 Files that change while they are read are flagged in the restore point's consistency and read again by the next run.
 These volumes are read while in use, not at one moment. If their files must be consistent with each other, let the

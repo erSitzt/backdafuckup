@@ -46,7 +46,6 @@ public sealed class JobsPageTests : BunitContext
         TestAuth.SignedIn(Services, UserRoles.None,
             new Dictionary<string, string> { ["vm-dev1"] = UserRoles.Operator, ["vm-dev2"] = UserRoles.Operator, ["vm-qa1"] = UserRoles.RestoreOperator },
             UserRoles.Operator, UserRoles.RestoreOperator);
-        var menus = Render<MudPopoverProvider>();
         var cut = Render<Jobs>();
         cut.WaitForAssertion(() => Assert.Contains("qa nightly", cut.Markup, StringComparison.Ordinal));
 
@@ -55,21 +54,23 @@ public sealed class JobsPageTests : BunitContext
         Assert.DoesNotContain("GET api/copy-jobs", _api.Requests);
         Assert.DoesNotContain("GET api/sql/schedules", _api.Requests);
 
-        Assert.False(RunButton(cut, "dev nightly").HasAttribute("disabled"));
-        Assert.True(RunButton(cut, "shared nightly").HasAttribute("disabled"));
-        Assert.True(RunButton(cut, "qa nightly").HasAttribute("disabled"));
+        Assert.Null(Gate(RunButton(cut, "dev nightly")));
+        Assert.Equal(OperateText, Gate(RunButton(cut, "shared nightly")));
+        Assert.Equal(OperateText, Gate(RunButton(cut, "qa nightly")));
 
         // The VMs of other teams are counted, not listed.
         var mixed = cut.FindAll("tbody tr").Single(r => r.TextContent.Contains("shared nightly", StringComparison.Ordinal));
         Assert.Contains("1 VM", mixed.TextContent, StringComparison.Ordinal);
         Assert.Contains("and 3 more of other teams", mixed.TextContent, StringComparison.Ordinal);
 
-        // The menu says why, and offers the read-only settings instead of editing.
-        cut.Find("button[aria-label='Actions for shared nightly']").Click();
-        menus.WaitForAssertion(() => Assert.Contains("Run an active full", menus.Markup, StringComparison.Ordinal));
-        Assert.Equal(OperateText, MenuItem(menus, "Run an active full").GetAttribute("title"));
-        Assert.Equal(OperateText, MenuItem(menus, "Disable").GetAttribute("title"));
-        Assert.NotNull(MenuItem(menus, "Settings"));
+        // Every action is a button of its own, no menu: those the role does not allow are greyed out and say why, and
+        // the settings can be read instead of edited.
+        Assert.Empty(cut.FindAll("[aria-label^='Actions for']"));
+        Assert.Equal(OperateText, Gate(Action(cut, "Run an active full of shared nightly")));
+        Assert.Equal(OperateText, Gate(Action(cut, "Disable shared nightly")));
+        Assert.Contains("Administrator", Gate(Action(cut, "Delete shared nightly")), StringComparison.Ordinal);
+        Assert.Null(Gate(Action(cut, "Disable dev nightly")));
+        Assert.Equal($"/jobs/{MixedJob}", Action(cut, "Settings of shared nightly").GetAttribute("href"));
 
         _api.Answers[$"api/jobs/{OwnJob}/run"] = new StartedDto(Guid.NewGuid());
         RunButton(cut, "dev nightly").Click();
@@ -129,7 +130,6 @@ public sealed class JobsPageTests : BunitContext
             new(copyJob, "Offsite", null, true, [OwnJob], ["dev nightly"], Guid.NewGuid(), "Second site", "Immediate", false,
                 new ScheduleDto("None", "20:00", [], "UTC"), null, null, 14, 0, 0, 0, DateTimeOffset.UtcNow, "Success", null, false, 0, null, 3, copyRun),
         };
-        var menus = Render<MudPopoverProvider>();
         var cut = Render<Jobs>();
         cut.WaitForAssertion(() => Assert.Contains("Offsite", cut.Markup, StringComparison.Ordinal));
 
@@ -137,10 +137,10 @@ public sealed class JobsPageTests : BunitContext
         Assert.Equal($"/jobs/{RestoreJob}", NameLink(cut, "qa nightly").GetAttribute("href"));
         Assert.Equal($"/sessions/{copyRun}?from=jobs", NameLink(cut, "Offsite").GetAttribute("href"));
 
-        // The settings are in the menu, for copy jobs too.
-        cut.Find("button[aria-label='Actions for Offsite']").Click();
-        menus.WaitForAssertion(() => Assert.Contains("Edit", menus.Markup, StringComparison.Ordinal));
-        Assert.Equal($"/copy-jobs/{copyJob}", MenuItem(menus, "Edit").GetAttribute("href"));
+        // The settings are a button of their own next to Run, for copy jobs too.
+        Assert.Equal($"/jobs/{OwnJob}", Action(cut, "Edit dev nightly").GetAttribute("href"));
+        Assert.Equal($"/copy-jobs/{copyJob}", Action(cut, "Edit Offsite").GetAttribute("href"));
+        Assert.Empty(cut.FindAll("[aria-label^='Actions for']"));
     }
 
     [Fact]
@@ -171,8 +171,10 @@ public sealed class JobsPageTests : BunitContext
 
     private static IElement NameLink(IRenderedComponent<Jobs> cut, string job) => cut.FindAll("tbody tr td a").First(a => a.TextContent.Trim() == job);
 
-    private static IElement MenuItem(IRenderedComponent<MudPopoverProvider> menus, string text) =>
-        menus.FindAll(".mud-menu-item").Single(i => i.TextContent.Trim() == text);
+    private static IElement Action(IRenderedComponent<Jobs> cut, string label) => cut.Find($"[aria-label='{label}']");
+
+    /// <summary>Why the role does not allow the action (the tooltip of its greyed-out <c>RoleGate</c>); null when it does.</summary>
+    private static string? Gate(IElement action) => action.Closest(".role-gate")?.GetAttribute("title");
 
     private sealed class FakeApi : HttpMessageHandler
     {
