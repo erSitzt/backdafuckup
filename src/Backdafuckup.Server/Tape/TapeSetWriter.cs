@@ -810,9 +810,10 @@ internal sealed class TapeSetWriter(
         await UnloadAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>The cartridge ended before its reserve (its capacity was less than it said): nothing more goes on it, not even the catalog.</summary>
     private async Task TapeFullAsync(string message, CancellationToken cancellationToken)
     {
-        Log.Warning(message);
+        Log.Warning($"{message} The set's catalog goes on the next tape.");
         await MarkAsync(_tape!.Id, TapeMediumState.Full, cancellationToken).ConfigureAwait(false);
         await UnloadAsync(cancellationToken).ConfigureAwait(false);
     }

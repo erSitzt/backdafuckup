@@ -100,7 +100,8 @@ standalone drive's tape. `encryption.mode` is `software` or `hardware` (drive en
 - **Catalog** (`catalog`), after every run and before every tape change: the set (id, pool, time), its tapes
   (sequence, medium id, name, barcode), every complete file (tape, file number, first block, file id, type, blocks,
   bytes, copy) and every copy (with its manifest and the tapes it needs). The last complete catalog on the set's
-  highest tape describes the whole set.
+  highest tape describes the whole set. A cartridge that ends before its reserve (at its physical end, because it held
+  less than it said) gets none: nothing more fits on it, and the next tape carries the catalog.
 
 No file spans two tapes. Before a restore-point, SQL or catalog file is started, it must fit: the cartridge's remaining
 capacity (from its memory, MAM) minus a reserve. Archives stop at the reserve or at the drive's early warning and go on
