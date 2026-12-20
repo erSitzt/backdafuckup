@@ -79,9 +79,13 @@ public sealed partial class ApiIntegrationTests
             copy.Disk("scsi0:0").Write(5L << 20, written);
             await Until(async () => (await client.GetFromJsonAsync<InstantRecoveryDto>($"/api/instant-recoveries/{started.SessionId}", Ct))!.OverlayBytes >= written.Length);
             Assert.Equal(1, instant.Count);
-            var log = await SessionLogAsync(client, started.SessionId);
-            Assert.Contains(log, l => l.Contains("web01-instant: 2 disk(s) presented on HV01", StringComparison.Ordinal));
-            Assert.Contains(log, l => l.Contains("they take no checkpoints, so they are not backed up until they are migrated", StringComparison.Ordinal));
+            // The session log is written in the background: its lines may come a moment after the state.
+            await Until(async () =>
+            {
+                var lines = await SessionLogAsync(client, started.SessionId);
+                return lines.Any(l => l.Contains("web01-instant: 2 disk(s) presented on HV01", StringComparison.Ordinal))
+                       && lines.Any(l => l.Contains("they take no checkpoints, so they are not backed up until they are migrated", StringComparison.Ordinal));
+            });
 
             // The agent restarts: it serves the overlays on the same port again, the host's initiator logs in again, and the server
             // connects the disks to their sources again as soon as the agent is back; what the VM wrote is still there.
@@ -116,7 +120,7 @@ public sealed partial class ApiIntegrationTests
             Assert.Equal(0, instant.Count);
             Assert.False(Directory.Exists(recovery.RemoteHost), "the instant recovery's folder is left");
             Assert.Equal("Succeeded", (await WaitForSessionAsync(client, started.SessionId)).Session.State);
-            log = await SessionLogAsync(client, started.SessionId);
+            var log = await SessionLogAsync(client, started.SessionId);
             Assert.Contains(log, l => l.Contains($"VM web01-instant now runs from {moved}/Virtual Hard Disks/web01-instant.vhdx", StringComparison.Ordinal));
 
             // Another one is stopped: the VM goes, its overlays with it.
@@ -130,7 +134,7 @@ public sealed partial class ApiIntegrationTests
             host.FailNext["instant-detach"] = new InvalidOperationException("Logging out of the target failed: The parameter is incorrect.");
             (await client.PostAsync($"/api/instant-recoveries/{second.SessionId}/stop", null, Ct)).EnsureSuccessStatusCode();
             await WaitForRecoveryAsync(second.SessionId, InstantRecoveryState.Stopped);
-            Assert.Contains(await SessionLogAsync(client, second.SessionId), l => l.Contains("Stopping is held up", StringComparison.Ordinal) && l.Contains("The parameter is incorrect", StringComparison.Ordinal));
+            await Until(async () => (await SessionLogAsync(client, second.SessionId)).Any(l => l.Contains("Stopping is held up", StringComparison.Ordinal) && l.Contains("The parameter is incorrect", StringComparison.Ordinal)));
             Assert.Throws<InvalidOperationException>(() => host.Vm("web01-try"));
             Assert.Empty(host.Presented);
             Assert.False(Directory.Exists(trying.RemoteHost), "the stopped instant recovery's folder is left");
