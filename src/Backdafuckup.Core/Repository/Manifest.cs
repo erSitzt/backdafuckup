@@ -314,7 +314,8 @@ public sealed record ManifestFileTree
 
     public required long RootLength { get; init; }
 
-    public FileTreeRootMeta Root { get; init; } = new(0755, 0, 0, 0);
+    /// <summary>The root folder's permissions, owner and time; 0755 owned by root for trees written before they were kept.</summary>
+    public FileTreeRootMeta Root { get; init; } = new(0b111_101_101, 0, 0, 0); // 0755
 
     public FileTreeStats Stats { get; init => field = value ?? new(); } = new();
 

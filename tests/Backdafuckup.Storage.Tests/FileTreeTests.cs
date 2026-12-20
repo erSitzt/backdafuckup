@@ -29,6 +29,15 @@ public sealed class FileTreeTests : IDisposable
     }
 
     [Fact]
+    public void A_tree_written_before_the_root_folder_was_kept_has_a_root_of_0755_owned_by_root()
+    {
+        var json = """{"key":"c","name":"C:","index":{"file":"tree-c.idx","sha256":"00","chunkCount":0},"rootLength":0}""";
+        var tree = JsonSerializer.Deserialize<ManifestFileTree>(json, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+
+        Assert.Equal(new FileTreeRootMeta(0x1ED, 0, 0, 0), tree.Root);
+    }
+
+    [Fact]
     public async Task A_tree_is_stored_and_read_back_exactly_with_names_metadata_links_and_sparse_content()
     {
         await using var repo = await LocalDirectoryRepository.CreateAsync(_root, Ct, ChunkSize, 3, _time);
@@ -170,7 +179,7 @@ public sealed class FileTreeTests : IDisposable
             trees.Add(new ManifestFileTree
             {
                 Key = "data-redis-0", Name = "data-redis-0", Index = await writer.WriteFileTreeIndexAsync("data-redis-0", index, Ct), RootLength = root.Length,
-                Root = new FileTreeRootMeta(0755, 0, 999, 0),
+                Root = new FileTreeRootMeta(0b111_101_101, 0, 999, 0), // 0755
             });
         }
 
