@@ -2,13 +2,14 @@
 audience: [administrator]
 group: administration
 order: 10
-translated-from: 609d532f7bca
+translated-from: 0961c93ce55b
 ---
 # Repositories
 
 Ein [Repository](glossary.md#repository) ist der Ort, an dem backdafuckup Backups speichert: dedupliziert, komprimiert,
 und jeder [Restore-Point](glossary.md#restore-point) ist für sich vollständig. Backup-Jobs schreiben in ein Repository;
-Copy-Jobs und Tape-Jobs kopieren daraus; jeder Restore liest daraus.
+Copy-Jobs und Tape-Jobs kopieren daraus; jeder Restore liest daraus. Wie die Daten dort abgelegt sind, erklärt
+[Wie Backups gespeichert werden](how-backups-are-stored.md).
 
 Dieses Kapitel ist für Administratoren. Sie brauchen:
 - die Rolle Administrator, um Repositories anzulegen, zu ändern und zu entfernen (Operatoren können Restore-Points

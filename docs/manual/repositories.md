@@ -7,7 +7,8 @@ order: 10
 
 A [repository](glossary.md#repository) is where backdafuckup stores backups: deduplicated, compressed, and every
 [restore point](glossary.md#restore-point) complete on its own. Backup jobs write into a repository; copy jobs and tape
-jobs copy from it; every restore reads from it.
+jobs copy from it; every restore reads from it. How the data is kept there is explained in
+[How backups are stored](how-backups-are-stored.md).
 
 This chapter is for administrators. You need:
 - the Administrator role to add, change and remove repositories (operators can import restore points that are missing
