@@ -11,6 +11,7 @@ What is backed up, where to and when. SQL Server backups, copy jobs and tape job
   without the Administrator role the gear button, **Settings**) opens them at any time.
 - **Last result** and **Last run** show how the latest run went. The eye button of a running job opens its session.
 - With a role on object groups, you see the jobs that back up the VMs and computers of your groups.
+- On a narrow screen (a phone), the fast-forward, pause and bin buttons are in the job's menu (**⋮**).
 
 ## Operator
 - The play button runs a job now, as an incremental backup. The fast-forward button (**Run an active full**) reads every

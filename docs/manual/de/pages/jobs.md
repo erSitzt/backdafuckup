@@ -1,7 +1,7 @@
 ---
 routes: [/jobs]
 manual: backup-jobs
-translated-from: ad5795eaba58
+translated-from: 5b53f2d7cbcd
 ---
 # Backup Jobs
 
@@ -14,6 +14,7 @@ Was gesichert wird, wohin und wann. SQL-Server-Backups, Copy-Jobs und Tape-Jobs 
 - **Last result** und **Last run** zeigen, wie der letzte Lauf ausging. Der Augen-Knopf eines laufenden Jobs öffnet
   seine Session.
 - Mit einer Rolle auf Objektgruppen sehen Sie die Jobs, die die VMs und Computer Ihrer Gruppen sichern.
+- Auf einem schmalen Bildschirm (Handy) stehen Vorspul-, Pause- und Papierkorb-Knopf im Menü des Jobs (**⋮**).
 
 ## Operator {#operator}
 - Der Play-Knopf startet einen Job sofort, als inkrementelles Backup. Der Vorspul-Knopf (**Run an active full**) liest

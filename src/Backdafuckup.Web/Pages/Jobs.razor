@@ -21,7 +21,7 @@ else
     <div class="cq">
     <MudTable Items="_jobs" Hover="true" Dense="true" Elevation="1" Breakpoint="Breakpoint.None">
         <HeaderContent>
-            <MudTh>Name</MudTh><MudTh Class="c-760">Backs up</MudTh><MudTh Class="c-950">Repository</MudTh><MudTh Class="c-560">Schedule</MudTh><MudTh>Last result</MudTh><MudTh Class="c-760">Last run</MudTh><MudTh Class="c-560">Next run</MudTh><MudTh></MudTh>
+            <MudTh>Name</MudTh><MudTh Class="c-760">Backs up</MudTh><MudTh Class="c-1100">Repository</MudTh><MudTh Class="c-560">Schedule</MudTh><MudTh>Last result</MudTh><MudTh Class="c-760">Last run</MudTh><MudTh Class="c-560">Next run</MudTh><MudTh></MudTh>
         </HeaderContent>
         <RowTemplate>
             <MudTd>
@@ -33,7 +33,7 @@ else
                 <span class="cell-sub n-560">@Describe(context.Schedule) · next @Fmt.Time(context.NextRunUtc)@(SqlLine(context) is { } sql ? $" · {sql}" : "")</span>
             </MudTd>
             <MudTd Class="c-760">@BacksUp(context)@if (!IsComputers(context)) {<span class="cell-sub">@(IsCluster(context) ? "cluster" : _vcenters.Contains(context.ConnectionId) ? "vCenter" : _hyperV.Contains(context.ConnectionId) ? "Hyper-V" : "pool") @context.ConnectionName</span>}@if (context.HiddenObjects > 0) {<span class="cell-sub" title="The job backs up VMs of other teams too, which your roles on object groups do not show.">and @context.HiddenObjects more of other teams</span>}</MudTd>
-            <MudTd Class="c-950 nowrap">@context.RepositoryName</MudTd>
+            <MudTd Class="c-1100 nowrap">@context.RepositoryName</MudTd>
             <MudTd Class="c-560 nowrap">
                 @Describe(context.Schedule)
                 @if (context.SqlBackup is { Enabled: true } sqlSettings)
@@ -63,24 +63,35 @@ else
                 <div class="d-flex align-center justify-end">
                 @if (context.IsRunning)
                 {
-                    <MudTooltip Text="Open running session"><MudIconButton Icon="@Icons.Material.Filled.Visibility" OnClick="@(() => OpenRunningAsync(context))" aria-label="Open running session" /></MudTooltip>
+                    <MudTooltip Text="Open running session"><MudIconButton Icon="@Icons.Material.Filled.Visibility" Size="Size.Small" OnClick="@(() => OpenRunningAsync(context))" aria-label="Open running session" /></MudTooltip>
                 }
                 else
                 {
                     <RoleGate Min="@UserRoles.Operator" Allow="@CanOperate(context)" Title="@OperateNeeds(context)">
-                        <MudTooltip Text="Run now (incremental)"><MudIconButton Icon="@Icons.Material.Filled.PlayArrow" Color="Color.Primary" OnClick="@(() => RunAsync(context, false))" aria-label="@($"Run {context.Name} now")" /></MudTooltip>
+                        <MudTooltip Text="Run now (incremental)"><MudIconButton Icon="@Icons.Material.Filled.PlayArrow" Size="Size.Small" Color="Color.Primary" OnClick="@(() => RunAsync(context, false))" aria-label="@($"Run {context.Name} now")" /></MudTooltip>
                     </RoleGate>
                 }
-                <RoleGate Min="@UserRoles.Operator" Allow="@CanOperate(context)" Title="@OperateNeeds(context)">
-                    <MudTooltip Text="@(context.IsRunning ? "Runs already" : "Run an active full")"><MudIconButton Icon="@Icons.Material.Filled.FastForward" Disabled="@context.IsRunning" OnClick="@(() => RunAsync(context, true))" aria-label="@($"Run an active full of {context.Name}")" /></MudTooltip>
-                </RoleGate>
-                <MudTooltip Text="@SettingsText"><MudIconButton Icon="@SettingsIcon" Href="@($"/jobs/{context.Id}")" aria-label="@SettingsLabel(context.Name)" /></MudTooltip>
-                <RoleGate Min="@UserRoles.Operator" Allow="@CanOperate(context)" Title="@OperateNeeds(context)">
-                    <MudTooltip Text="@(context.Enabled ? "Disable" : "Enable")"><MudIconButton Icon="@(context.Enabled ? Icons.Material.Filled.PauseCircle : Icons.Material.Filled.PlayCircle)" OnClick="@(() => ToggleAsync(context))" aria-label="@($"{(context.Enabled ? "Disable" : "Enable")} {context.Name}")" /></MudTooltip>
-                </RoleGate>
-                <RoleGate Min="@UserRoles.Administrator">
-                    <MudTooltip Text="@(context.IsRunning ? "Runs: delete it once it is done" : "Delete")"><MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" Disabled="@context.IsRunning" OnClick="@(() => DeleteAsync(context))" aria-label="@($"Delete {context.Name}")" /></MudTooltip>
-                </RoleGate>
+                @* Every action is a button of its own; only where the table is narrow (a phone) do the rarer ones go into a menu. *@
+                <span class="c-560">
+                    <RoleGate Min="@UserRoles.Operator" Allow="@CanOperate(context)" Title="@OperateNeeds(context)">
+                        <MudTooltip Text="@(context.IsRunning ? "Runs already" : "Run an active full")"><MudIconButton Icon="@Icons.Material.Filled.FastForward" Size="Size.Small" Disabled="@context.IsRunning" OnClick="@(() => RunAsync(context, true))" aria-label="@($"Run an active full of {context.Name}")" /></MudTooltip>
+                    </RoleGate>
+                </span>
+                <MudTooltip Text="@SettingsText"><MudIconButton Icon="@SettingsIcon" Size="Size.Small" Href="@($"/jobs/{context.Id}")" aria-label="@SettingsLabel(context.Name)" /></MudTooltip>
+                <span class="c-560">
+                    <RoleGate Min="@UserRoles.Operator" Allow="@CanOperate(context)" Title="@OperateNeeds(context)">
+                        <MudTooltip Text="@(context.Enabled ? "Disable" : "Enable")"><MudIconButton Icon="@(context.Enabled ? Icons.Material.Filled.PauseCircle : Icons.Material.Filled.PlayCircle)" Size="Size.Small" OnClick="@(() => ToggleAsync(context))" aria-label="@($"{(context.Enabled ? "Disable" : "Enable")} {context.Name}")" /></MudTooltip>
+                    </RoleGate>
+                    <RoleGate Min="@UserRoles.Administrator">
+                        <MudTooltip Text="@(context.IsRunning ? "Runs: delete it once it is done" : "Delete")"><MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" Disabled="@context.IsRunning" OnClick="@(() => DeleteAsync(context))" aria-label="@($"Delete {context.Name}")" /></MudTooltip>
+                    </RoleGate>
+                </span>
+                <MudMenu Class="n-560" Icon="@Icons.Material.Filled.MoreVert" Size="Size.Small" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Dense="true" AriaLabel="@($"More actions for {context.Name}")">
+                    <MudMenuItem title="@OperateNeeds(context)" Icon="@Icons.Material.Filled.FastForward" Disabled="@(context.IsRunning || !CanOperate(context))" OnClick="@(() => RunAsync(context, true))">Run an active full</MudMenuItem>
+                    <MudMenuItem title="@OperateNeeds(context)" Icon="@(context.Enabled ? Icons.Material.Filled.PauseCircle : Icons.Material.Filled.PlayCircle)" Disabled="!CanOperate(context)" OnClick="@(() => ToggleAsync(context))">@(context.Enabled ? "Disable" : "Enable")</MudMenuItem>
+                    <MudDivider />
+                    <MudMenuItem title="@Auth.Needs(UserRoles.Administrator)" Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" Disabled="@(context.IsRunning || !Auth.Can(UserRoles.Administrator))" OnClick="@(() => DeleteAsync(context))">Delete</MudMenuItem>
+                </MudMenu>
                 </div>
             </MudTd>
         </RowTemplate>
@@ -180,9 +191,9 @@ else
                     <MudTd Style="white-space:nowrap; text-align:right">
                         <div class="d-flex align-center justify-end">
                         <RoleGate Min="@UserRoles.Operator">
-                            <MudTooltip Text="@(context.IsRunning ? "Runs already" : "Run now")"><MudIconButton Icon="@Icons.Material.Filled.PlayArrow" Color="Color.Primary" Disabled="@context.IsRunning" OnClick="@(() => RunCopyAsync(context))" aria-label="@($"Run {context.Name} now")" /></MudTooltip>
+                            <MudTooltip Text="@(context.IsRunning ? "Runs already" : "Run now")"><MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.PlayArrow" Color="Color.Primary" Disabled="@context.IsRunning" OnClick="@(() => RunCopyAsync(context))" aria-label="@($"Run {context.Name} now")" /></MudTooltip>
                         </RoleGate>
-                        <MudTooltip Text="@SettingsText"><MudIconButton Icon="@SettingsIcon" Href="@($"/copy-jobs/{context.Id}")" aria-label="@SettingsLabel(context.Name)" /></MudTooltip>
+                        <MudTooltip Text="@SettingsText"><MudIconButton Size="Size.Small" Icon="@SettingsIcon" Href="@($"/copy-jobs/{context.Id}")" aria-label="@SettingsLabel(context.Name)" /></MudTooltip>
                         </div>
                     </MudTd>
                 </RowTemplate>
@@ -217,7 +228,7 @@ else
                 <MudTd Class="c-560 nowrap">@Fmt.Time(context.NextRunUtc)</MudTd>
                 <MudTd Style="white-space:nowrap; text-align:right">
                     <RoleGate Min="@UserRoles.Operator">
-                        <MudTooltip Text="Run now"><MudIconButton Icon="@Icons.Material.Filled.PlayArrow" Color="Color.Primary" OnClick="@(() => RunTapeAsync(context))" aria-label="@($"Run {context.Name} now")" /></MudTooltip>
+                        <MudTooltip Text="Run now"><MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.PlayArrow" Color="Color.Primary" OnClick="@(() => RunTapeAsync(context))" aria-label="@($"Run {context.Name} now")" /></MudTooltip>
                     </RoleGate>
                 </MudTd>
             </RowTemplate>

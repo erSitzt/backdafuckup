@@ -63,9 +63,12 @@ public sealed class JobsPageTests : BunitContext
         Assert.Contains("1 VM", mixed.TextContent, StringComparison.Ordinal);
         Assert.Contains("and 3 more of other teams", mixed.TextContent, StringComparison.Ordinal);
 
-        // Every action is a button of its own, no menu: those the role does not allow are greyed out and say why, and
-        // the settings can be read instead of edited.
-        Assert.Empty(cut.FindAll("[aria-label^='Actions for']"));
+        // Every action is a button of its own: those the role does not allow are greyed out and say why, and the settings
+        // can be read instead of edited. Only a narrow table (a phone) puts the rarer ones into a menu instead.
+        var phoneMenus = cut.FindAll("[aria-label^='More actions for']");
+        Assert.Equal(3, phoneMenus.Count);
+        Assert.All(phoneMenus, menu => Assert.NotNull(menu.Closest(".n-560")));
+        Assert.NotNull(Action(cut, "Run an active full of shared nightly").Closest(".c-560"));
         Assert.Equal(OperateText, Gate(Action(cut, "Run an active full of shared nightly")));
         Assert.Equal(OperateText, Gate(Action(cut, "Disable shared nightly")));
         Assert.Contains("Administrator", Gate(Action(cut, "Delete shared nightly")), StringComparison.Ordinal);
@@ -141,6 +144,7 @@ public sealed class JobsPageTests : BunitContext
         Assert.Equal($"/jobs/{OwnJob}", Action(cut, "Edit dev nightly").GetAttribute("href"));
         Assert.Equal($"/copy-jobs/{copyJob}", Action(cut, "Edit Offsite").GetAttribute("href"));
         Assert.Empty(cut.FindAll("[aria-label^='Actions for']"));
+        Assert.Empty(cut.FindAll("[aria-label='More actions for Offsite']"));
     }
 
     [Fact]
