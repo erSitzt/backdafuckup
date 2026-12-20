@@ -602,6 +602,8 @@ public sealed partial class LocalDirectoryRepository
                         return new ChunkPutResult(ChunkPutOutcome.Deduplicated, 0);
                     }
 
+                    // Not written through: the manifest's rename at commit is (AtomicFile.Move), and the file system's
+                    // journal is written in order, so this rename is on disk before the commit is (syncfs on Linux).
                     File.Move(temp, path);
                     return new ChunkPutResult(ChunkPutOutcome.Stored, length, compressTicks);
                 }

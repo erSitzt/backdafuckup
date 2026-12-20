@@ -405,7 +405,9 @@ public sealed partial class LocalDirectoryRepository : IBackupRepository
         var manifest = Path.Combine(directory, ManifestFileName);
         if (File.Exists(manifest))
         {
-            File.Move(manifest, Path.Combine(directory, DeletedManifestFileName), overwrite: true);
+            // Durable before garbage collection may remove the chunks: a rename lost in a crash would bring the restore
+            // point back without its data (Windows has no directory fsync, so the rename itself writes through).
+            AtomicFile.Move(manifest, Path.Combine(directory, DeletedManifestFileName), overwrite: true);
             AtomicFile.SyncDirectory(directory);
         }
 

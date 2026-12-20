@@ -676,7 +676,7 @@ manifest, and garbage collection removes chunks that nothing refers to.
 ### Deleting
 
 A restore point or SQL Server backup is deleted by renaming `manifest.json` to `manifest.deleted` (from that moment it
-no longer exists), syncing the directory, and deleting the directory. Its chunks stay until a garbage collection finds
+no longer exists; on Windows with write-through), syncing the directory, and deleting the directory. Its chunks stay until a garbage collection finds
 them unreferenced.
 
 ### Recovery when a repository opens
