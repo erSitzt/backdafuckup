@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Diagnostics.Metrics;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using Scalar.AspNetCore;
@@ -139,10 +140,14 @@ try
     var metricsEnabled = builder.Configuration.GetValue("Metrics:Enabled", true);
     if (metricsEnabled)
     {
+        // The server's meter only from its own meter factory: another server in the same process (as in the tests) has
+        // instruments of the same names, which would otherwise show up here and, when it stops, end this server's.
+        builder.Services.AddMetrics(rules => rules.EnableMetrics(BackupMetrics.MeterName, scopes: MeterScope.Local));
         builder.Services.AddOpenTelemetry()
             .ConfigureResource(resource => resource.AddService("backdafuckup", serviceVersion: ProductInfo.Current.Version, autoGenerateServiceInstanceId: false))
             .WithMetrics(metrics => metrics
-            .AddMeter(BackupMetrics.MeterName, "System.Runtime", "Microsoft.AspNetCore.Hosting", "Microsoft.AspNetCore.Server.Kestrel", "System.Net.Http", "Npgsql")
+            .AddMeter(Backdafuckup.InstantRecovery.InstantRecoveryTelemetry.MeterName, Backdafuckup.Kubernetes.KubernetesMetrics.MeterName,
+                "System.Runtime", "Microsoft.AspNetCore.Hosting", "Microsoft.AspNetCore.Server.Kestrel", "System.Net.Http", "Npgsql")
             .AddPrometheusExporter());
     }
 

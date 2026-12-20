@@ -3,12 +3,18 @@ using System.Diagnostics.Metrics;
 namespace Backdafuckup.Kubernetes;
 
 /// <summary>
-/// Metrics of backups and restores of namespaces, on the server's meter (<c>Backdafuckup</c>, exported at /metrics).
-/// The label <c>cluster</c> is the cluster's name in messages (its address, or its connection's name behind an agent).
+/// Metrics of backups and restores of namespaces, exported at /metrics. The label <c>cluster</c> is the cluster's name
+/// in messages (its address, or its connection's name behind an agent).
 /// </summary>
-internal static class KubernetesMetrics
+public static class KubernetesMetrics
 {
-    private static readonly Meter Meter = new("Backdafuckup");
+    /// <summary>
+    /// The meter's name. It is not the server's own meter name: that one the server reads only from its own meter
+    /// factory, while this meter is one for the whole process.
+    /// </summary>
+    public const string MeterName = "Backdafuckup.Kubernetes";
+
+    private static readonly Meter Meter = new(MeterName);
 
     /// <summary>Snapshots are taken in seconds; copies of whole volumes take up to hours.</summary>
     private static readonly double[] Buckets = [1, 2, 5, 10, 20, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 14400];
@@ -25,16 +31,16 @@ internal static class KubernetesMetrics
     private static readonly Counter<long> Hooks = Meter.CreateCounter<long>(
         "bdfu_k8s_hooks_total", description: "Backup hooks run in pods, by cluster, phase (pre, post) and result (ok, failed, timeout).");
 
-    public static void RecordSnapshotReady(string cluster, string driver, TimeSpan duration) =>
+    internal static void RecordSnapshotReady(string cluster, string driver, TimeSpan duration) =>
         SnapshotReady.Record(duration.TotalSeconds, Tag("cluster", cluster), Tag("driver", driver));
 
-    public static void RecordSnapshotLifetime(string cluster, string driver, TimeSpan lifetime) =>
+    internal static void RecordSnapshotLifetime(string cluster, string driver, TimeSpan lifetime) =>
         SnapshotLifetime.Record(lifetime.TotalSeconds, Tag("cluster", cluster), Tag("driver", driver));
 
-    public static void RecordMoverStart(string cluster, string mode, TimeSpan duration) =>
+    internal static void RecordMoverStart(string cluster, string mode, TimeSpan duration) =>
         MoverStart.Record(duration.TotalSeconds, Tag("cluster", cluster), Tag("mode", mode));
 
-    public static void RecordHook(string cluster, string phase, string result) =>
+    internal static void RecordHook(string cluster, string phase, string result) =>
         Hooks.Add(1, Tag("cluster", cluster), Tag("phase", phase), Tag("result", result));
 
     private static Histogram<double> Seconds(string name, string description) =>

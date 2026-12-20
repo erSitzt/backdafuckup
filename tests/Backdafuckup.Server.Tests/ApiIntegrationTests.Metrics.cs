@@ -1,8 +1,13 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Diagnostics.Metrics;
 using Backdafuckup.Contracts;
+using Backdafuckup.Server.Data;
+using Backdafuckup.Server.Engine;
+using Backdafuckup.Server.Telemetry;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Backdafuckup.Server.Tests;
 
@@ -54,6 +59,30 @@ public sealed partial class ApiIntegrationTests
             var client = _factory!.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, BaseAddress = new Uri("https://localhost") });
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
             return client;
+        }
+    }
+
+    [Fact]
+    public async Task Metrics_are_the_servers_own_and_stay_when_another_server_in_the_process_stops()
+    {
+        // Two servers in one process (as in the tests) have meters of the same name, each from its own meter factory.
+        var console = await SignedInClientAsync();
+        _factory!.Services.GetRequiredService<BackupMetrics>().RecordVmBackup("own-job", SessionState.Succeeded);
+        var other = new ServiceCollection().AddMetrics().BuildServiceProvider();
+        new BackupMetrics(other.GetRequiredService<IMeterFactory>(), new RunningSessions()).RecordVmBackup("other-job", SessionState.Succeeded);
+
+        // The other server's measurements are not this server's.
+        var text = await console.GetStringAsync("/metrics", Ct);
+        Assert.Contains("backup_job=\"own-job\"", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("backup_job=\"other-job\"", text, StringComparison.Ordinal);
+
+        // When the other one stops, its meters end: this server's instruments of the same names keep being served.
+        // The exporter answers from its cache for a moment: several scrapes, as Prometheus would make them.
+        await other.DisposeAsync();
+        for (var i = 0; i < 5; i++)
+        {
+            await Task.Delay(400, Ct);
+            Assert.Contains("backup_job=\"own-job\"", await console.GetStringAsync("/metrics", Ct), StringComparison.Ordinal);
         }
     }
 }
