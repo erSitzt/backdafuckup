@@ -65,7 +65,7 @@ public sealed partial class ApiIntegrationTests
         var log = (await client.GetFromJsonAsync<List<LogEntryDto>>($"/api/sessions/{restore.SessionId}/log", Ct))!.Select(l => l.Message).ToList();
         Assert.True(session.Session.State == "Succeeded", string.Join("\n", log));
         Assert.Contains("3 of 3 object(s) restored into DC1", session.Session.Summary, StringComparison.Ordinal);
-        Assert.Contains(log, m => m.StartsWith("Restoring 1 DNS zone(s) of dc4", StringComparison.Ordinal));
+        Assert.Contains(log, m => m.StartsWith("Restoring 1 DNS zone(s) of dc4", StringComparison.Ordinal) && !m.Contains("password", StringComparison.Ordinal));
         Assert.Contains(log, m => m.StartsWith($"modify DC=multi,{DnsZoneDn}: add A 192.0.2.22 (TTL 3600, static); remove A 192.0.2.23", StringComparison.Ordinal));
         Assert.Contains(log, m => m.StartsWith("reload zone.example", StringComparison.Ordinal));
         Assert.Equal(["zone.example"], env.Reloaded);

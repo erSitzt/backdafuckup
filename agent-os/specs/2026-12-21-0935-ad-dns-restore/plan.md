@@ -164,7 +164,7 @@ Supervisor and guest clusters.
    - restore opens the plan with the choices;
    - ReadOnly sees no restore.
 8. **Manual en + de, lab runbook checks** (H16–H20), roadmap (done 2026-12-21).
-9. **Wrap-up:**
+9. **Wrap-up** (live checks H16–H19 passed 2026-12-21, see shape.md):
    - full suite, forbidden-word scan, commit, push to main, CI incl. Windows, deploy when idle;
    - live checks H16+ in bdfu-lab through the deployed test instance (lab test zone only);
    - memory and roadmap marked done.

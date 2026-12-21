@@ -431,7 +431,8 @@ public sealed class AdExplores(
         log.Info($"Restoring {What(request)} of {point.VmName} from the restore point of {point.CreatedUtc.ToLocalTime():g} into {LiveDomain(explore)} " +
             $"on {explore.Host}, started by {user}, written as {explore.Account.UserName}." +
             (request.Recreate ? " Objects that are gone are re-created with a new SID." : string.Empty) +
-            (string.IsNullOrEmpty(request.NewPassword) ? " Accounts without a password stay disabled." : " Accounts without a password get the password entered for the restore."));
+            (request.Objects.Count == 0 ? string.Empty
+                : string.IsNullOrEmpty(request.NewPassword) ? " Accounts without a password stay disabled." : " Accounts without a password get the password entered for the restore."));
         SessionState state;
         string summary;
         try

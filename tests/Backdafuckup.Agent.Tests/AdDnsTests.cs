@@ -120,6 +120,11 @@ public sealed class AdDnsTests : IDisposable
         Assert.Equal("192.0.2.1, 192.0.2.2", DnsPropertyValue.Parse(DnsPropertyValue.Build(0x81, [2, 0, 0, 0, 192, 0, 2, 1, 192, 0, 2, 2])).Text);
         Assert.Equal("(empty)", DnsPropertyValue.Parse(DnsPropertyValue.Build(0x92, [])).Text);
         Assert.Equal("Property 0x123", DnsPropertyValue.Parse(DnsPropertyValue.Build(0x123, [1])).Name);
+
+        // Times: the secure time in seconds since 1601, the scavenging time in hours since 1601 (as read on a lab DC).
+        var secure = (ulong)(new DateTime(2026, 12, 21, 9, 55, 0, DateTimeKind.Utc) - new DateTime(1601, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+        Assert.Equal("Secure time: 2026-12-21 09:55 UTC", Describe(DnsPropertyValue.Build(0x08, BitConverter.GetBytes(secure))));
+        Assert.Equal("Can be scavenged after: 2026-12-28 09:00 UTC", Describe(Setting(0x12, DnsRecordValue.Hours(new DateTime(2026, 12, 28, 9, 0, 0, DateTimeKind.Utc)))));
         Assert.Throws<FormatException>(() => DnsPropertyValue.Parse([1, 0, 0, 0]));
     }
 
@@ -590,7 +595,7 @@ public sealed class AdDnsTests : IDisposable
         Assert.Empty(_live.Writes);
         var restore = await Job(new AdJobRequest { Kind = AdJobKinds.Restore, Dns = [Names()] });
         Assert.All(restore.Restore!, i => Assert.Equal(AdRestoreOutcomes.Done, i.Outcome));
-        Assert.Contains(restore.Log, l => l.Contains("1 DNS zone(s) into dc1.corp.example:389 as CORP\\admin", StringComparison.Ordinal));
+        Assert.Contains(restore.Log, l => l.StartsWith("Restoring 1 DNS zone(s) into dc1.corp.example:389 as CORP\\admin", StringComparison.Ordinal));
     }
 
     private AdDns Dns() => new(_backup, _live, recycleBin: true);
@@ -643,6 +648,12 @@ public sealed class AdDnsTests : IDisposable
 
     private static byte[] Soa(uint serial) =>
         Record(6, [.. Be(serial), .. Be(900), .. Be(600), .. Be(86400), .. Be(3600), .. Name("dc1.corp.example"), .. Name("hostmaster.corp.example")]);
+
+    private static string Describe(byte[] setting)
+    {
+        var property = DnsPropertyValue.Parse(setting);
+        return property.Name + ": " + property.Text;
+    }
 
     private static byte[] Be(uint value) => [(byte)(value >> 24), (byte)(value >> 16), (byte)(value >> 8), (byte)value];
 

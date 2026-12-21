@@ -278,7 +278,7 @@ public static class DnsText
         [0x08] = "Secure time",
         [0x10] = "No-refresh interval",
         [0x11] = "Scavenging servers",
-        [0x12] = "Aging enabled since",
+        [0x12] = "Can be scavenged after",
         [0x20] = "Refresh interval",
         [0x40] = "Aging",
         [0x80] = "Deleted from host",
@@ -351,8 +351,9 @@ public static class DnsText
                 var since = DnsRecordValue.LittleEndian(data, 0);
                 return since == 0 ? "not set" : new DateTime(1601, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddHours(since).ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
             case 0x08 when data.Length >= 8:
-                var ticks = BitConverter.ToInt64(data, 0);
-                return ticks == 0 ? "not set" : DateTime.FromFileTimeUtc(ticks).ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
+                // Seconds since 1601 (not a FILETIME).
+                var seconds = BitConverter.ToUInt64(data, 0);
+                return seconds == 0 ? "not set" : new DateTime(1601, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(seconds).ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
             case 0x80:
                 return Encoding.Unicode.GetString(data).TrimEnd('\0');
             case 0x11:

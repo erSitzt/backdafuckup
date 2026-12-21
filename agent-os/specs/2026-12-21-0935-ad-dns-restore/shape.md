@@ -59,6 +59,8 @@ security descriptors, the configuration partition, authoritative restore, cross-
   and data only.
   - Seen on a zone: 0x01 type, 0x02 allow update, 0x08 secure time, 0x10 no-refresh, 0x20 refresh, 0x40 aging state,
     0x12 aging enabled time, 0x90 and 0x92 (empty).
+  - 0x08 (secure time) holds seconds since 1601, not a FILETIME. 0x12 is the time after which the zone can be
+    scavenged, in hours since 1601: the time aging was turned on plus the refresh interval.
 - **Deleting one of a name's records:** the value goes, and the remaining ones get the new serial.
 - **Deleting a name's last record:**
   - `dNSTombstoned` becomes TRUE, and one type-0 record holds the deletion time (FILETIME) with TTL 0.
@@ -90,6 +92,24 @@ security descriptors, the configuration partition, authoritative restore, cross-
   writes them back from the backup. The DNS server loads a restored zone at its next poll; the console says so.
 - Root hints (`RootDNSServers`) are listed but marked as root hints. They are restorable like a zone.
 - The test zone `bdfu-dns-spike.test` stays in the lab for the live checks: it is restored and loaded again, serial 13.
+
+## Live test (task 9, 2026-12-21, through the deployed test instance, runbook H16–H19)
+
+- **Setup:** a VSS backup of `bdfu-lab-dc1` with the test zone as a baseline, then changes through the DNS tools. The
+  explore was opened on dc1.
+- **H16:** the zones are listed under Domain, Forest and Legacy, the root hints marked, and the test zone *changed*.
+- **H17 and H18:**
+  - host1 was set back to its old address, with the live-only address removed. pc01 (tombstoned by the DNS server)
+    came back. multi kept its live-only record. Dynamic updates and aging were set as in the backup.
+  - The DNS server answered at once: the SOA query on loopback gave its serial (19 → 20), and
+    `dnscmd /zoneupdatefromds` loaded the change.
+  - pc01's timestamp is the hour of the restore.
+- **H19:** the zone was deleted with `Remove-DnsServerZone`. The zone and its 11 names were reanimated with their
+  objectGUIDs, with SOA serial 21 (the last live one was 20). The DNS server loaded the zone by itself after 142 s, and
+  every name answered as in the backup.
+- **Fixed after the test:** the texts of settings 0x08 and 0x12 (see above). A DNS-only restore no longer logs
+  "0 object(s)" or the password note.
+- **Not run live:** H20 (a DC without the zone's partition, and a stopped DNS server). The agent tests cover both.
 
 ## Standards Applied
 
