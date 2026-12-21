@@ -41,7 +41,7 @@ public sealed class AdDns
         var zones = new List<ZoneMatch>();
         foreach (var (context, container, partition) in Containers(_backup))
         {
-            zones.AddRange(SearchAll(_backup, container, "(objectClass=dnsZone)", AdScope.OneLevel, ZoneAttributes).Select(z => Classify(z, context, partition)));
+            zones.AddRange(_backup.SearchAll(container, "(objectClass=dnsZone)", AdScope.OneLevel, ZoneAttributes).Select(z => Classify(z, context, partition)));
         }
 
         var liveZones = zones.Any(NotLive) ? LiveZones() : new List<(string Name, string Dn)>();
@@ -95,7 +95,7 @@ public sealed class AdDns
     {
         foreach (var (context, container, partition) in Containers(_backup))
         {
-            var record = SearchAll(_backup, container, "(&(objectClass=dnsZone)" + AdText.GuidFilter(guid) + ")", AdScope.OneLevel, ZoneAttributes).FirstOrDefault();
+            var record = _backup.SearchAll(container, "(&(objectClass=dnsZone)" + AdText.GuidFilter(guid) + ")", AdScope.OneLevel, ZoneAttributes).FirstOrDefault();
             if (record is not null)
             {
                 var zone = Classify(record, context, partition);
@@ -113,7 +113,7 @@ public sealed class AdDns
 
     /// <summary>Every name of a zone in the backup that has records.</summary>
     internal List<AdRecord> AllNames(ZoneMatch zone) =>
-        SearchAll(_backup, zone.Backup.Dn, "(objectClass=dnsNode)", AdScope.OneLevel, NodeAttributes).Where(r => Records(r).Count > 0).ToList();
+        _backup.SearchAll(zone.Backup.Dn, "(objectClass=dnsNode)", AdScope.OneLevel, NodeAttributes).Where(r => Records(r).Count > 0).ToList();
 
     /// <summary>Names of the backup (by their name) with their live counterparts.</summary>
     internal List<NameMatch> FindNames(ZoneMatch zone, IReadOnlyCollection<string> names)
@@ -122,7 +122,7 @@ public sealed class AdDns
         foreach (var batch in names.Select((n, i) => (n, i)).GroupBy(x => x.i / LookupBatch, x => x.n))
         {
             var filter = "(&(objectClass=dnsNode)(|" + string.Concat(batch.Select(n => "(name=" + AdText.Escape(n) + ")")) + "))";
-            found.AddRange(SearchAll(_backup, zone.Backup.Dn, filter, AdScope.OneLevel, NodeAttributes));
+            found.AddRange(_backup.SearchAll(zone.Backup.Dn, filter, AdScope.OneLevel, NodeAttributes));
         }
 
         return MatchNames(zone, found);
@@ -138,7 +138,7 @@ public sealed class AdDns
             foreach (var batch in backupNodes.Select((r, i) => (r, i)).GroupBy(x => x.i / LookupBatch, x => x.r))
             {
                 var filter = "(&(objectClass=dnsNode)(|" + string.Concat(batch.Select(r => "(name=" + AdText.Escape(AdText.RdnValue(r.Dn)) + ")")) + "))";
-                foreach (var record in SearchAll(_live, liveZone.Dn, filter, AdScope.OneLevel, NodeAttributes))
+                foreach (var record in _live.SearchAll(liveZone.Dn, filter, AdScope.OneLevel, NodeAttributes))
                 {
                     byName[AdText.RdnValue(record.Dn)] = record;
                 }
@@ -159,7 +159,7 @@ public sealed class AdDns
             foreach (var batch in rest.Select((r, i) => (r, i)).GroupBy(x => x.i / LookupBatch, x => x.r))
             {
                 var filter = "(|" + string.Concat(batch.Select(r => AdText.GuidFilter(r.Guid!.Value))) + ")";
-                foreach (var record in SearchAll(_live, zone.Info.NamingContext, filter, AdScope.Subtree, NodeAttributes, showDeleted: true))
+                foreach (var record in _live.SearchAll(zone.Info.NamingContext, filter, AdScope.Subtree, NodeAttributes, showDeleted: true))
                 {
                     if (record.Guid is { } guid)
                     {
@@ -209,7 +209,7 @@ public sealed class AdDns
         }
 
         var live = Base(_live, backup.Dn, ZoneAttributes)
-            ?? SearchAll(_live, context, "(&(objectClass=dnsZone)" + AdText.GuidFilter(info.Guid) + ")", AdScope.Subtree, ZoneAttributes, showDeleted: true).FirstOrDefault();
+            ?? _live.SearchAll(context, "(&(objectClass=dnsZone)" + AdText.GuidFilter(info.Guid) + ")", AdScope.Subtree, ZoneAttributes, showDeleted: true).FirstOrDefault();
         info.LiveDn = live?.Dn;
         info.State = live is null ? AdObjectStates.Gone
             : live.Flag("isRecycled") && _recycleBin ? AdObjectStates.Recycled
@@ -288,7 +288,7 @@ public sealed class AdDns
 
     /// <summary>The live zones of every naming context the live DC holds, to find a deleted zone's name in another partition.</summary>
     private List<(string Name, string Dn)> LiveZones() =>
-        Containers(_live).SelectMany(c => SearchAll(_live, c.Container, "(objectClass=dnsZone)", AdScope.OneLevel, new[] { "objectGUID" }))
+        Containers(_live).SelectMany(c => _live.SearchAll(c.Container, "(objectClass=dnsZone)", AdScope.OneLevel, new[] { "objectGUID" }))
             .Select(z => (AdText.RdnValue(z.Dn), z.Dn)).ToList();
 
     /// <summary>
@@ -326,28 +326,6 @@ public sealed class AdDns
         {
             return null;
         }
-    }
-
-    private static List<AdRecord> SearchAll(IAdDirectory directory, string baseDn, string filter, AdScope scope, IReadOnlyList<string> attributes, bool showDeleted = false)
-    {
-        var records = new List<AdRecord>();
-        byte[]? cookie = null;
-        try
-        {
-            do
-            {
-                var page = directory.Search(baseDn, filter, scope, attributes, 500, cookie, showDeleted);
-                records.AddRange(page.Records);
-                cookie = page.Cookie;
-            }
-            while (cookie is { Length: > 0 });
-        }
-        catch (AdDirectoryException ex) when (ex.ResultCode == 32)
-        {
-            // The container does not exist (no zones in this naming context).
-        }
-
-        return records;
     }
 }
 

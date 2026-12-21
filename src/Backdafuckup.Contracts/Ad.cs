@@ -99,8 +99,29 @@ public sealed record AdRestoreRequestDto(
     List<AdGpoRestoreDto>? Gpos = null, bool PasswordEntered = false, List<AdDnsRestoreDto>? Dns = null);
 
 /// <param name="Guid">The objectGUID of the groupPolicyContainer in the backup.</param>
-/// <param name="Links">Add back the links (gPLink of the domain and OUs) the backup had.</param>
-public sealed record AdGpoRestoreDto(Guid Guid, bool Links = true);
+/// <param name="Links">Add back the links (gPLink of the domain, OUs and sites) the backup had.</param>
+/// <param name="WmiFilter">Bring back the policy's WMI filter if it is not as in the backup.</param>
+public sealed record AdGpoRestoreDto(Guid Guid, bool Links = true, bool WmiFilter = true);
+
+/// <summary>The group policies of a directory backup with their links and WMI filters, and every WMI filter.</summary>
+public sealed record AdGpoListDto(List<AdGpoDto> Policies, List<AdWmiFilterDto> WmiFilters);
+
+/// <param name="WmiFilter">The objectGUID of its WMI filter in the backup (one of the list's filters); null: none.</param>
+/// <param name="MissingWmiFilter">The filter id it names when the backup has no such filter.</param>
+public sealed record AdGpoDto(AdEntryDto Policy, List<AdGpoLinkDto> Links, Guid? WmiFilter, string? MissingWmiFilter);
+
+/// <param name="Dn">The domain, OU or site the backup linked the policy to.</param>
+/// <param name="Site">A site in the configuration partition.</param>
+/// <param name="Linked">The live container has the link too.</param>
+/// <param name="ContainerState">The container's state: only a live one can be linked again.</param>
+public sealed record AdGpoLinkDto(string Dn, string? LiveDn, bool Site, bool Disabled, bool Enforced, bool Linked, string ContainerState);
+
+/// <param name="Id">msWMI-ID: what a policy's gPCWQLFilter names.</param>
+/// <param name="Queries">Each "namespace: query".</param>
+/// <param name="LiveQueries">The live filter's queries when they differ.</param>
+/// <param name="UsedBy">The backup's policies that use it.</param>
+public sealed record AdWmiFilterDto(
+    Guid Guid, string Dn, string? LiveDn, string Id, string Name, string? Description, List<string> Queries, string State, List<string>? LiveQueries, List<string> UsedBy);
 
 public sealed record AdRestoreStepDto(string Operation, string Target, string Text, bool Done);
 

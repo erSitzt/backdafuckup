@@ -2,7 +2,7 @@
 audience: [restore-operator]
 group: restore
 order: 60
-translated-from: 980d55692334
+translated-from: 8d915ac754fa
 ---
 # Active Directory
 
@@ -141,7 +141,8 @@ Ein Restore tut nie Folgendes:
 - Passwörter oder SID-History aus dem Backup schreiben;
 - Sicherheitsbeschreibungen von Objekten schreiben (außer denen von Gruppenrichtlinien);
 - Verweise mit Binärdaten schreiben;
-- die Konfigurationspartition (Standorte) oder andere Domänen der Gesamtstruktur anfassen;
+- die Konfigurationspartition anfassen, außer den Verknüpfungen von Gruppenrichtlinien an Standorten, oder andere
+  Domänen der Gesamtstruktur;
 - DNS-Zonen oder -Einträge schreiben, außer denen, die im Reiter **DNS** gewählt sind (siehe
   [DNS-Zonen und -Einträge wiederherstellen](#restore-dns)).
 
@@ -150,20 +151,31 @@ die Überwachung der Domäne gelten.
 
 ## Gruppenrichtlinien wiederherstellen {#restore-group-policies}
 
-1. Öffnen Sie den Reiter **Group policies**.
-2. Haken Sie die Richtlinien an, die wiederhergestellt werden sollen.
-3. Lassen Sie **Add the links back** eingeschaltet, um die Verknüpfungen, die das Backup an der Domäne und den OUs
-   hatte, dort hinzuzufügen, wo sie fehlen.
-4. Wählen Sie **Restore…**.
-5. Lesen Sie die **Preview**.
-6. Geben Sie den Namen der Live-Domäne in das Bestätigungsfeld ein.
-7. Wählen Sie **Restore**.
+1. Öffnen Sie den Reiter **Group policies**. Jede Richtlinie zeigt ihre **Links in the backup** (Domäne, OUs und
+   Standorte, mit *not linked live* markiert, wo die Verknüpfung jetzt fehlt) und ihren **WMI filter**.
+2. Haken Sie die Richtlinien an, die wiederhergestellt werden sollen. Unter **WMI filters** können Sie auch Filter
+   anhaken, um sie für sich wiederherzustellen, zum Beispiel einen, den keine Richtlinie verwendet.
+3. Lassen Sie **Add the links back** eingeschaltet, um die Verknüpfungen, die das Backup an der Domäne, den OUs und den
+   Standorten hatte, dort hinzuzufügen, wo sie fehlen.
+4. Lassen Sie **Bring the WMI filter back** eingeschaltet, um den WMI-Filter jeder Richtlinie wiederherzustellen, wenn
+   er gelöscht, verschwunden oder geändert ist.
+5. Wählen Sie **Restore…**.
+6. Lesen Sie die **Preview**.
+7. Geben Sie den Namen der Live-Domäne in das Bestätigungsfeld ein.
+8. Wählen Sie **Restore**.
 
 Ein Restore holt die Dateien der Richtlinie in SYSVOL und ihren Container im Verzeichnis zurück, mit ihren
 Berechtigungen aus dem Backup. Die aktuellen Dateien werden beiseitegelegt, bis der Restore fertig ist, und kommen
 zurück, wenn er fehlschlägt. Die Version der Richtlinie steigt, sodass die Clients sie erneut anwenden und die
-DFS-Replikation sie repliziert. Eine verschwundene Richtlinie wird mit derselben ID neu angelegt. Verknüpfungen an
-Standorten und WMI-Filter werden nicht wiederhergestellt.
+DFS-Replikation sie repliziert. Eine verschwundene Richtlinie wird mit derselben ID neu angelegt.
+
+Ein WMI-Filter ist ein Objekt der Domäne: Ein gelöschter kommt aus Deleted Objects zurück, ein verschwundener wird mit
+derselben ID neu angelegt, sodass die Richtlinien, die ihn nennen, ihn wiederfinden. Ein geänderter bekommt seinen
+Namen und seine Abfragen aus dem Backup.
+
+Standorte liegen in der Konfigurationspartition der Gesamtstruktur. Eine Richtlinie mit einem Standort zu verknüpfen,
+braucht dort Rechte, zum Beispiel als Mitglied der Enterprise Admins. Lehnt der Domain Controller ab, wird die
+Richtlinie trotzdem wiederhergestellt, und das Protokoll nennt den Standort.
 
 ## DNS-Zonen und -Einträge wiederherstellen {#restore-dns}
 

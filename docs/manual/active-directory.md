@@ -132,7 +132,7 @@ A restore never:
 - writes passwords or SID history from the backup;
 - writes security descriptors of objects (except those of group policies);
 - writes links with binary data;
-- touches the configuration partition (sites) or other domains of the forest;
+- touches the configuration partition, except the links of group policies on sites, or other domains of the forest;
 - writes DNS zones or records, except those chosen in the tab **DNS** (see
   [Restore DNS zones and records](#restore-dns)).
 
@@ -140,18 +140,29 @@ The restore writes as the account you opened the directory with, so the domain's
 
 ## Restore group policies
 
-1. Open the tab **Group policies**.
-2. Tick the policies to restore.
-3. Leave **Add the links back** on to add the links the backup had on the domain and the OUs where they are missing.
-4. Select **Restore…**.
-5. Read the **Preview**.
-6. Type the live domain's name into the confirmation field.
-7. Select **Restore**.
+1. Open the tab **Group policies**. Each policy shows its **Links in the backup** (the domain, OUs and sites, marked
+   *not linked live* where the link is missing now) and its **WMI filter**.
+2. Tick the policies to restore. Under **WMI filters** you can also tick filters to restore them on their own, for
+   example one that no policy uses.
+3. Leave **Add the links back** on to add the links the backup had on the domain, the OUs and the sites where they are
+   missing.
+4. Leave **Bring the WMI filter back** on to restore each policy's WMI filter if it is deleted, gone or changed.
+5. Select **Restore…**.
+6. Read the **Preview**.
+7. Type the live domain's name into the confirmation field.
+8. Select **Restore**.
 
 A restore brings back the policy's files in SYSVOL and its container in the directory, with its permissions from the
 backup. The current files are kept aside until the restore is done and come back if it fails. The policy's version goes
 up, so the clients apply it again and DFS Replication replicates it. A policy that is gone is created again with the
-same id. Links on sites and WMI filters are not restored.
+same id.
+
+A WMI filter is an object of the domain: a deleted one comes back from Deleted Objects, a gone one is created again
+with the same id, so the policies that name it find it again. A changed one gets its name and queries from the backup.
+
+Sites are in the configuration partition of the forest. Linking a policy to a site needs rights there, for example as
+a member of Enterprise Admins. If the domain controller refuses, the policy is still restored and the log names the
+site.
 
 ## Restore DNS zones and records {#restore-dns}
 

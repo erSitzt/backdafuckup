@@ -44,6 +44,9 @@ public static class AdJobKinds
 
     /// <summary>One page of a DNS zone's names (<see cref="AdJobRequest.ObjectGuid"/>), each with its records in the backup and live.</summary>
     public const string DnsNames = "dns-names";
+
+    /// <summary>The group policies of the backup with their links (domain, OUs, sites) and WMI filters, and every WMI filter.</summary>
+    public const string Gpos = "gpos";
 }
 
 /// <summary>A group policy to restore: its container (GPC) by objectGUID in the backup, its files (GPT) from the backup's SYSVOL.</summary>
@@ -52,8 +55,89 @@ public sealed class AdGpoChoice
     /// <summary>The objectGUID of the groupPolicyContainer in the backup.</summary>
     public Guid Guid { get; set; }
 
-    /// <summary>The links (gPLink of the domain and the OUs) that the backup had and the live directory lacks are added back.</summary>
+    /// <summary>The links (gPLink of the domain, the OUs and the sites) that the backup had and the live directory lacks are added back.</summary>
     public bool Links { get; set; } = true;
+
+    /// <summary>The policy's WMI filter is brought back (reanimated, re-created with its id, or written back) if it is not as in the backup.</summary>
+    public bool WmiFilter { get; set; } = true;
+}
+
+/// <summary>Gpos: the group policies of the backup and the WMI filters.</summary>
+public sealed class AdGpoList
+{
+    public List<AdGpoView> Policies { get; set; } = new List<AdGpoView>();
+
+    /// <summary>Every WMI filter of the backup (<c>CN=SOM,CN=WMIPolicy,CN=System</c>), used by a policy or not.</summary>
+    public List<AdWmiFilter> WmiFilters { get; set; } = new List<AdWmiFilter>();
+}
+
+/// <summary>A group policy of the backup with its links and WMI filter.</summary>
+public sealed class AdGpoView
+{
+    public AdEntry Policy { get; set; } = new AdEntry();
+
+    /// <summary>Where the backup linked it: the domain, OUs and sites.</summary>
+    public List<AdGpoLink> Links { get; set; } = new List<AdGpoLink>();
+
+    /// <summary>The objectGUID of its WMI filter in the backup (one of <see cref="AdGpoList.WmiFilters"/>); null: none.</summary>
+    public Guid? WmiFilter { get; set; }
+
+    /// <summary>The filter id it names (<c>gPCWQLFilter</c>) when the backup has no such filter.</summary>
+    public string? MissingWmiFilter { get; set; }
+}
+
+/// <summary>A link of a group policy in the backup (a segment of a container's gPLink).</summary>
+public sealed class AdGpoLink
+{
+    /// <summary>The domain, OU or site in the backup.</summary>
+    public string Dn { get; set; } = string.Empty;
+
+    /// <summary>Its DN in the live directory; null if gone.</summary>
+    public string? LiveDn { get; set; }
+
+    /// <summary>A site in the configuration partition (linking there needs rights on the site, e.g. Enterprise Admins).</summary>
+    public bool Site { get; set; }
+
+    /// <summary>The link is disabled (gPLink option 1).</summary>
+    public bool Disabled { get; set; }
+
+    /// <summary>The link is enforced (gPLink option 2).</summary>
+    public bool Enforced { get; set; }
+
+    /// <summary>The live container has the link too.</summary>
+    public bool Linked { get; set; }
+
+    /// <summary>The container's state (<see cref="AdObjectStates"/>): only a live one can be linked again.</summary>
+    public string ContainerState { get; set; } = AdObjectStates.Unchanged;
+}
+
+/// <summary>A WMI filter of the backup (msWMI-Som) next to its live state.</summary>
+public sealed class AdWmiFilter
+{
+    public Guid Guid { get; set; }
+
+    public string Dn { get; set; } = string.Empty;
+
+    public string? LiveDn { get; set; }
+
+    /// <summary>msWMI-ID, e.g. <c>{42AA770B-…}</c>: what a policy's gPCWQLFilter names.</summary>
+    public string Id { get; set; } = string.Empty;
+
+    public string Name { get; set; } = string.Empty;
+
+    public string? Description { get; set; }
+
+    /// <summary>Its queries, each <c>namespace: query</c>.</summary>
+    public List<string> Queries { get; set; } = new List<string>();
+
+    /// <summary>One of <see cref="AdObjectStates"/>.</summary>
+    public string State { get; set; } = AdObjectStates.Unchanged;
+
+    /// <summary>The live filter's queries when they differ from the backup's.</summary>
+    public List<string>? LiveQueries { get; set; }
+
+    /// <summary>The display names of the backup's policies that use it.</summary>
+    public List<string> UsedBy { get; set; } = new List<string>();
 }
 
 /// <summary>Where the server copies a GPO's files to.</summary>
@@ -311,6 +395,9 @@ public sealed class AdJobResult
 
     /// <summary>Dns-names: the names of this page (with <see cref="Cookie"/> and <see cref="Scanned"/>).</summary>
     public List<AdDnsName> DnsNames { get; set; } = new List<AdDnsName>();
+
+    /// <summary>Gpos: the policies with their links and WMI filters.</summary>
+    public AdGpoList? GpoList { get; set; }
 }
 
 public sealed class AdPrepareInfo

@@ -5,6 +5,7 @@ using Backdafuckup.Agent.Protocol;
 using Backdafuckup.Agent.Tests;
 using Backdafuckup.Contracts;
 using Backdafuckup.Server.Agents;
+using Backdafuckup.Server.Security;
 using Backdafuckup.Testing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -247,7 +248,7 @@ public sealed partial class ApiIntegrationTests
     }
 
     [Fact]
-    public async Task An_ad_restore_brings_a_group_policy_back_with_its_files_container_version_and_link()
+    public async Task An_ad_restore_brings_a_group_policy_back_with_its_files_container_version_links_and_wmi_filter()
     {
         const string gpo = "{6AC1786C-016F-11D2-945F-00C04FB984F9}";
         var client = await SignedInClientAsync();
@@ -279,11 +280,23 @@ public sealed partial class ApiIntegrationTests
         var found = await Read<AdSearchPageDto>(client.PostAsJsonAsync($"/api/ad/explores/{explore.Id}/search", new AdSearchDto(Classes: ["groupPolicyContainer"]), Ct));
         var policy = Assert.Single(found.Entries);
         Assert.Equal(AdObjectStates.Changed, policy.State);
+
+        // The list with the links in the domain and on sites, and the WMI filter (gone live).
+        var list = (await client.GetFromJsonAsync<AdGpoListDto>($"/api/ad/explores/{explore.Id}/gpos", Ct))!;
+        var listed = Assert.Single(list.Policies);
+        Assert.Equal([("OU=Lab," + AdDomain, false, false), ("CN=Branch,CN=Sites,CN=Configuration," + AdDomain, true, false)], listed.Links.Select(l => (l.Dn, l.Site, l.Linked)));
+        var filter = Assert.Single(list.WmiFilters);
+        Assert.Equal((listed.WmiFilter, "Servers only", AdObjectStates.Gone, "Lab Policy A"), ((Guid?)filter.Guid, filter.Name, filter.State, Assert.Single(filter.UsedBy)));
+        var viewer = await ClientWithRoleAsync("gpo-viewer", AppRoles.ReadOnly);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync($"/api/ad/explores/{explore.Id}/gpos", Ct)).StatusCode);
+
         var request = new AdRestoreRequestDto([], Gpos: [new AdGpoRestoreDto(policy.Guid)], ConfirmDomain: "bdfu-lab.local");
         var plan = await Read<AdRestorePlanDto>(client.PostAsJsonAsync($"/api/ad/explores/{explore.Id}/restore/plan", request, Ct));
         var planned = Assert.Single(plan.Items);
         Assert.Equal("gpo", planned.Action);
         Assert.Contains(planned.Steps, s => s.Operation == "link" && s.Target == "OU=Lab," + AdDomain);
+        Assert.Contains(planned.Steps, s => s.Operation == "link" && s.Target == "CN=Branch,CN=Sites,CN=Configuration," + AdDomain);
+        Assert.Contains(planned.Steps, s => s.Operation == "add" && s.Target.StartsWith($"CN={WmiFilter},CN=SOM", StringComparison.Ordinal));
         Assert.Equal("live settings", await File.ReadAllTextAsync(Path.Combine(live, "Machine", "registry.pol"), Ct));
 
         var restore = await Read<StartedDto>(client.PostAsJsonAsync($"/api/ad/explores/{explore.Id}/restore", request, Ct));
@@ -303,28 +316,57 @@ public sealed partial class ApiIntegrationTests
         Assert.Equal("Lab Policy A", container.Text("displayName"));
         Assert.Equal(version.ToString(System.Globalization.CultureInfo.InvariantCulture), container.Text("versionNumber"));
         Assert.Contains(gpo, liveDirectory.Find("OU=Lab," + AdDomain, false)!.Text("gPLink"), StringComparison.Ordinal);
+        Assert.Contains(gpo, liveDirectory.Find("CN=Branch,CN=Sites,CN=Configuration," + AdDomain, false)!.Text("gPLink"), StringComparison.Ordinal);
+        Assert.Equal(WmiFilter, liveDirectory.Find($"CN={WmiFilter},CN=SOM,CN=WMIPolicy,CN=System," + AdDomain, false)!.Text("msWMI-ID"));
         Assert.Contains(log, m => m.StartsWith($"Copied the files of the group policy Lab Policy A (3 file(s)", StringComparison.Ordinal) && m.Contains("with their permissions", StringComparison.Ordinal));
-        Assert.Contains(log, m => m.Contains("group policy restored (files, container, version, links)", StringComparison.Ordinal));
+        Assert.Contains(log, m => m.Contains("group policy restored (files, container, version, WMI filter, links)", StringComparison.Ordinal));
 
         await Ok(client.DeleteAsync($"/api/ad/explores/{explore.Id}", Ct));
         await dc.Value.Stop.CancelAsync();
         await dc.Value.Running;
     }
 
-    /// <summary>A policy and its link: changed live (display name, version) and its link on OU=Lab removed.</summary>
+    private const string WmiFilter = "{42AA770B-453E-49ED-A98C-6AD647C40F6A}";
+
+    /// <summary>
+    /// A policy and its links: changed live (display name, version), its links on OU=Lab and the site Branch removed, and
+    /// its WMI filter gone.
+    /// </summary>
     private static (InMemoryDirectory Backup, InMemoryDirectory Live) GpoDirectories(string gpo)
     {
         var backup = new InMemoryDirectory("dc1.bdfu-lab.local:50000", AdDomain);
         var live = new InMemoryDirectory("dc1.bdfu-lab.local:389", AdDomain);
-        var domain = Guid.NewGuid();
-        var lab = Guid.NewGuid();
+        var ids = new Dictionary<string, Guid>();
+        Guid Id(string key) => ids.TryGetValue(key, out var id) ? id : ids[key] = Guid.NewGuid();
         foreach (var directory in new[] { backup, live })
         {
-            directory.Add(AdDomain, domain, ("objectClass", ["top", "domain", "domainDNS"]));
-            directory.Add("OU=Lab," + AdDomain, lab, ("objectClass", ["top", "organizationalUnit"]));
+            var isLive = directory == live;
+            directory.Add(AdDomain, Id("domain"), ("objectClass", ["top", "domain", "domainDNS"]));
+            directory.Add("OU=Lab," + AdDomain, Id("lab"), ("objectClass", ["top", "organizationalUnit"]));
+            directory.Add("CN=Configuration," + AdDomain, Id("configuration"), ("objectClass", ["top", "configuration"]));
+            directory.Add("CN=Sites,CN=Configuration," + AdDomain, Id("sites"), ("objectClass", ["top", "sitesContainer"]));
+            directory.Add("CN=Branch,CN=Sites,CN=Configuration," + AdDomain, Id("branch"), ("objectClass", ["top", "site"]),
+                ("gPLink", [isLive ? " " : $"[LDAP://cn={gpo},cn=policies,cn=system,{AdDomain};0]"]));
         }
 
         AddGpo(backup, live, gpo, "Lab Policy A");
+        foreach (var directory in new[] { backup, live })
+        {
+            directory.Add("CN=WMIPolicy,CN=System," + AdDomain, Id("wmipolicy"), ("objectClass", ["top", "container"]));
+            directory.Add("CN=SOM,CN=WMIPolicy,CN=System," + AdDomain, Id("som"), ("objectClass", ["top", "container"]));
+            directory.Find($"CN={gpo},CN=Policies,CN=System,{AdDomain}", false)!.Attributes["gPCWQLFilter"] = [$"[bdfu-lab.local;{WmiFilter};0]"];
+        }
+
+        backup.Add($"CN={WmiFilter},CN=SOM,CN=WMIPolicy,CN=System,{AdDomain}", Id("filter"), ("objectClass", ["top", "msWMI-Som"]), ("cn", [WmiFilter]),
+            ("msWMI-Name", ["Servers only"]), ("msWMI-ID", [WmiFilter]), ("msWMI-Parm2", [@"1;3;10;34;WQL;root\CIMv2;SELECT * FROM Win32_ComputerSystem;"]));
+        foreach (var attribute in new[] { "gPCWQLFilter", "msWMI-Name", "msWMI-ID", "msWMI-Parm2", "cn" })
+        {
+            if (live.Find($"CN={attribute},{live.SchemaDn}", false) is null)
+            {
+                live.Add($"CN={attribute},{live.SchemaDn}", Guid.NewGuid(), ("objectClass", ["top", "attributeSchema"]), ("lDAPDisplayName", [attribute]), ("attributeSyntax", ["2.5.5.12"]));
+            }
+        }
+
         return (backup, live);
     }
 

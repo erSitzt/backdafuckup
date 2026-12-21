@@ -231,6 +231,33 @@ public interface IAdEnvironment
 }
 
 /// <summary>LDAP strings: filter escaping, extended DNs, SIDs and times.</summary>
+/// <summary>Helpers on <see cref="IAdDirectory"/>.</summary>
+public static class AdDirectoryExtensions
+{
+    /// <summary>Every page of a search; a base that does not exist (noSuchObject) gives none.</summary>
+    public static List<AdRecord> SearchAll(this IAdDirectory directory, string baseDn, string filter, AdScope scope, IReadOnlyList<string> attributes, bool showDeleted = false)
+    {
+        var records = new List<AdRecord>();
+        byte[]? cookie = null;
+        try
+        {
+            do
+            {
+                var page = directory.Search(baseDn, filter, scope, attributes, 500, cookie, showDeleted);
+                records.AddRange(page.Records);
+                cookie = page.Cookie;
+            }
+            while (cookie is { Length: > 0 });
+        }
+        catch (AdDirectoryException ex) when (ex.ResultCode == 32)
+        {
+            // The container does not exist (e.g. no zones or no WMI filters there).
+        }
+
+        return records;
+    }
+}
+
 public static class AdText
 {
     /// <summary>RFC 4515 escaping of a value inside a filter.</summary>

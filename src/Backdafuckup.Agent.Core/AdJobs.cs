@@ -732,6 +732,9 @@ public sealed class AdJobRunner
                 case AdJobKinds.GpoPrepare:
                     result.GpoStaging = Gpos().Prepare(request.Gpos, log);
                     break;
+                case AdJobKinds.Gpos:
+                    result.GpoList = Gpos().List();
+                    break;
                 case AdJobKinds.DnsZones:
                     result.DnsZones = new AdDns(backup, live, info.RecycleBin).Zones();
                     break;

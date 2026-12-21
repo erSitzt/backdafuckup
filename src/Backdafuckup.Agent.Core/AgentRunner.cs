@@ -754,6 +754,11 @@ public sealed class AgentRunner
                 _hostInfo.Capabilities.Add(AgentProtocol.CapabilityAdDns);
             }
 
+            if (_ad is not null && !_hostInfo.Capabilities.Contains(AgentProtocol.CapabilityAdGpoWmi))
+            {
+                _hostInfo.Capabilities.Add(AgentProtocol.CapabilityAdGpoWmi);
+            }
+
             if (_sql is not null && !_hostInfo.Capabilities.Contains(AgentProtocol.CapabilitySqlRestore))
             {
                 _hostInfo.Capabilities.Add(AgentProtocol.CapabilitySqlRestore);

@@ -133,6 +133,12 @@ public static class AgentProtocol
     public const string CapabilityAdDns = "ad-dns-v1";
 
     /// <summary>
+    /// The agent lists group policies with their links in the domain and on sites and their WMI filters (AD job kind
+    /// gpos), and a policy restore brings back its WMI filter and its links on sites.
+    /// </summary>
+    public const string CapabilityAdGpoWmi = "ad-gpo-wmi-v1";
+
+    /// <summary>
     /// Publishing: <c>GET {id}</c> (what to publish), <c>GET {id}/disks/{n}/blocks/{b}</c> (disk content, one block of
     /// <see cref="PublishInfo.BlockSize"/> bytes), <c>POST {id}/status</c> (heartbeat; the answer says whether to stop).
     /// </summary>

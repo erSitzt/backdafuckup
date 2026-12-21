@@ -10,6 +10,11 @@ public sealed class AdGpoTests : IDisposable
     private const string Policies = "CN=Policies,CN=System," + Domain;
     private const string A = "{6AC1786C-016F-11D2-945F-00C04FB984F9}";
     private const string B = "{2E7B0A4C-5D3F-4B71-9A11-0F4C2B1A9E01}";
+    private const string C = "{9D3C1E55-7A2B-4C11-8E0F-3B6A5D4C2E10}";
+    private const string Filter = "{42AA770B-453E-49ED-A98C-6AD647C40F6A}";
+    private const string Som = "CN=SOM,CN=WMIPolicy,CN=System," + Domain;
+    private const string Sites = "CN=Sites,CN=Configuration," + Domain;
+    private const string Query = "SELECT * FROM Win32_OperatingSystem WHERE ProductType = 3";
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "bdfu-agent-tests", Guid.NewGuid().ToString("N"));
     private readonly InMemoryDirectory _backup = new("dc1.bdfu-lab.local:50000", Domain);
@@ -26,6 +31,11 @@ public sealed class AdGpoTests : IDisposable
         new AdAttributeInfo { Name = "gPCFileSysPath", Syntax = "2.5.5.12" },
         new AdAttributeInfo { Name = "gPLink", Syntax = "2.5.5.12" },
         new AdAttributeInfo { Name = "description", Syntax = "2.5.5.12" },
+        new AdAttributeInfo { Name = "gPCWQLFilter", Syntax = "2.5.5.12" },
+        new AdAttributeInfo { Name = "msWMI-Name", Syntax = "2.5.5.12" },
+        new AdAttributeInfo { Name = "msWMI-ID", Syntax = "2.5.5.12" },
+        new AdAttributeInfo { Name = "msWMI-Parm1", Syntax = "2.5.5.12" },
+        new AdAttributeInfo { Name = "msWMI-Parm2", Syntax = "2.5.5.12" },
     ]);
 
     public AdGpoTests()
@@ -58,7 +68,7 @@ public sealed class AdGpoTests : IDisposable
         var version = AdGpoRestorer.NextVersion(0x20003, 0x50001);
         Assert.Equal((6 << 16) | 4, version);
         Assert.Contains($"Version={version}", File.ReadAllText(Path.Combine(folder, "GPT.INI")), StringComparison.Ordinal);
-        Assert.Equal([A], Directory.GetDirectories(PoliciesFolder).Select(Path.GetFileName));
+        Assert.Equal([A, C], Directory.GetDirectories(PoliciesFolder).Select(Path.GetFileName).Order());
         Assert.Empty(_tracked);
 
         var gpc = _live.Find(_ids[A])!;
@@ -178,6 +188,92 @@ public sealed class AdGpoTests : IDisposable
         Assert.Equal("live settings", File.ReadAllText(Path.Combine(PoliciesFolder, A, "Machine", "registry.pol")));
     }
 
+    [Fact]
+    public void The_list_shows_each_policy_with_its_links_in_the_domain_and_on_sites_and_its_wmi_filter()
+    {
+        var list = Restorer().List();
+
+        Assert.Equal(["Lab Policy A", "Lab Policy B", "Lab Policy C"], list.Policies.Select(p => p.Policy.DisplayName));
+        var a = list.Policies[0];
+        var lab = Assert.Single(a.Links);
+        Assert.Equal(($"OU=Lab,{Domain}", false, false, false), (lab.Dn, lab.Site, lab.Linked, lab.Enforced));
+        Assert.Null(a.WmiFilter);
+
+        var c = list.Policies[2];
+        Assert.Equal([($"CN=Branch,{Sites}", true, false, true), ($"CN=Main,{Sites}", true, true, false)],
+            c.Links.Select(l => (l.Dn, l.Site, l.Linked, l.Enforced)).OrderBy(l => l.Dn));
+        var filter = list.WmiFilters.Single(f => f.Guid == c.WmiFilter);
+        Assert.Equal(("Servers only", Filter, AdObjectStates.Deleted), (filter.Name, filter.Id, filter.State));
+        Assert.Equal([$@"root\CIMv2: {Query}"], filter.Queries);
+        Assert.Equal(["Lab Policy C"], filter.UsedBy);
+
+        var unused = list.WmiFilters.Single(f => f.Name == "Laptops");
+        Assert.Equal((AdObjectStates.Changed, 0), (unused.State, unused.UsedBy.Count));
+        Assert.Equal([@"root\CIMv2: SELECT * FROM Win32_Battery"], unused.LiveQueries);
+    }
+
+    [Fact]
+    public void A_policy_restore_brings_back_its_wmi_filter_and_its_link_on_a_site()
+    {
+        var restorer = Restorer();
+        var staging = Assert.Single(restorer.Prepare([new AdGpoChoice { Guid = _ids[C] }], _log.Add));
+        Copy(staging.Folder, "C settings", "[General]\r\nVersion=65537\r\n");
+
+        var plan = Assert.Single(restorer.Run(new AdJobRequest { Gpos = [new AdGpoChoice { Guid = _ids[C] }] }, write: false, _log.Add));
+        Assert.Contains(plan.Steps, s => s.Operation == "reanimate" && s.Target.StartsWith($"CN={Filter}", StringComparison.Ordinal));
+        Assert.Contains(plan.Steps, s => s.Operation == "link" && s.Target == $"CN=Branch,{Sites}");
+        Assert.DoesNotContain(plan.Steps, s => s.Target == $"CN=Main,{Sites}");
+        Assert.Empty(_live.Writes);
+
+        var item = Assert.Single(restorer.Run(new AdJobRequest { Gpos = [new AdGpoChoice { Guid = _ids[C] }] }, write: true, _log.Add));
+
+        Assert.Equal(AdRestoreOutcomes.Done, item.Outcome);
+        var filter = _live.Find(_ids[Filter])!;
+        Assert.False(filter.Flag("isDeleted"));
+        Assert.Equal(($"CN={Filter},{Som}", Filter), (filter.Dn, filter.Text("msWMI-ID")));
+        Assert.Equal($"[LDAP://cn={C},cn=policies,cn=system,{Domain};2]", _live.Find(_ids["Branch"])!.Text("gPLink"));
+    }
+
+    [Fact]
+    public void Without_the_wmi_filter_choice_the_filter_stays_deleted()
+    {
+        var restorer = Restorer();
+        Copy(Assert.Single(restorer.Prepare([new AdGpoChoice { Guid = _ids[C] }], _log.Add)).Folder, "C settings", "[General]\r\nVersion=65537\r\n");
+
+        var item = Assert.Single(restorer.Run(new AdJobRequest { Gpos = [new AdGpoChoice { Guid = _ids[C], WmiFilter = false }] }, write: true, _log.Add));
+
+        Assert.Equal(AdRestoreOutcomes.Done, item.Outcome);
+        Assert.True(_live.Find(_ids[Filter])!.Flag("isDeleted"));
+    }
+
+    [Fact]
+    public void A_refused_link_on_a_site_is_a_warning_and_the_policy_is_still_restored()
+    {
+        _live.FailWrite = dn => dn.StartsWith("CN=Branch,", StringComparison.Ordinal);
+        var restorer = Restorer();
+        Copy(Assert.Single(restorer.Prepare([new AdGpoChoice { Guid = _ids[C] }], _log.Add)).Folder, "C settings", "[General]\r\nVersion=65537\r\n");
+
+        var item = Assert.Single(restorer.Run(new AdJobRequest { Gpos = [new AdGpoChoice { Guid = _ids[C] }] }, write: true, _log.Add));
+
+        Assert.Equal(AdRestoreOutcomes.Done, item.Outcome);
+        Assert.Contains(item.Warnings, w => w.StartsWith("Not linked to the site Branch again: LDAP modify", StringComparison.Ordinal) && w.Contains("Enterprise Admins", StringComparison.Ordinal));
+        Assert.Equal("C settings", File.ReadAllText(Path.Combine(PoliciesFolder, C, "Machine", "registry.pol")));
+    }
+
+    [Theory]
+    [InlineData("1;3;10;5;WQL;root\\CIMv2;SEL;X;", new[] { "root\\CIMv2: SEL;X" })]
+    [InlineData("2;3;10;3;WQL;root\\CIMv2;abc;3;10;2;WQL;root\\WMI;de;", new[] { "root\\CIMv2: abc", "root\\WMI: de" })]
+    [InlineData("not a filter", new[] { "not a filter" })]
+    [InlineData("1;3;10;99;WQL;root;short;", new[] { "1;3;10;99;WQL;root;short;" })]
+    public void The_queries_of_a_wmi_filter_are_read_from_its_parameter(string parm2, string[] queries) =>
+        Assert.Equal(queries, AdGpoRestorer.WmiQueries(parm2));
+
+    [Theory]
+    [InlineData("[DC=bdfu-lab,DC=local;{42AA770B-453E-49ED-A98C-6AD647C40F6A};0]", "{42AA770B-453E-49ED-A98C-6AD647C40F6A}")]
+    [InlineData(" ", null)]
+    [InlineData(null, null)]
+    public void The_filter_id_comes_from_gpcwqlfilter(string? value, string? id) => Assert.Equal(id, AdGpoRestorer.WmiFilterId(value));
+
     [Theory]
     [InlineData("[General]\r\nVersion=7\r\ndisplayName=Ünïcode\r\n", "[General]\r\nVersion=65538\r\ndisplayName=Ünïcode\r\n")]
     [InlineData("[General]\r\ndisplayName=x\r\n", "[General]\r\nVersion=65538\r\ndisplayName=x\r\n")]
@@ -210,6 +306,8 @@ public sealed class AdGpoTests : IDisposable
         object[] Classes(params string[] classes) => ["top", .. classes];
         var linkA = $"[LDAP://cn={A},cn=policies,cn=system,{Domain};0]";
         var linkB = $"[LDAP://cn={B},cn=policies,cn=system,{Domain};0]";
+        var linkC = $"[LDAP://cn={C},cn=policies,cn=system,{Domain};2]";
+        var parm2 = $@"1;3;10;{Query.Length};WQL;root\CIMv2;{Query};";
         foreach (var directory in new[] { _backup, _live })
         {
             var live = directory == _live;
@@ -218,18 +316,46 @@ public sealed class AdGpoTests : IDisposable
             directory.Add(Policies, Id("Policies"), ("objectClass", Classes("container")));
             // GPMC leaves a single space when it removes the last link.
             directory.Add("OU=Lab," + Domain, Id("Lab"), ("objectClass", Classes("organizationalUnit")), ("gPLink", [live ? " " : linkA]));
+            directory.Add("CN=Deleted Objects," + Domain, Id("Deleted Objects"), ("objectClass", Classes("container")));
+            directory.Add("CN=WMIPolicy,CN=System," + Domain, Id("WMIPolicy"), ("objectClass", Classes("container")));
+            directory.Add(Som, Id("SOM"), ("objectClass", Classes("container")));
+            directory.Add("CN=Configuration," + Domain, Id("Configuration"), ("objectClass", Classes("configuration")));
+            directory.Add(Sites, Id("Sites"), ("objectClass", Classes("sitesContainer")));
+            // C is linked (enforced) to two sites; the link on Branch was removed after the backup.
+            directory.Add("CN=Branch," + Sites, Id("Branch"), ("objectClass", Classes("site")), ("gPLink", [live ? " " : linkC]));
+            directory.Add("CN=Main," + Sites, Id("Main"), ("objectClass", Classes("site")), ("gPLink", [$"[LDAP://cn={C},cn=policies,cn=system,DC=bdfu-lab,DC=local;0]"]));
+            directory.Add($"CN={{0B7F3C1D-2E4A-4B5C-9D6E-7F8091A2B3C4}},{Som}", Id("Laptops"), ("objectClass", Classes("msWMI-Som")), ("msWMI-Name", ["Laptops"]),
+                ("msWMI-ID", ["{0B7F3C1D-2E4A-4B5C-9D6E-7F8091A2B3C4}"]),
+                ("msWMI-Parm2", [live ? @"1;3;10;27;WQL;root\CIMv2;SELECT * FROM Win32_Battery;" : @"1;3;10;35;WQL;root\CIMv2;SELECT * FROM Win32_PortableBattery;"]));
         }
 
-        foreach (var (name, display, directory, version) in new[] { (A, "Lab Policy A", _backup, 0x20003), (A, "Lab Policy A (changed)", _live, 0x50001), (B, "Lab Policy B", _backup, 0x10001) })
+        // The WMI filter of C, deleted after the backup.
+        object[] filterClass = Classes("msWMI-Som");
+        _backup.Add($"CN={Filter},{Som}", Id(Filter), ("objectClass", filterClass), ("cn", [Filter]), ("msWMI-Name", ["Servers only"]), ("msWMI-ID", [Filter]),
+            ("msWMI-Parm1", ["Member servers"]), ("msWMI-Parm2", [parm2]));
+        _live.Add($"CN={Filter}\\0ADEL:{Id(Filter):D},CN=Deleted Objects,{Domain}", Id(Filter), ("objectClass", filterClass), ("isDeleted", ["TRUE"]),
+            ("lastKnownParent", [Som]), ("msWMI-ID", [Filter]));
+
+        foreach (var (name, display, directory, version) in new[]
+        {
+            (A, "Lab Policy A", _backup, 0x20003), (A, "Lab Policy A (changed)", _live, 0x50001), (B, "Lab Policy B", _backup, 0x10001),
+            (C, "Lab Policy C", _backup, 0x10001), (C, "Lab Policy C", _live, 0x10001),
+        })
         {
             var gpc = directory.Add($"CN={name},{Policies}", Id(name), ("objectClass", Classes("container", "groupPolicyContainer")), ("cn", [name]), ("displayName", [display]),
                 ("versionNumber", [version.ToString(System.Globalization.CultureInfo.InvariantCulture)]), ("flags", ["0"]),
                 ("gPCFileSysPath", [$@"\\bdfu-lab.local\SysVol\bdfu-lab.local\Policies\{name}"]), ("nTSecurityDescriptor", [directory == _backup ? new byte[] { 1, 2, 3 } : [9, 9]]));
+            if (name == C)
+            {
+                gpc.Attributes["gPCWQLFilter"] = [$"[bdfu-lab.local;{Filter};0]"];
+            }
+
             directory.Add($"CN=User,{gpc.Dn}", Id(name + "/User"), ("objectClass", Classes("container")));
             directory.Add($"CN=Machine,{gpc.Dn}", Id(name + "/Machine"), ("objectClass", Classes("container")));
         }
 
         // The live files of policy A.
         Copy(Path.Combine(PoliciesFolder, A), "live settings", "[General]\r\nVersion=327681\r\ndisplayName=Lab Policy A (changed)\r\n");
+        Copy(Path.Combine(PoliciesFolder, C), "C live", "[General]\r\nVersion=65537\r\n");
     }
 }

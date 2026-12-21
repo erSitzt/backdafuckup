@@ -255,7 +255,7 @@ internal sealed class InMemoryDirectory(string endpoint, string domainDn) : IAdD
     /// <summary>An extended DN value pointing to <paramref name="record"/>.</summary>
     public static string Link(AdRecord record) => $"<GUID={record.Guid:D}>;{record.Dn}";
 
-    private static bool InScope(string dn, string baseDn, AdScope scope)
+    private bool InScope(string dn, string baseDn, AdScope scope)
     {
         if (baseDn.Length == 0)
         {
@@ -265,10 +265,19 @@ internal sealed class InMemoryDirectory(string endpoint, string domainDn) : IAdD
         return scope switch
         {
             AdScope.Base => string.Equals(dn, baseDn, StringComparison.OrdinalIgnoreCase),
-            AdScope.OneLevel => string.Equals(AdText.Parent(dn), baseDn, StringComparison.OrdinalIgnoreCase),
-            _ => string.Equals(dn, baseDn, StringComparison.OrdinalIgnoreCase) || dn.EndsWith("," + baseDn, StringComparison.OrdinalIgnoreCase),
+            AdScope.OneLevel => string.Equals(AdText.Parent(dn), baseDn, StringComparison.OrdinalIgnoreCase) && !InOtherContext(dn, baseDn),
+            _ => (string.Equals(dn, baseDn, StringComparison.OrdinalIgnoreCase) || dn.EndsWith("," + baseDn, StringComparison.OrdinalIgnoreCase)) && !InOtherContext(dn, baseDn),
         };
     }
+
+    /// <summary>
+    /// The object is in another naming context below the search base (e.g. the configuration partition below the forest
+    /// root domain): a DC's search stays in its own context and only refers to the other, and the agent chases no referrals.
+    /// </summary>
+    private bool InOtherContext(string dn, string baseDn) =>
+        RootDse().Values("namingContexts").OfType<string>().Any(context =>
+            context.EndsWith("," + baseDn, StringComparison.OrdinalIgnoreCase)
+            && (string.Equals(dn, context, StringComparison.OrdinalIgnoreCase) || dn.EndsWith("," + context, StringComparison.OrdinalIgnoreCase)));
 
     private static Func<AdRecord, bool> Parse(string filter)
     {

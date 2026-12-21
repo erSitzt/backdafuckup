@@ -279,6 +279,23 @@ public sealed class AdExplores(
             [.. o.MemberOfLive.Select(ToDto)]);
     }
 
+    /// <summary>The group policies of the backup with their links (domain, OUs, sites) and WMI filters, and every WMI filter.</summary>
+    public async Task<AdGpoListDto> GposAsync(AdExplore explore, CancellationToken cancellationToken)
+    {
+        if (!registry.HasCapability(explore.Agent.Id, AgentProtocol.CapabilityAdGpoWmi))
+        {
+            throw new InvalidOperationException(
+                $"The agent on {explore.Host} (version {explore.Agent.AgentVersion}) cannot list the links and WMI filters of group policies yet: it updates itself within a few minutes after a server update.");
+        }
+
+        var result = await QueryAsync(explore, new AdJobRequest { Kind = AdJobKinds.Gpos }, cancellationToken).ConfigureAwait(false);
+        var list = result.GpoList ?? throw new InvalidOperationException($"The agent on {explore.Host} returned no group policies.");
+        return new AdGpoListDto(
+            [.. list.Policies.Select(p => new AdGpoDto(ToDto(p.Policy),
+                [.. p.Links.Select(l => new AdGpoLinkDto(l.Dn, l.LiveDn, l.Site, l.Disabled, l.Enforced, l.Linked, l.ContainerState))], p.WmiFilter, p.MissingWmiFilter))],
+            [.. list.WmiFilters.Select(f => new AdWmiFilterDto(f.Guid, f.Dn, f.LiveDn, f.Id, f.Name, f.Description, f.Queries, f.State, f.LiveQueries, f.UsedBy))]);
+    }
+
     /// <summary>The DNS zones of the backup, in every partition, with their live state.</summary>
     public async Task<List<AdDnsZoneDto>> DnsZonesAsync(AdExplore explore, CancellationToken cancellationToken)
     {
@@ -472,7 +489,9 @@ public sealed class AdExplores(
                 {
                     AdRestoreActions.Reanimate => "reanimated",
                     AdRestoreActions.Recreate => "re-created",
-                    AdRestoreActions.Gpo => "group policy restored (files, container, version" + (item.Steps.Any(s => s.Operation == "link") ? ", links)" : ")") + ",",
+                    AdRestoreActions.Gpo => "group policy restored (files, container, version"
+                        + (item.Steps.Any(s => s.Target.Contains(",CN=SOM,CN=WMIPolicy,", StringComparison.OrdinalIgnoreCase)) ? ", WMI filter" : string.Empty)
+                        + (item.Steps.Any(s => s.Operation == "link") ? ", links)" : ")") + ",",
                     _ => "restored",
                 };
                 var text = item.Outcome switch
@@ -609,7 +628,7 @@ public sealed class AdExplores(
             Settings = z.Settings ?? [],
             Names = [.. (z.Names ?? []).Select(n => new AdDnsNameChoice { Name = n.Name, Add = n.Add ?? [], Remove = n.Remove ?? [] })],
         })],
-        Gpos = [.. (request.Gpos ?? []).Select(g => new AdGpoChoice { Guid = g.Guid, Links = g.Links })],
+        Gpos = [.. (request.Gpos ?? []).Select(g => new AdGpoChoice { Guid = g.Guid, Links = g.Links, WmiFilter = g.WmiFilter })],
         Objects = [.. request.Objects.Select(o => new AdRestoreObject { Guid = o.Guid, Attributes = o.Attributes, MoveBack = o.MoveBack, Memberships = o.Memberships })],
         Recreate = request.Recreate,
         TargetParentDn = string.IsNullOrWhiteSpace(request.TargetParentDn) ? null : request.TargetParentDn.Trim(),

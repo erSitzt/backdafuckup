@@ -27,6 +27,7 @@ public static class EndpointRoles
         ["GET /api/ad/explores/{id:guid}/dns/zones"] = Security.Policies.ScopedRestore, // DNS zones of a directory backup
         ["GET /api/ad/explores/{id:guid}/dns/zones/{guid:guid}"] = Security.Policies.ScopedRestore, // a DNS zone's settings
         ["POST /api/ad/explores/{id:guid}/dns/zones/{guid:guid}/names"] = Security.Policies.ScopedRestore, // a DNS zone's names and records
+        ["GET /api/ad/explores/{id:guid}/gpos"] = Security.Policies.ScopedRestore, // group policies with links and WMI filters
         ["GET /api/ad/explores/{id:guid}/objects/{guid:guid}"] = Security.Policies.ScopedRestore, // directory object attributes
         ["POST /api/ad/explores/{id:guid}/restore"] = Security.Policies.ScopedRestore,
         ["POST /api/ad/explores/{id:guid}/restore/plan"] = Security.Policies.ScopedRestore,
