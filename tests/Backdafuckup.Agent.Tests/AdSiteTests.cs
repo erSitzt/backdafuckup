@@ -124,6 +124,10 @@ public sealed class AdSiteTests
             [$"CN=Branch,{Sites}", $"CN=NTDS Site Settings,CN=Branch,{Sites}", $"CN=Servers,CN=Branch,{Sites}", $"CN=192.0.2.0/24,{Subnets}", $"CN=Main-Branch,{Ip}"],
             plan.Select(i => i.Dn));
         Assert.All(plan.Take(3), i => Assert.Equal(AdRestoreActions.Reanimate, i.Action));
+        // The site and its Servers container were deleted where they are, the settings went to Deleted Objects.
+        Assert.Equal(
+            [$"undeleted where it is, as CN=Branch,{Sites}", $"back from Deleted Objects to CN=NTDS Site Settings,CN=Branch,{Sites}", $"undeleted where it is, as CN=Servers,CN=Branch,{Sites}"],
+            plan.Take(3).Select(i => i.Steps.Single(s => s.Operation == "reanimate").Text.Replace(" with all its attributes and links (Recycle Bin)", string.Empty, StringComparison.Ordinal)));
         Assert.Empty(_live.Writes);
 
         var items = Sites_().Run(request, _schema, write: true, _log.Add);

@@ -143,7 +143,7 @@ public sealed class AdGpoRestorer
         }
 
         // The WMI filters, each next to the live one (by objectGUID, deleted ones too).
-        foreach (var filter in _backup.SearchAll(SomDn, "(objectClass=msWMI-Som)", AdScope.OneLevel, All).Where(f => f.Guid is not null))
+        foreach (var filter in _backup.SearchAll(SomDn, "(objectClass=msWMI-Som)", AdScope.OneLevel, All, extendedDn: true).Where(f => f.Guid is not null))
         {
             var live = Read(_live, filter.Guid!.Value, true);
             var queriesInBackup = WmiQueries(filter.Text("msWMI-Parm2"));
@@ -411,7 +411,7 @@ public sealed class AdGpoRestorer
             return;
         }
 
-        var filter = _backup.SearchAll(SomDn, "(&(objectClass=msWMI-Som)(msWMI-ID=" + AdText.Escape(id) + "))", AdScope.OneLevel, All).FirstOrDefault();
+        var filter = _backup.SearchAll(SomDn, "(&(objectClass=msWMI-Som)(msWMI-ID=" + AdText.Escape(id) + "))", AdScope.OneLevel, All, extendedDn: true).FirstOrDefault();
         if (filter?.Guid is not { } guid)
         {
             item.Warnings.Add($"The WMI filter {id} that the policy uses is not in the backup's directory below {SomDn}: the policy is restored without it.");

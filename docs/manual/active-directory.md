@@ -264,8 +264,9 @@ what is as in the backup. Select a row to see all its attributes and permissions
 3. Leave **Re-create objects that are gone** on to create gone objects anew.
 4. Read the **Preview**, type the live domain's name into the confirmation field and select **Restore**.
 
-Sites come back before subnets and site links, so that the subnets and site links point to them again. A deleted site
-comes back with its NTDS Site Settings and its Servers container, a gone site is created anew with them. The domain
+Sites come back before subnets and site links, so that the subnets and site links point to them again. With the
+Recycle Bin on, a deleted site that comes back is in its subnets and site links again by itself. A deleted site comes
+back with its NTDS Site Settings and its Servers container, a gone site is created anew with them. The domain
 controllers themselves are not restored: a domain controller registers itself in the site of its subnet, or move it in
 Active Directory Sites and Services.
 

@@ -87,6 +87,11 @@ public sealed class AdPermissionTests
             Group(directory, "Domain Admins", Admins, "00000000-0000-0000-0000-000000000003");
             Group(directory, "LabGroupA", GroupA, "00000000-0000-0000-0000-000000000004");
             Group(directory, "LabGroupB", GroupB, "00000000-0000-0000-0000-000000000005");
+
+            // Every domain has foreign security principals named by their SID, among them Authenticated Users.
+            directory.Add("CN=ForeignSecurityPrincipals," + Domain, Guid.Parse("00000000-0000-0000-0000-000000000006"), ("objectClass", ["top", "container"]));
+            directory.Add($"CN={AuthenticatedUsers},CN=ForeignSecurityPrincipals,{Domain}", Guid.Parse("00000000-0000-0000-0000-000000000007"),
+                ("objectClass", ["top", "foreignSecurityPrincipal"]), ("objectSid", [AdPermissionReader.Binary(AuthenticatedUsers)!]));
         }
 
         _backup.Add(Delegated, _delegated, ("objectClass", ["top", "organizationalUnit"]), ("description", ["Help desk"]),

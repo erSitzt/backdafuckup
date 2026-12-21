@@ -41,11 +41,11 @@ public sealed class AdSites
     public List<AdSiteObject> List()
     {
         var records = new List<(AdRecord Record, string Kind)>();
-        records.AddRange(_backup.SearchAll(SitesDn, "(objectClass=site)", AdScope.OneLevel, All).Select(r => (r, AdSiteKinds.Site)));
-        records.AddRange(_backup.SearchAll("CN=Subnets," + SitesDn, "(objectClass=subnet)", AdScope.OneLevel, All).Select(r => (r, AdSiteKinds.Subnet)));
-        records.AddRange(_backup.SearchAll(TransportsDn, "(objectClass=interSiteTransport)", AdScope.OneLevel, All).Select(r => (r, AdSiteKinds.Transport)));
-        records.AddRange(_backup.SearchAll(TransportsDn, "(objectClass=siteLink)", AdScope.Subtree, All).Select(r => (r, AdSiteKinds.SiteLink)));
-        records.AddRange(_backup.SearchAll(TransportsDn, "(objectClass=siteLinkBridge)", AdScope.Subtree, All).Select(r => (r, AdSiteKinds.Bridge)));
+        records.AddRange(_backup.SearchAll(SitesDn, "(objectClass=site)", AdScope.OneLevel, All, extendedDn: true).Select(r => (r, AdSiteKinds.Site)));
+        records.AddRange(_backup.SearchAll("CN=Subnets," + SitesDn, "(objectClass=subnet)", AdScope.OneLevel, All, extendedDn: true).Select(r => (r, AdSiteKinds.Subnet)));
+        records.AddRange(_backup.SearchAll(TransportsDn, "(objectClass=interSiteTransport)", AdScope.OneLevel, All, extendedDn: true).Select(r => (r, AdSiteKinds.Transport)));
+        records.AddRange(_backup.SearchAll(TransportsDn, "(objectClass=siteLink)", AdScope.Subtree, All, extendedDn: true).Select(r => (r, AdSiteKinds.SiteLink)));
+        records.AddRange(_backup.SearchAll(TransportsDn, "(objectClass=siteLinkBridge)", AdScope.Subtree, All, extendedDn: true).Select(r => (r, AdSiteKinds.Bridge)));
 
         var queries = new AdQueries(_backup, _live, _domainDn, _recycleBin, ConfigurationDn);
         var entries = queries.Classify(records.Select(r => r.Record).ToList(), false, out var live).ToDictionary(e => e.Guid);

@@ -111,9 +111,11 @@ public sealed class AdPermissionReader
                 var filter = "(|" + string.Concat(batch.Select(s => "(objectSid=" + AdText.EscapeBytes(s.Bytes) + ")")) + ")";
                 foreach (var record in directory.SearchAll(_domainDn, filter, AdScope.Subtree, new[] { "objectSid", "sAMAccountName", "name" }))
                 {
-                    if (record.Bytes("objectSid") is { } bytes && AdText.Sid(bytes) is { } sid)
+                    // A foreign security principal (CN=S-1-5-11,CN=ForeignSecurityPrincipals) is named by its SID: the well-known names say more.
+                    if (record.Bytes("objectSid") is { } bytes && AdText.Sid(bytes) is { } sid
+                        && (record.Text("sAMAccountName") ?? record.Text("name") ?? AdText.RdnValue(record.Dn)) is { } name && name != sid)
                     {
-                        _names[sid] = record.Text("sAMAccountName") ?? record.Text("name") ?? AdText.RdnValue(record.Dn);
+                        _names[sid] = name;
                     }
                 }
             }

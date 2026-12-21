@@ -2,7 +2,7 @@
 audience: [restore-operator]
 group: restore
 order: 60
-translated-from: 3d1b76b7274e
+translated-from: dc890f70d7ec
 ---
 # Active Directory
 
@@ -290,11 +290,12 @@ Berechtigungen zu sehen, wie bei einem Objekt der Domäne.
 4. Lesen Sie die **Preview**, geben Sie den Namen der Live-Domäne in das Bestätigungsfeld ein und wählen Sie
    **Restore**.
 
-Standorte kommen vor Subnetzen und Standortverknüpfungen zurück, sodass die Subnetze und Standortverknüpfungen
-wieder auf sie zeigen. Ein gelöschter Standort kommt mit seinen NTDS Site Settings und seinem Servers-Container zurück,
-ein verschwundener wird mit ihnen neu angelegt. Die Domain Controller selbst werden nicht wiederhergestellt: Ein Domain
-Controller trägt sich selbst im Standort seines Subnetzes ein, oder Sie verschieben ihn in Active Directory Sites and
-Services.
+Standorte kommen vor Subnetzen und Standortverknüpfungen zurück, sodass die Subnetze und Standortverknüpfungen wieder
+auf sie zeigen. Bei eingeschaltetem Papierkorb ist ein gelöschter Standort, der zurückkommt, von selbst wieder in seinen
+Subnetzen und Standortverknüpfungen. Ein gelöschter Standort kommt mit seinen NTDS Site Settings und seinem
+Servers-Container zurück, ein verschwundener wird mit ihnen neu angelegt. Die Domain Controller selbst werden nicht
+wiederhergestellt: Ein Domain Controller trägt sich selbst im Standort seines Subnetzes ein, oder Sie verschieben ihn in
+Active Directory Sites and Services.
 
 Die Konfigurationspartition gehört der Gesamtstruktur. Dort zu schreiben braucht Enterprise Admins oder auf den
 Standorten delegierte Rechte; lehnt der Domain Controller ab, nennt das Log das Objekt und den Domain Controller. Die

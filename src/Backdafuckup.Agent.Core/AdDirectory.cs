@@ -239,7 +239,9 @@ public interface IAdEnvironment
 public static class AdDirectoryExtensions
 {
     /// <summary>Every page of a search; a base that does not exist (noSuchObject) gives none.</summary>
-    public static List<AdRecord> SearchAll(this IAdDirectory directory, string baseDn, string filter, AdScope scope, IReadOnlyList<string> attributes, bool showDeleted = false)
+    /// <param name="extendedDn">DN values as <c>&lt;GUID=…&gt;;DN</c>, so that they can be compared by objectGUID.</param>
+    public static List<AdRecord> SearchAll(this IAdDirectory directory, string baseDn, string filter, AdScope scope, IReadOnlyList<string> attributes, bool showDeleted = false,
+        bool extendedDn = false)
     {
         var records = new List<AdRecord>();
         byte[]? cookie = null;
@@ -247,7 +249,7 @@ public static class AdDirectoryExtensions
         {
             do
             {
-                var page = directory.Search(baseDn, filter, scope, attributes, 500, cookie, showDeleted);
+                var page = directory.Search(baseDn, filter, scope, attributes, 500, cookie, showDeleted, extendedDn);
                 records.AddRange(page.Records);
                 cookie = page.Cookie;
             }

@@ -80,3 +80,35 @@ Compare and restore across domains stays for later.
   `bdfu-gpo-test` (uses the filter, linked to the site), site `bdfu-site-test` with subnet `192.0.2.0/24`, link
   `bdfu-link-test` (cost 150, 60 min), bridge `bdfu-bridge-test`, OU `OU=bdfu-acl-test,OU=Lab` (LabGroupA may reset
   passwords of users below, LabGroupB may read, an audit entry for Everyone), user `bdfu-auth01` in it.
+
+## Live test (task 8, 2026-12-21, 0.5.0 `23a7f9f` on the test instance, bdfu-lab dc1 and dc2, my test objects only)
+
+Runbook H21–H25 against a fresh restore point of dc1; every restore checked on dc1 and, after replication, on dc2.
+
+- **H21 passed.** WMI filter deleted, the policy's link on the test site removed. The policy itself is *unchanged*
+  (container and files are), the filter *deleted* and used by it. The restore reanimated the filter (same id) and
+  added the site link.
+- **H22/H23 passed.**
+  - The search *Permissions changed* found exactly the two objects I changed: the test OU and `Administrator`.
+  - .NET merged the new *Authenticated Users: Create child* entry into the existing *Read* entry of the same trustee,
+    so live had one changed entry. The compare shows that as "Read" only in the backup and "Read, Create child" only
+    live, and ticking both restores it.
+  - Afterwards `Get-Acl` matched the state before: owner, entries in canonical order, the audit entry, and the 26
+    inherited entries unchanged.
+  - `Administrator` (adminCount 1) got the AdminSDHolder note in the dialog and a warning in the preview and the
+    session.
+- **H24 passed.** The site link's cost and siteList were restored through the object view of the configuration
+  partition.
+- **H25 passed.**
+  - The site and its Servers container were deleted in place; NTDS Site Settings and the subnet went to Deleted
+    Objects.
+  - The restore order was: site, settings, servers, subnet.
+  - The link had the site again without restoring it: the Recycle Bin restores the links to a reanimated object.
+- **Found and fixed:**
+  - Sites tab and WMI filter list: every object showed as *changed* (objectCategory, siteObject, siteList,
+    siteLinkList, …). The backup was read without the extended DN control, so its DN values could not be compared by
+    GUID with the live ones. `SearchAll` now takes `extendedDn`. The in-memory directory now strips the extended form
+    of every DN value, as a DC does, so tests catch this.
+  - Trustees with a foreign security principal (`CN=S-1-5-11,CN=ForeignSecurityPrincipals`) were shown by SID. A name
+    that is only the SID now gives way to the well-known name.
+  - The preview said "back from Deleted Objects" for a site deleted in place. It now says "undeleted where it is".

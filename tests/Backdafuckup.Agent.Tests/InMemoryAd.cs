@@ -82,8 +82,11 @@ internal sealed class InMemoryDirectory(string endpoint, string domainDn) : IAdD
                 }
                 else if (attributes.Contains("*") || attributes.Contains(name, StringComparer.OrdinalIgnoreCase))
                 {
-                    copy.Attributes[name] = DnAttributes.Contains(name) && !extendedDn
-                        ? values.Select(v => (object)AdText.ParseExtendedDn((string)v).Dn).ToList()
+                    // Like a DC: without the extended DN control every DN value comes as the plain DN.
+                    copy.Attributes[name] = !extendedDn
+                        ? values.Select(v => v is string text && (DnAttributes.Contains(name) || text.StartsWith("<GUID=", StringComparison.OrdinalIgnoreCase))
+                            ? (object)AdText.ParseExtendedDn(text).Dn
+                            : v).ToList()
                         : [.. values];
                 }
             }

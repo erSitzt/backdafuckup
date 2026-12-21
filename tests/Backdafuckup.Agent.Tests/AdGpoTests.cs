@@ -210,6 +210,7 @@ public sealed class AdGpoTests : IDisposable
         var unused = list.WmiFilters.Single(f => f.Name == "Laptops");
         Assert.Equal((AdObjectStates.Changed, 0), (unused.State, unused.UsedBy.Count));
         Assert.Equal([@"root\CIMv2: SELECT * FROM Win32_Battery"], unused.LiveQueries);
+        Assert.Equal(AdObjectStates.Unchanged, list.WmiFilters.Single(f => f.Name == "Desktops").State);
     }
 
     [Fact]
@@ -327,6 +328,11 @@ public sealed class AdGpoTests : IDisposable
             directory.Add($"CN={{0B7F3C1D-2E4A-4B5C-9D6E-7F8091A2B3C4}},{Som}", Id("Laptops"), ("objectClass", Classes("msWMI-Som")), ("msWMI-Name", ["Laptops"]),
                 ("msWMI-ID", ["{0B7F3C1D-2E4A-4B5C-9D6E-7F8091A2B3C4}"]),
                 ("msWMI-Parm2", [live ? @"1;3;10;27;WQL;root\CIMv2;SELECT * FROM Win32_Battery;" : @"1;3;10;35;WQL;root\CIMv2;SELECT * FROM Win32_PortableBattery;"]));
+
+            // The same on both sides; its objectCategory is a DN value, which a DC returns as <GUID=…>;DN only when asked to.
+            directory.Add($"CN={{6A1F0B2C-3D4E-4F50-8A6B-7C8D9E0F1A2B}},{Som}", Id("Desktops"), ("objectClass", Classes("msWMI-Som")), ("msWMI-Name", ["Desktops"]),
+                ("msWMI-ID", ["{6A1F0B2C-3D4E-4F50-8A6B-7C8D9E0F1A2B}"]), ("msWMI-Parm2", [@"1;3;10;35;WQL;root\CIMv2;SELECT * FROM Win32_SystemEnclosure;"]),
+                ("objectCategory", [$"<GUID={Id("ms-WMI-Som"):D}>;CN=ms-WMI-Som,CN=Schema,CN=Configuration,{Domain}"]));
         }
 
         // The WMI filter of C, deleted after the backup.

@@ -167,7 +167,9 @@ public sealed class AdRestorer
             {
                 item.Action = AdRestoreActions.Reanimate;
                 var target = TargetDn(w, request) ?? throw new Skip(Unplaced(w));
-                Step(item, "reanimate", w.Live!.Dn, $"back from Deleted Objects to {target}" +
+                // Sites and their Servers containers are deleted where they are, not moved into a Deleted Objects container.
+                var inPlace = !AdText.Parent(w.Live!.Dn).Contains("CN=Deleted Objects,", StringComparison.OrdinalIgnoreCase);
+                Step(item, "reanimate", w.Live!.Dn, (inPlace ? $"undeleted where it is, as {target}" : $"back from Deleted Objects to {target}") +
                     (_recycleBin && item.State == AdObjectStates.Deleted ? " with all its attributes and links (Recycle Bin)" : string.Empty), write, log,
                     () => _live.Modify(Read(_live, item.Guid, true)?.Dn ?? w.Live.Dn, new[]
                     {
