@@ -191,10 +191,10 @@ chose **all four** topics from the roadmap's "Later" list. Compare/restore acros
    - tests (states, order, a re-created site with its children);
    - manual.
    - Commit.
-7. **Authoritative-restore spike** (D, variant 1 on dc2).
+7. **Authoritative-restore spike** (D, variant 1 on dc2; done 2026-12-21: feasible, see shape.md).
    - Results go into shape.md and a short report to the user.
    - No product code.
-8. **Lab runbook checks** H21 onwards for A–C.
+8. **Lab runbook checks** H21 onwards for A–C (H21–H25 passed 2026-12-21, see shape.md).
 9. **Wrap-up:**
    - full suite per phase, the forbidden-word scan, push to main, CI including Windows, deploy when idle;
    - live checks through the test instance (only my own test objects: a test WMI filter, a test site, subnet and
