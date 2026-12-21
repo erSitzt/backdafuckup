@@ -186,25 +186,52 @@ internal sealed class WindowsAdEnvironment : IAdEnvironment
         }
     }
 
+    // Loopback first; a DNS server set to listen only on some addresses answers on those.
     public uint? DnsSerial(string zone)
     {
+        byte[] query;
         var id = (ushort)new Random().Next(1, ushort.MaxValue);
-        using (var client = new UdpClient(AddressFamily.InterNetwork))
+        try
         {
-            client.Client.ReceiveTimeout = 5000;
-            try
+            query = DnsSoaQuery.Build(zone, id);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+
+        var servers = new List<IPAddress> { IPAddress.Loopback };
+        try
+        {
+            servers.AddRange(Dns.GetHostAddresses(Dns.GetHostName()).Where(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a)));
+        }
+        catch (SocketException)
+        {
+            // Loopback only.
+        }
+
+        foreach (var server in servers.Distinct())
+        {
+            using (var client = new UdpClient(AddressFamily.InterNetwork))
             {
-                var query = DnsSoaQuery.Build(zone, id);
-                var server = new IPEndPoint(IPAddress.Loopback, 53);
-                client.Send(query, query.Length, server);
-                var from = new IPEndPoint(IPAddress.Any, 0);
-                return DnsSoaQuery.Serial(client.Receive(ref from), id);
-            }
-            catch (SocketException)
-            {
-                return null;
+                client.Client.ReceiveTimeout = 3000;
+                try
+                {
+                    client.Send(query, query.Length, new IPEndPoint(server, 53));
+                    var from = new IPEndPoint(IPAddress.Any, 0);
+                    if (DnsSoaQuery.Serial(client.Receive(ref from), id) is { } serial)
+                    {
+                        return serial;
+                    }
+                }
+                catch (SocketException)
+                {
+                    // No answer here: the next address.
+                }
             }
         }
+
+        return null;
     }
 
     public string? ReloadDnsZone(string zone)

@@ -141,6 +141,29 @@ public sealed class AdDnsTests : IDisposable
         // Refused (rcode 5): the server does not answer for the zone.
         byte[] refused = [0x12, 0x34, 0x81, 0x85, 0, 1, 0, 0, 0, 0, 0, 0, .. query[12..]];
         Assert.Null(DnsSoaQuery.Serial(refused, 0x1234));
+
+        // Cut off in the answer: no serial, no exception.
+        Assert.Null(DnsSoaQuery.Serial(answer[..^18], 0x1234));
+        Assert.Null(DnsSoaQuery.Serial(answer[..40], 0x1234));
+
+        // The root zone is the empty name; a name with an empty label is none to ask for.
+        Assert.Equal([0x12, 0x34, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 1], DnsSoaQuery.Build(".", 0x1234));
+        Assert.Throws<ArgumentException>(() => DnsSoaQuery.Build("..TrustAnchors", 0x1234));
+    }
+
+    [Fact]
+    public void Names_in_a_records_data_are_the_same_whatever_their_case()
+    {
+        var backup = DnsRecordValue.Parse(Record(12, Name("PC01.corp.example")));
+        var live = DnsRecordValue.Parse(Record(12, Name("pc01.corp.example")));
+        Assert.Equal(backup.Key, live.Key);
+        Assert.True(backup.SameAs(live));
+
+        // The port of an SRV record is not part of a name.
+        var srv = DnsRecordValue.Parse(Record(33, [0, 0, 0, 100, 0, 0x41, .. Name("dc1.corp.example")]));
+        var other = DnsRecordValue.Parse(Record(33, [0, 0, 0, 100, 0, 0x61, .. Name("DC1.corp.example")]));
+        Assert.NotEqual(srv.Key, other.Key);
+        Assert.NotEqual(DnsRecordValue.Parse(A("192.0.2.65")).Key, DnsRecordValue.Parse(A("192.0.2.97")).Key);
     }
 
     [Fact]
@@ -416,6 +439,52 @@ public sealed class AdDnsTests : IDisposable
         var zone = Item(Restorer().Run(Request(choice), write: false, _log.Add), Zone);
 
         Assert.Equal("SOA serial 20 → 21", zone.Steps[0].Text);
+        Assert.Contains("did not answer a query for the serial of zone corp.example", Assert.Single(zone.Warnings), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Live_values_the_agent_cannot_read_are_kept()
+    {
+        byte[] unknown = [1, 2, 3];
+        _live.Find("DC=multi," + Zone, false)!.Attributes["dnsRecord"] = [A("192.0.2.21"), A("192.0.2.23"), unknown];
+        _live.Find(Zone, false)!.Attributes["dnsProperty"] = [.. _live.Find(Zone, false)!.Values("dnsProperty"), unknown];
+        var choice = new AdDnsChoice { Zone = _ids[Zone], Settings = [0x02], Names = [new AdDnsNameChoice { Name = "multi", Add = [Key("192.0.2.22")], Remove = [Key("192.0.2.23")] }] };
+
+        Restorer().Run(Request(choice), write: true, _log.Add);
+
+        Assert.Contains(_live.Find("DC=multi," + Zone, false)!.Values("dnsRecord"), v => v is byte[] b && b.SequenceEqual(unknown));
+        Assert.Contains(_live.Find(Zone, false)!.Values("dnsProperty"), v => v is byte[] b && b.SequenceEqual(unknown));
+        Assert.Equal(["secure only"], AdDns.Settings(_live.Find(Zone, false)!).Where(p => p.Id == 2).Select(p => p.Text));
+    }
+
+    [Fact]
+    public void Without_the_recycle_bin_a_deleted_name_is_reanimated_not_created_anew()
+    {
+        // Without the Recycle Bin a deletion leaves a tombstone, which carries isRecycled too.
+        var deleted = _live.Find(_ids["DC=del1," + Zone])!;
+        deleted.Attributes["isRecycled"] = ["TRUE"];
+        var choice = new AdDnsChoice { Zone = _ids[Zone], Names = [new AdDnsNameChoice { Name = "del1", Add = [Key("192.0.2.40")] }] };
+
+        var item = Item(new AdDnsRestorer(new AdDns(_backup, _live, recycleBin: false), _env, () => Now).Run(Request(choice), write: true, _log.Add), "DC=del1," + Zone);
+
+        Assert.Equal((AdRestoreActions.Reanimate, AdRestoreOutcomes.Done), (item.Action, item.Outcome));
+        Assert.Equal(_ids["DC=del1," + Zone], _live.Find("DC=del1," + Zone, false)!.Guid);
+    }
+
+    [Fact]
+    public void A_restored_apex_brings_the_new_serial_with_its_soa()
+    {
+        var apex = _live.Find("DC=@," + Zone, false)!;
+        apex.Attributes["dnsRecord"] = [DnsRecordValue.Tombstone(19, Now.AddDays(-1)).ToBytes()];
+        apex.Attributes["dNSTombstoned"] = ["TRUE"];
+        var choice = new AdDnsChoice { Zone = _ids[Zone], Names = [new AdDnsNameChoice { Name = "@", Add = ["6", DnsRecordValue.Parse(Record(2, Name("dc1.corp.example"))).Key] }] };
+
+        var plan = Restorer().Run(Request(choice), write: false, _log.Add);
+        Assert.Empty(Item(plan, Zone).Warnings);
+        Assert.Equal(["reload"], Item(plan, Zone).Steps.Select(s => s.Operation));
+
+        Restorer().Run(Request(choice), write: true, _log.Add);
+        Assert.Equal(41u, Records("@").Single(r => r.Type == DnsRecordValue.SoaType).SoaSerial);
     }
 
     [Fact]
@@ -449,6 +518,7 @@ public sealed class AdDnsTests : IDisposable
 
         var zone = Item(items, GoneZone);
         Assert.Equal((AdRestoreActions.Recreate, AdRestoreOutcomes.Done), (zone.Action, zone.Outcome));
+        Assert.Equal(AdRestoreOutcomes.Done, Item(items, "DC=api," + GoneZone).Outcome);
         Assert.Equal(["add"], zone.Steps.Select(s => s.Operation));
         Assert.Contains("new objectGUID", zone.Warnings[0], StringComparison.Ordinal);
         var live = _live.Find(GoneZone, false)!;
@@ -456,6 +526,18 @@ public sealed class AdDnsTests : IDisposable
         Assert.Equal(["192.0.2.80"], Records("api", GoneZone).Select(r => r.DataText));
         Assert.Equal(4u, Records("@", GoneZone).Single(r => r.Type == DnsRecordValue.SoaType).SoaSerial);
         Assert.Equal([AdRestoreActions.Recreate, AdRestoreActions.Recreate], items.Skip(1).Select(i => i.Action));
+    }
+
+    [Fact]
+    public void A_gone_zone_without_settings_is_added_without_the_attribute()
+    {
+        // LDAP refuses an attribute without values.
+        _backup.Find(GoneZone, false)!.Attributes.Remove("dnsProperty");
+
+        var zone = Item(Restorer().Run(Request(new AdDnsChoice { Zone = _ids[GoneZone], Restore = true }), write: true, _log.Add), GoneZone);
+
+        Assert.Equal(("add", "new zone gone.example with 0 setting(s)"), (zone.Steps.Single().Operation, zone.Steps.Single().Text));
+        Assert.False(_live.Find(GoneZone, false)!.Attributes.ContainsKey("dnsProperty"));
     }
 
     [Fact]

@@ -126,6 +126,7 @@ public sealed class AdDnsRestorer
         }
 
         var recordsWritten = false;
+        var soaWritten = false;
         foreach (var name in names)
         {
             var nameItem = new AdRestoreItem
@@ -141,6 +142,8 @@ public sealed class AdDnsRestorer
             var add = whole ? AdDns.Records(name.Backup).Select(r => r.Key).ToList() : nameChoice?.Add ?? new List<string>();
             var remove = whole ? new List<string>() : nameChoice?.Remove ?? new List<string>();
             Guard(nameItem, () => recordsWritten |= WriteName(name, liveZoneDn, add, remove, serial, nameItem, write, log));
+            soaWritten |= name.View.Name == "@" && nameItem.Outcome != AdRestoreOutcomes.Failed && nameItem.Steps.Count > 0
+                && AdDns.Records(name.Backup).Any(r => r.Type == DnsRecordValue.SoaType && add.Contains(r.Key));
         }
 
         foreach (var missing in whole ? Enumerable.Empty<AdDnsNameChoice>() : choice.Names.Where(c => names.All(n => !string.Equals(n.View.Name, c.Name, StringComparison.OrdinalIgnoreCase))))
@@ -160,7 +163,13 @@ public sealed class AdDnsRestorer
         }
         else if (recordsWritten || wrote)
         {
-            Guard(item, () => Finish(zone, liveZoneDn, serial, serverSerial, recordsWritten, item, write, log));
+            Guard(item, () => Finish(zone, liveZoneDn, serial, serverSerial, recordsWritten && !soaWritten, item, write, log));
+            if (recordsWritten && serverSerial is null)
+            {
+                item.Warnings.Add($"The DNS server on {_environment.HostName} did not answer a query for the serial of zone {zone.Info.Name}, so the new serial "
+                    + "follows the one in the directory, which can be lower than the server's. Servers that copy the zone by zone transfer may then get the "
+                    + "change only when the serial passes theirs.");
+            }
         }
 
         return items;
@@ -179,7 +188,7 @@ public sealed class AdDnsRestorer
             Step(item, "move", live.Dn, $"renamed back to {zone.Info.Name}", write, log,
                 () => _live.Move(live.Dn, Rdn(target), AdText.Parent(target)!));
         }
-        else if (live is not null && !(live.Flag("isRecycled")))
+        else if (live is not null && zone.Info.State != AdObjectStates.Recycled)
         {
             item.Action = AdRestoreActions.Reanimate;
             Step(item, "reanimate", live.Dn, $"back from Deleted Objects to {target}", write, log,
@@ -193,18 +202,23 @@ public sealed class AdDnsRestorer
         {
             item.Action = AdRestoreActions.Recreate;
             item.Warnings.Add("Re-created with a new objectGUID: permissions on the zone are the container's defaults, not the backup's.");
-            Step(item, "add", target, $"new zone {zone.Info.Name} with {settings.Count} setting(s)", write, log,
-                () => _live.Add(target, new Dictionary<string, List<object>>(StringComparer.OrdinalIgnoreCase)
-                {
-                    ["objectClass"] = new List<object> { "top", "dnsZone" },
-                    ["dnsProperty"] = settings,
-                }));
+            var attributes = new Dictionary<string, List<object>>(StringComparer.OrdinalIgnoreCase) { ["objectClass"] = new List<object> { "top", "dnsZone" } };
+            if (settings.Count > 0)
+            {
+                attributes["dnsProperty"] = settings;
+            }
+
+            Step(item, "add", target, $"new zone {zone.Info.Name} with {settings.Count} setting(s)", write, log, () => _live.Add(target, attributes));
             item.LiveDn = target;
             return;
         }
 
-        Step(item, "modify", target, $"settings as in the backup: {Describe(AdDns.Settings(zone.Backup))}", write, log,
-            () => _live.Modify(target, new[] { new AdModification(AdModificationKind.Replace, "dnsProperty", settings.ToArray()) }));
+        if (settings.Count > 0)
+        {
+            Step(item, "modify", target, $"settings as in the backup: {Describe(AdDns.Settings(zone.Backup))}", write, log,
+                () => _live.Modify(target, new[] { new AdModification(AdModificationKind.Replace, "dnsProperty", settings.ToArray()) }));
+        }
+
         item.LiveDn = target;
     }
 
@@ -219,7 +233,8 @@ public sealed class AdDnsRestorer
             return false;
         }
 
-        var values = live.Where(p => !changed.Contains(p.Id)).Select(p => (object)p.Raw)
+        // Live values this agent cannot read are kept as they are.
+        var values = zone.Live!.Values("dnsProperty").Where(v => DnsPropertyValue.TryParse(v) is not { } p || !changed.Contains(p.Id))
             .Concat(backup.Where(p => changed.Contains(p.Id)).Select(p => (object)p.Raw)).ToArray();
         var text = string.Join("; ", changed.Select(id =>
             $"{DnsText.PropertyName(id)}: {Text(live, id)} → {Text(backup, id)}"));
@@ -264,7 +279,8 @@ public sealed class AdDnsRestorer
         var hours = DnsRecordValue.Hours(now);
         var written = chosen.Select(r => r.With(serial, r.Static ? 0 : hours)).ToList();
         var kept = live is null || !usable ? new List<object>()
-            : live.Values("dnsRecord").Where(v => DnsRecordValue.TryParse(v) is { } r && r.Type != DnsRecordValue.TombstoneType && !removed.Any(x => x.Key == r.Key) && !replaced.Any(x => x.Key == r.Key)).ToList();
+            : live.Values("dnsRecord").Where(v => DnsRecordValue.TryParse(v) is not { } r
+                || (r.Type != DnsRecordValue.TombstoneType && !removed.Any(x => x.Key == r.Key) && !replaced.Any(x => x.Key == r.Key))).ToList();
         var values = kept.Concat(written.Select(r => (object)r.ToBytes())).ToList();
         var empty = values.Count == 0;
         if (empty)
@@ -276,7 +292,7 @@ public sealed class AdDnsRestorer
         var text = string.Join("; ", written.Select(r => (replaced.Any(x => x.Key == r.Key) ? "replace " : "add ") + r.Describe())
             .Concat(removed.Select(r => "remove " + r.Describe())));
         var target = Rdn(name.Backup.Dn) + "," + liveZoneDn;
-        if (live is null || live.Flag("isRecycled"))
+        if (live is null || name.View.State == AdObjectStates.Recycled)
         {
             item.Action = AdRestoreActions.Recreate;
             Step(item, "add", target, $"new name {name.View.Name}: {text}", write, log,

@@ -45,9 +45,40 @@ public sealed class DnsRecordValue
 
     /// <summary>
     /// The type and data: the same record whatever its TTL, timestamp or serial. A zone has one SOA record, so its key is
-    /// the type alone.
+    /// the type alone. Names in the data compare without case, as DNS does (<c>PC01.corp.example</c> is
+    /// <c>pc01.corp.example</c>).
     /// </summary>
-    public string Key => Type == SoaType ? "6" : Type.ToString(CultureInfo.InvariantCulture) + ":" + DnsText.Hex(Data);
+    public string Key => Type == SoaType ? "6" : Type.ToString(CultureInfo.InvariantCulture) + ":" + DnsText.Hex(KeyData());
+
+    /// <summary>The data with the ASCII letters of its names in lower case (from where the first name starts).</summary>
+    private byte[] KeyData()
+    {
+        var start = NameOffset(Type);
+        if (start < 0 || start >= Data.Length)
+        {
+            return Data;
+        }
+
+        var data = (byte[])Data.Clone();
+        for (var i = start; i < data.Length; i++)
+        {
+            if (data[i] >= (byte)'A' && data[i] <= (byte)'Z')
+            {
+                data[i] = (byte)(data[i] + 32);
+            }
+        }
+
+        return data;
+    }
+
+    /// <summary>Where the names start in a record's data, -1 for a type without names.</summary>
+    private static int NameOffset(ushort type) => type switch
+    {
+        2 or 3 or 4 or 5 or 7 or 8 or 9 or 12 or 14 or 17 or 39 => 0, // NS, MD, MF, CNAME, MB, MG, MR, PTR, MINFO, RP, DNAME
+        15 or 18 or 21 => 2, // MX, AFSDB, RT: a 16-bit preference first
+        33 => 6, // SRV: priority, weight and port first
+        _ => -1,
+    };
 
     /// <summary>An SOA record's serial (the first field of its data).</summary>
     public uint? SoaSerial => Type == SoaType && Data.Length >= 4 ? (uint)((Data[0] << 24) | (Data[1] << 16) | (Data[2] << 8) | Data[3]) : (uint?)null;
@@ -449,12 +480,19 @@ public static class DnsText
 /// <summary>A DNS query for a zone's SOA record (RFC 1035), to read the serial a DNS server answers with.</summary>
 public static class DnsSoaQuery
 {
+    /// <exception cref="ArgumentException">The zone's name is no DNS name (an empty or too long label).</exception>
     public static byte[] Build(string zone, ushort id)
     {
         var message = new List<byte> { (byte)(id >> 8), (byte)id, 0x00, 0x00, 0, 1, 0, 0, 0, 0, 0, 0 };
-        foreach (var label in zone.TrimEnd('.').Split('.'))
+        var name = zone.TrimEnd('.');
+        foreach (var label in name.Length == 0 ? new string[0] : name.Split('.'))
         {
             var bytes = Encoding.UTF8.GetBytes(label);
+            if (bytes.Length is 0 or > 63)
+            {
+                throw new ArgumentException($"'{zone}' is no DNS name that can be queried.", nameof(zone));
+            }
+
             message.Add((byte)bytes.Length);
             message.AddRange(bytes);
         }
@@ -463,8 +501,20 @@ public static class DnsSoaQuery
         return message.ToArray();
     }
 
-    /// <summary>The SOA serial in an answer to <see cref="Build"/>; null if it holds none (or the server refused).</summary>
+    /// <summary>The SOA serial in an answer to <see cref="Build"/>; null if it holds none, the server refused, or it is cut off.</summary>
     public static uint? Serial(byte[] response, ushort id)
+    {
+        try
+        {
+            return Read(response, id);
+        }
+        catch (IndexOutOfRangeException)
+        {
+            return null;
+        }
+    }
+
+    private static uint? Read(byte[] response, ushort id)
     {
         if (response.Length < 12 || ((response[0] << 8) | response[1]) != id || (response[3] & 0x0F) != 0)
         {
