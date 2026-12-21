@@ -26,17 +26,20 @@ public sealed class AdRestorer
     private readonly IAdDirectory _backup;
     private readonly IAdDirectory _live;
     private readonly string _domainDn;
+    private readonly string _root;
     private readonly AdSchema _schema;
     private readonly bool _recycleBin;
     private readonly Dictionary<Guid, string> _restored = new Dictionary<Guid, string>();
     private readonly Dictionary<Guid, string?> _liveDns = new Dictionary<Guid, string?>();
     private AdPermissionReader? _permissions;
 
-    public AdRestorer(IAdDirectory backup, IAdDirectory live, string domainDn, AdSchema schema, bool recycleBin)
+    /// <param name="root">Where objects and their containers are looked up by objectGUID: the domain (null) or another naming context.</param>
+    public AdRestorer(IAdDirectory backup, IAdDirectory live, string domainDn, AdSchema schema, bool recycleBin, string? root = null)
     {
         _backup = backup;
         _live = live;
         _domainDn = domainDn;
+        _root = root ?? domainDn;
         _schema = schema;
         _recycleBin = recycleBin;
     }
@@ -166,8 +169,9 @@ public sealed class AdRestorer
                 var target = TargetDn(w, request) ?? throw new Skip(Unplaced(w));
                 Step(item, "reanimate", w.Live!.Dn, $"back from Deleted Objects to {target}" +
                     (_recycleBin && item.State == AdObjectStates.Deleted ? " with all its attributes and links (Recycle Bin)" : string.Empty), write, log,
-                    () => _live.Modify(w.Live.Dn, new[]
+                    () => _live.Modify(Read(_live, item.Guid, true)?.Dn ?? w.Live.Dn, new[]
                     {
+                        // Read again: an object deleted in place below a deleted parent (sites) moved with the parent's reanimation.
                         new AdModification(AdModificationKind.Delete, "isDeleted"),
                         new AdModification(AdModificationKind.Replace, "distinguishedName", target),
                     }, showDeleted: true));
@@ -661,7 +665,7 @@ public sealed class AdRestorer
     }
 
     private AdRecord? Read(IAdDirectory directory, Guid guid, bool showDeleted) =>
-        directory.Search(_domainDn, AdText.GuidFilter(guid), AdScope.Subtree, All, 1, null, showDeleted, extendedDn: true, fullValues: true).Records.FirstOrDefault();
+        directory.Search(_root, AdText.GuidFilter(guid), AdScope.Subtree, All, 1, null, showDeleted, extendedDn: true, fullValues: true).Records.FirstOrDefault();
 
     private AdRecord? FindByDn(string dn)
     {

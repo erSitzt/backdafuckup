@@ -272,9 +272,20 @@ public sealed class AdExplores(
         return new AdSearchPageDto([.. result.Entries.Select(ToDto)], result.Cookie, result.Scanned);
     }
 
-    public async Task<AdObjectDto> ObjectAsync(AdExplore explore, Guid guid, CancellationToken cancellationToken)
+    /// <param name="root">null: an object of the domain; <c>config</c>: of the configuration partition (the Sites tab).</param>
+    public async Task<AdObjectDto> ObjectAsync(AdExplore explore, Guid guid, CancellationToken cancellationToken, string? root = null)
     {
-        var result = await QueryAsync(explore, new AdJobRequest { Kind = AdJobKinds.Object, ObjectGuid = guid }, cancellationToken).ConfigureAwait(false);
+        if (root is not null && root != AdRoots.Configuration)
+        {
+            throw new ArgumentException($"Unknown root '{root}': only '{AdRoots.Configuration}' (the configuration partition) or none (the domain).");
+        }
+
+        if (root is not null)
+        {
+            RequireSites(explore);
+        }
+
+        var result = await QueryAsync(explore, new AdJobRequest { Kind = AdJobKinds.Object, ObjectGuid = guid, Root = root }, cancellationToken).ConfigureAwait(false);
         var o = result.Object ?? throw new InvalidOperationException($"The agent on {explore.Host} returned no object.");
         explore.Log.Info($"{explore.User} viewed {o.Dn} ({o.ObjectClass}, {o.State}{(o.Attributes.Count(a => a.Changed) is > 0 and var changed ? $", {changed} attribute(s) differ" : string.Empty)}" +
             $"{(o.Permissions?.Changed == true ? ", permissions differ" : string.Empty)}).");
@@ -290,6 +301,25 @@ public sealed class AdExplores(
     }
 
     private static AdAceDto ToDto(AdAce a) => new(a.Key, a.Where, a.Inherited, a.Trustee, a.Sid, a.Type, a.Rights, a.AppliesTo);
+
+    /// <summary>Sites, subnets, site links, bridges and transports of the backup's configuration partition, with their live state.</summary>
+    public async Task<List<AdSiteObjectDto>> SitesAsync(AdExplore explore, CancellationToken cancellationToken)
+    {
+        RequireSites(explore);
+        var result = await QueryAsync(explore, new AdJobRequest { Kind = AdJobKinds.Sites }, cancellationToken).ConfigureAwait(false);
+        return [.. result.SiteObjects.Select(o => new AdSiteObjectDto(ToDto(o.Entry), o.Kind, o.Transport, o.Refs, o.RefsLive, o.Cost, o.Interval, o.Location, o.BridgeAll,
+            o.ServersMissing, o.Differs))];
+    }
+
+    /// <summary>The DC's agent must know the sites of the configuration partition (an older one ignores them in a restore).</summary>
+    private void RequireSites(AdExplore explore)
+    {
+        if (!registry.HasCapability(explore.Agent.Id, AgentProtocol.CapabilityAdSites))
+        {
+            throw new InvalidOperationException(
+                $"The agent on {explore.Host} (version {explore.Agent.AgentVersion}) cannot read the sites of the configuration partition yet: it updates itself within a few minutes after a server update.");
+        }
+    }
 
     /// <summary>The DC's agent must know permissions (an older one ignores the permission part of a restore and the search state).</summary>
     private void RequirePermissions(AdExplore explore)
@@ -379,9 +409,14 @@ public sealed class AdExplores(
             RequireDns(explore);
         }
 
-        if (request.Objects.Any(o => o.Permissions is not null))
+        if (request.Objects.Any(o => o.Permissions is not null) || request.Sites?.Any(o => o.Permissions is not null) == true)
         {
             RequirePermissions(explore);
+        }
+
+        if (request.Sites is { Count: > 0 })
+        {
+            RequireSites(explore);
         }
 
         var result = await QueryAsync(explore, Job(request, AdJobKinds.Plan), cancellationToken).ConfigureAwait(false);
@@ -395,9 +430,9 @@ public sealed class AdExplores(
     public async Task<Guid> RestoreAsync(AdExplore explore, AdRestoreRequestDto request, string user, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (request.Objects.Count + (request.Gpos?.Count ?? 0) + (request.Dns?.Sum(z => Math.Max(1, z.Names?.Count ?? 0)) ?? 0) is 0 or > 1000)
+        if (request.Objects.Count + (request.Gpos?.Count ?? 0) + (request.Dns?.Sum(z => Math.Max(1, z.Names?.Count ?? 0)) ?? 0) + (request.Sites?.Count ?? 0) is 0 or > 1000)
         {
-            throw new ArgumentException("Choose 1 to 1,000 objects, group policies and DNS names to restore.");
+            throw new ArgumentException("Choose 1 to 1,000 objects, group policies, DNS names and objects of the sites to restore.");
         }
 
         if (request.Dns is { Count: > 0 })
@@ -405,9 +440,14 @@ public sealed class AdExplores(
             RequireDns(explore);
         }
 
-        if (request.Objects.Any(o => o.Permissions is not null))
+        if (request.Objects.Any(o => o.Permissions is not null) || request.Sites?.Any(o => o.Permissions is not null) == true)
         {
             RequirePermissions(explore);
+        }
+
+        if (request.Sites is { Count: > 0 })
+        {
+            RequireSites(explore);
         }
 
         var domain = LiveDomain(explore);
@@ -632,9 +672,14 @@ public sealed class AdExplores(
     private static string What(AdRestoreRequestDto request)
     {
         var parts = new List<string>();
-        if (request.Objects.Count > 0 || (request.Gpos is not { Count: > 0 } && request.Dns is not { Count: > 0 }))
+        if (request.Objects.Count > 0 || (request.Gpos is not { Count: > 0 } && request.Dns is not { Count: > 0 } && request.Sites is not { Count: > 0 }))
         {
             parts.Add($"{request.Objects.Count} object(s)");
+        }
+
+        if (request.Sites is { Count: > 0 } sites)
+        {
+            parts.Add($"{sites.Count} object(s) of the sites");
         }
 
         if (request.Gpos is { Count: > 0 } gpos)
@@ -661,21 +706,24 @@ public sealed class AdExplores(
             Names = [.. (z.Names ?? []).Select(n => new AdDnsNameChoice { Name = n.Name, Add = n.Add ?? [], Remove = n.Remove ?? [] })],
         })],
         Gpos = [.. (request.Gpos ?? []).Select(g => new AdGpoChoice { Guid = g.Guid, Links = g.Links, WmiFilter = g.WmiFilter })],
+        Sites = [.. (request.Sites ?? []).Select(o => new AdRestoreObject { Guid = o.Guid, Attributes = o.Attributes, Memberships = false, Permissions = Choice(o.Permissions) })],
         Objects = [.. request.Objects.Select(o => new AdRestoreObject
         {
             Guid = o.Guid,
             Attributes = o.Attributes,
             MoveBack = o.MoveBack,
             Memberships = o.Memberships,
-            Permissions = o.Permissions is { } p
-                ? new AdPermissionChoice { Add = p.Add ?? [], Remove = p.Remove ?? [], AuditAdd = p.AuditAdd ?? [], AuditRemove = p.AuditRemove ?? [], Owner = p.Owner, Protection = p.Protection, All = p.All }
-                : null,
+            Permissions = Choice(o.Permissions),
         })],
         Recreate = request.Recreate,
         TargetParentDn = string.IsNullOrWhiteSpace(request.TargetParentDn) ? null : request.TargetParentDn.Trim(),
         NewPassword = kind == AdJobKinds.Restore && !string.IsNullOrEmpty(request.NewPassword) ? request.NewPassword : null,
         PasswordEntered = request.PasswordEntered || !string.IsNullOrEmpty(request.NewPassword),
     };
+
+    private static AdPermissionChoice? Choice(AdPermissionChoiceDto? p) => p is null
+        ? null
+        : new AdPermissionChoice { Add = p.Add ?? [], Remove = p.Remove ?? [], AuditAdd = p.AuditAdd ?? [], AuditRemove = p.AuditRemove ?? [], Owner = p.Owner, Protection = p.Protection, All = p.All };
 
     /// <summary>The live domain's DNS name (from the mount, else the restore point's domain).</summary>
     private static string? LiveDomain(AdExplore explore) =>

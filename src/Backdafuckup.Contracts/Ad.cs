@@ -122,9 +122,22 @@ public sealed record AdRestoreObjectDto(Guid Guid, List<string>? Attributes = nu
 /// <param name="Gpos">Group policies: their files (GPT) and container (GPC), versions raised, links optional.</param>
 /// <param name="PasswordEntered">Preview: a password will be entered (the preview shows those steps without it).</param>
 /// <param name="Dns">DNS zones: whole zones, settings, or records of names.</param>
+/// <param name="Sites">Sites, subnets, site links, bridges and transports of the configuration partition.</param>
 public sealed record AdRestoreRequestDto(
     List<AdRestoreObjectDto> Objects, bool Recreate = false, string? TargetParentDn = null, string? NewPassword = null, string? ConfirmDomain = null,
-    List<AdGpoRestoreDto>? Gpos = null, bool PasswordEntered = false, List<AdDnsRestoreDto>? Dns = null);
+    List<AdGpoRestoreDto>? Gpos = null, bool PasswordEntered = false, List<AdDnsRestoreDto>? Dns = null, List<AdRestoreObjectDto>? Sites = null);
+
+/// <summary>An object below CN=Sites of the backup's configuration partition, with its state live.</summary>
+/// <param name="Kind">site, subnet, siteLink, siteLinkBridge, transport.</param>
+/// <param name="Refs">In the backup: the site of a subnet, the sites of a site link, the site links of a bridge.</param>
+/// <param name="RefsLive">The same live.</param>
+/// <param name="Interval">Replication interval of a site link, in minutes.</param>
+/// <param name="BridgeAll">Transports: "Bridge all site links".</param>
+/// <param name="ServersMissing">Sites: domain controllers of the backup that are not there live.</param>
+/// <param name="Differs">Attributes that differ from the live object.</param>
+public sealed record AdSiteObjectDto(
+    AdEntryDto Entry, string Kind, string? Transport, List<string> Refs, List<string> RefsLive, int? Cost, int? Interval, string? Location, bool? BridgeAll,
+    List<string> ServersMissing, List<string> Differs);
 
 /// <param name="Guid">The objectGUID of the groupPolicyContainer in the backup.</param>
 /// <param name="Links">Add back the links (gPLink of the domain, OUs and sites) the backup had.</param>

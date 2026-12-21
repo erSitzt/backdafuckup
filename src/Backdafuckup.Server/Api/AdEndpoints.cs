@@ -76,8 +76,11 @@ public static class AdEndpoints
         group.MapPost("/explores/{id:guid}/search", (Guid id, AdSearchDto search, AdExplores explores, HttpContext http, CancellationToken ct) =>
             Handle(async () => Results.Ok(await explores.SearchAsync(explores.Get(id, User(http)), search, ct))));
 
-        group.MapGet("/explores/{id:guid}/objects/{guid:guid}", (Guid id, Guid guid, AdExplores explores, HttpContext http, CancellationToken ct) =>
-            Handle(async () => Results.Ok(await explores.ObjectAsync(explores.Get(id, User(http)), guid, ct))));
+        group.MapGet("/explores/{id:guid}/objects/{guid:guid}", (Guid id, Guid guid, string? root, AdExplores explores, HttpContext http, CancellationToken ct) =>
+            Handle(async () => Results.Ok(await explores.ObjectAsync(explores.Get(id, User(http)), guid, ct, root))));
+
+        group.MapGet("/explores/{id:guid}/sites", (Guid id, AdExplores explores, HttpContext http, CancellationToken ct) =>
+            Handle(async () => Results.Ok(await explores.SitesAsync(explores.Get(id, User(http)), ct))));
 
         group.MapGet("/explores/{id:guid}/gpos", (Guid id, AdExplores explores, HttpContext http, CancellationToken ct) =>
             Handle(async () => Results.Ok(await explores.GposAsync(explores.Get(id, User(http)), ct))));

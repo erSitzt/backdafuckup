@@ -304,6 +304,15 @@ public sealed partial class ApiIntegrationTests
         var viewer = await ClientWithRoleAsync("gpo-viewer", AppRoles.ReadOnly);
         Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync($"/api/ad/explores/{explore.Id}/gpos", Ct)).StatusCode);
 
+        // The site is in the Sites tab too, changed (its gPLink); its view comes from the configuration partition.
+        var site = Assert.Single((await client.GetFromJsonAsync<List<AdSiteObjectDto>>($"/api/ad/explores/{explore.Id}/sites", Ct))!);
+        Assert.Equal(("Branch", AdSiteKinds.Site, AdObjectStates.Changed), (site.Entry.Name, site.Kind, site.Entry.State));
+        Assert.Equal(["gPLink"], site.Differs);
+        var siteView = (await client.GetFromJsonAsync<AdObjectDto>($"/api/ad/explores/{explore.Id}/objects/{site.Entry.Guid}?root=config", Ct))!;
+        Assert.Equal(("CN=Branch,CN=Sites,CN=Configuration," + AdDomain, AdObjectStates.Changed), (siteView.Dn, siteView.State));
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync($"/api/ad/explores/{explore.Id}/objects/{site.Entry.Guid}?root=schema", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync($"/api/ad/explores/{explore.Id}/sites", Ct)).StatusCode);
+
         var request = new AdRestoreRequestDto([], Gpos: [new AdGpoRestoreDto(policy.Guid)], ConfirmDomain: "bdfu-lab.local");
         var plan = await Read<AdRestorePlanDto>(client.PostAsJsonAsync($"/api/ad/explores/{explore.Id}/restore/plan", request, Ct));
         var planned = Assert.Single(plan.Items);

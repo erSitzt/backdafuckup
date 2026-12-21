@@ -19,6 +19,8 @@ attributes, group policies or DNS zones and records.
   and brings back the filter. **WMI filters** can be ticked on their own.
 - Open an object: **Permissions** compares owner, inheritance, permission and audit entries; entries only in the backup
   are ticked. **State** → **Permissions changed since the backup** finds objects whose permissions differ.
+- **Sites**: sites, subnets, site links, bridges and transports of the forest; tick what differs and restore. Writing
+  there needs Enterprise Admins.
 - **DNS**: choose a zone, tick changed settings and names; records only in the backup are ticked, live-only ones are
   removed only when ticked. A deleted zone is restored whole.
 - Select **Close** when you are done: the open copy holds every password hash of the domain.

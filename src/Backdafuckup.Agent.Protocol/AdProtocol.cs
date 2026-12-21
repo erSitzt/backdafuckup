@@ -47,6 +47,9 @@ public static class AdJobKinds
 
     /// <summary>The group policies of the backup with their links (domain, OUs, sites) and WMI filters, and every WMI filter.</summary>
     public const string Gpos = "gpos";
+
+    /// <summary>Sites, subnets, site links, site link bridges and transports of the configuration partition, with their live state.</summary>
+    public const string Sites = "sites";
 }
 
 /// <summary>A group policy to restore: its container (GPC) by objectGUID in the backup, its files (GPT) from the backup's SYSVOL.</summary>
@@ -433,6 +436,17 @@ public sealed class AdJobRequest
 
     /// <summary>Plan and restore: DNS zones, their settings and names.</summary>
     public List<AdDnsChoice> Dns { get; set; } = new List<AdDnsChoice>();
+
+    /// <summary>Objects of the configuration partition's sites to restore (sites, subnets, site links, bridges, transports).</summary>
+    public List<AdRestoreObject> Sites { get; set; } = new List<AdRestoreObject>();
+
+    /// <summary>Where <see cref="ObjectGuid"/> is: null the domain, <see cref="AdRoots.Configuration"/> the configuration partition.</summary>
+    public string? Root { get; set; }
+}
+
+public static class AdRoots
+{
+    public const string Configuration = "config";
 }
 
 /// <summary>The outcome of an Active Directory job (<c>POST api/agent/ad-jobs/{id}/result</c>).</summary>
@@ -483,6 +497,52 @@ public sealed class AdJobResult
 
     /// <summary>Gpos: the policies with their links and WMI filters.</summary>
     public AdGpoList? GpoList { get; set; }
+
+    public List<AdSiteObject> SiteObjects { get; set; } = new List<AdSiteObject>();
+}
+
+/// <summary>Kinds of <see cref="AdSiteObject"/>.</summary>
+public static class AdSiteKinds
+{
+    public const string Site = "site";
+    public const string Subnet = "subnet";
+    public const string SiteLink = "siteLink";
+    public const string Bridge = "siteLinkBridge";
+    public const string Transport = "transport";
+}
+
+/// <summary>An object below CN=Sites of the backup's configuration partition (servers and their settings are not listed).</summary>
+public sealed class AdSiteObject
+{
+    public AdEntry Entry { get; set; } = new AdEntry();
+
+    /// <summary><see cref="AdSiteKinds"/>.</summary>
+    public string Kind { get; set; } = string.Empty;
+
+    /// <summary>IP or SMTP, for site links, bridges and transports.</summary>
+    public string? Transport { get; set; }
+
+    /// <summary>In the backup: the site of a subnet, the sites of a site link, the site links of a bridge.</summary>
+    public List<string> Refs { get; set; } = new List<string>();
+
+    /// <summary>The same live, if the object is there.</summary>
+    public List<string> RefsLive { get; set; } = new List<string>();
+
+    public int? Cost { get; set; }
+
+    /// <summary>Replication interval in minutes.</summary>
+    public int? Interval { get; set; }
+
+    public string? Location { get; set; }
+
+    /// <summary>Transports: "Bridge all site links" (options bit 2 not set).</summary>
+    public bool? BridgeAll { get; set; }
+
+    /// <summary>Sites: domain controllers the backup had in the site that are not there live (they register themselves).</summary>
+    public List<string> ServersMissing { get; set; } = new List<string>();
+
+    /// <summary>Attributes that differ from the live object.</summary>
+    public List<string> Differs { get; set; } = new List<string>();
 }
 
 public sealed class AdPrepareInfo

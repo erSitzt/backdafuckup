@@ -488,6 +488,64 @@ else
                 }
             </MudPaper>
         </MudTabPanel>
+        <MudTabPanel Text="Sites" Icon="@Icons.Material.Filled.Hub">
+            <MudPaper Class="pa-2" Elevation="1">
+                <Hint Manual="active-directory#restore-sites" Class="mb-2">
+                    Sites, subnets, site links and bridges of the forest's configuration partition. A site that comes back brings its settings and its servers
+                    container; domain controllers register themselves in their site. Writing here needs Enterprise Admins, or rights delegated on the sites.
+                </Hint>
+                @if (_sitesNote is not null)
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">@_sitesNote</MudAlert>
+                }
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap" Class="mb-2">
+                    <MudSwitch T="bool" @bind-Value="_sitesOnlyDifferences" Color="Color.Primary" Label="Only differences" />
+                    <MudSpacer />
+                    <RoleGate Min="@UserRoles.RestoreOperator" On="@_point?.VmNativeId"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@AppIcons.Restore"
+                               Disabled="@(_selectedSites.Count == 0)" OnClick="RestoreSitesAsync">Restore… @(_selectedSites.Count > 0 ? $"({_selectedSites.Count})" : string.Empty)</MudButton></RoleGate>
+                </MudStack>
+                <MudTable T="AdSiteObjectDto" Items="VisibleSites" Dense="true" Hover="true" Elevation="0" MultiSelection="true" @bind-SelectedItems="_selectedSites" Loading="_sitesLoading"
+                          OnRowClick="@(args => args.Item is null ? Task.CompletedTask : ShowObjectAsync(args.Item.Entry, root: "config"))" RowClass="cursor-pointer" Breakpoint="Breakpoint.Sm">
+                    <HeaderContent>
+                        <MudTh>Name</MudTh>
+                        <MudTh>Kind</MudTh>
+                        <MudTh>In the backup</MudTh>
+                        <MudTh>State</MudTh>
+                    </HeaderContent>
+                    <RowTemplate>
+                        <MudTd DataLabel="Name">
+                            @context.Entry.Name
+                            @if ((context.Entry.Description ?? context.Location) is { } sub)
+                            {
+                                <span class="cell-sub">@sub</span>
+                            }
+                        </MudTd>
+                        <MudTd DataLabel="Kind">@SiteKindLabel(context)</MudTd>
+                        <MudTd DataLabel="In the backup">
+                            @SiteDetails(context)
+                            @if (context.Refs.Count > 0 && context.Entry.State is "changed" && !context.Refs.SequenceEqual(context.RefsLive))
+                            {
+                                <span class="cell-sub">Live: @(context.RefsLive.Count == 0 ? "none" : string.Join(", ", context.RefsLive))</span>
+                            }
+                            @if (context.ServersMissing.Count > 0)
+                            {
+                                <span class="cell-sub">Domain controllers not there live: @string.Join(", ", context.ServersMissing). They register themselves in their site.</span>
+                            }
+                        </MudTd>
+                        <MudTd DataLabel="State">
+                            <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="@StateColor(context.Entry.State)">@StateLabel(context.Entry.State)</MudChip>
+                            @if (context.Differs.Count > 0)
+                            {
+                                <span class="cell-sub">differs: @string.Join(", ", context.Differs)</span>
+                            }
+                        </MudTd>
+                    </RowTemplate>
+                    <NoRecordsContent>
+                        <MudText Typo="Typo.body2" Class="pa-3">@(_siteObjects.Count == 0 ? "No sites in the backup." : "The sites are as in the backup.")</MudText>
+                    </NoRecordsContent>
+                </MudTable>
+            </MudPaper>
+        </MudTabPanel>
     </MudTabs>
 }
 
@@ -653,6 +711,10 @@ else
     </TitleContent>
     <DialogContent>
         <MudStack Spacing="2">
+            @if (_restoreObjects.Count == 0 && _restoreSites.Count > 0)
+            {
+                <MudSwitch T="bool" @bind-Value="_recreate" Color="Color.Primary" Label="Re-create objects that are gone" />
+            }
             @if (_restoreObjects.Count > 0)
             {
                 <MudGrid Spacing="1">
@@ -797,6 +859,13 @@ else
 
     private bool _restoreOpen;
     private List<AdRestoreObjectDto> _restoreObjects = [];
+    private List<AdRestoreObjectDto> _restoreSites = [];
+    private List<AdSiteObjectDto> _siteObjects = [];
+    private HashSet<AdSiteObjectDto> _selectedSites = [];
+    private bool _sitesLoading;
+    private bool _sitesOnlyDifferences = true;
+    private string? _sitesNote;
+    private string? _objectRoot;
     private List<AdGpoRestoreDto> _restoreGpos = [];
     private List<AdDnsRestoreDto> _restoreDns = [];
     private bool _recreate;
@@ -887,6 +956,7 @@ else
             await SearchAsync();
             await LoadGposAsync();
             await LoadZonesAsync();
+            await LoadSitesAsync();
         }
 
         StateHasChanged();
@@ -1017,8 +1087,10 @@ else
         }
     }
 
-    private async Task ShowObjectAsync(AdEntryDto entry)
+    /// <param name="root">null: an object of the domain; <c>config</c>: of the configuration partition (the Sites tab).</param>
+    private async Task ShowObjectAsync(AdEntryDto entry, string? root = null)
     {
+        _objectRoot = root;
         _object = null;
         _attributes.Clear();
         _aceTicks.Clear();
@@ -1028,7 +1100,7 @@ else
         _objectOpen = true;
         try
         {
-            _object = await Api.GetAsync<AdObjectDto>($"api/ad/explores/{_explore!.Id}/objects/{entry.Guid}");
+            _object = await Api.GetAsync<AdObjectDto>($"api/ad/explores/{_explore!.Id}/objects/{entry.Guid}{(root is null ? string.Empty : "?root=" + root)}");
             foreach (var attribute in _object.Attributes.Where(a => a.Restorable && a.Changed))
             {
                 _attributes.Add(attribute.Name);
@@ -1271,8 +1343,60 @@ else
     {
         _objectOpen = false;
         var chosen = _object!.State is "changed" or "unchanged" ? _attributes.ToList() : null;
-        return OpenRestoreAsync([new AdRestoreObjectDto(_object.Guid, chosen, Permissions: PermissionsChosen ? PermissionChoice() : null)], [], recreate: _object.State == "gone");
+        var restore = new AdRestoreObjectDto(_object.Guid, chosen, Permissions: PermissionsChosen ? PermissionChoice() : null);
+        return _objectRoot == "config"
+            ? OpenRestoreAsync([], [], recreate: _object.State == "gone", sites: [restore with { Memberships = false }])
+            : OpenRestoreAsync([restore], [], recreate: _object.State == "gone");
     }
+
+    private IEnumerable<AdSiteObjectDto> VisibleSites => _sitesOnlyDifferences ? _siteObjects.Where(o => o.Entry.State != "unchanged") : _siteObjects;
+
+    private Task RestoreSitesAsync() =>
+        OpenRestoreAsync([], [], recreate: _selectedSites.Any(o => o.Entry.State == "gone"), sites: [.. _selectedSites.Select(o => new AdRestoreObjectDto(o.Entry.Guid, Memberships: false))]);
+
+    private async Task LoadSitesAsync()
+    {
+        if (_explore is null)
+        {
+            return;
+        }
+
+        _sitesLoading = true;
+        _sitesNote = null;
+        try
+        {
+            _siteObjects = await Api.GetAsync<List<AdSiteObjectDto>>($"api/ad/explores/{_explore.Id}/sites");
+        }
+        catch (ApiException ex)
+        {
+            _siteObjects = [];
+            _sitesNote = ex.Message;
+        }
+        finally
+        {
+            _sitesLoading = false;
+        }
+    }
+
+    private static string SiteKindLabel(AdSiteObjectDto o) => o.Kind switch
+    {
+        "site" => "Site",
+        "subnet" => "Subnet",
+        "siteLink" => $"Site link ({o.Transport})",
+        "siteLinkBridge" => $"Site link bridge ({o.Transport})",
+        "transport" => "Transport",
+        _ => o.Kind,
+    };
+
+    private static string SiteDetails(AdSiteObjectDto o) => o.Kind switch
+    {
+        "subnet" => o.Refs.Count == 0 ? "no site" : $"Site: {string.Join(", ", o.Refs)}",
+        "siteLink" => $"Sites: {(o.Refs.Count == 0 ? "none" : string.Join(", ", o.Refs))} · cost {o.Cost?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "–"}"
+            + (o.Interval is { } minutes ? $" · every {minutes} min" : string.Empty),
+        "siteLinkBridge" => $"Site links: {(o.Refs.Count == 0 ? "none" : string.Join(", ", o.Refs))}",
+        "transport" => $"Bridge all site links: {(o.BridgeAll == true ? "yes" : "no")}",
+        _ => string.Empty,
+    };
 
     /// <summary>Something of the permissions is ticked (only for an object that is live).</summary>
     private bool PermissionsChosen => _object is { State: "changed" or "unchanged", Permissions: { } p }
@@ -1337,11 +1461,13 @@ else
         </tbody>
     </MudSimpleTable>;
 
-    private async Task OpenRestoreAsync(List<AdRestoreObjectDto> objects, List<AdGpoRestoreDto> gpos, bool recreate, List<AdDnsRestoreDto>? dns = null)
+    private async Task OpenRestoreAsync(List<AdRestoreObjectDto> objects, List<AdGpoRestoreDto> gpos, bool recreate, List<AdDnsRestoreDto>? dns = null,
+        List<AdRestoreObjectDto>? sites = null)
     {
         _restoreObjects = objects;
         _restoreGpos = gpos;
         _restoreDns = dns ?? [];
+        _restoreSites = sites ?? [];
         _recreate = recreate;
         _confirm = null;
         _password = null;
@@ -1358,7 +1484,8 @@ else
         withSecrets ? _confirm?.Trim() : null,
         _restoreGpos,
         !string.IsNullOrEmpty(_password),
-        _restoreDns);
+        _restoreDns,
+        _restoreSites);
 
     private async Task PlanAsync()
     {
@@ -1443,6 +1570,8 @@ else
             _selectedWmi = [];
             _dnsZones = [];
             _dnsZone = null;
+            _siteObjects = [];
+            _selectedSites = [];
             await LoadChoicesAsync();
         }
         catch (ApiException ex)

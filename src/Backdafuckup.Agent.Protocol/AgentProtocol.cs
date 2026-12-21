@@ -145,6 +145,12 @@ public static class AgentProtocol
     public const string CapabilityAdPermissions = "ad-permissions-v1";
 
     /// <summary>
+    /// The agent lists the sites, subnets, site links and bridges of the configuration partition (AD job kind sites), shows
+    /// such an object (root config) and restores them (the job request's Sites).
+    /// </summary>
+    public const string CapabilityAdSites = "ad-sites-v1";
+
+    /// <summary>
     /// Publishing: <c>GET {id}</c> (what to publish), <c>GET {id}/disks/{n}/blocks/{b}</c> (disk content, one block of
     /// <see cref="PublishInfo.BlockSize"/> bytes), <c>POST {id}/status</c> (heartbeat; the answer says whether to stop).
     /// </summary>

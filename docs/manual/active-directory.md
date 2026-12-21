@@ -171,7 +171,10 @@ A restore never:
 - writes permissions you did not choose (except for objects that come back, see
   [Restore permissions](#restore-permissions));
 - writes links with binary data;
-- touches the configuration partition, except the links of group policies on sites, or other domains of the forest;
+- touches the configuration partition, except sites, subnets, site links, bridges and transports (see
+  [Restore sites](#restore-sites)) and the links of group policies on sites;
+- touches the server objects of domain controllers, their NTDS Settings or their connections;
+- touches other domains of the forest;
 - writes DNS zones or records, except those chosen in the tab **DNS** (see
   [Restore DNS zones and records](#restore-dns)).
 
@@ -242,6 +245,33 @@ What a DNS restore does:
 - A deleted zone that comes back is loaded at the DNS server's next poll. A zone that is gone is created again with a
   new id: its permissions are the defaults of the container, not those of the backup.
 - A zone whose name is live in another partition is not restored, because two zones of one name conflict.
+
+## Restore sites {#restore-sites}
+
+The tab **Sites** lists the sites of the forest's configuration partition in the backup, each with its state live:
+
+- **Site**, with its description or location; a site lists the domain controllers it had that are not there live;
+- **Subnet**, with its site;
+- **Site link (IP)** or **(SMTP)**, with its sites, cost and replication interval;
+- **Site link bridge**, with its site links;
+- **Transport**, with **Bridge all site links**.
+
+Where the live object differs, the row shows the values live and the attributes that differ. **Only differences** hides
+what is as in the backup. Select a row to see all its attributes and permissions, as for an object of the domain.
+
+1. Tick the objects to restore.
+2. Select **Restore…**.
+3. Leave **Re-create objects that are gone** on to create gone objects anew.
+4. Read the **Preview**, type the live domain's name into the confirmation field and select **Restore**.
+
+Sites come back before subnets and site links, so that the subnets and site links point to them again. A deleted site
+comes back with its NTDS Site Settings and its Servers container, a gone site is created anew with them. The domain
+controllers themselves are not restored: a domain controller registers itself in the site of its subnet, or move it in
+Active Directory Sites and Services.
+
+The configuration partition belongs to the forest. Writing there needs Enterprise Admins, or rights delegated on the
+sites; if the domain controller refuses, the log names the object and the domain controller. The change replicates to
+every domain controller of the forest.
 
 ## Close the directory
 

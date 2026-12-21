@@ -329,6 +329,20 @@ internal sealed class InMemoryDirectory(string endpoint, string domainDn) : IAdD
         renamed.Attributes["distinguishedName"] = [newDn];
         renamed.Attributes["name"] = [AdText.RdnValue(newDn)];
         Records[Records.IndexOf(record)] = renamed;
+
+        // The objects below move with it (e.g. a deleted site's children, deleted in place).
+        foreach (var child in Records.Where(r => r.Dn.EndsWith("," + record.Dn, StringComparison.OrdinalIgnoreCase)).ToList())
+        {
+            var moved = new AdRecord(child.Dn[..^record.Dn.Length] + newDn);
+            foreach (var (name, values) in child.Attributes)
+            {
+                moved.Attributes[name] = values;
+            }
+
+            moved.Attributes["distinguishedName"] = [moved.Dn];
+            Records[Records.IndexOf(child)] = moved;
+        }
+
         return renamed;
     }
 

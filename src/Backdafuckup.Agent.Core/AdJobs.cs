@@ -726,8 +726,15 @@ public sealed class AdJobRunner
                     result.Cookie = cookie is null ? null : Convert.ToBase64String(cookie);
                     result.Scanned = scanned;
                     break;
+                case AdJobKinds.Object when request.Root == AdRoots.Configuration:
+                    var configuration = new AdSites(backup, live, info.LiveDomainDn ?? info.BackupDomainDn ?? string.Empty, info.RecycleBin).ConfigurationDn;
+                    result.Object = new AdQueries(backup, live, info.LiveDomainDn ?? info.BackupDomainDn ?? string.Empty, info.RecycleBin, configuration).Object(request.ObjectGuid, Schema());
+                    break;
                 case AdJobKinds.Object:
                     result.Object = queries.Object(request.ObjectGuid, Schema());
+                    break;
+                case AdJobKinds.Sites:
+                    result.SiteObjects = new AdSites(backup, live, info.LiveDomainDn ?? info.BackupDomainDn ?? string.Empty, info.RecycleBin).List();
                     break;
                 case AdJobKinds.GpoPrepare:
                     result.GpoStaging = Gpos().Prepare(request.Gpos, log);
@@ -758,6 +765,7 @@ public sealed class AdJobRunner
                             request.Objects.Count > 0 ? $"{request.Objects.Count} object(s)" : null,
                             request.Gpos.Count > 0 ? $"{request.Gpos.Count} group policy(ies)" : null,
                             request.Dns.Count > 0 ? $"{request.Dns.Count} DNS zone(s)" : null,
+                            request.Sites.Count > 0 ? $"{request.Sites.Count} object(s) of the sites" : null,
                         }.Where(w => w is not null);
                         log($"Restoring {string.Join(", ", what)} into {live.Endpoint} as {account.UserName}" +
                             $"{(string.IsNullOrEmpty(request.NewPassword) ? string.Empty : " (with a password entered for accounts without one)")}.");
@@ -773,6 +781,11 @@ public sealed class AdJobRunner
                     if (request.Dns.Count > 0)
                     {
                         result.Restore.AddRange(new AdDnsRestorer(new AdDns(backup, live, info.RecycleBin), _mounts.Environment).Run(request, write, log));
+                    }
+
+                    if (request.Sites.Count > 0)
+                    {
+                        result.Restore.AddRange(new AdSites(backup, live, info.LiveDomainDn ?? info.BackupDomainDn ?? string.Empty, info.RecycleBin).Run(request, Schema(), write, log));
                     }
 
                     break;

@@ -1,7 +1,7 @@
 ---
 routes: [/ad/{RestorePointId:guid}]
 manual: active-directory#open-the-directory-of-a-backup
-translated-from: 452c28da7aa1
+translated-from: 1fe6cffcb915
 ---
 # Active Directory Objects
 
@@ -24,6 +24,8 @@ Objekte, Attribute, Gruppenrichtlinien oder DNS-Zonen und -Einträge wieder her.
 - Öffnen Sie ein Objekt: **Permissions** vergleicht Besitzer, Vererbung, Berechtigungs- und Überwachungseinträge;
   Einträge nur im Backup sind angehakt. **State** → **Permissions changed since the backup** findet Objekte, deren
   Berechtigungen sich unterscheiden.
+- **Sites**: Standorte, Subnetze, Standortverknüpfungen, Brücken und Transporte der Gesamtstruktur; haken Sie an, was
+  sich unterscheidet, und stellen Sie es wieder her. Dort zu schreiben braucht Enterprise Admins.
 - **DNS**: Wählen Sie eine Zone, haken Sie geänderte Einstellungen und Namen an; Einträge nur im Backup sind angehakt,
   Einträge nur live werden nur entfernt, wenn sie angehakt sind. Eine gelöschte Zone wird als Ganzes wiederhergestellt.
 - Wählen Sie **Close**, wenn Sie fertig sind: Die geöffnete Kopie enthält jeden Passwort-Hash der Domäne.

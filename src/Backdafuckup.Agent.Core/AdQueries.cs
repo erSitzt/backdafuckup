@@ -20,14 +20,17 @@ public sealed class AdQueries
     private readonly IAdDirectory _backup;
     private readonly IAdDirectory _live;
     private readonly string _domainDn;
+    private readonly string _root;
     private readonly bool _recycleBin;
 
     /// <param name="recycleBin">The live directory has the Recycle Bin (else a recycled object is an ordinary tombstone).</param>
-    public AdQueries(IAdDirectory backup, IAdDirectory live, string domainDn, bool recycleBin = true)
+    /// <param name="root">Where objects are looked up by objectGUID: the domain (null) or another naming context, e.g. the configuration partition.</param>
+    public AdQueries(IAdDirectory backup, IAdDirectory live, string domainDn, bool recycleBin = true, string? root = null)
     {
         _backup = backup;
         _live = live;
         _domainDn = domainDn;
+        _root = root ?? domainDn;
         _recycleBin = recycleBin;
     }
 
@@ -71,9 +74,9 @@ public sealed class AdQueries
     /// <summary>One object of the backup by objectGUID, next to its live state; throws if the backup does not have it.</summary>
     public AdObjectView Object(Guid guid, AdSchema schema)
     {
-        var backup = _backup.Search(_domainDn, AdText.GuidFilter(guid), AdScope.Subtree, All, 1, null, extendedDn: true, fullValues: true).Records.FirstOrDefault()
-            ?? throw new AdDirectoryException($"The backup's directory ({_backup.Endpoint}) has no object with objectGUID {guid} below {_domainDn}.", 32);
-        var live = _live.Search(_domainDn, AdText.GuidFilter(guid), AdScope.Subtree, All, 1, null, showDeleted: true, extendedDn: true, fullValues: true).Records.FirstOrDefault();
+        var backup = _backup.Search(_root, AdText.GuidFilter(guid), AdScope.Subtree, All, 1, null, extendedDn: true, fullValues: true).Records.FirstOrDefault()
+            ?? throw new AdDirectoryException($"The backup's directory ({_backup.Endpoint}) has no object with objectGUID {guid} below {_root}.", 32);
+        var live = _live.Search(_root, AdText.GuidFilter(guid), AdScope.Subtree, All, 1, null, showDeleted: true, extendedDn: true, fullValues: true).Records.FirstOrDefault();
         var view = AdCompare.View(backup, live, schema, _recycleBin);
         try
         {
@@ -91,7 +94,7 @@ public sealed class AdQueries
             var parent = _backup.Search(parentDn, "(objectClass=*)", AdScope.Base, new[] { "objectGUID" }, 1, null).Records.FirstOrDefault();
             if (parent?.Guid is { } parentGuid)
             {
-                var liveParent = _live.Search(_domainDn, AdText.GuidFilter(parentGuid), AdScope.Subtree, new[] { "objectGUID", "isDeleted" }, 1, null, showDeleted: true).Records.FirstOrDefault();
+                var liveParent = _live.Search(_root, AdText.GuidFilter(parentGuid), AdScope.Subtree, new[] { "objectGUID", "isDeleted" }, 1, null, showDeleted: true).Records.FirstOrDefault();
                 view.LiveParentDn = liveParent is null || liveParent.Flag("isDeleted") ? null : liveParent.Dn;
             }
         }
@@ -144,32 +147,16 @@ public sealed class AdQueries
     private string BaseDn(string? baseDn) => string.IsNullOrEmpty(baseDn) ? _domainDn : baseDn!;
 
     /// <summary>Looks up the live counterparts by objectGUID (deleted ones too), a batch at a time.</summary>
-    private List<AdEntry> Classify(List<AdRecord> records, bool permissions = false)
+    public List<AdEntry> Classify(List<AdRecord> records, bool permissions = false) => Classify(records, permissions, out _);
+
+    /// <param name="live">The live records found, by objectGUID.</param>
+    public List<AdEntry> Classify(List<AdRecord> records, bool permissions, out Dictionary<Guid, AdRecord> live)
     {
-        var live = new Dictionary<Guid, AdRecord>();
-        foreach (var batch in records.Where(r => r.Guid is not null).Select((r, i) => (r, i)).GroupBy(x => x.i / LookupBatch, x => x.r))
-        {
-            var filter = "(|" + string.Concat(batch.Select(r => AdText.GuidFilter(r.Guid!.Value))) + ")";
-            byte[]? cookie = null;
-            do
-            {
-                var page = _live.Search(_domainDn, filter, AdScope.Subtree, permissions ? AllWithPermissions : All, LookupBatch, cookie, showDeleted: true, extendedDn: true);
-                foreach (var record in page.Records)
-                {
-                    if (record.Guid is { } guid)
-                    {
-                        live[guid] = record;
-                    }
-                }
-
-                cookie = page.Cookie;
-            }
-            while (cookie is { Length: > 0 });
-        }
-
+        var found = Lookup(records, permissions);
+        live = found;
         return records.Where(r => r.Guid is not null).Select(r =>
         {
-            live.TryGetValue(r.Guid!.Value, out var current);
+            found.TryGetValue(r.Guid!.Value, out var current);
             return new AdEntry
             {
                 Guid = r.Guid!.Value,
@@ -189,5 +176,31 @@ public sealed class AdQueries
                     : null,
             };
         }).ToList();
+    }
+
+    private Dictionary<Guid, AdRecord> Lookup(List<AdRecord> records, bool permissions)
+    {
+        var live = new Dictionary<Guid, AdRecord>();
+        foreach (var batch in records.Where(r => r.Guid is not null).Select((r, i) => (r, i)).GroupBy(x => x.i / LookupBatch, x => x.r))
+        {
+            var filter = "(|" + string.Concat(batch.Select(r => AdText.GuidFilter(r.Guid!.Value))) + ")";
+            byte[]? cookie = null;
+            do
+            {
+                var page = _live.Search(_root, filter, AdScope.Subtree, permissions ? AllWithPermissions : All, LookupBatch, cookie, showDeleted: true, extendedDn: true);
+                foreach (var record in page.Records)
+                {
+                    if (record.Guid is { } guid)
+                    {
+                        live[guid] = record;
+                    }
+                }
+
+                cookie = page.Cookie;
+            }
+            while (cookie is { Length: > 0 });
+        }
+
+        return live;
     }
 }

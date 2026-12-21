@@ -2,7 +2,7 @@
 audience: [restore-operator]
 group: restore
 order: 60
-translated-from: b108a091511f
+translated-from: 3d1b76b7274e
 ---
 # Active Directory
 
@@ -185,8 +185,10 @@ Ein Restore tut nie Folgendes:
 - Berechtigungen schreiben, die Sie nicht gewählt haben (außer bei Objekten, die zurückkommen, siehe
   [Berechtigungen wiederherstellen](#restore-permissions));
 - Verweise mit Binärdaten schreiben;
-- die Konfigurationspartition anfassen, außer den Verknüpfungen von Gruppenrichtlinien an Standorten, oder andere
-  Domänen der Gesamtstruktur;
+- die Konfigurationspartition anfassen, außer Standorten, Subnetzen, Standortverknüpfungen, Brücken und Transporten
+  (siehe [Standorte wiederherstellen](#restore-sites)) und den Verknüpfungen von Gruppenrichtlinien an Standorten;
+- die Serverobjekte von Domain Controllern, ihre NTDS Settings oder ihre Verbindungen anfassen;
+- andere Domänen der Gesamtstruktur anfassen;
 - DNS-Zonen oder -Einträge schreiben, außer denen, die im Reiter **DNS** gewählt sind (siehe
   [DNS-Zonen und -Einträge wiederherstellen](#restore-dns)).
 
@@ -266,6 +268,37 @@ Was ein DNS-Restore tut:
   Backup.
 - Eine Zone, deren Name live in einer anderen Partition existiert, wird nicht wiederhergestellt, weil zwei Zonen
   desselben Namens in Konflikt stehen.
+
+## Standorte wiederherstellen {#restore-sites}
+
+Der Reiter **Sites** listet die Standorte der Konfigurationspartition der Gesamtstruktur im Backup, jeden mit seinem
+Zustand live:
+
+- **Site**, mit Beschreibung oder Ort; ein Standort nennt die Domain Controller, die er hatte und die live fehlen;
+- **Subnet**, mit seinem Standort;
+- **Site link (IP)** oder **(SMTP)**, mit seinen Standorten, Kosten und dem Replikationsintervall;
+- **Site link bridge**, mit ihren Standortverknüpfungen;
+- **Transport**, mit **Bridge all site links**.
+
+Wo sich das Live-Objekt unterscheidet, zeigt die Zeile die Live-Werte und die Attribute, die sich unterscheiden.
+**Only differences** blendet aus, was wie im Backup ist. Wählen Sie eine Zeile, um alle ihre Attribute und
+Berechtigungen zu sehen, wie bei einem Objekt der Domäne.
+
+1. Haken Sie die Objekte an, die wiederhergestellt werden sollen.
+2. Wählen Sie **Restore…**.
+3. Lassen Sie **Re-create objects that are gone** eingeschaltet, um verschwundene Objekte neu anzulegen.
+4. Lesen Sie die **Preview**, geben Sie den Namen der Live-Domäne in das Bestätigungsfeld ein und wählen Sie
+   **Restore**.
+
+Standorte kommen vor Subnetzen und Standortverknüpfungen zurück, sodass die Subnetze und Standortverknüpfungen
+wieder auf sie zeigen. Ein gelöschter Standort kommt mit seinen NTDS Site Settings und seinem Servers-Container zurück,
+ein verschwundener wird mit ihnen neu angelegt. Die Domain Controller selbst werden nicht wiederhergestellt: Ein Domain
+Controller trägt sich selbst im Standort seines Subnetzes ein, oder Sie verschieben ihn in Active Directory Sites and
+Services.
+
+Die Konfigurationspartition gehört der Gesamtstruktur. Dort zu schreiben braucht Enterprise Admins oder auf den
+Standorten delegierte Rechte; lehnt der Domain Controller ab, nennt das Log das Objekt und den Domain Controller. Die
+Änderung repliziert auf jeden Domain Controller der Gesamtstruktur.
 
 ## Das Verzeichnis schließen {#close-the-directory}
 
