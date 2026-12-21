@@ -22,9 +22,13 @@ internal sealed class InMemoryDirectory(string endpoint, string domainDn) : IAdD
 
     public string SchemaDn => "CN=Schema,CN=Configuration," + domainDn;
 
+    /// <summary>Application partitions (e.g. <c>DC=DomainDnsZones,…</c>) besides the domain, configuration and schema NCs.</summary>
+    public List<string> Partitions { get; } = [];
+
     public AdRecord RootDse()
     {
         var root = new AdRecord(string.Empty);
+        root.Attributes["namingContexts"] = [domainDn, "CN=Configuration," + domainDn, SchemaDn, .. Partitions];
         root.Attributes["defaultNamingContext"] = [domainDn];
         root.Attributes["configurationNamingContext"] = ["CN=Configuration," + domainDn];
         root.Attributes["schemaNamingContext"] = [SchemaDn];
@@ -416,6 +420,23 @@ internal sealed class FakeAdEnvironment : IAdEnvironment
     public byte[] ReadFile(string path) => File.ReadAllBytes(Map(path));
 
     public void WriteFile(string path, byte[] content) => File.WriteAllBytes(Map(path), content);
+
+    /// <summary>The SOA serial the DC's DNS server answers per zone (it keeps its own, as a real one does).</summary>
+    public Dictionary<string, uint> DnsSerials { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The zones the DNS server was asked to read from AD, in order.</summary>
+    public List<string> Reloaded { get; } = [];
+
+    /// <summary>The reload fails with this reason.</summary>
+    public string? ReloadFails { get; set; }
+
+    public uint? DnsSerial(string zone) => DnsSerials.TryGetValue(zone, out var serial) ? serial : null;
+
+    public string? ReloadDnsZone(string zone)
+    {
+        Reloaded.Add(zone);
+        return ReloadFails;
+    }
 
     public InMemoryDirectory Backup { get; }
 

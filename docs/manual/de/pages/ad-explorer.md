@@ -1,12 +1,12 @@
 ---
 routes: [/ad/{RestorePointId:guid}]
 manual: active-directory#open-the-directory-of-a-backup
-translated-from: 98105d7763c8
+translated-from: ae60c4943010
 ---
 # Active Directory Objects
 
 Das Verzeichnis im Backup eines Domain Controllers, verglichen mit dem laufenden Verzeichnis. Stellen Sie einzelne
-Objekte, Attribute oder Gruppenrichtlinien wieder her.
+Objekte, Attribute, Gruppenrichtlinien oder DNS-Zonen und -Einträge wieder her.
 
 ## Alle {#everyone}
 - Zustände: changed, deleted, recycled und gone beziehen sich auf das laufende Verzeichnis jetzt; unveränderte Objekte
@@ -19,4 +19,6 @@ Objekte, Attribute oder Gruppenrichtlinien wieder her.
   Backup.
 - Haken Sie Objekte an und wählen Sie **Restore…**; die **Preview** zeigt jeden Schreibvorgang, bevor Sie mit dem Namen
   der Domäne bestätigen.
+- **DNS**: Wählen Sie eine Zone, haken Sie geänderte Einstellungen und Namen an; Einträge nur im Backup sind angehakt,
+  Einträge nur live werden nur entfernt, wenn sie angehakt sind. Eine gelöschte Zone wird als Ganzes wiederhergestellt.
 - Wählen Sie **Close**, wenn Sie fertig sind: Die geöffnete Kopie enthält jeden Passwort-Hash der Domäne.

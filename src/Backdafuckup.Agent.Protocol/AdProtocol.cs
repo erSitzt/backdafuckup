@@ -35,6 +35,15 @@ public static class AdJobKinds
     /// <see cref="AdJobRequest.Gpos"/>; the server copies the backup's GPT into it, the restore swaps it in.
     /// </summary>
     public const string GpoPrepare = "gpo-prepare";
+
+    /// <summary>The DNS zones of the backup (in every naming context that holds them), with their live state.</summary>
+    public const string DnsZones = "dns-zones";
+
+    /// <summary>One DNS zone (<see cref="AdJobRequest.ObjectGuid"/>): its settings in the backup and live.</summary>
+    public const string DnsZone = "dns-zone";
+
+    /// <summary>One page of a DNS zone's names (<see cref="AdJobRequest.ObjectGuid"/>), each with its records in the backup and live.</summary>
+    public const string DnsNames = "dns-names";
 }
 
 /// <summary>A group policy to restore: its container (GPC) by objectGUID in the backup, its files (GPT) from the backup's SYSVOL.</summary>
@@ -252,6 +261,9 @@ public sealed class AdJobRequest
 
     /// <summary>Gpo-prepare, plan and restore: the group policies.</summary>
     public List<AdGpoChoice> Gpos { get; set; } = new List<AdGpoChoice>();
+
+    /// <summary>Plan and restore: DNS zones, their settings and names.</summary>
+    public List<AdDnsChoice> Dns { get; set; } = new List<AdDnsChoice>();
 }
 
 /// <summary>The outcome of an Active Directory job (<c>POST api/agent/ad-jobs/{id}/result</c>).</summary>
@@ -290,6 +302,15 @@ public sealed class AdJobResult
 
     /// <summary>Gpo-prepare: the staging folders.</summary>
     public List<AdGpoStaging> GpoStaging { get; set; } = new List<AdGpoStaging>();
+
+    /// <summary>Dns-zones: the zones of the backup.</summary>
+    public List<AdDnsZone> DnsZones { get; set; } = new List<AdDnsZone>();
+
+    /// <summary>Dns-zone: the zone and its settings.</summary>
+    public AdDnsZoneView? DnsZone { get; set; }
+
+    /// <summary>Dns-names: the names of this page (with <see cref="Cookie"/> and <see cref="Scanned"/>).</summary>
+    public List<AdDnsName> DnsNames { get; set; } = new List<AdDnsName>();
 }
 
 public sealed class AdPrepareInfo
@@ -423,4 +444,178 @@ public sealed class AdValue
     public string Text { get; set; } = string.Empty;
 
     public Guid? Guid { get; set; }
+}
+
+/// <summary>Where a DNS zone is kept (<see cref="AdDnsZone.Partition"/>).</summary>
+public static class AdDnsPartitions
+{
+    /// <summary>DomainDnsZones: every DNS server of the domain.</summary>
+    public const string Domain = "domain";
+
+    /// <summary>ForestDnsZones: every DNS server of the forest.</summary>
+    public const string Forest = "forest";
+
+    /// <summary><c>CN=MicrosoftDNS,CN=System</c> of the domain: every DC of the domain (Windows 2000 compatible).</summary>
+    public const string Legacy = "legacy";
+
+    /// <summary>Another application partition.</summary>
+    public const string Custom = "custom";
+}
+
+/// <summary>A DNS zone of the backup and its live state.</summary>
+public sealed class AdDnsZone
+{
+    /// <summary>The objectGUID of the dnsZone in the backup.</summary>
+    public Guid Guid { get; set; }
+
+    /// <summary>The zone's name, e.g. <c>corp.example</c>.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>Its DN in the backup.</summary>
+    public string Dn { get; set; } = string.Empty;
+
+    /// <summary>Its naming context, e.g. <c>DC=DomainDnsZones,DC=corp,DC=example</c>.</summary>
+    public string NamingContext { get; set; } = string.Empty;
+
+    /// <summary>One of <see cref="AdDnsPartitions"/>.</summary>
+    public string Partition { get; set; } = AdDnsPartitions.Domain;
+
+    /// <summary>The root hints (<c>RootDNSServers</c>), not a zone of names.</summary>
+    public bool RootHints { get; set; }
+
+    /// <summary>
+    /// One of <see cref="AdObjectStates"/>: changed means other settings; deleted also when the DNS server renamed it to
+    /// <c>..Deleted-…</c>. The names are compared one by one (<see cref="AdJobKinds.DnsNames"/>).
+    /// </summary>
+    public string State { get; set; } = AdObjectStates.Unchanged;
+
+    /// <summary>Its DN in the live directory (in Deleted Objects when deleted); null if gone or unavailable.</summary>
+    public string? LiveDn { get; set; }
+
+    /// <summary>Why the live state is unknown (this DC does not hold the naming context); the state is then gone.</summary>
+    public string? Unavailable { get; set; }
+
+    /// <summary>A live zone of the same name in another naming context, when this one is deleted or gone.</summary>
+    public string? LiveElsewhere { get; set; }
+}
+
+/// <summary>A setting of a DNS zone (a dnsProperty value), in the backup and live.</summary>
+public sealed class AdDnsSetting
+{
+    /// <summary>The property id ([MS-DNSP] 2.3.2.1), e.g. 2 for dynamic updates.</summary>
+    public uint Id { get; set; }
+
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The value as text; null: not set on that side.</summary>
+    public string? Backup { get; set; }
+
+    public string? Live { get; set; }
+
+    public bool Changed { get; set; }
+}
+
+public sealed class AdDnsZoneView
+{
+    public AdDnsZone Zone { get; set; } = new AdDnsZone();
+
+    public List<AdDnsSetting> Settings { get; set; } = new List<AdDnsSetting>();
+}
+
+/// <summary>Where a DNS record is (<see cref="AdDnsRecord.Where"/>).</summary>
+public static class AdDnsRecordPlaces
+{
+    /// <summary>In the backup and live (perhaps with another TTL, or static instead of dynamic: <see cref="AdDnsRecord.Changed"/>).</summary>
+    public const string Both = "both";
+
+    /// <summary>Only in the backup: deleted since.</summary>
+    public const string Backup = "backup";
+
+    /// <summary>Only live: added since.</summary>
+    public const string Live = "live";
+}
+
+/// <summary>A DNS record of a name, in the backup and/or live.</summary>
+public sealed class AdDnsRecord
+{
+    /// <summary>Identifies the record within its name: its type and data (not TTL or timestamp).</summary>
+    public string Key { get; set; } = string.Empty;
+
+    /// <summary>The record type, e.g. <c>A</c>, <c>SRV</c>, or <c>TYPE65</c>.</summary>
+    public string Type { get; set; } = string.Empty;
+
+    /// <summary>The data as text, e.g. <c>192.0.2.10</c> or <c>0 100 389 dc1.corp.example</c>.</summary>
+    public string Data { get; set; } = string.Empty;
+
+    /// <summary>One of <see cref="AdDnsRecordPlaces"/>.</summary>
+    public string Where { get; set; } = AdDnsRecordPlaces.Both;
+
+    /// <summary>In the backup (null if only live).</summary>
+    public uint? BackupTtl { get; set; }
+
+    /// <summary>Static (no timestamp) in the backup; null if only live.</summary>
+    public bool? BackupStatic { get; set; }
+
+    /// <summary>The timestamp in the backup (UTC, a dynamic record's last registration).</summary>
+    public DateTime? BackupTimestamp { get; set; }
+
+    public uint? LiveTtl { get; set; }
+
+    public bool? LiveStatic { get; set; }
+
+    public DateTime? LiveTimestamp { get; set; }
+
+    /// <summary>In both, with another TTL or static instead of dynamic (or the other way round).</summary>
+    public bool Changed { get; set; }
+}
+
+/// <summary>A name of a DNS zone in the backup, next to its live state.</summary>
+public sealed class AdDnsName
+{
+    /// <summary>The name relative to the zone; <c>@</c> is the zone itself.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The objectGUID of the dnsNode in the backup.</summary>
+    public Guid Guid { get; set; }
+
+    /// <summary>
+    /// One of <see cref="AdObjectStates"/>: unchanged (same records), changed (other records), deleted (the DNS server
+    /// tombstoned it, or it is in Deleted Objects), recycled, gone.
+    /// </summary>
+    public string State { get; set; } = AdObjectStates.Unchanged;
+
+    /// <summary>Live, the DNS server deleted its last record (<c>dNSTombstoned</c>), so it answers nothing for it.</summary>
+    public bool Tombstoned { get; set; }
+
+    public string? LiveDn { get; set; }
+
+    /// <summary>The records of both sides: those of the backup first, in its order, then the live-only ones.</summary>
+    public List<AdDnsRecord> Records { get; set; } = new List<AdDnsRecord>();
+}
+
+/// <summary>A DNS zone to restore, or some of its settings and names.</summary>
+public sealed class AdDnsChoice
+{
+    /// <summary>The objectGUID of the dnsZone in the backup.</summary>
+    public Guid Zone { get; set; }
+
+    /// <summary>A deleted or gone zone comes back with all its names and settings (the other choices are then ignored).</summary>
+    public bool Restore { get; set; }
+
+    /// <summary>The settings (dnsProperty ids) to write back as in the backup.</summary>
+    public List<uint> Settings { get; set; } = new List<uint>();
+
+    public List<AdDnsNameChoice> Names { get; set; } = new List<AdDnsNameChoice>();
+}
+
+/// <summary>A name of a zone: the backup's records to write and the live records to remove.</summary>
+public sealed class AdDnsNameChoice
+{
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary><see cref="AdDnsRecord.Key"/>s of the backup's records to write (a live one with the same key is replaced).</summary>
+    public List<string> Add { get; set; } = new List<string>();
+
+    /// <summary><see cref="AdDnsRecord.Key"/>s of live-only records to remove.</summary>
+    public List<string> Remove { get; set; } = new List<string>();
 }

@@ -127,6 +127,12 @@ public static class AgentProtocol
     public const string CapabilityAdIfm = "ad-ifm-v1";
 
     /// <summary>
+    /// The agent reads and restores Active Directory-integrated DNS zones: the AD job kinds dns-zones, dns-zone and
+    /// dns-names, and DNS choices in plan and restore.
+    /// </summary>
+    public const string CapabilityAdDns = "ad-dns-v1";
+
+    /// <summary>
     /// Publishing: <c>GET {id}</c> (what to publish), <c>GET {id}/disks/{n}/blocks/{b}</c> (disk content, one block of
     /// <see cref="PublishInfo.BlockSize"/> bytes), <c>POST {id}/status</c> (heartbeat; the answer says whether to stop).
     /// </summary>

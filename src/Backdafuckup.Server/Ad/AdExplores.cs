@@ -279,9 +279,67 @@ public sealed class AdExplores(
             [.. o.MemberOfLive.Select(ToDto)]);
     }
 
+    /// <summary>The DNS zones of the backup, in every partition, with their live state.</summary>
+    public async Task<List<AdDnsZoneDto>> DnsZonesAsync(AdExplore explore, CancellationToken cancellationToken)
+    {
+        RequireDns(explore);
+        var result = await QueryAsync(explore, new AdJobRequest { Kind = AdJobKinds.DnsZones }, cancellationToken).ConfigureAwait(false);
+        return [.. result.DnsZones.Select(ToDto)];
+    }
+
+    /// <summary>One DNS zone with its settings, backup against live.</summary>
+    public async Task<AdDnsZoneViewDto> DnsZoneAsync(AdExplore explore, Guid guid, CancellationToken cancellationToken)
+    {
+        RequireDns(explore);
+        var result = await QueryAsync(explore, new AdJobRequest { Kind = AdJobKinds.DnsZone, ObjectGuid = guid }, cancellationToken).ConfigureAwait(false);
+        var view = result.DnsZone ?? throw new InvalidOperationException($"The agent on {explore.Host} returned no DNS zone.");
+        explore.Log.Info($"{explore.User} viewed DNS zone {view.Zone.Name} ({view.Zone.State}{(view.Settings.Count(s => s.Changed) is > 0 and var changed ? $", {changed} setting(s) differ" : string.Empty)}).");
+        return new AdDnsZoneViewDto(ToDto(view.Zone), [.. view.Settings.Select(s => new AdDnsSettingDto(s.Id, s.Name, s.Backup, s.Live, s.Changed))]);
+    }
+
+    /// <summary>One page of a DNS zone's names with their records, backup against live.</summary>
+    public async Task<AdDnsNamesPageDto> DnsNamesAsync(AdExplore explore, Guid zone, AdDnsNamesQueryDto query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        RequireDns(explore);
+        var result = await QueryAsync(explore, new AdJobRequest
+        {
+            Kind = AdJobKinds.DnsNames,
+            ObjectGuid = zone,
+            Text = query.Text,
+            States = query.States ?? [],
+            PageSize = Math.Clamp(query.PageSize, 1, 1000),
+            Cookie = query.Cookie,
+        }, cancellationToken).ConfigureAwait(false);
+        return new AdDnsNamesPageDto(
+            [.. result.DnsNames.Select(n => new AdDnsNameDto(n.Name, n.Guid, n.State, n.Tombstoned, n.LiveDn, [.. n.Records.Select(r => new AdDnsRecordDto(
+                r.Key, r.Type, r.Data, r.Where, r.BackupTtl, r.BackupStatic, r.BackupTimestamp, r.LiveTtl, r.LiveStatic, r.LiveTimestamp, r.Changed))]))],
+            result.Cookie,
+            result.Scanned);
+    }
+
+    /// <summary>The DC's agent must know DNS zones (an older one ignores the DNS part of a restore).</summary>
+    private void RequireDns(AdExplore explore)
+    {
+        if (!registry.HasCapability(explore.Agent.Id, AgentProtocol.CapabilityAdDns))
+        {
+            throw new InvalidOperationException(
+                $"The agent on {explore.Host} (version {explore.Agent.AgentVersion}) cannot read DNS zones yet: it updates itself within a few minutes after a server update.");
+        }
+    }
+
+    private static AdDnsZoneDto ToDto(AdDnsZone z) =>
+        new(z.Guid, z.Name, z.Dn, z.NamingContext, z.Partition, z.RootHints, z.State, z.LiveDn, z.Unavailable, z.LiveElsewhere);
+
     /// <summary>What a restore of the chosen objects would write, step by step; writes nothing.</summary>
     public async Task<AdRestorePlanDto> PlanAsync(AdExplore explore, AdRestoreRequestDto request, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.Dns is { Count: > 0 })
+        {
+            RequireDns(explore);
+        }
+
         var result = await QueryAsync(explore, Job(request, AdJobKinds.Plan), cancellationToken).ConfigureAwait(false);
         return new AdRestorePlanDto(explore.Host, LiveDomain(explore), [.. result.Restore.Select(ToDto)]);
     }
@@ -293,9 +351,14 @@ public sealed class AdExplores(
     public async Task<Guid> RestoreAsync(AdExplore explore, AdRestoreRequestDto request, string user, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (request.Objects.Count + (request.Gpos?.Count ?? 0) is 0 or > 1000)
+        if (request.Objects.Count + (request.Gpos?.Count ?? 0) + (request.Dns?.Sum(z => Math.Max(1, z.Names?.Count ?? 0)) ?? 0) is 0 or > 1000)
         {
-            throw new ArgumentException("Choose 1 to 1,000 objects and group policies to restore.");
+            throw new ArgumentException("Choose 1 to 1,000 objects, group policies and DNS names to restore.");
+        }
+
+        if (request.Dns is { Count: > 0 })
+        {
+            RequireDns(explore);
         }
 
         var domain = LiveDomain(explore);
@@ -330,6 +393,7 @@ public sealed class AdExplores(
                     AgentId = explore.Agent.Id,
                     request.Objects,
                     request.Gpos,
+                    request.Dns,
                     request.Recreate,
                     request.TargetParentDn,
                     PasswordEntered = !string.IsNullOrEmpty(request.NewPassword),
@@ -341,7 +405,7 @@ public sealed class AdExplores(
             sessionId = session.Id;
         }
 
-        explore.Log.Info($"{user} started restoring {request.Objects.Count} object(s){(request.Gpos is { Count: > 0 } g ? $" and {g.Count} group policy(ies)" : string.Empty)} into {explore.Host} (session {sessionId}).");
+        explore.Log.Info($"{user} started restoring {What(request)} into {explore.Host} (session {sessionId}).");
         Interlocked.Increment(ref explore.Queries);
         Interlocked.Increment(ref explore.Restores);
         _ = Task.Run(async () =>
@@ -364,7 +428,7 @@ public sealed class AdExplores(
     {
         var log = events.CreateLog(sessionId, null);
         var point = explore.Point;
-        log.Info($"Restoring {request.Objects.Count} object(s){(request.Gpos is { Count: > 0 } gpos ? $" and {gpos.Count} group policy(ies)" : string.Empty)} of {point.VmName} from the restore point of {point.CreatedUtc.ToLocalTime():g} into {LiveDomain(explore)} " +
+        log.Info($"Restoring {What(request)} of {point.VmName} from the restore point of {point.CreatedUtc.ToLocalTime():g} into {LiveDomain(explore)} " +
             $"on {explore.Host}, started by {user}, written as {explore.Account.UserName}." +
             (request.Recreate ? " Objects that are gone are re-created with a new SID." : string.Empty) +
             (string.IsNullOrEmpty(request.NewPassword) ? " Accounts without a password stay disabled." : " Accounts without a password get the password entered for the restore."));
@@ -512,9 +576,38 @@ public sealed class AdExplores(
         }
     }
 
+    /// <summary>e.g. "3 object(s), 1 group policy(ies) and 2 DNS zone(s)".</summary>
+    private static string What(AdRestoreRequestDto request)
+    {
+        var parts = new List<string>();
+        if (request.Objects.Count > 0 || (request.Gpos is not { Count: > 0 } && request.Dns is not { Count: > 0 }))
+        {
+            parts.Add($"{request.Objects.Count} object(s)");
+        }
+
+        if (request.Gpos is { Count: > 0 } gpos)
+        {
+            parts.Add($"{gpos.Count} group policy(ies)");
+        }
+
+        if (request.Dns is { Count: > 0 } dns)
+        {
+            parts.Add($"{dns.Count} DNS zone(s)");
+        }
+
+        return parts.Count == 1 ? parts[0] : string.Join(", ", parts.Take(parts.Count - 1)) + " and " + parts[^1];
+    }
+
     private static AdJobRequest Job(AdRestoreRequestDto request, string kind) => new()
     {
         Kind = kind,
+        Dns = [.. (request.Dns ?? []).Select(z => new AdDnsChoice
+        {
+            Zone = z.Zone,
+            Restore = z.Restore,
+            Settings = z.Settings ?? [],
+            Names = [.. (z.Names ?? []).Select(n => new AdDnsNameChoice { Name = n.Name, Add = n.Add ?? [], Remove = n.Remove ?? [] })],
+        })],
         Gpos = [.. (request.Gpos ?? []).Select(g => new AdGpoChoice { Guid = g.Guid, Links = g.Links })],
         Objects = [.. request.Objects.Select(o => new AdRestoreObject { Guid = o.Guid, Attributes = o.Attributes, MoveBack = o.MoveBack, Memberships = o.Memberships })],
         Recreate = request.Recreate,

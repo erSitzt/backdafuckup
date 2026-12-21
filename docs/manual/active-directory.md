@@ -5,9 +5,9 @@ order: 60
 ---
 # Active Directory
 
-This chapter is for restore operators who bring back single users, groups, computers, OUs and group policies from the
-backup of a domain controller, without restoring the VM. You compare the backup with the live directory, see what was
-deleted or changed, and restore exactly that.
+This chapter is for restore operators who bring back single users, groups, computers, OUs, group policies and DNS
+records from the backup of a domain controller, without restoring the VM. You compare the backup with the live
+directory, see what was deleted or changed, and restore exactly that.
 
 You need:
 - the Restore operator role, or Restore operator on an object group that holds both the backed-up domain controller and
@@ -132,7 +132,9 @@ A restore never:
 - writes passwords or SID history from the backup;
 - writes security descriptors of objects (except those of group policies);
 - writes links with binary data;
-- touches the configuration partition (sites), DNS zones or other domains of the forest.
+- touches the configuration partition (sites) or other domains of the forest;
+- writes DNS zones or records, except those chosen in the tab **DNS** (see
+  [Restore DNS zones and records](#restore-dns)).
 
 The restore writes as the account you opened the directory with, so the domain's own permissions and auditing apply.
 
@@ -150,6 +152,46 @@ A restore brings back the policy's files in SYSVOL and its container in the dire
 backup. The current files are kept aside until the restore is done and come back if it fails. The policy's version goes
 up, so the clients apply it again and DFS Replication replicates it. A policy that is gone is created again with the
 same id. Links on sites and WMI filters are not restored.
+
+## Restore DNS zones and records {#restore-dns}
+
+The tab **DNS** lists the DNS zones stored in Active Directory, grouped by where they are stored: **Domain**
+(DomainDnsZones), **Forest** (ForestDnsZones), **Legacy** (the domain's System container) and other application
+partitions. Each zone has a state, as objects have. Zones stored in files are not in the directory and not listed.
+
+Open the backup on a domain controller that is a DNS server for the zones you need. It must hold the partition of the
+zone; otherwise the zone is marked unavailable and names the partition.
+
+To restore records or settings of a zone:
+1. Open the tab **DNS** and choose the zone on the left.
+2. Under **Settings**, tick the changed settings to write back, such as dynamic updates or aging.
+3. Under **Names**, the list shows the names that are changed, deleted or gone. **State** → **All** shows every name;
+   **Search further** goes on through the backup.
+4. Tick the names to restore. Each name lists its records:
+   - only in the backup: ticked, the restore adds it;
+   - only live: not ticked, tick it to remove it;
+   - in both, with another TTL or another kind (static or dynamic): tick it to write it back as in the backup;
+   - in both and the same: nothing to choose.
+
+   Ticking a record ticks its name too.
+5. Select **Restore…**, read the **Preview**, type the live domain's name into the confirmation field and select
+   **Restore**.
+
+To restore a whole zone that was deleted, choose it (state deleted, recycled or gone) and select **Restore…**. It comes
+back with all its names and settings.
+
+What a DNS restore does:
+- A name that the DNS server marked as deleted (tombstoned), or that is in Deleted Objects, comes back. A name that is
+  gone is created again.
+- Records keep their TTL from the backup. Dynamic records get the current time as their timestamp, so that aging does
+  not remove them at once; static records stay static.
+- A name left without records is marked as deleted, as the DNS server does it.
+- The zone's serial number goes up past the one of the DNS server on the domain controller, and that server reads the
+  zone from the directory at once. If it cannot, the log says so, and it reads the change at its next poll of the
+  directory (every 3 minutes by default). Other DNS servers get the change through Active Directory replication.
+- A deleted zone that comes back is loaded at the DNS server's next poll. A zone that is gone is created again with a
+  new id: its permissions are the defaults of the container, not those of the backup.
+- A zone whose name is live in another partition is not restored, because two zones of one name conflict.
 
 ## Close the directory
 

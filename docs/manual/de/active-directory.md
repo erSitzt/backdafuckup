@@ -2,13 +2,14 @@
 audience: [restore-operator]
 group: restore
 order: 60
-translated-from: 19e039139b0d
+translated-from: 980d55692334
 ---
 # Active Directory
 
-Dieses Kapitel ist für Benutzer mit der Rolle Restore operator, die einzelne Benutzer, Gruppen, Computer, OUs und
-Gruppenrichtlinien aus dem Backup eines Domain Controllers zurückholen, ohne die VM wiederherzustellen. Sie vergleichen
-das Backup mit dem Live-Verzeichnis, sehen, was gelöscht oder geändert wurde, und stellen genau das wieder her.
+Dieses Kapitel ist für Benutzer mit der Rolle Restore operator, die einzelne Benutzer, Gruppen, Computer, OUs,
+Gruppenrichtlinien und DNS-Einträge aus dem Backup eines Domain Controllers zurückholen, ohne die VM
+wiederherzustellen. Sie vergleichen das Backup mit dem Live-Verzeichnis, sehen, was gelöscht oder geändert wurde, und
+stellen genau das wieder her.
 
 Sie brauchen:
 - die Rolle Restore operator, global oder auf einer Objektgruppe, die sowohl den gesicherten Domain Controller als auch
@@ -140,7 +141,9 @@ Ein Restore tut nie Folgendes:
 - Passwörter oder SID-History aus dem Backup schreiben;
 - Sicherheitsbeschreibungen von Objekten schreiben (außer denen von Gruppenrichtlinien);
 - Verweise mit Binärdaten schreiben;
-- die Konfigurationspartition (Standorte), DNS-Zonen oder andere Domänen der Gesamtstruktur anfassen.
+- die Konfigurationspartition (Standorte) oder andere Domänen der Gesamtstruktur anfassen;
+- DNS-Zonen oder -Einträge schreiben, außer denen, die im Reiter **DNS** gewählt sind (siehe
+  [DNS-Zonen und -Einträge wiederherstellen](#restore-dns)).
 
 Der Restore schreibt als das Konto, mit dem Sie das Verzeichnis geöffnet haben, sodass die eigenen Berechtigungen und
 die Überwachung der Domäne gelten.
@@ -161,6 +164,52 @@ Berechtigungen aus dem Backup. Die aktuellen Dateien werden beiseitegelegt, bis 
 zurück, wenn er fehlschlägt. Die Version der Richtlinie steigt, sodass die Clients sie erneut anwenden und die
 DFS-Replikation sie repliziert. Eine verschwundene Richtlinie wird mit derselben ID neu angelegt. Verknüpfungen an
 Standorten und WMI-Filter werden nicht wiederhergestellt.
+
+## DNS-Zonen und -Einträge wiederherstellen {#restore-dns}
+
+Der Reiter **DNS** listet die in Active Directory gespeicherten DNS-Zonen, gruppiert nach ihrem Speicherort: **Domain**
+(DomainDnsZones), **Forest** (ForestDnsZones), **Legacy** (der System-Container der Domäne) und andere
+Anwendungspartitionen. Jede Zone hat einen Zustand, wie Objekte ihn haben. In Dateien gespeicherte Zonen sind nicht im
+Verzeichnis und werden nicht gelistet.
+
+Öffnen Sie das Backup auf einem Domain Controller, der DNS-Server für die benötigten Zonen ist. Er muss die Partition
+der Zone enthalten; sonst ist die Zone als nicht verfügbar markiert, und der Hinweis nennt die Partition.
+
+So stellen Sie Einträge oder Einstellungen einer Zone wieder her:
+1. Öffnen Sie den Reiter **DNS** und wählen Sie links die Zone.
+2. Haken Sie unter **Settings** die geänderten Einstellungen an, die zurückgeschrieben werden sollen, etwa dynamische
+   Updates oder Alterung.
+3. Unter **Names** zeigt die Liste die Namen, die geändert, gelöscht oder verschwunden sind. **State** → **All** zeigt
+   jeden Namen; **Search further** sucht weiter im Backup.
+4. Haken Sie die Namen an, die wiederhergestellt werden sollen. Jeder Name listet seine Einträge:
+   - nur im Backup: angehakt, der Restore fügt ihn hinzu;
+   - nur live: nicht angehakt, haken Sie ihn an, um ihn zu entfernen;
+   - in beiden, mit anderer TTL oder anderer Art (statisch oder dynamisch): haken Sie ihn an, um ihn wie im Backup
+     zurückzuschreiben;
+   - in beiden und gleich: nichts zu wählen.
+
+   Ein angehakter Eintrag hakt auch seinen Namen an.
+5. Wählen Sie **Restore…**, lesen Sie die **Preview**, geben Sie den Namen der Live-Domäne in das Bestätigungsfeld ein
+   und wählen Sie **Restore**.
+
+Um eine ganze gelöschte Zone wiederherzustellen, wählen Sie sie (Zustand deleted, recycled oder gone) und wählen Sie
+**Restore…**. Sie kommt mit allen Namen und Einstellungen zurück.
+
+Was ein DNS-Restore tut:
+- Ein Name, den der DNS-Server als gelöscht markiert hat (tombstoned) oder der in Deleted Objects liegt, kommt zurück.
+  Ein verschwundener Name wird neu angelegt.
+- Einträge behalten ihre TTL aus dem Backup. Dynamische Einträge bekommen die aktuelle Zeit als Zeitstempel, damit die
+  Alterung sie nicht sofort entfernt; statische Einträge bleiben statisch.
+- Ein Name ohne verbleibende Einträge wird als gelöscht markiert, wie es der DNS-Server tut.
+- Die Seriennummer der Zone steigt über die des DNS-Servers auf dem Domain Controller, und dieser Server liest die Zone
+  sofort aus dem Verzeichnis. Wenn er das nicht kann, sagt es das Protokoll, und er liest die Änderung bei seiner
+  nächsten Abfrage des Verzeichnisses (standardmäßig alle 3 Minuten). Andere DNS-Server bekommen die Änderung über die
+  Active-Directory-Replikation.
+- Eine gelöschte Zone, die zurückkommt, wird bei der nächsten Abfrage des DNS-Servers geladen. Eine verschwundene Zone
+  wird mit einer neuen ID neu angelegt: Ihre Berechtigungen sind die Standardwerte des Containers, nicht die aus dem
+  Backup.
+- Eine Zone, deren Name live in einer anderen Partition existiert, wird nicht wiederhergestellt, weil zwei Zonen
+  desselben Namens in Konflikt stehen.
 
 ## Das Verzeichnis schließen {#close-the-directory}
 

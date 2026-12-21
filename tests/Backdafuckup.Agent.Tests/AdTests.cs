@@ -460,7 +460,7 @@ public sealed class AdTests : IDisposable
             ("objectClass", Classes("person", "organizationalPerson", "user")), ("isDeleted", ["TRUE"]), ("isRecycled", ["TRUE"]));
     }
 
-    private sealed class JobServer : HttpMessageHandler
+    internal sealed class JobServer : HttpMessageHandler
     {
         public Dictionary<Guid, AdJobRequest> Requests { get; } = [];
 

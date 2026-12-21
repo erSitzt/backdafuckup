@@ -93,9 +93,10 @@ public sealed record AdRestoreObjectDto(Guid Guid, List<string>? Attributes = nu
 /// <param name="ConfirmDomain">Restore only: the live domain's DNS name, typed by the user as confirmation.</param>
 /// <param name="Gpos">Group policies: their files (GPT) and container (GPC), versions raised, links optional.</param>
 /// <param name="PasswordEntered">Preview: a password will be entered (the preview shows those steps without it).</param>
+/// <param name="Dns">DNS zones: whole zones, settings, or records of names.</param>
 public sealed record AdRestoreRequestDto(
     List<AdRestoreObjectDto> Objects, bool Recreate = false, string? TargetParentDn = null, string? NewPassword = null, string? ConfirmDomain = null,
-    List<AdGpoRestoreDto>? Gpos = null, bool PasswordEntered = false);
+    List<AdGpoRestoreDto>? Gpos = null, bool PasswordEntered = false, List<AdDnsRestoreDto>? Dns = null);
 
 /// <param name="Guid">The objectGUID of the groupPolicyContainer in the backup.</param>
 /// <param name="Links">Add back the links (gPLink of the domain and OUs) the backup had.</param>
@@ -111,3 +112,50 @@ public sealed record AdRestoreItemDto(
 
 /// <summary>What a restore would do (the preview), and where: the live DC and domain the confirmation names.</summary>
 public sealed record AdRestorePlanDto(string LiveHost, string? LiveDomain, List<AdRestoreItemDto> Items);
+
+/// <summary>A DNS zone of the backup and its live state.</summary>
+/// <param name="Partition">domain (DomainDnsZones), forest (ForestDnsZones), legacy (the domain's CN=System), custom.</param>
+/// <param name="RootHints">The root hints (RootDNSServers), not a zone of names.</param>
+/// <param name="State">unchanged, changed (other settings), deleted, recycled, gone.</param>
+/// <param name="Unavailable">Why the live state is unknown: the DC does not hold the zone's partition.</param>
+/// <param name="LiveElsewhere">A live zone of the same name in another partition (a deleted or gone zone is then not restored).</param>
+public sealed record AdDnsZoneDto(
+    Guid Guid, string Name, string Dn, string NamingContext, string Partition, bool RootHints, string State, string? LiveDn, string? Unavailable, string? LiveElsewhere);
+
+/// <summary>A zone setting (dnsProperty) in the backup and live; null: not set on that side.</summary>
+public sealed record AdDnsSettingDto(uint Id, string Name, string? Backup, string? Live, bool Changed);
+
+public sealed record AdDnsZoneViewDto(AdDnsZoneDto Zone, List<AdDnsSettingDto> Settings);
+
+/// <summary>A record of a name, in the backup and/or live.</summary>
+/// <param name="Key">Identifies the record within its name (type and data); used in a restore's choices.</param>
+/// <param name="Where">both, backup (only in the backup), live (only live).</param>
+/// <param name="BackupStatic">Static (no timestamp) in the backup; null if only live.</param>
+/// <param name="Changed">In both, with another TTL, or static on one side and dynamic on the other.</param>
+public sealed record AdDnsRecordDto(
+    string Key, string Type, string Data, string Where, uint? BackupTtl, bool? BackupStatic, DateTime? BackupTimestamp, uint? LiveTtl, bool? LiveStatic,
+    DateTime? LiveTimestamp, bool Changed);
+
+/// <param name="Name">Relative to the zone; @ is the zone itself.</param>
+/// <param name="State">unchanged, changed, deleted (tombstoned by the DNS server, or in Deleted Objects), recycled, gone.</param>
+/// <param name="Tombstoned">Live, the DNS server deleted its last record.</param>
+public sealed record AdDnsNameDto(string Name, Guid Guid, string State, bool Tombstoned, string? LiveDn, List<AdDnsRecordDto> Records);
+
+/// <param name="States">Only names in these states; empty: all.</param>
+/// <param name="Cookie">The previous page's cookie; null: the first page.</param>
+public sealed record AdDnsNamesQueryDto(string? Text = null, List<string>? States = null, int PageSize = 200, string? Cookie = null);
+
+/// <param name="Cookie">For the next page; null: the last page.</param>
+/// <param name="Scanned">Names of the backup this page looked at (a state filter may have dropped some).</param>
+public sealed record AdDnsNamesPageDto(List<AdDnsNameDto> Names, string? Cookie, int Scanned);
+
+/// <summary>A DNS zone to restore.</summary>
+/// <param name="Zone">The objectGUID of the zone in the backup.</param>
+/// <param name="Restore">A deleted or gone zone comes back whole, with all its names and settings.</param>
+/// <param name="Settings">Ids of settings to write as in the backup.</param>
+/// <param name="Names">Records of names to write or remove.</param>
+public sealed record AdDnsRestoreDto(Guid Zone, bool Restore = false, List<uint>? Settings = null, List<AdDnsNameRestoreDto>? Names = null);
+
+/// <param name="Add">Keys of the backup's records to write (a live record with the same key is replaced).</param>
+/// <param name="Remove">Keys of live-only records to remove.</param>
+public sealed record AdDnsNameRestoreDto(string Name, List<string>? Add = null, List<string>? Remove = null);

@@ -216,6 +216,18 @@ public interface IAdEnvironment
 
     /// <summary>Writes a file in a GPO staging folder (GPT.INI).</summary>
     void WriteFile(string path, byte[] content);
+
+    /// <summary>
+    /// The SOA serial this DC's DNS server answers for <paramref name="zone"/> (a DNS query to the DC); null if it does
+    /// not answer for the zone. The DNS server keeps its serial in memory, so the SOA in AD may hold a lower one.
+    /// </summary>
+    uint? DnsSerial(string zone);
+
+    /// <summary>
+    /// Asks this DC's DNS server to read <paramref name="zone"/> from AD now (<c>dnscmd /zoneupdatefromds</c>) instead of
+    /// at its next poll. Returns null when it did, else why not (with the exit code and output).
+    /// </summary>
+    string? ReloadDnsZone(string zone);
 }
 
 /// <summary>LDAP strings: filter escaping, extended DNs, SIDs and times.</summary>

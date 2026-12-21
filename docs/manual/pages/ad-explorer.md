@@ -5,7 +5,7 @@ manual: active-directory#open-the-directory-of-a-backup
 # Active Directory Objects
 
 The directory in the backup of a domain controller, compared with the live directory. Restore single objects,
-attributes or group policies.
+attributes, group policies or DNS zones and records.
 
 ## Everyone
 - States: changed, deleted, recycled and gone are relative to the live directory now; unchanged objects are as in the
@@ -15,4 +15,6 @@ attributes or group policies.
 - Choose the **Domain controller** and a **Windows account of the domain** (a domain admin), then **Open**.
 - **State** → **Deleted or gone since the backup** is the default list; **Search further** goes on through the backup.
 - Tick objects and select **Restore…**; the **Preview** shows every write before you confirm with the domain's name.
+- **DNS**: choose a zone, tick changed settings and names; records only in the backup are ticked, live-only ones are
+  removed only when ticked. A deleted zone is restored whole.
 - Select **Close** when you are done: the open copy holds every password hash of the domain.

@@ -732,12 +732,26 @@ public sealed class AdJobRunner
                 case AdJobKinds.GpoPrepare:
                     result.GpoStaging = Gpos().Prepare(request.Gpos, log);
                     break;
+                case AdJobKinds.DnsZones:
+                    result.DnsZones = new AdDns(backup, live, info.RecycleBin).Zones();
+                    break;
+                case AdJobKinds.DnsZone:
+                    result.DnsZone = new AdDns(backup, live, info.RecycleBin).Zone(request.ObjectGuid);
+                    break;
+                case AdJobKinds.DnsNames:
+                    var (names, namesCookie, namesScanned) = new AdDns(backup, live, info.RecycleBin).Names(request.ObjectGuid, request.Text, request.States, request.PageSize,
+                        string.IsNullOrEmpty(request.Cookie) ? null : Convert.FromBase64String(request.Cookie));
+                    result.DnsNames = names;
+                    result.Cookie = namesCookie is null ? null : Convert.ToBase64String(namesCookie);
+                    result.Scanned = namesScanned;
+                    break;
                 case AdJobKinds.Plan:
                 case AdJobKinds.Restore:
                     var write = request.Kind == AdJobKinds.Restore;
                     if (write)
                     {
-                        log($"Restoring {request.Objects.Count} object(s){(request.Gpos.Count > 0 ? $" and {request.Gpos.Count} group policy(ies)" : string.Empty)} into {live.Endpoint} as {account.UserName}" +
+                        log($"Restoring {request.Objects.Count} object(s){(request.Gpos.Count > 0 ? $", {request.Gpos.Count} group policy(ies)" : string.Empty)}" +
+                            $"{(request.Dns.Count > 0 ? $", {request.Dns.Count} DNS zone(s)" : string.Empty)} into {live.Endpoint} as {account.UserName}" +
                             $"{(string.IsNullOrEmpty(request.NewPassword) ? string.Empty : " (with a password entered for accounts without one)")}.");
                     }
 
@@ -746,6 +760,11 @@ public sealed class AdJobRunner
                     if (request.Gpos.Count > 0)
                     {
                         result.Restore.AddRange(Gpos().Run(request, write, log));
+                    }
+
+                    if (request.Dns.Count > 0)
+                    {
+                        result.Restore.AddRange(new AdDnsRestorer(new AdDns(backup, live, info.RecycleBin), _mounts.Environment).Run(request, write, log));
                     }
 
                     break;

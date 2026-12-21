@@ -23,6 +23,7 @@ internal sealed class WindowsAdEnvironment : IAdEnvironment
 {
     private static readonly string DsaMain = Path.Combine(Environment.SystemDirectory, "dsamain.exe");
     private static readonly string EsentUtl = Path.Combine(Environment.SystemDirectory, "esentutl.exe");
+    private static readonly string Dnscmd = Path.Combine(Environment.SystemDirectory, "dnscmd.exe");
 
     private static readonly System.Text.RegularExpressions.Regex PolicyFolderName =
         new System.Text.RegularExpressions.Regex(@"^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}(\.bdfu-new|\.bdfu-replaced)?$");
@@ -181,6 +182,51 @@ internal sealed class WindowsAdEnvironment : IAdEnvironment
             lock (output)
             {
                 return new AdToolResult { ExitCode = process.ExitCode, Output = output.ToString() };
+            }
+        }
+    }
+
+    public uint? DnsSerial(string zone)
+    {
+        var id = (ushort)new Random().Next(1, ushort.MaxValue);
+        using (var client = new UdpClient(AddressFamily.InterNetwork))
+        {
+            client.Client.ReceiveTimeout = 5000;
+            try
+            {
+                var query = DnsSoaQuery.Build(zone, id);
+                var server = new IPEndPoint(IPAddress.Loopback, 53);
+                client.Send(query, query.Length, server);
+                var from = new IPEndPoint(IPAddress.Any, 0);
+                return DnsSoaQuery.Serial(client.Receive(ref from), id);
+            }
+            catch (SocketException)
+            {
+                return null;
+            }
+        }
+    }
+
+    public string? ReloadDnsZone(string zone)
+    {
+        if (!File.Exists(Dnscmd))
+        {
+            return $"{Dnscmd} is missing: the DNS server tools are not installed on this DC.";
+        }
+
+        var output = new StringBuilder();
+        using (var process = Start(Dnscmd, $"/zoneupdatefromds \"{zone}\"", Environment.SystemDirectory, line => { lock (output) { output.AppendLine(line); } }))
+        {
+            if (!process.WaitForExit((int)TimeSpan.FromMinutes(2).TotalMilliseconds))
+            {
+                process.Kill();
+                return $"dnscmd /zoneupdatefromds {zone} did not finish within 2 minutes.";
+            }
+
+            process.WaitForExit();
+            lock (output)
+            {
+                return process.ExitCode == 0 ? null : $"dnscmd /zoneupdatefromds {zone} ended with exit code {process.ExitCode}: {output.ToString().Trim()}";
             }
         }
     }
@@ -393,7 +439,7 @@ internal sealed class WindowsAdDirectory : IAdDirectory
         "msDS-GenerationId", "mS-DS-ConsistencyGuid", "replPropertyMetaData", "replUpToDateVector", "dSASignature", "schemaIDGUID",
         "attributeSecurityGUID", "msExchMailboxGuid", "invocationId", "msDS-Cached-Membership", "userParameters", "msDFSR-ContentSetGuid",
         "msDFSR-ReplicationGroupGuid", "auditingPolicy", "msDS-AllowedToActOnBehalfOfOtherIdentity", "mSMQSignCertificates", "mSMQDigests",
-        "msTPM-OwnerInformation", "msPKI-RoamingTimeStamp", "cACertificate", "terminalServer",
+        "msTPM-OwnerInformation", "msPKI-RoamingTimeStamp", "cACertificate", "terminalServer", "dnsRecord", "dnsProperty",
     };
 
     private static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, true);

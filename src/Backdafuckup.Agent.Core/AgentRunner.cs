@@ -749,6 +749,11 @@ public sealed class AgentRunner
                 _hostInfo.Capabilities.Add(AgentProtocol.CapabilityAdExplore);
             }
 
+            if (_ad is not null && !_hostInfo.Capabilities.Contains(AgentProtocol.CapabilityAdDns))
+            {
+                _hostInfo.Capabilities.Add(AgentProtocol.CapabilityAdDns);
+            }
+
             if (_sql is not null && !_hostInfo.Capabilities.Contains(AgentProtocol.CapabilitySqlRestore))
             {
                 _hostInfo.Capabilities.Add(AgentProtocol.CapabilitySqlRestore);

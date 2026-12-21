@@ -230,6 +230,168 @@ else
                 </MudTable>
             </MudPaper>
         </MudTabPanel>
+        <MudTabPanel Text="DNS" Icon="@Icons.Material.Filled.Language">
+            <MudPaper Class="pa-2" Elevation="1">
+                <Hint Manual="active-directory#restore-dns" Class="mb-2">
+                    DNS zones stored in Active Directory, compared with the live data. A restore adds the records of the backup that a name lacks and keeps the live
+                    ones; tick a live record to remove it. Dynamic records come back with the current time, and the DNS server reads the zone again at once.
+                </Hint>
+                @if (_dnsLoading)
+                {
+                    <MudProgressLinear Color="Color.Primary" Indeterminate="true" />
+                }
+                @if (_dnsError is not null)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">@_dnsError</MudAlert>
+                }
+                else if (!_dnsLoading && _dnsZones.Count == 0)
+                {
+                    <MudText Typo="Typo.body2" Class="pa-3">No DNS zones in the backup.</MudText>
+                }
+                else
+                {
+                    <MudGrid Spacing="2">
+                        <MudItem xs="12" md="3">
+                            <MudSimpleTable Dense="true" Hover="true" Elevation="0" Class="dns-zones">
+                                <tbody>
+                                    @foreach (var group in _dnsZones.GroupBy(z => z.Partition))
+                                    {
+                                        <tr><td class="cell-sub" colspan="2">@PartitionLabel(group.Key, group.First().NamingContext)</td></tr>
+                                        @foreach (var zone in group)
+                                        {
+                                            <tr class="@(_dnsZone?.Guid == zone.Guid ? "row-selected cursor-pointer" : "cursor-pointer")" @onclick="@(() => ShowZoneAsync(zone))">
+                                                <td>
+                                                    @zone.Name
+                                                    @if (zone.RootHints)
+                                                    {
+                                                        <span class="cell-sub">root hints</span>
+                                                    }
+                                                </td>
+                                                <td class="nowrap"><MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="@StateColor(zone.State)">@(zone.Unavailable is null ? StateLabel(zone.State) : "unavailable")</MudChip></td>
+                                            </tr>
+                                        }
+                                    }
+                                </tbody>
+                            </MudSimpleTable>
+                        </MudItem>
+                        <MudItem xs="12" md="9">
+                            @if (_dnsZone is null)
+                            {
+                                <MudText Typo="Typo.body2" Class="pa-3">Choose a zone on the left.</MudText>
+                            }
+                            else
+                            {
+                                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap" Class="mb-1">
+                                    <MudText Typo="Typo.h6">@_dnsZone.Name</MudText>
+                                    <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="@StateColor(_dnsZone.State)">@StateLabel(_dnsZone.State)</MudChip>
+                                    <MudSpacer />
+                                    <RoleGate Min="@UserRoles.RestoreOperator" On="@_point?.VmNativeId"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@AppIcons.Restore"
+                                               Disabled="@(!DnsChosen)" OnClick="RestoreDnsAsync">Restore… @(DnsCount > 0 ? $"({DnsCount})" : string.Empty)</MudButton></RoleGate>
+                                </MudStack>
+                                <MudText Typo="Typo.caption" Class="mono">@_dnsZone.Dn</MudText>
+                                @if (_dnsZone.Unavailable is { } unavailable)
+                                {
+                                    <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2">@unavailable</MudAlert>
+                                }
+                                else if (_dnsZone.LiveElsewhere is { } elsewhere)
+                                {
+                                    <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2">A zone of this name is live in another partition (@elsewhere). Restoring this one would make two zones of that name.</MudAlert>
+                                }
+                                else if (ZoneMissing)
+                                {
+                                    <MudAlert Severity="Severity.Info" Dense="true" Class="my-2">
+                                        The zone is @StateLabel(_dnsZone.State) in the live directory. A restore brings it back with all its names and settings; the DNS server loads it
+                                        at its next poll of the directory (every 3 minutes by default).
+                                    </MudAlert>
+                                }
+                                @if (_dnsSettings.Count > 0)
+                                {
+                                    <MudText Typo="Typo.subtitle2" Class="mt-3">Settings</MudText>
+                                    <MudSimpleTable Dense="true" Elevation="0" Class="mb-2">
+                                        <thead><tr><th style="width:40px"></th><th>Setting</th><th>In the backup</th><th>Live</th></tr></thead>
+                                        <tbody>
+                                            @foreach (var setting in _dnsSettings)
+                                            {
+                                                <tr>
+                                                    <td>
+                                                        @if (setting.Changed && !ZoneMissing)
+                                                        {
+                                                            <MudCheckBox T="bool" Value="@_dnsSettingIds.Contains(setting.Id)" ValueChanged="@(on => ToggleSetting(setting.Id, on))" Size="Size.Small" Dense="true"
+                                                                         aria-label="@($"Restore {setting.Name}")" />
+                                                        }
+                                                    </td>
+                                                    <td><span style="@(setting.Changed ? "font-weight:600" : null)">@setting.Name</span></td>
+                                                    <td class="mono">@(setting.Backup ?? "–")</td>
+                                                    <td class="mono" style="@(setting.Changed ? "background:var(--mud-palette-warning-hover)" : null)">@(setting.Live ?? "–")</td>
+                                                </tr>
+                                            }
+                                        </tbody>
+                                    </MudSimpleTable>
+                                }
+                                @if (!ZoneMissing && _dnsZone.Unavailable is null)
+                                {
+                                    <MudText Typo="Typo.subtitle2" Class="mt-3">Names</MudText>
+                                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap" Class="mb-2">
+                                        <MudTextField T="string" @bind-Value="_dnsText" Label="Name" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width:200px"
+                                                      Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" OnKeyUp="@(e => e.Key == "Enter" ? SearchNamesAsync() : Task.CompletedTask)" />
+                                        <MudSelect T="string" @bind-Value="_dnsFilter" Label="State" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width:220px">
+                                            <MudSelectItem T="string" Value="@("differs")">Changed, deleted or gone</MudSelectItem>
+                                            <MudSelectItem T="string" Value="@("all")">All</MudSelectItem>
+                                        </MudSelect>
+                                        <RoleGate Min="@UserRoles.RestoreOperator" On="@_point?.VmNativeId"><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Search" OnClick="SearchNamesAsync" Disabled="_dnsSearching">Search</MudButton></RoleGate>
+                                    </MudStack>
+                                    @if (_dnsSearching)
+                                    {
+                                        <MudProgressLinear Color="Color.Primary" Indeterminate="true" />
+                                    }
+                                    <MudTable T="AdDnsNameDto" Items="_dnsNames" Dense="true" Hover="true" Elevation="0" MultiSelection="true" @bind-SelectedItems="_dnsSelected" Breakpoint="Breakpoint.Sm">
+                                        <HeaderContent>
+                                            <MudTh>Name</MudTh>
+                                            <MudTh>State</MudTh>
+                                            <MudTh>Records (ticked: written back or removed)</MudTh>
+                                        </HeaderContent>
+                                        <RowTemplate>
+                                            <MudTd DataLabel="Name" Class="mono">@context.Name</MudTd>
+                                            <MudTd DataLabel="State">
+                                                <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="@StateColor(context.State)">@StateLabel(context.State)</MudChip>
+                                                @if (context.Tombstoned)
+                                                {
+                                                    <span class="cell-sub">tombstoned by the DNS server</span>
+                                                }
+                                            </MudTd>
+                                            <MudTd DataLabel="Records">
+                                                @foreach (var record in context.Records)
+                                                {
+                                                    <div class="dns-record">
+                                                        @if (Tickable(record))
+                                                        {
+                                                            <MudCheckBox T="bool" Value="@RecordTicked(context, record)" ValueChanged="@(on => TickRecord(context, record, on))" Size="Size.Small" Dense="true"
+                                                                         aria-label="@($"{RecordVerb(record)} {record.Type} {record.Data}")" />
+                                                        }
+                                                        <b>@record.Type</b> <span class="mono">@record.Data</span>
+                                                        <span class="cell-sub">@RecordDetail(record)</span>
+                                                    </div>
+                                                }
+                                            </MudTd>
+                                        </RowTemplate>
+                                        <NoRecordsContent>
+                                            <MudText Typo="Typo.body2" Class="pa-3">@(_dnsSearched ? "Nothing found." : "Search the zone's names.")</MudText>
+                                        </NoRecordsContent>
+                                    </MudTable>
+                                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mt-2">
+                                        <MudText Typo="Typo.caption">@_dnsNames.Count shown, @_dnsScanned name(s) of the backup checked</MudText>
+                                        @if (_dnsCookie is not null)
+                                        {
+                                            <RoleGate Min="@UserRoles.RestoreOperator" On="@_point?.VmNativeId"><MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="MoreNamesAsync" Disabled="_dnsSearching">Search further</MudButton></RoleGate>
+                                        }
+                                    </MudStack>
+                                }
+                            }
+                        </MudItem>
+                    </MudGrid>
+                }
+            </MudPaper>
+        </MudTabPanel>
     </MudTabs>
 }
 
@@ -450,9 +612,28 @@ else
     private bool _onlyDifferences = true;
     private HashSet<string> _attributes = new(StringComparer.OrdinalIgnoreCase);
 
+    private List<AdDnsZoneDto> _dnsZones = [];
+    private bool _dnsLoading;
+    private string? _dnsError;
+    private AdDnsZoneDto? _dnsZone;
+    private List<AdDnsSettingDto> _dnsSettings = [];
+    private HashSet<uint> _dnsSettingIds = [];
+    private string? _dnsText;
+    private string _dnsFilter = "differs";
+    private List<AdDnsNameDto> _dnsNames = [];
+    private HashSet<AdDnsNameDto> _dnsSelected = [];
+
+    /// <summary>The ticked record keys per name; a name gets the default (the backup's records it lacks) when first shown.</summary>
+    private Dictionary<string, HashSet<string>> _dnsTicks = new(StringComparer.OrdinalIgnoreCase);
+    private string? _dnsCookie;
+    private int _dnsScanned;
+    private bool _dnsSearching;
+    private bool _dnsSearched;
+
     private bool _restoreOpen;
     private List<AdRestoreObjectDto> _restoreObjects = [];
     private List<AdGpoRestoreDto> _restoreGpos = [];
+    private List<AdDnsRestoreDto> _restoreDns = [];
     private bool _recreate;
     private bool _memberships = true;
     private bool _moveBack;
@@ -540,6 +721,7 @@ else
             _tree = [new TreeItemData<string> { Value = domain, Text = _point?.AdDomain ?? domain, Icon = AppIcons.ActiveDirectory, Expandable = true, Expanded = false }];
             await SearchAsync();
             await LoadGposAsync();
+            await LoadZonesAsync();
         }
 
         StateHasChanged();
@@ -694,6 +876,196 @@ else
     private Task RestoreGposAsync() =>
         OpenRestoreAsync([], [.. _selectedGpos.Select(g => new AdGpoRestoreDto(g.Guid, _gpoLinks))], recreate: false);
 
+    private async Task LoadZonesAsync()
+    {
+        if (_explore is null)
+        {
+            return;
+        }
+
+        _dnsLoading = true;
+        _dnsError = null;
+        try
+        {
+            _dnsZones = await Api.GetAsync<List<AdDnsZoneDto>>($"api/ad/explores/{_explore.Id}/dns/zones");
+            if (_dnsZone is null && _dnsZones.FirstOrDefault(z => !z.RootHints && z.Unavailable is null) is { } first)
+            {
+                await ShowZoneAsync(first);
+            }
+        }
+        catch (ApiException ex)
+        {
+            _dnsError = ex.Message;
+        }
+        finally
+        {
+            _dnsLoading = false;
+        }
+    }
+
+    private async Task ShowZoneAsync(AdDnsZoneDto zone)
+    {
+        _dnsZone = zone;
+        _dnsSettings = [];
+        _dnsSettingIds = [];
+        _dnsNames = [];
+        _dnsSelected = [];
+        _dnsTicks.Clear();
+        _dnsCookie = null;
+        _dnsScanned = 0;
+        _dnsSearched = false;
+        try
+        {
+            var view = await Api.GetAsync<AdDnsZoneViewDto>($"api/ad/explores/{_explore!.Id}/dns/zones/{zone.Guid}");
+            _dnsZone = view.Zone;
+            _dnsSettings = view.Settings;
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+            return;
+        }
+
+        if (!ZoneMissing && _dnsZone.Unavailable is null)
+        {
+            await MoreNamesAsync();
+        }
+    }
+
+    private async Task SearchNamesAsync()
+    {
+        _dnsNames = [];
+        _dnsSelected = [];
+        _dnsTicks.Clear();
+        _dnsCookie = null;
+        _dnsScanned = 0;
+        await MoreNamesAsync();
+    }
+
+    /// <summary>Pages through the zone's names until 50 matches or its end, as the object search does.</summary>
+    private async Task MoreNamesAsync()
+    {
+        if (_explore is null || _dnsZone is null)
+        {
+            return;
+        }
+
+        _dnsSearching = true;
+        StateHasChanged();
+        try
+        {
+            var found = 0;
+            var pages = 0;
+            do
+            {
+                var page = await Api.PostAsync<AdDnsNamesPageDto>($"api/ad/explores/{_explore.Id}/dns/zones/{_dnsZone.Guid}/names", new AdDnsNamesQueryDto(
+                    _dnsText, _dnsFilter == "differs" ? ["changed", "deleted", "recycled", "gone"] : [], 200, _dnsCookie));
+                _dnsNames.AddRange(page.Names);
+                _dnsCookie = page.Cookie;
+                _dnsScanned += page.Scanned;
+                found += page.Names.Count;
+                pages++;
+            }
+            while (_dnsCookie is not null && found < 50 && pages < 25);
+            _dnsSearched = true;
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+            await RefreshStateAsync();
+        }
+        finally
+        {
+            _dnsSearching = false;
+        }
+    }
+
+    private bool ZoneMissing => _dnsZone?.State is "deleted" or "recycled" or "gone";
+
+    private bool DnsChosen => _dnsZone is { Unavailable: null, LiveElsewhere: null } && (ZoneMissing || DnsCount > 0);
+
+    /// <summary>Settings and names chosen in the zone.</summary>
+    private int DnsCount => ZoneMissing ? 0 : _dnsSettingIds.Count + _dnsSelected.Count(n => Ticks(n).Count > 0);
+
+    private void ToggleSetting(uint id, bool on)
+    {
+        if (on)
+        {
+            _dnsSettingIds.Add(id);
+        }
+        else
+        {
+            _dnsSettingIds.Remove(id);
+        }
+    }
+
+    /// <summary>Backup-only records (add), changed ones (replace) and live-only ones (remove) can be ticked.</summary>
+    private static bool Tickable(AdDnsRecordDto record) => record.Where != "both" || record.Changed;
+
+    private HashSet<string> Ticks(AdDnsNameDto name)
+    {
+        if (!_dnsTicks.TryGetValue(name.Name, out var ticks))
+        {
+            ticks = [.. name.Records.Where(r => r.Where == "backup").Select(r => r.Key)];
+            _dnsTicks[name.Name] = ticks;
+        }
+
+        return ticks;
+    }
+
+    private bool RecordTicked(AdDnsNameDto name, AdDnsRecordDto record) => Ticks(name).Contains(record.Key);
+
+    /// <summary>Ticking a record chooses its name too.</summary>
+    private void TickRecord(AdDnsNameDto name, AdDnsRecordDto record, bool on)
+    {
+        if (on)
+        {
+            Ticks(name).Add(record.Key);
+            _dnsSelected.Add(name);
+        }
+        else
+        {
+            Ticks(name).Remove(record.Key);
+        }
+    }
+
+    private static string RecordVerb(AdDnsRecordDto record) => record.Where switch
+    {
+        "backup" => "Add",
+        "live" => "Remove",
+        _ => "Write back",
+    };
+
+    private static string RecordDetail(AdDnsRecordDto record) => record.Where switch
+    {
+        "backup" => $"only in the backup · TTL {record.BackupTtl} · {Kind(record.BackupStatic)}",
+        "live" => $"only live · TTL {record.LiveTtl} · {Kind(record.LiveStatic)}",
+        _ when record.Changed => $"backup TTL {record.BackupTtl}, {Kind(record.BackupStatic)} · live TTL {record.LiveTtl}, {Kind(record.LiveStatic)}",
+        _ => $"TTL {record.LiveTtl} · {Kind(record.LiveStatic)}",
+    };
+
+    private static string Kind(bool? isStatic) => isStatic == false ? "dynamic" : "static";
+
+    private static string PartitionLabel(string partition, string namingContext) => partition switch
+    {
+        "domain" => "Domain (DomainDnsZones)",
+        "forest" => "Forest (ForestDnsZones)",
+        "legacy" => "Legacy (CN=System of the domain)",
+        _ => namingContext,
+    };
+
+    private Task RestoreDnsAsync()
+    {
+        var zone = _dnsZone!;
+        var choice = ZoneMissing
+            ? new AdDnsRestoreDto(zone.Guid, Restore: true)
+            : new AdDnsRestoreDto(zone.Guid, Settings: [.. _dnsSettingIds], Names: [.. _dnsSelected.Where(n => Ticks(n).Count > 0).Select(n => new AdDnsNameRestoreDto(
+                n.Name,
+                Add: [.. n.Records.Where(r => r.Where != "live" && Ticks(n).Contains(r.Key)).Select(r => r.Key)],
+                Remove: [.. n.Records.Where(r => r.Where == "live" && Ticks(n).Contains(r.Key)).Select(r => r.Key)]))]);
+        return OpenRestoreAsync([], [], recreate: false, [choice]);
+    }
+
     private Task RestoreObjectAsync()
     {
         _objectOpen = false;
@@ -701,10 +1073,11 @@ else
         return OpenRestoreAsync([new AdRestoreObjectDto(_object.Guid, chosen)], [], recreate: _object.State == "gone");
     }
 
-    private async Task OpenRestoreAsync(List<AdRestoreObjectDto> objects, List<AdGpoRestoreDto> gpos, bool recreate)
+    private async Task OpenRestoreAsync(List<AdRestoreObjectDto> objects, List<AdGpoRestoreDto> gpos, bool recreate, List<AdDnsRestoreDto>? dns = null)
     {
         _restoreObjects = objects;
         _restoreGpos = gpos;
+        _restoreDns = dns ?? [];
         _recreate = recreate;
         _confirm = null;
         _password = null;
@@ -720,7 +1093,8 @@ else
         withSecrets && !string.IsNullOrEmpty(_password) ? _password : null,
         withSecrets ? _confirm?.Trim() : null,
         _restoreGpos,
-        !string.IsNullOrEmpty(_password));
+        !string.IsNullOrEmpty(_password),
+        _restoreDns);
 
     private async Task PlanAsync()
     {
@@ -800,6 +1174,8 @@ else
             _explore = null;
             _entries = [];
             _gpos = [];
+            _dnsZones = [];
+            _dnsZone = null;
             await LoadChoicesAsync();
         }
         catch (ApiException ex)
@@ -868,6 +1244,8 @@ else
         "container" => "Container",
         "groupPolicyContainer" => "Group policy",
         "domainDNS" => "Domain",
+        "dnsZone" => "DNS zone",
+        "dnsNode" => "DNS name",
         _ => objectClass,
     };
 
@@ -880,6 +1258,7 @@ else
         "organizationalUnit" => Icons.Material.Filled.FolderShared,
         "groupPolicyContainer" => Icons.Material.Filled.Policy,
         "domainDNS" => AppIcons.ActiveDirectory,
+        "dnsZone" or "dnsNode" => Icons.Material.Filled.Language,
         _ => Icons.Material.Filled.Folder,
     };
 
