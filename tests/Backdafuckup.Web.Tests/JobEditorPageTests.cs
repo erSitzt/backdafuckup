@@ -90,6 +90,35 @@ public sealed class JobEditorPageTests : BunitContext
     }
 
     [Fact]
+    public void A_vm_of_the_job_that_the_source_no_longer_lists_is_named_and_can_be_removed()
+    {
+        Job(PoolId, new JobObjectDto("vm-1", "app01"), new JobObjectDto("vm-9", "old01", WithMemory: true), new JobObjectDto("vm-2", "app02"));
+        Render<MudPopoverProvider>();
+        var cut = Render<JobEditor>(p => p.Add(e => e.Id, JobId));
+        cut.WaitForAssertion(() => Assert.Contains("Nightly", cut.Markup, StringComparison.Ordinal));
+        Button(cut, "Next").Click();
+
+        // All VMs: a warning names it, and it is listed, ticked, with what is wrong.
+        cut.WaitForAssertion(() => Assert.Contains("The VM old01 of the job is not in Lab pool any more.", cut.Markup, StringComparison.Ordinal));
+        var listed = cut.FindAll("tbody tr").Single(r => r.TextContent.Contains("old01", StringComparison.Ordinal));
+        Assert.Contains("not in Lab pool", listed.TextContent, StringComparison.Ordinal);
+
+        // Selected: marked, and each VM can be removed.
+        Button(cut, "Selected (3)").Click();
+        Assert.Equal(["app01", "old01", "app02"], SelectedNames(cut));
+        Assert.Contains("not in Lab pool", Row(cut, "old01").TextContent, StringComparison.Ordinal);
+        Assert.DoesNotContain("not in Lab pool", Row(cut, "app01").TextContent, StringComparison.Ordinal);
+        Row(cut, "app02").QuerySelector("button[aria-label='Remove app02 from the job']")!.Click();
+        Assert.Equal(["app01", "old01"], SelectedNames(cut));
+
+        // The warning's button removes what is missing.
+        Button(cut, "Remove from the job").Click();
+        Assert.Equal(["app01"], SelectedNames(cut));
+        Assert.DoesNotContain("any more", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("Selected (1)", cut.Markup, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Computers_have_their_order_but_no_settings_of_their_own()
     {
         _api.Answers["api/computers"] = new List<ComputerDto>();
@@ -272,10 +301,13 @@ public sealed class JobEditorPageTests : BunitContext
         cut.FindAll("button").First(b => b.TextContent.Trim() == text);
 
     private static List<string> SelectedNames(IRenderedComponent<JobEditor> cut) =>
-        [.. cut.FindAll("tbody tr").Where(r => r.QuerySelector("button[aria-label='Start later']") is not null).Select(r => r.Children[1].TextContent.Trim())];
+        [.. cut.FindAll("tbody tr").Where(r => r.QuerySelector("button[aria-label='Start later']") is not null).Select(r => Text(r.Children[1]))];
 
     private static AngleSharp.Dom.IElement Row(IRenderedComponent<JobEditor> cut, string name) =>
-        cut.FindAll("tbody tr").Single(r => r.QuerySelector("button[aria-label='Start later']") is not null && r.Children[1].TextContent.Trim() == name);
+        cut.FindAll("tbody tr").Single(r => r.QuerySelector("button[aria-label='Start later']") is not null && Text(r.Children[1]) == name);
+
+    /// <summary>The name in a cell, without the chips after it.</summary>
+    private static string Text(AngleSharp.Dom.IElement cell) => cell.ChildNodes.OfType<AngleSharp.Dom.IText>().FirstOrDefault(t => t.Text.Trim().Length > 0)?.Text.Trim() ?? string.Empty;
 
     private sealed class FakeApi : HttpMessageHandler
     {

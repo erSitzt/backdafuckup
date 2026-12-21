@@ -84,6 +84,7 @@ else
                             No computer yet. Install the agent on a computer (<MudLink Href="/infrastructure/computers">Computers</MudLink>); it is listed here once it is enrolled.
                         </MudAlert>
                     }
+                    @MissingAlert
                     @if (_showSelected)
                     {
                         @SelectedList
@@ -142,6 +143,10 @@ else
                             }
                         </div>
                     </div>
+                    @if (!(IsCluster && _wholeCluster))
+                    {
+                        @MissingAlert
+                    }
                     @if (IsCluster)
                     {
                         <MudSwitch T="bool" @bind-Value="_wholeCluster" Color="Color.Primary" Class="mb-2"
@@ -246,6 +251,19 @@ else
                                     <th title="Snapshot with memory: the VM can be resumed on restore">With memory</th>
                                 }</tr></thead>
                             <tbody>
+                                @foreach (var (nativeId, name) in MissingSelected.Where(m => string.IsNullOrWhiteSpace(_vmFilter) || m.Value.Contains(_vmFilter, StringComparison.OrdinalIgnoreCase)))
+                                {
+                                    <tr class="row-selected">
+                                        <td><MudCheckBox T="bool" Value="true" ValueChanged="@(on => Unselect(nativeId))" Dense="true" Color="Color.Primary" /></td>
+                                        <td>@name<span class="mini-chip warning ml-2">@MissingChip</span></td>
+                                        <td>–</td>
+                                        <td>–</td>
+                                        @if (WithMemoryOffered)
+                                        {
+                                            <td></td>
+                                        }
+                                    </tr>
+                                }
                                 @foreach (var vm in _vms.Where(v => string.IsNullOrWhiteSpace(_vmFilter) || v.Name.Contains(_vmFilter, StringComparison.OrdinalIgnoreCase)))
                                 {
                                     <tr class="@(_selected.ContainsKey(vm.NativeId) ? "row-selected" : null)">
@@ -1019,6 +1037,9 @@ else
     private List<ConnectionDto>? _pools;
     private List<RepositoryDto>? _repositories;
     private List<InventoryItemDto> _vms = [];
+
+    /// <summary>The source's list was read (not only the job's own computers, for roles on object groups).</summary>
+    private bool _vmsLoaded;
     /// <summary>The chosen objects in the job's order (the order they start in): new picks go to the end.</summary>
     private readonly OrderedDictionary<string, string> _selected = new();
 
@@ -1131,7 +1152,13 @@ else
                         {
                             <tr>
                                 <td class="num">@(index + 1)</td>
-                                <td>@entry.Value</td>
+                                <td>
+                                    @entry.Value
+                                    @if (IsMissing(entry.Key))
+                                    {
+                                        <span class="mini-chip warning ml-2">@MissingChip</span>
+                                    }
+                                </td>
                                 @if (HasVmSettings)
                                 {
                                     <td class="nowrap">@DiskSummary(entry.Key)</td>
@@ -1157,6 +1184,9 @@ else
                                     {
                                         <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Tune" OnClick="@(() => OpenSettingsAsync(entry.Key))">Settings</MudButton>
                                     }
+                                    <MudTooltip Text="Remove from the job">
+                                        <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="@(() => Unselect(entry.Key))" aria-label="@($"Remove {entry.Value} from the job")" />
+                                    </MudTooltip>
                                 </td>
                             </tr>
                         }
@@ -1168,6 +1198,57 @@ else
             They start in this order: a free place goes to the next one in the list. @(HasVmSettings ? "Settings change what differs from the job for one VM." : null)
         </Hint>
     </div>;
+
+    /// <summary>
+    /// Selected VMs, namespaces or computers the source does not list (any more): deleted, or out of what the connection
+    /// sees. Only once its list has loaded, and not for an empty list (an inventory not read yet).
+    /// </summary>
+    private List<KeyValuePair<string, string>> MissingSelected
+    {
+        get
+        {
+            if (!_vmsLoaded || _vms.Count == 0)
+            {
+                return [];
+            }
+
+            var listed = _vms.Select(v => v.NativeId).ToHashSet(StringComparer.Ordinal);
+            return [.. _selected.Where(s => !listed.Contains(s.Key))];
+        }
+    }
+
+    private bool IsMissing(string nativeId) => _vmsLoaded && _vms.Count > 0 && _vms.All(v => v.NativeId != nativeId);
+
+    private string SourceName => IsComputers ? "the computers list" : (_pools ?? []).FirstOrDefault(p => p.Id == _connectionId)?.DisplayName ?? "the source";
+
+    private string MissingChip => $"not in {SourceName}";
+
+    private RenderFragment MissingAlert => @<div>
+        @if (MissingSelected is { Count: > 0 } missing)
+        {
+            var noun = IsCluster ? "namespace" : IsComputers ? "computer" : "VM";
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
+                @(missing.Count == 1 ? $"The {noun} {missing[0].Value} of the job is" : $"{missing.Count} {noun}s of the job are") not in @SourceName any more@(missing.Count == 1 ? string.Empty : ": " + string.Join(", ", missing.Select(m => m.Value))).
+                @(IsComputers ? "It was removed from the computers list." : IsCluster ? "It was deleted from the cluster." : "It was deleted, or moved out of what the connection sees.")
+                <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" OnClick="RemoveMissing">Remove from the job</MudButton>
+            </MudAlert>
+        }
+    </div>;
+
+    private void RemoveMissing()
+    {
+        foreach (var (nativeId, _) in MissingSelected)
+        {
+            Unselect(nativeId);
+        }
+    }
+
+    private void Unselect(string nativeId)
+    {
+        _selected.Remove(nativeId);
+        _withMemory.Remove(nativeId);
+        _vmSettings.Remove(nativeId);
+    }
 
     /// <summary>The job's values as the editor has them now, for the VMs' settings.</summary>
     private JobVmDefaults JobDefaults() => new(
@@ -1452,8 +1533,15 @@ else
         await LoadVmsAsync();
     }
 
-    private async Task LoadVmsAsync() =>
-        _vms = IsComputers && !Auth.Can(UserRoles.ReadOnly)
+    private async Task LoadVmsAsync()
+    {
+        _vmsLoaded = false;
+        _vms = await ListAsync();
+        _vmsLoaded = !(IsComputers && !Auth.Can(UserRoles.ReadOnly));
+    }
+
+    private async Task<List<InventoryItemDto>> ListAsync() =>
+        IsComputers && !Auth.Can(UserRoles.ReadOnly)
             // The computers list is for global roles: roles on object groups see the job's computers of their groups.
             ? [.. _selected.Select(s => new InventoryItemDto("Computer", s.Key, s.Value, null, new Dictionary<string, string>()))]
             : IsComputers
@@ -1474,9 +1562,7 @@ else
         }
         else
         {
-            _selected.Remove(vm.NativeId);
-            _withMemory.Remove(vm.NativeId);
-            _vmSettings.Remove(vm.NativeId);
+            Unselect(vm.NativeId);
         }
     }
 

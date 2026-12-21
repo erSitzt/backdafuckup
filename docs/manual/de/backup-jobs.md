@@ -2,7 +2,7 @@
 audience: [administrator, operator]
 group: back-up
 order: 20
-translated-from: ae5c4a510d41
+translated-from: 3533af3ecb9a
 ---
 # Backup-Jobs
 
@@ -71,6 +71,11 @@ Restore-Point ist trotzdem für sich vollständig.
 
 Die Liste zeigt die VMs nach dem letzten Scan des Pools. Nachdem Sie VMs angelegt haben, scannen Sie den Pool neu
 (siehe [Einen Pool neu scannen](xcp-ng-pools.md#rescan-a-pool)).
+
+Eine VM des Jobs, die der Scan nicht mehr findet, weil sie gelöscht oder aus dem Bereich der Verbindung verschoben
+wurde, bleibt im Job. Ein Hinweis über der Liste nennt sie, und sie ist mit **not in** und dem Namen der Quelle
+markiert. **Remove from the job** im Hinweis entfernt alle solchen VMs; das **×** einer Zeile in der Ansicht
+**Selected** entfernt diese eine. Für Namespaces und Computer gilt dasselbe.
 
 ### Startreihenfolge {#start-order}
 

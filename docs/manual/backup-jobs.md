@@ -64,6 +64,11 @@ still complete on its own.
 The list shows the VMs as of the pool's last scan. After you create VMs, rescan the pool (see
 [Rescan a pool](xcp-ng-pools.md#rescan-a-pool)).
 
+A VM of the job that the scan no longer finds, because it was deleted or moved out of what the connection sees, stays
+in the job. A warning above the list names it, and it is marked **not in** followed by the source's name. **Remove from
+the job** in the warning removes all such VMs; the **×** of a row in the **Selected** view removes that one. The same
+holds for namespaces and computers.
+
 ### Start order
 
 **Selected (N)** above the list shows the chosen VMs, namespaces or computers in the order the job starts them. Move one
