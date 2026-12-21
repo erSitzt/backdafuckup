@@ -578,10 +578,10 @@ internal sealed class WindowsAdDirectory : IAdDirectory
     public void Move(string dn, string newRdn, string newParentDn) =>
         Write(new ModifyDNRequest(dn, newParentDn, newRdn) { DeleteOldRdn = true }, dn, "move");
 
-    public byte[]? ReadSecurityDescriptor(string dn)
+    public byte[]? ReadSecurityDescriptor(string dn, AdSecurityParts parts = AdSecurityParts.Dacl)
     {
         var request = new SearchRequest(dn, "(objectClass=*)", SearchScope.Base, "nTSecurityDescriptor");
-        request.Controls.Add(new SecurityDescriptorFlagControl(System.DirectoryServices.Protocols.SecurityMasks.Dacl));
+        request.Controls.Add(new SecurityDescriptorFlagControl((System.DirectoryServices.Protocols.SecurityMasks)(int)parts));
         request.Controls.Add(new ShowDeletedControl());
         var response = Send(request, dn);
         return response.Entries.Count > 0 && response.Entries[0].Attributes["nTSecurityDescriptor"] is { Count: > 0 } values
@@ -589,12 +589,19 @@ internal sealed class WindowsAdDirectory : IAdDirectory
             : null;
     }
 
-    public void WriteSecurityDescriptor(string dn, byte[] descriptor)
+    public void WriteSecurityDescriptor(string dn, byte[] descriptor, AdSecurityParts parts = AdSecurityParts.Dacl)
     {
         var request = new ModifyRequest(dn, DirectoryAttributeOperation.Replace, "nTSecurityDescriptor", descriptor);
-        request.Controls.Add(new SecurityDescriptorFlagControl(System.DirectoryServices.Protocols.SecurityMasks.Dacl));
-        Write(request, dn, "modify (permissions)");
+        request.Controls.Add(new SecurityDescriptorFlagControl((System.DirectoryServices.Protocols.SecurityMasks)(int)parts));
+        Write(request, dn, $"modify ({Describe(parts)})");
     }
+
+    private static string Describe(AdSecurityParts parts) => string.Join(", ", new[]
+    {
+        (parts & AdSecurityParts.Owner) != 0 ? "owner" : null,
+        (parts & AdSecurityParts.Dacl) != 0 ? "permissions" : null,
+        (parts & AdSecurityParts.Sacl) != 0 ? "audit settings" : null,
+    }.Where(p => p is not null));
 
     public void Dispose() => _connection.Dispose();
 
@@ -653,6 +660,14 @@ internal sealed class WindowsAdDirectory : IAdDirectory
         if (extendedDn)
         {
             request.Controls.Add(new ExtendedDNControl(ExtendedDNFlag.StandardString));
+        }
+
+        // Without the SD flags control the domain controller wants to return the SACL too and leaves the descriptor out
+        // for an account that may not read it; a search reads owner, group and permissions.
+        if (attributes.Contains("nTSecurityDescriptor", StringComparer.OrdinalIgnoreCase))
+        {
+            request.Controls.Add(new SecurityDescriptorFlagControl(System.DirectoryServices.Protocols.SecurityMasks.Owner | System.DirectoryServices.Protocols.SecurityMasks.Group
+                | System.DirectoryServices.Protocols.SecurityMasks.Dacl));
         }
 
         return request;

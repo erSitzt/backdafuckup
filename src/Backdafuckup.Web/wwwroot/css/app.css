@@ -126,6 +126,9 @@ html, body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helveti
 .dns-record { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 28px; }
 .dns-record .cell-sub { display: inline; }
 .gpo-link { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-height: 26px; }
+.aces tr.inherited td { color: var(--mud-palette-text-secondary); }
+.aces .cell-sub.mono { font-size: 0.7rem; }
+.permissions td.differs { background: var(--mud-palette-warning-hover); }
 
 /* Form sections: expansion panels as separate cards with an icon, a summary of their settings and their state. */
 .form-sections { display: flex; flex-direction: column; gap: 12px; }

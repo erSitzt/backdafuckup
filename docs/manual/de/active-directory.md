@@ -2,7 +2,7 @@
 audience: [restore-operator]
 group: restore
 order: 60
-translated-from: 8d915ac754fa
+translated-from: b108a091511f
 ---
 # Active Directory
 
@@ -72,7 +72,8 @@ Der Reiter **Objects** listet zuerst, was seit dem Backup gelöscht wurde oder v
 
 1. Geben Sie einen **Name, account or UPN** ein oder lassen Sie das Feld leer.
 2. Wählen Sie die **Kind**: User, Group, Computer, Contact oder OU.
-3. Wählen Sie den **State**: **Deleted or gone since the backup**, **Changed since the backup** oder **All**.
+3. Wählen Sie den **State**: **Deleted or gone since the backup**, **Changed since the backup**, **Permissions changed
+   since the backup** oder **All**.
 4. Wählen Sie **Search**.
 
 Die Suche geht das Backup seitenweise durch. **Search further** setzt sie dort fort, wo sie angehalten hat. Wählen Sie
@@ -88,6 +89,10 @@ Jedes Objekt des Backups hat einen Zustand im Live-Verzeichnis:
 | recycled | Gelöscht, und die Lebensdauer gelöschter Objekte des Papierkorbs ist abgelaufen. |
 | gone | Ganz aus dem Verzeichnis entfernt, nach Ablauf der Tombstone-Lebensdauer. |
 
+**Permissions changed since the backup** vergleicht den Besitzer, die expliziten Berechtigungseinträge und ob das Objekt
+von seinem übergeordneten Objekt erbt; solche Objekte tragen die Markierung *permissions*. Überwachungseinträge zählen
+nur in der Ansicht des Objekts.
+
 Attribute, die die Domain Controller selbst pflegen (Anmeldungen, Replikationsdaten), zählen nicht als Änderungen.
 Verweise wie `manager` oder `member` werden über das Objekt verglichen, auf das sie zeigen. Ein Verschieben erscheint als
 anderer Container; das Umbenennen einer OU ändert nichts darunter.
@@ -100,6 +105,43 @@ im Backup und live und für jedes Attribut, ob ein Restore es schreiben kann, un
 
 Haken Sie bei einem geänderten Objekt die Attribute an, die zurückgeschrieben werden sollen, und wählen Sie dann
 **Restore…**.
+
+Unter den Mitgliedschaften vergleicht **Permissions** die Sicherheitsbeschreibung des Objekts (siehe
+[Berechtigungen wiederherstellen](#restore-permissions)).
+
+## Berechtigungen wiederherstellen {#restore-permissions}
+
+Die Ansicht eines Objekts zeigt seine Berechtigungen im Backup neben den Live-Berechtigungen:
+
+- **Owner** und **Inherits from the parent**, jeweils mit dem Wert im Backup und dem Live-Wert;
+- die Berechtigungseinträge: wer, erlauben oder verweigern, die Rechte und wofür sie gelten (zum Beispiel *Reset
+  Password* für *Descendant user objects*), jeweils markiert mit *both*, *only in the backup* oder *only live*;
+- die **Audit entries** genauso.
+
+Geerbte Einträge erscheinen zur Information ausgegraut: Sie folgen den Berechtigungen des übergeordneten Objekts; um sie
+zu ändern, stellen Sie das übergeordnete Objekt wieder her.
+
+So schreiben Sie Berechtigungen auf ein Objekt zurück, das live existiert:
+
+1. Öffnen Sie das Objekt.
+2. Haken Sie an, was geschrieben werden soll. Einträge nur im Backup sind angehakt: Sie werden hinzugefügt. Einträge nur
+   live bleiben, außer Sie haken sie an: Dann werden sie entfernt. Haken Sie **Owner** oder **Inherits from the parent**
+   an, um sie wie im Backup zu setzen.
+3. Wählen Sie **Restore…** und machen Sie weiter wie unter [Objekte wiederherstellen](#restore-objects).
+
+Der Domain Controller berechnet die geerbten Einträge neu. Der Restore sortiert die expliziten Einträge: Verweigern vor
+Erlauben. Wenn Sie in der Liste mehrere Objekte mit der Markierung *permissions* anhaken, bekommt jedes alle seine
+expliziten Einträge, seinen Besitzer und seine Vererbung wie im Backup. Ein Objekt, das zurückkommt (gelöscht oder
+verschwunden), bekommt sie ebenfalls aus dem Backup.
+
+Überwachungseinträge zu lesen und zu schreiben braucht das Recht „Verwalten von Überwachungs- und
+Sicherheitsprotokollen", das Domänenadministratoren auf Domain Controllern haben. Ohne es sagt die Ansicht das, und nur
+die Berechtigungen werden verglichen.
+
+Objekte mit `adminCount` 1 schützt AdminSDHolder: Innerhalb einer Stunde ersetzt der Domain Controller mit der PDC-Rolle
+ihre Berechtigungen durch die von `CN=AdminSDHolder,CN=System`. Die Ansicht und die Vorschau warnen davor. Stellen
+Sie stattdessen die Berechtigungen von AdminSDHolder selbst wieder her, oder nehmen Sie das Objekt vorher aus den
+geschützten Gruppen.
 
 ## Objekte wiederherstellen {#restore-objects}
 
@@ -129,8 +171,9 @@ sehen.
   Tombstone verloren hat, werden aus dem Backup geschrieben, und es wird wieder in seine Gruppen aufgenommen. Ein Konto
   bekommt das Passwort, das Sie eingegeben haben, und wird wie im Backup aktiviert; ohne Passwort bleibt es deaktiviert.
 - Verschwunden: Mit **Re-create objects that are gone** wird das Objekt mit seinen Attributen und Mitgliedschaften neu
-  angelegt. Es bekommt eine neue objectGUID und SID: Berechtigungen auf anderen Objekten und Verweise aus anderen
-  Domänen folgen nicht. Ein neu angelegter Computer muss der Domäne erneut beitreten. Die Vorschau und das Log sagen das.
+  angelegt. Es bekommt eine neue objectGUID und SID: Einträge für es in den Berechtigungen anderer Objekte und Verweise
+  aus anderen Domänen folgen nicht. Seine eigenen Berechtigungen werden wie im Backup geschrieben. Ein neu angelegter
+  Computer muss der Domäne erneut beitreten. Die Vorschau und das Log sagen das.
 - Geändert: Die gewählten Attribute werden zurückgeschrieben. Ein Verweis auf ein Objekt, das live nicht existiert, wird
   mit einer Warnung übersprungen.
 - Übergeordnete Objekte werden vor ihren untergeordneten wiederhergestellt, und Verweise können auf Objekte zeigen, die
@@ -139,7 +182,8 @@ sehen.
 Ein Restore tut nie Folgendes:
 - ein Live-Objekt löschen;
 - Passwörter oder SID-History aus dem Backup schreiben;
-- Sicherheitsbeschreibungen von Objekten schreiben (außer denen von Gruppenrichtlinien);
+- Berechtigungen schreiben, die Sie nicht gewählt haben (außer bei Objekten, die zurückkommen, siehe
+  [Berechtigungen wiederherstellen](#restore-permissions));
 - Verweise mit Binärdaten schreiben;
 - die Konfigurationspartition anfassen, außer den Verknüpfungen von Gruppenrichtlinien an Standorten, oder andere
   Domänen der Gesamtstruktur;

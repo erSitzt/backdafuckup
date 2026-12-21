@@ -253,6 +253,11 @@ public sealed class AdExplores(
     public async Task<AdSearchPageDto> SearchAsync(AdExplore explore, AdSearchDto search, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(search);
+        if (search.States?.Contains(AdSearchFilters.Permissions, StringComparer.OrdinalIgnoreCase) == true)
+        {
+            RequirePermissions(explore);
+        }
+
         var result = await QueryAsync(explore, new AdJobRequest
         {
             Kind = AdJobKinds.Search,
@@ -271,12 +276,29 @@ public sealed class AdExplores(
     {
         var result = await QueryAsync(explore, new AdJobRequest { Kind = AdJobKinds.Object, ObjectGuid = guid }, cancellationToken).ConfigureAwait(false);
         var o = result.Object ?? throw new InvalidOperationException($"The agent on {explore.Host} returned no object.");
-        explore.Log.Info($"{explore.User} viewed {o.Dn} ({o.ObjectClass}, {o.State}{(o.Attributes.Count(a => a.Changed) is > 0 and var changed ? $", {changed} attribute(s) differ" : string.Empty)}).");
+        explore.Log.Info($"{explore.User} viewed {o.Dn} ({o.ObjectClass}, {o.State}{(o.Attributes.Count(a => a.Changed) is > 0 and var changed ? $", {changed} attribute(s) differ" : string.Empty)}" +
+            $"{(o.Permissions?.Changed == true ? ", permissions differ" : string.Empty)}).");
         return new AdObjectDto(
             o.Guid, o.Dn, o.LiveDn, o.ObjectClass, o.State, o.Sid, o.ParentDn, o.LiveParentDn,
             [.. o.Attributes.Select(a => new AdAttributeDto(a.Name, a.Syntax, [.. a.Backup.Select(ToDto)], [.. a.Live.Select(ToDto)], a.Changed, a.Restorable, a.Note, a.Linked))],
             [.. o.MemberOfBackup.Select(ToDto)],
-            [.. o.MemberOfLive.Select(ToDto)]);
+            [.. o.MemberOfLive.Select(ToDto)],
+            o.Permissions is { } p
+                ? new AdPermissionsDto(p.OwnerBackup, p.OwnerLive, p.OwnerChanged, p.ProtectedBackup, p.ProtectedLive, [.. p.Entries.Select(ToDto)], [.. p.Audit.Select(ToDto)],
+                    p.AuditUnreadable, p.Changed, p.Note)
+                : null);
+    }
+
+    private static AdAceDto ToDto(AdAce a) => new(a.Key, a.Where, a.Inherited, a.Trustee, a.Sid, a.Type, a.Rights, a.AppliesTo);
+
+    /// <summary>The DC's agent must know permissions (an older one ignores the permission part of a restore and the search state).</summary>
+    private void RequirePermissions(AdExplore explore)
+    {
+        if (!registry.HasCapability(explore.Agent.Id, AgentProtocol.CapabilityAdPermissions))
+        {
+            throw new InvalidOperationException(
+                $"The agent on {explore.Host} (version {explore.Agent.AgentVersion}) cannot compare or restore permissions yet: it updates itself within a few minutes after a server update.");
+        }
     }
 
     /// <summary>The group policies of the backup with their links (domain, OUs, sites) and WMI filters, and every WMI filter.</summary>
@@ -357,6 +379,11 @@ public sealed class AdExplores(
             RequireDns(explore);
         }
 
+        if (request.Objects.Any(o => o.Permissions is not null))
+        {
+            RequirePermissions(explore);
+        }
+
         var result = await QueryAsync(explore, Job(request, AdJobKinds.Plan), cancellationToken).ConfigureAwait(false);
         return new AdRestorePlanDto(explore.Host, LiveDomain(explore), [.. result.Restore.Select(ToDto)]);
     }
@@ -376,6 +403,11 @@ public sealed class AdExplores(
         if (request.Dns is { Count: > 0 })
         {
             RequireDns(explore);
+        }
+
+        if (request.Objects.Any(o => o.Permissions is not null))
+        {
+            RequirePermissions(explore);
         }
 
         var domain = LiveDomain(explore);
@@ -629,7 +661,16 @@ public sealed class AdExplores(
             Names = [.. (z.Names ?? []).Select(n => new AdDnsNameChoice { Name = n.Name, Add = n.Add ?? [], Remove = n.Remove ?? [] })],
         })],
         Gpos = [.. (request.Gpos ?? []).Select(g => new AdGpoChoice { Guid = g.Guid, Links = g.Links, WmiFilter = g.WmiFilter })],
-        Objects = [.. request.Objects.Select(o => new AdRestoreObject { Guid = o.Guid, Attributes = o.Attributes, MoveBack = o.MoveBack, Memberships = o.Memberships })],
+        Objects = [.. request.Objects.Select(o => new AdRestoreObject
+        {
+            Guid = o.Guid,
+            Attributes = o.Attributes,
+            MoveBack = o.MoveBack,
+            Memberships = o.Memberships,
+            Permissions = o.Permissions is { } p
+                ? new AdPermissionChoice { Add = p.Add ?? [], Remove = p.Remove ?? [], AuditAdd = p.AuditAdd ?? [], AuditRemove = p.AuditRemove ?? [], Owner = p.Owner, Protection = p.Protection, All = p.All }
+                : null,
+        })],
         Recreate = request.Recreate,
         TargetParentDn = string.IsNullOrWhiteSpace(request.TargetParentDn) ? null : request.TargetParentDn.Trim(),
         NewPassword = kind == AdJobKinds.Restore && !string.IsNullOrEmpty(request.NewPassword) ? request.NewPassword : null,
@@ -1114,7 +1155,7 @@ public sealed class AdExplores(
     }
 
     private static AdEntryDto ToDto(AdEntry e) =>
-        new(e.Guid, e.Dn, e.LiveDn, e.Name, e.ObjectClass, e.State, e.SamAccountName, e.DisplayName, e.Description, e.Container, e.ChangedInBackup, e.ChangedLive);
+        new(e.Guid, e.Dn, e.LiveDn, e.Name, e.ObjectClass, e.State, e.SamAccountName, e.DisplayName, e.Description, e.Container, e.ChangedInBackup, e.ChangedLive, e.PermissionsChanged);
 
     private static AdValueDto ToDto(AdValue v) => new(v.Text, v.Guid);
 

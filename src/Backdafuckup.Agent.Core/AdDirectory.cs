@@ -90,11 +90,15 @@ public interface IAdDirectory : IDisposable
     /// <summary>Moves and/or renames an object (LDAP modify DN).</summary>
     void Move(string dn, string newRdn, string newParentDn);
 
-    /// <summary>The object's DACL as a self-relative security descriptor (SD flags control: DACL only), also of a deleted object; null if none.</summary>
-    byte[]? ReadSecurityDescriptor(string dn);
+    /// <summary>
+    /// The object's security descriptor in self-relative form with the <paramref name="parts"/> asked for (SD flags
+    /// control), also of a deleted object; null if the object is not there or the parts cannot be read (the SACL needs
+    /// "Manage auditing and security log").
+    /// </summary>
+    byte[]? ReadSecurityDescriptor(string dn, AdSecurityParts parts = AdSecurityParts.Dacl);
 
-    /// <summary>Writes the object's DACL from a self-relative security descriptor (SD flags control: DACL only).</summary>
-    void WriteSecurityDescriptor(string dn, byte[] descriptor);
+    /// <summary>Writes the <paramref name="parts"/> of the object's security descriptor (SD flags control); the others stay.</summary>
+    void WriteSecurityDescriptor(string dn, byte[] descriptor, AdSecurityParts parts = AdSecurityParts.Dacl);
 }
 
 public enum AdModificationKind

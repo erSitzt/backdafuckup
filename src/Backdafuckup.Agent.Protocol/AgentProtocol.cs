@@ -139,6 +139,12 @@ public static class AgentProtocol
     public const string CapabilityAdGpoWmi = "ad-gpo-wmi-v1";
 
     /// <summary>
+    /// The agent compares the permissions (owner, permission and audit entries) of AD objects with the backup (object view,
+    /// search state <c>permissions</c>) and restores the chosen entries.
+    /// </summary>
+    public const string CapabilityAdPermissions = "ad-permissions-v1";
+
+    /// <summary>
     /// Publishing: <c>GET {id}</c> (what to publish), <c>GET {id}/disks/{n}/blocks/{b}</c> (disk content, one block of
     /// <see cref="PublishInfo.BlockSize"/> bytes), <c>POST {id}/status</c> (heartbeat; the answer says whether to stop).
     /// </summary>

@@ -56,10 +56,11 @@ public sealed record AdEntryDto(
     string? Description,
     bool Container,
     string? ChangedInBackup,
-    string? ChangedLive);
+    string? ChangedLive,
+    bool? PermissionsChanged = null);
 
 /// <param name="Classes">user, group, computer, contact, organizationalUnit, groupPolicyContainer; empty: all.</param>
-/// <param name="States">Only these states; empty: all.</param>
+/// <param name="States">Only these states; empty: all. <c>permissions</c>: also objects whose explicit permissions, owner or protection differ.</param>
 /// <param name="Cookie">The previous page's cookie; null: the first page.</param>
 public sealed record AdSearchDto(string? BaseDn = null, string? Text = null, List<string>? Classes = null, List<string>? States = null, bool Subtree = true, int PageSize = 200, string? Cookie = null);
 
@@ -82,10 +83,37 @@ public sealed record AdObjectDto(
     string? LiveParentDn,
     List<AdAttributeDto> Attributes,
     List<AdValueDto> MemberOfBackup,
-    List<AdValueDto> MemberOfLive);
+    List<AdValueDto> MemberOfLive,
+    AdPermissionsDto? Permissions = null);
+
+/// <summary>An object's permissions in the backup next to the live ones (explicit entries compared one by one).</summary>
+/// <param name="AuditUnreadable">The audit entries could not be read ("Manage auditing and security log" missing).</param>
+/// <param name="Note">E.g. that AdminSDHolder rewrites the permissions of this object.</param>
+public sealed record AdPermissionsDto(
+    string? OwnerBackup,
+    string? OwnerLive,
+    bool OwnerChanged,
+    bool ProtectedBackup,
+    bool ProtectedLive,
+    List<AdAceDto> Entries,
+    List<AdAceDto> Audit,
+    bool AuditUnreadable,
+    bool Changed,
+    string? Note);
+
+/// <param name="Key">Identifies the entry in <see cref="AdPermissionChoiceDto"/>.</param>
+/// <param name="Where">both, backup or live.</param>
+public sealed record AdAceDto(string Key, string Where, bool Inherited, string Trustee, string Sid, string Type, string Rights, string AppliesTo);
+
+/// <summary>The permission entries (by key), owner and protection a restore writes back; the rest stays as it is live.</summary>
+/// <param name="All">Every explicit entry, the owner and the protection as in the backup (a restore of several objects).</param>
+public sealed record AdPermissionChoiceDto(
+    List<string>? Add = null, List<string>? Remove = null, List<string>? AuditAdd = null, List<string>? AuditRemove = null, bool Owner = false, bool Protection = false,
+    bool All = false);
 
 /// <summary>An object to restore: null attributes means every restorable one that differs from the backup.</summary>
-public sealed record AdRestoreObjectDto(Guid Guid, List<string>? Attributes = null, bool MoveBack = false, bool Memberships = true);
+/// <param name="Permissions">Permission entries to write back; null: they stay as they are (an object that comes back takes the backup's).</param>
+public sealed record AdRestoreObjectDto(Guid Guid, List<string>? Attributes = null, bool MoveBack = false, bool Memberships = true, AdPermissionChoiceDto? Permissions = null);
 
 /// <param name="Recreate">Objects that are gone are created anew (new objectGUID and SID).</param>
 /// <param name="TargetParentDn">Where objects go whose container is not in the live directory; null: they are skipped.</param>

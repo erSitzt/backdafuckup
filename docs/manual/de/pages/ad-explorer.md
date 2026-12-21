@@ -1,7 +1,7 @@
 ---
 routes: [/ad/{RestorePointId:guid}]
 manual: active-directory#open-the-directory-of-a-backup
-translated-from: a7dd0b271633
+translated-from: 452c28da7aa1
 ---
 # Active Directory Objects
 
@@ -21,6 +21,9 @@ Objekte, Attribute, Gruppenrichtlinien oder DNS-Zonen und -Einträge wieder her.
   der Domäne bestätigen.
 - **Group policies**: Jede Richtlinie zeigt ihre Verknüpfungen (Domäne, OUs, Standorte) und ihren WMI-Filter; ein
   Restore fügt fehlende Verknüpfungen hinzu und holt den Filter zurück. **WMI filters** lassen sich für sich anhaken.
+- Öffnen Sie ein Objekt: **Permissions** vergleicht Besitzer, Vererbung, Berechtigungs- und Überwachungseinträge;
+  Einträge nur im Backup sind angehakt. **State** → **Permissions changed since the backup** findet Objekte, deren
+  Berechtigungen sich unterscheiden.
 - **DNS**: Wählen Sie eine Zone, haken Sie geänderte Einstellungen und Namen an; Einträge nur im Backup sind angehakt,
   Einträge nur live werden nur entfernt, wenn sie angehakt sind. Eine gelöschte Zone wird als Ganzes wiederhergestellt.
 - Wählen Sie **Close**, wenn Sie fertig sind: Die geöffnete Kopie enthält jeden Passwort-Hash der Domäne.

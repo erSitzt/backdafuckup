@@ -15,6 +15,7 @@ public sealed class AdQueries
     private const int LookupBatch = 50;
     /// <summary>All attributes, and the constructed parentGUID: a move shows as a changed parent, not as a changed DN.</summary>
     private static readonly string[] All = { "*", "parentGUID" };
+    private static readonly string[] AllWithPermissions = { "*", "parentGUID", "nTSecurityDescriptor" };
 
     private readonly IAdDirectory _backup;
     private readonly IAdDirectory _live;
@@ -48,14 +49,20 @@ public sealed class AdQueries
     }
 
     /// <summary>One page of objects in the backup that match; with a state filter, a page may hold fewer than its size.</summary>
+    /// <remarks>
+    /// The state <see cref="AdSearchFilters.Permissions"/> compares the explicit permissions, owner and protection of each
+    /// object too; the states match if any of them does.
+    /// </remarks>
     public (List<AdEntry> Entries, byte[]? Cookie, int Scanned) Search(AdJobRequest request)
     {
-        var page = _backup.Search(BaseDn(request.BaseDn), Filter(request.Text, request.Classes), request.Subtree ? AdScope.Subtree : AdScope.OneLevel, All,
-            Math.Max(1, Math.Min(request.PageSize, 1000)), string.IsNullOrEmpty(request.Cookie) ? null : Convert.FromBase64String(request.Cookie), extendedDn: true);
-        var entries = Classify(page.Records);
+        var permissions = request.States.Contains(AdSearchFilters.Permissions, StringComparer.OrdinalIgnoreCase);
+        var page = _backup.Search(BaseDn(request.BaseDn), Filter(request.Text, request.Classes), request.Subtree ? AdScope.Subtree : AdScope.OneLevel,
+            permissions ? AllWithPermissions : All, Math.Max(1, Math.Min(request.PageSize, 1000)), string.IsNullOrEmpty(request.Cookie) ? null : Convert.FromBase64String(request.Cookie),
+            extendedDn: true);
+        var entries = Classify(page.Records, permissions);
         if (request.States.Count > 0)
         {
-            entries = entries.Where(e => request.States.Contains(e.State, StringComparer.OrdinalIgnoreCase)).ToList();
+            entries = entries.Where(e => request.States.Contains(e.State, StringComparer.OrdinalIgnoreCase) || e.PermissionsChanged == true).ToList();
         }
 
         return (entries, page.Cookie is { Length: > 0 } ? page.Cookie : null, page.Records.Count);
@@ -68,6 +75,15 @@ public sealed class AdQueries
             ?? throw new AdDirectoryException($"The backup's directory ({_backup.Endpoint}) has no object with objectGUID {guid} below {_domainDn}.", 32);
         var live = _live.Search(_domainDn, AdText.GuidFilter(guid), AdScope.Subtree, All, 1, null, showDeleted: true, extendedDn: true, fullValues: true).Records.FirstOrDefault();
         var view = AdCompare.View(backup, live, schema, _recycleBin);
+        try
+        {
+            view.Permissions = new AdPermissionReader(_backup, _live, _domainDn, schema).Read(backup, live);
+        }
+        catch (AdDirectoryException)
+        {
+            // The attributes still show; the console says the permissions could not be read.
+            view.Permissions = null;
+        }
 
         // The parent must exist live for a restore into the old place: found by its objectGUID (it may have moved).
         if (view.ParentDn is { } parentDn)
@@ -128,7 +144,7 @@ public sealed class AdQueries
     private string BaseDn(string? baseDn) => string.IsNullOrEmpty(baseDn) ? _domainDn : baseDn!;
 
     /// <summary>Looks up the live counterparts by objectGUID (deleted ones too), a batch at a time.</summary>
-    private List<AdEntry> Classify(List<AdRecord> records)
+    private List<AdEntry> Classify(List<AdRecord> records, bool permissions = false)
     {
         var live = new Dictionary<Guid, AdRecord>();
         foreach (var batch in records.Where(r => r.Guid is not null).Select((r, i) => (r, i)).GroupBy(x => x.i / LookupBatch, x => x.r))
@@ -137,7 +153,7 @@ public sealed class AdQueries
             byte[]? cookie = null;
             do
             {
-                var page = _live.Search(_domainDn, filter, AdScope.Subtree, All, LookupBatch, cookie, showDeleted: true, extendedDn: true);
+                var page = _live.Search(_domainDn, filter, AdScope.Subtree, permissions ? AllWithPermissions : All, LookupBatch, cookie, showDeleted: true, extendedDn: true);
                 foreach (var record in page.Records)
                 {
                     if (record.Guid is { } guid)
@@ -168,6 +184,9 @@ public sealed class AdQueries
                 Container = r.Values("objectClass").OfType<string>().Any(c => c is "organizationalUnit" or "container" or "builtinDomain" or "domainDNS" or "lostAndFound"),
                 ChangedInBackup = r.Text("whenChanged"),
                 ChangedLive = current?.Text("whenChanged"),
+                PermissionsChanged = permissions && current is not null && !current.Flag("isDeleted")
+                    ? AdSecurity.Differs(AdSecurityDescriptor.Parse(r.Bytes("nTSecurityDescriptor")), AdSecurityDescriptor.Parse(current.Bytes("nTSecurityDescriptor")))
+                    : null,
             };
         }).ToList();
     }

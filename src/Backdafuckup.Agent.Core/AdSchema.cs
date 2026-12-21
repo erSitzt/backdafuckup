@@ -46,23 +46,34 @@ public sealed class AdAttributeInfo
 /// <summary>The live directory's schema, read once per mount from the schema naming context.</summary>
 public sealed class AdSchema
 {
-    private static readonly string[] Wanted = { "lDAPDisplayName", "attributeSyntax", "isSingleValued", "systemOnly", "systemFlags", "linkID", "searchFlags" };
+    private static readonly string[] Wanted = { "lDAPDisplayName", "attributeSyntax", "isSingleValued", "systemOnly", "systemFlags", "linkID", "searchFlags", "schemaIDGUID" };
 
     private readonly Dictionary<string, AdAttributeInfo> _attributes;
+    private readonly Dictionary<Guid, string> _guidNames;
 
-    public AdSchema(IEnumerable<AdAttributeInfo> attributes) =>
+    public AdSchema(IEnumerable<AdAttributeInfo> attributes, IDictionary<Guid, string>? guidNames = null)
+    {
         _attributes = attributes.GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        _guidNames = guidNames is null ? new Dictionary<Guid, string>() : new Dictionary<Guid, string>(guidNames);
+    }
 
     public int Count => _attributes.Count;
 
     /// <summary>The attribute, or null for a name the schema does not know (e.g. a range-limited name).</summary>
     public AdAttributeInfo? Find(string name) => _attributes.TryGetValue(name, out var info) ? info : null;
 
+    /// <summary>
+    /// The name of a GUID in an access control entry: an attribute or class (schemaIDGUID), an extended right, a validated
+    /// write or a property set (rightsGuid of the Extended-Rights container, [MS-ADTS] 5.1.3.2.1); null if unknown.
+    /// </summary>
+    public string? GuidName(Guid guid) => _guidNames.TryGetValue(guid, out var name) ? name : null;
+
     public static AdSchema Load(IAdDirectory directory)
     {
         var schemaDn = directory.RootDse().Text("schemaNamingContext")
             ?? throw new AdDirectoryException($"The rootDSE of {directory.Endpoint} names no schema naming context.");
         var attributes = new List<AdAttributeInfo>();
+        var guidNames = new Dictionary<Guid, string>();
         byte[]? cookie = null;
         do
         {
@@ -79,13 +90,39 @@ public sealed class AdSchema
                     LinkId = Int(record.Text("linkID")),
                     SearchFlags = Int(record.Text("searchFlags")),
                 });
+                Name(guidNames, record.Bytes("schemaIDGUID"), record.Text("lDAPDisplayName"));
             }
 
             cookie = page.Cookie;
         }
         while (cookie is { Length: > 0 });
 
-        return new AdSchema(attributes.Where(a => a.Name.Length > 0));
+        foreach (var record in directory.SearchAll(schemaDn, "(objectClass=classSchema)", AdScope.OneLevel, new[] { "lDAPDisplayName", "schemaIDGUID" }))
+        {
+            Name(guidNames, record.Bytes("schemaIDGUID"), record.Text("lDAPDisplayName"));
+        }
+
+        // Extended rights, validated writes and property sets; their names win over a class or attribute of the same GUID.
+        if (directory.RootDse().Text("configurationNamingContext") is { } configuration)
+        {
+            foreach (var record in directory.SearchAll("CN=Extended-Rights," + configuration, "(objectClass=controlAccessRight)", AdScope.OneLevel, new[] { "displayName", "rightsGuid" }))
+            {
+                if (Guid.TryParse(record.Text("rightsGuid"), out var guid) && record.Text("displayName") is { Length: > 0 } name)
+                {
+                    guidNames[guid] = name;
+                }
+            }
+        }
+
+        return new AdSchema(attributes.Where(a => a.Name.Length > 0), guidNames);
+    }
+
+    private static void Name(Dictionary<Guid, string> names, byte[]? guid, string? name)
+    {
+        if (guid is { Length: 16 } && !string.IsNullOrEmpty(name))
+        {
+            names[new Guid(guid)] = name!;
+        }
     }
 
     private static int Int(string? text) => int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : 0;

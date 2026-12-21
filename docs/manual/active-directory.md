@@ -67,7 +67,8 @@ The tab **Objects** first lists what was deleted or is gone since the backup.
 
 1. Type a **Name, account or UPN**, or leave it empty.
 2. Choose the **Kind**: User, Group, Computer, Contact or OU.
-3. Choose the **State**: **Deleted or gone since the backup**, **Changed since the backup**, or **All**.
+3. Choose the **State**: **Deleted or gone since the backup**, **Changed since the backup**, **Permissions changed
+   since the backup**, or **All**.
 4. Select **Search**.
 
 The search goes through the backup page by page. **Search further** continues where it stopped. Select a container in
@@ -83,6 +84,9 @@ Each object of the backup has a state in the live directory:
 | recycled | Deleted, and past the deleted-object lifetime of the Recycle Bin. |
 | gone | Removed from the directory completely, after the tombstone lifetime. |
 
+**Permissions changed since the backup** compares the owner, the explicit permission entries and whether the object
+inherits from its parent; such objects carry the mark *permissions*. Audit entries count only in the object's view.
+
 Attributes that the domain controllers keep up themselves (logons, replication data) do not count as changes. Links
 such as `manager` or `member` are compared by the object they point to. A move shows as a different container; renaming
 an OU changes nothing below it.
@@ -94,6 +98,39 @@ and live, and for each attribute whether a restore can write it, with the reason
 attributes that are the same.
 
 For a changed object, tick the attributes to write back, then select **Restore…**.
+
+Below the memberships, **Permissions** compares the object's security descriptor (see
+[Restore permissions](#restore-permissions)).
+
+## Restore permissions {#restore-permissions}
+
+The view of an object shows its permissions in the backup next to the live ones:
+
+- **Owner** and **Inherits from the parent**, each with the backup's value and the live one;
+- the permission entries: who, allow or deny, the rights and where they apply (for example *Reset Password* on
+  *Descendant user objects*), each marked *both*, *only in the backup* or *only live*;
+- the **Audit entries** the same way.
+
+Inherited entries are shown greyed for information: they follow the parent's permissions, so restore the parent to
+change them.
+
+To write permissions back to an object that is live:
+
+1. Open the object.
+2. Tick what to write. Entries only in the backup are ticked: they are added. Entries only live stay unless you tick
+   them: then they are removed. Tick **Owner** or **Inherits from the parent** to set them as in the backup.
+3. Select **Restore…** and continue as in [Restore objects](#restore-objects).
+
+The domain controller computes the inherited entries again. The restore sorts the explicit entries: deny before allow.
+If you tick several objects in the list with the mark *permissions*, each gets all its explicit entries, its owner and
+its inheritance as in the backup. An object that comes back (deleted or gone) gets them from the backup too.
+
+Reading and writing audit entries needs the right "Manage auditing and security log", which domain admins have on
+domain controllers. Without it the view says so and only the permissions are compared.
+
+Objects with `adminCount` 1 are protected by AdminSDHolder: within an hour the domain controller holding the PDC role
+replaces their permissions with those of `CN=AdminSDHolder,CN=System`. The view and the preview warn about it. Restore
+the permissions of AdminSDHolder itself instead, or take the object out of the protected groups first.
 
 ## Restore objects
 
@@ -121,8 +158,9 @@ with **Show session** confirms the start. Search again when it has finished to s
   tombstone lost are written from the backup, and it is added back to its groups. An account gets the password you
   entered and is enabled as in the backup; without a password it stays disabled.
 - Gone: with **Re-create objects that are gone**, the object is created anew with its attributes and memberships. It
-  gets a new objectGUID and SID: permissions on other objects and references from other domains do not follow. A
-  re-created computer must join the domain again. The preview and the log say so.
+  gets a new objectGUID and SID: entries for it in the permissions of other objects and references from other
+  domains do not follow. Its own permissions are written as in the backup. A re-created computer must join the domain
+  again. The preview and the log say so.
 - Changed: the chosen attributes are written back. A link to an object that does not exist live is skipped with a
   warning.
 - Parents are restored before their children, and links can point to objects restored in the same run.
@@ -130,7 +168,8 @@ with **Show session** confirms the start. Search again when it has finished to s
 A restore never:
 - deletes a live object;
 - writes passwords or SID history from the backup;
-- writes security descriptors of objects (except those of group policies);
+- writes permissions you did not choose (except for objects that come back, see
+  [Restore permissions](#restore-permissions));
 - writes links with binary data;
 - touches the configuration partition, except the links of group policies on sites, or other domains of the forest;
 - writes DNS zones or records, except those chosen in the tab **DNS** (see

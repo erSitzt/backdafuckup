@@ -72,7 +72,15 @@ internal sealed class InMemoryDirectory(string endpoint, string domainDn) : IAdD
             var copy = new AdRecord(record.Dn);
             foreach (var (name, values) in record.Attributes)
             {
-                if (attributes.Contains("*") || attributes.Contains(name, StringComparer.OrdinalIgnoreCase))
+                if (string.Equals(name, "nTSecurityDescriptor", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Not with "*", as in AD; named, it comes with owner, group and permissions (the SD flags control of a search).
+                    if (attributes.Contains(name, StringComparer.OrdinalIgnoreCase) && Parts((byte[])values[0], AdSecurityParts.Owner | AdSecurityParts.Group | AdSecurityParts.Dacl) is { } descriptor)
+                    {
+                        copy.Attributes[name] = [descriptor];
+                    }
+                }
+                else if (attributes.Contains("*") || attributes.Contains(name, StringComparer.OrdinalIgnoreCase))
                 {
                     copy.Attributes[name] = DnAttributes.Contains(name) && !extendedDn
                         ? values.Select(v => (object)AdText.ParseExtendedDn((string)v).Dn).ToList()
@@ -137,7 +145,15 @@ internal sealed class InMemoryDirectory(string endpoint, string domainDn) : IAdD
         {
             record.Attributes[name] = [.. values.Select(v => Stored(name, v))];
         }
+
+        if (NewObjectDescriptor is { } descriptor && !record.Attributes.ContainsKey("nTSecurityDescriptor"))
+        {
+            record.Attributes["nTSecurityDescriptor"] = [descriptor.Clone()];
+        }
     }
+
+    /// <summary>The security descriptor a new object gets (the class's default one and what it inherits, in AD).</summary>
+    public byte[]? NewObjectDescriptor { get; set; }
 
     public void Modify(string dn, IReadOnlyList<AdModification> changes, bool showDeleted = false)
     {
@@ -213,13 +229,88 @@ internal sealed class InMemoryDirectory(string endpoint, string domainDn) : IAdD
         Rename(record, newRdn + "," + newParentDn);
     }
 
-    public byte[]? ReadSecurityDescriptor(string dn) => Find(dn, true)?.Bytes("nTSecurityDescriptor");
+    /// <summary>The account may not read the audit settings (no "Manage auditing and security log").</summary>
+    public bool SaclUnreadable { get; set; }
 
-    public void WriteSecurityDescriptor(string dn, byte[] descriptor)
+    /// <summary>The DC refuses to set the owner (an owner the account may not set, without the restore privilege).</summary>
+    public bool RefuseOwner { get; set; }
+
+    public byte[]? ReadSecurityDescriptor(string dn, AdSecurityParts parts = AdSecurityParts.Dacl)
     {
-        Writes.Add($"acl {dn}");
+        if ((parts & AdSecurityParts.Sacl) != 0 && SaclUnreadable)
+        {
+            return null;
+        }
+
+        return Find(dn, true)?.Bytes("nTSecurityDescriptor") is { } stored ? Parts(stored, parts) : null;
+    }
+
+    /// <summary>
+    /// As a domain controller: only the parts named change; of a DACL or SACL sent, the explicit entries are stored in the
+    /// order sent, inherited ones sent are ignored and the object keeps the inherited ones it has, unless the list is
+    /// protected now.
+    /// </summary>
+    public void WriteSecurityDescriptor(string dn, byte[] descriptor, AdSecurityParts parts = AdSecurityParts.Dacl)
+    {
+        Writes.Add(parts == AdSecurityParts.Dacl ? $"acl {dn}" : $"acl {dn}: {parts}");
         Check(dn, "modify (permissions)");
-        (Find(dn, false) ?? throw new AdDirectoryException($"LDAP modify of '{dn}' on {Endpoint} failed: NoSuchObject (32)", 32)).Attributes["nTSecurityDescriptor"] = [descriptor];
+        var record = Find(dn, false) ?? throw new AdDirectoryException($"LDAP modify of '{dn}' on {Endpoint} failed: NoSuchObject (32)", 32);
+        if (parts == AdSecurityParts.Dacl && AdSecurityDescriptor.Parse(record.Bytes("nTSecurityDescriptor")) is null)
+        {
+            // A descriptor the tests stored as plain bytes (group policy containers): kept as written.
+            record.Attributes["nTSecurityDescriptor"] = [descriptor];
+            return;
+        }
+
+        var sent = AdSecurityDescriptor.Parse(descriptor) ?? throw new AdDirectoryException($"LDAP modify of '{dn}' on {Endpoint} failed: ConstraintViolation (19)", 19);
+        if ((parts & AdSecurityParts.Owner) != 0 && RefuseOwner)
+        {
+            throw new AdDirectoryException($"LDAP modify (owner) of '{dn}' on {Endpoint} failed: ConstraintViolation (19) 00000057: AtrErr: DSID-03152D2C", 19);
+        }
+
+        var current = AdSecurityDescriptor.Parse(record.Bytes("nTSecurityDescriptor")) ?? new AdSecurityDescriptor { Dacl = [] };
+        if ((parts & AdSecurityParts.Owner) != 0)
+        {
+            current.Owner = sent.Owner;
+        }
+
+        if ((parts & AdSecurityParts.Group) != 0)
+        {
+            current.Group = sent.Group;
+        }
+
+        if ((parts & AdSecurityParts.Dacl) != 0)
+        {
+            var protect = sent.Protected;
+            current.Control = (ushort)(protect ? current.Control | AdSecurityDescriptor.DaclProtected : current.Control & ~AdSecurityDescriptor.DaclProtected);
+            current.Dacl = [.. (sent.Dacl ?? []).Where(a => !AdSecurity.IsInherited(a)), .. protect ? [] : (current.Dacl ?? []).Where(AdSecurity.IsInherited)];
+        }
+
+        if ((parts & AdSecurityParts.Sacl) != 0)
+        {
+            current.Sacl = [.. (sent.Sacl ?? []).Where(a => !AdSecurity.IsInherited(a)), .. (current.Sacl ?? []).Where(AdSecurity.IsInherited)];
+        }
+
+        record.Attributes["nTSecurityDescriptor"] = [current.ToBytes()];
+    }
+
+    /// <summary>Only the parts asked for, as the SD flags control returns them.</summary>
+    private static byte[]? Parts(byte[] stored, AdSecurityParts parts)
+    {
+        if (AdSecurityDescriptor.Parse(stored) is not { } descriptor)
+        {
+            return stored;
+        }
+
+        var copy = new AdSecurityDescriptor
+        {
+            Control = (parts & AdSecurityParts.Dacl) != 0 ? descriptor.Control : (ushort)(descriptor.Control & ~AdSecurityDescriptor.DaclProtected),
+            Owner = (parts & AdSecurityParts.Owner) != 0 ? descriptor.Owner : null,
+            Group = (parts & AdSecurityParts.Group) != 0 ? descriptor.Group : null,
+            Dacl = (parts & AdSecurityParts.Dacl) != 0 ? descriptor.Dacl : null,
+            Sacl = (parts & AdSecurityParts.Sacl) != 0 ? descriptor.Sacl : null,
+        };
+        return copy.ToBytes();
     }
 
     public AdRecord? Find(string dn, bool deletedToo) =>
@@ -552,9 +643,9 @@ internal sealed class FakeAdEnvironment : IAdEnvironment
 
         public void Move(string dn, string newRdn, string newParentDn) => throw new NotSupportedException();
 
-        public byte[]? ReadSecurityDescriptor(string dn) => throw new NotSupportedException();
+        public byte[]? ReadSecurityDescriptor(string dn, AdSecurityParts parts = AdSecurityParts.Dacl) => throw new NotSupportedException();
 
-        public void WriteSecurityDescriptor(string dn, byte[] descriptor) => throw new NotSupportedException();
+        public void WriteSecurityDescriptor(string dn, byte[] descriptor, AdSecurityParts parts = AdSecurityParts.Dacl) => throw new NotSupportedException();
 
         public void Dispose()
         {

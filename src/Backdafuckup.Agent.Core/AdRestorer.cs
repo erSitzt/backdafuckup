@@ -30,6 +30,7 @@ public sealed class AdRestorer
     private readonly bool _recycleBin;
     private readonly Dictionary<Guid, string> _restored = new Dictionary<Guid, string>();
     private readonly Dictionary<Guid, string?> _liveDns = new Dictionary<Guid, string?>();
+    private AdPermissionReader? _permissions;
 
     public AdRestorer(IAdDirectory backup, IAdDirectory live, string domainDn, AdSchema schema, bool recycleBin)
     {
@@ -142,7 +143,7 @@ public sealed class AdRestorer
         var backup = w.Backup;
         switch (item.State)
         {
-            case AdObjectStates.Unchanged when !w.Choice.MoveBack:
+            case AdObjectStates.Unchanged when !w.Choice.MoveBack && w.Choice.Permissions is null:
                 item.Action = AdRestoreActions.None;
                 return;
             case AdObjectStates.Unchanged:
@@ -199,7 +200,7 @@ public sealed class AdRestorer
                     attributes["userAccountControl"] = new List<object> { (flags | AccountDisable).ToString(System.Globalization.CultureInfo.InvariantCulture) };
                 }
 
-                item.Warnings.Add("Re-created with a new objectGUID and SID: permissions (ACLs), references from other domains and SID-based assignments do not follow.");
+                item.Warnings.Add("Re-created with a new objectGUID and SID: entries for it in the permissions of other objects, references from other domains and SID-based assignments do not follow.");
                 if (backup.Values("objectClass").OfType<string>().Contains("computer", StringComparer.OrdinalIgnoreCase))
                 {
                     item.Warnings.Add("A re-created computer account has no trust with its computer: the computer must join the domain again.");
@@ -265,11 +266,107 @@ public sealed class AdRestorer
             {
                 Account(w, request, write, log);
             }
+
+            Permissions(w, write, log);
         }
         catch (AdDirectoryException ex)
         {
             item.Warnings.Add(ex.Message);
             log($"{item.Dn}: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// The chosen permission entries, owner and protection; an object that comes back takes the backup's whole explicit
+    /// permissions, owner and protection unless the request says otherwise.
+    /// </summary>
+    private void Permissions(Work w, bool write, Action<string> log)
+    {
+        var item = w.Item;
+        var comesBack = item.Action is AdRestoreActions.Recreate or AdRestoreActions.Reanimate;
+        var choice = w.Choice.Permissions ?? (comesBack ? new AdPermissionChoice { All = true } : null);
+        if (choice is null || item.LiveDn is null)
+        {
+            return;
+        }
+
+        var reader = _permissions ??= new AdPermissionReader(_backup, _live, _domainDn, _schema);
+        var (backup, backupAudit) = AdPermissionReader.ReadDescriptor(_backup, w.Backup.Dn);
+        if (backup is null)
+        {
+            if (w.Choice.Permissions is not null)
+            {
+                item.Warnings.Add($"Permissions not restored: the backup's directory ({_backup.Endpoint}) returned no security descriptor for {w.Backup.Dn}.");
+            }
+
+            return;
+        }
+
+        var note = AdPermissionReader.ProtectedNote(w.Backup, w.Live, _domainDn);
+        if (item.Action == AdRestoreActions.Recreate && !write)
+        {
+            // The object is not there yet: the run compares with the permissions it gets when it is created.
+            reader.Resolve(AdSecurity.Sids(backup));
+            var owner = backup.Owner is { } sid && AdText.Sid(sid) is { } text ? AdSecurity.Name(text, reader.Trustee) : "(none)";
+            var entries = backup.Dacl?.Count(a => !AdSecurity.IsInherited(a)) ?? 0;
+            var audit = backup.Sacl?.Count(a => !AdSecurity.IsInherited(a)) ?? 0;
+            Step(item, "permissions", item.LiveDn, $"as in the backup: owner {owner}, {entries} explicit permission entr{(entries == 1 ? "y" : "ies")}" +
+                (audit > 0 ? $", {audit} audit entr{(audit == 1 ? "y" : "ies")}" : string.Empty) + $", inherits from the parent: {(backup.Protected ? "no" : "yes")}",
+                write, log, () => { });
+            if (note is not null)
+            {
+                item.Warnings.Add(note);
+            }
+
+            return;
+        }
+
+        // A preview reads where the object is now: not moved back yet, or still in Deleted Objects (a deleted object keeps
+        // its permissions and gets them back with the reanimation).
+        var (live, liveAudit) = AdPermissionReader.ReadDescriptor(_live, write ? item.LiveDn : w.Live?.Dn ?? item.LiveDn);
+        if (live is null)
+        {
+            if (w.Choice.Permissions is not null)
+            {
+                item.Warnings.Add($"Permissions not restored: {_live.Endpoint} returned no security descriptor for {item.LiveDn}.");
+            }
+
+            return;
+        }
+
+        if (!(backupAudit && liveAudit))
+        {
+            if (choice.AuditAdd.Count > 0 || choice.AuditRemove.Count > 0)
+            {
+                item.Warnings.Add($"Audit entries not restored: the account may not read the audit settings on {(backupAudit ? _live.Endpoint : _backup.Endpoint)} (it needs \"Manage auditing and security log\", as domain admins have on domain controllers).");
+            }
+
+            backup.Sacl = null;
+            live.Sacl = null;
+        }
+
+        reader.Resolve(AdSecurity.Sids(backup).Concat(AdSecurity.Sids(live)));
+        var (result, parts, changes, ownerChange) = AdSecurity.Merge(backup, live, choice, reader.Trustee, reader.GuidName);
+        if (parts == AdSecurityParts.None)
+        {
+            return;
+        }
+
+        var target = item.LiveDn;
+        var lists = parts & ~AdSecurityParts.Owner;
+        if (lists != AdSecurityParts.None)
+        {
+            Step(item, "permissions", target, string.Join("; ", changes), write, log, () => _live.WriteSecurityDescriptor(target, result.ToBytes(), lists));
+        }
+
+        if (ownerChange is not null)
+        {
+            Step(item, "owner", target, ownerChange, write, log, () => _live.WriteSecurityDescriptor(target, result.ToBytes(), AdSecurityParts.Owner));
+        }
+
+        if (note is not null)
+        {
+            item.Warnings.Add(note);
         }
     }
 

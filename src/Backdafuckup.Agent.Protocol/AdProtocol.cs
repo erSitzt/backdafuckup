@@ -198,6 +198,91 @@ public sealed class AdRestoreObject
 
     /// <summary>The object is added back to the groups it was a direct member of in the backup.</summary>
     public bool Memberships { get; set; } = true;
+
+    /// <summary>Permission entries, owner and protection to restore; null: the permissions stay as they are live.</summary>
+    public AdPermissionChoice? Permissions { get; set; }
+}
+
+/// <summary>What a restore writes of an object's security descriptor, entry by entry (keys of <see cref="AdAce.Key"/>).</summary>
+public sealed class AdPermissionChoice
+{
+    /// <summary>Explicit permission entries of the backup to add.</summary>
+    public List<string> Add { get; set; } = new List<string>();
+
+    /// <summary>Explicit permission entries of the live object to remove.</summary>
+    public List<string> Remove { get; set; } = new List<string>();
+
+    /// <summary>Explicit audit entries of the backup to add (needs "Manage auditing and security log").</summary>
+    public List<string> AuditAdd { get; set; } = new List<string>();
+
+    /// <summary>Explicit audit entries of the live object to remove.</summary>
+    public List<string> AuditRemove { get; set; } = new List<string>();
+
+    /// <summary>The owner as in the backup.</summary>
+    public bool Owner { get; set; }
+
+    /// <summary>Inheritance from the parent on or off as in the backup.</summary>
+    public bool Protection { get; set; }
+
+    /// <summary>The explicit permission entries, the owner and the protection become the backup's (for an object that comes back).</summary>
+    public bool All { get; set; }
+}
+
+/// <summary>An object's permissions in the backup next to the live ones.</summary>
+public sealed class AdPermissions
+{
+    public string? OwnerBackup { get; set; }
+
+    public string? OwnerLive { get; set; }
+
+    public bool OwnerChanged { get; set; }
+
+    /// <summary>Inheritance from the parent is off (the DACL is protected) in the backup.</summary>
+    public bool ProtectedBackup { get; set; }
+
+    public bool ProtectedLive { get; set; }
+
+    /// <summary>The permission entries (DACL): explicit ones compared entry by entry, inherited ones for information.</summary>
+    public List<AdAce> Entries { get; set; } = new List<AdAce>();
+
+    /// <summary>The audit entries (SACL).</summary>
+    public List<AdAce> Audit { get; set; } = new List<AdAce>();
+
+    /// <summary>The audit entries could not be read: the account lacks "Manage auditing and security log".</summary>
+    public bool AuditUnreadable { get; set; }
+
+    /// <summary>Explicit entries, owner, protection or explicit audit entries differ.</summary>
+    public bool Changed { get; set; }
+
+    /// <summary>A note, e.g. that AdminSDHolder rewrites the permissions of this object.</summary>
+    public string? Note { get; set; }
+}
+
+/// <summary>One access control entry, as text.</summary>
+public sealed class AdAce
+{
+    /// <summary>Identifies the entry (its bytes without the inherited flag), for <see cref="AdPermissionChoice"/>.</summary>
+    public string Key { get; set; } = string.Empty;
+
+    /// <summary><c>both</c>, <c>backup</c> or <c>live</c> (<see cref="AdDnsRecordPlaces"/>).</summary>
+    public string Where { get; set; } = AdDnsRecordPlaces.Both;
+
+    /// <summary>Inherited from a parent (not restored here: it follows the parent's permissions).</summary>
+    public bool Inherited { get; set; }
+
+    /// <summary>The account or group, e.g. <c>LabGroupA</c>, or the SID when it is unknown.</summary>
+    public string Trustee { get; set; } = string.Empty;
+
+    public string Sid { get; set; } = string.Empty;
+
+    /// <summary><c>allow</c>, <c>deny</c>, <c>audit success</c>, <c>audit failure</c>, <c>audit success and failure</c>.</summary>
+    public string Type { get; set; } = string.Empty;
+
+    /// <summary>E.g. <c>Full control</c>, <c>Read, Write</c>, <c>Reset Password</c>, <c>Write property: description</c>.</summary>
+    public string Rights { get; set; } = string.Empty;
+
+    /// <summary>E.g. <c>This object only</c>, <c>This object and all descendant objects</c>, <c>Descendant user objects</c>.</summary>
+    public string AppliesTo { get; set; } = string.Empty;
 }
 
 /// <summary>An object of a restore: what was planned or done, step by step.</summary>
@@ -467,6 +552,16 @@ public sealed class AdEntry
     public string? ChangedInBackup { get; set; }
 
     public string? ChangedLive { get; set; }
+
+    /// <summary>The explicit permissions, owner or protection differ; null: not compared (only with the search filter <see cref="AdSearchFilters.Permissions"/>).</summary>
+    public bool? PermissionsChanged { get; set; }
+}
+
+/// <summary>Search filters besides the <see cref="AdObjectStates"/>.</summary>
+public static class AdSearchFilters
+{
+    /// <summary>Objects whose explicit permissions, owner or protection differ from the backup.</summary>
+    public const string Permissions = "permissions";
 }
 
 /// <summary>One object of the backup next to its live state.</summary>
@@ -498,6 +593,9 @@ public sealed class AdObjectView
     public List<AdValue> MemberOfBackup { get; set; } = new List<AdValue>();
 
     public List<AdValue> MemberOfLive { get; set; } = new List<AdValue>();
+
+    /// <summary>Its permissions (security descriptor) in the backup and live; null if they could not be read.</summary>
+    public AdPermissions? Permissions { get; set; }
 }
 
 /// <summary>An attribute of an object in the backup and live.</summary>

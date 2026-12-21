@@ -17,6 +17,8 @@ attributes, group policies or DNS zones and records.
 - Tick objects and select **Restore…**; the **Preview** shows every write before you confirm with the domain's name.
 - **Group policies**: each policy shows its links (domain, OUs, sites) and WMI filter; a restore adds missing links
   and brings back the filter. **WMI filters** can be ticked on their own.
+- Open an object: **Permissions** compares owner, inheritance, permission and audit entries; entries only in the backup
+  are ticked. **State** → **Permissions changed since the backup** finds objects whose permissions differ.
 - **DNS**: choose a zone, tick changed settings and names; records only in the backup are ticked, live-only ones are
   removed only when ticked. A deleted zone is restored whole.
 - Select **Close** when you are done: the open copy holds every password hash of the domain.

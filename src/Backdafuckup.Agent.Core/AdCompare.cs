@@ -12,8 +12,10 @@ namespace Backdafuckup.Agent.Core;
 public static class AdCompare
 {
     /// <summary>Attributes the DCs maintain by themselves (logons, USNs, replication data), or that the state already shows.</summary>
+    /// <remarks>nTSecurityDescriptor (only when named in a search) is compared as permissions, entry by entry, not as an attribute.</remarks>
     internal static readonly HashSet<string> Maintained = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
+        "nTSecurityDescriptor",
         "whenChanged", "uSNChanged", "uSNCreated", "dSCorePropagationData", "lastLogon", "lastLogonTimestamp", "logonCount",
         "badPwdCount", "badPasswordTime", "lastLogoff", "replPropertyMetaData", "replUpToDateVector", "isDeleted", "isRecycled",
         "lastKnownParent", "msDS-LastKnownRDN", "objectGUID", "instanceType", "msDS-RevealedDSAs", "msDS-FailedInteractiveLogonCount",

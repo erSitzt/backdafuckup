@@ -80,6 +80,20 @@ public sealed partial class ApiIntegrationTests
         var missing = await client.GetAsync($"/api/ad/explores/{explore.Id}/objects/{Guid.NewGuid()}", Ct);
         Assert.Equal(HttpStatusCode.Conflict, missing.StatusCode);
 
+        // Permissions: the search state finds lab-user01, whose live permissions have an entry more; the view compares
+        // them entry by entry, and the preview removes the ticked one.
+        var permissionsChanged = await Read<AdSearchPageDto>(client.PostAsJsonAsync($"/api/ad/explores/{explore.Id}/search", new AdSearchDto(States: [AdSearchFilters.Permissions]), Ct));
+        var boss = Assert.Single(permissionsChanged.Entries);
+        Assert.Equal(("lab-user01", true, AdObjectStates.Unchanged), (boss.Name, boss.PermissionsChanged, boss.State));
+        var bossView = (await client.GetFromJsonAsync<AdObjectDto>($"/api/ad/explores/{explore.Id}/objects/{boss.Guid}", Ct))!;
+        Assert.Equal(("Administrators", false), (bossView.Permissions!.OwnerBackup, bossView.Permissions.OwnerChanged));
+        var extra = Assert.Single(bossView.Permissions.Entries, e => e.Where == "live");
+        Assert.Equal(("Everyone", "allow", "Full control", false), (extra.Trustee, extra.Type, extra.Rights, extra.Inherited));
+        var permissionPlan = await Read<AdRestorePlanDto>(client.PostAsJsonAsync($"/api/ad/explores/{explore.Id}/restore/plan",
+            new AdRestoreRequestDto([new(boss.Guid, [], Permissions: new AdPermissionChoiceDto(Remove: [extra.Key]))]), Ct));
+        var permissionStep = Assert.Single(Assert.Single(permissionPlan.Items).Steps);
+        Assert.Equal(("permissions", "remove allow Everyone: Full control (this object only)"), (permissionStep.Operation, permissionStep.Text));
+
         // The preview writes nothing; the restore needs the live domain as confirmation; the password is never logged.
         var gonePoint = gone.Entries.Single(e => e.Name == "lab-user03");
         var objects = new List<AdRestoreObjectDto> { new(deleted.Guid), new(gonePoint.Guid) };
@@ -532,6 +546,19 @@ public sealed partial class ApiIntegrationTests
         backup.Add("CN=lab-user02,OU=Lab," + AdDomain, ids["lab-user02"], ("objectClass", user), ("objectCategory", ["person"]), ("description", ["Sales"]));
         backup.Add("CN=lab-user03,OU=Lab," + AdDomain, ids["lab-user03"], ("objectClass", user), ("objectCategory", ["person"]), ("description", ["Gone"]));
         live.Add("CN=lab-user01,OU=Lab," + AdDomain, ids["lab-user01"], ("objectClass", user), ("objectCategory", ["person"]), ("description", ["Boss"]));
+
+        // lab-user01's permissions: live, Everyone has got full control since the backup.
+        byte[] Ace(int mask, string sid) => [0, 0, (byte)(8 + AdPermissionReader.Binary(sid)!.Length), 0, .. BitConverter.GetBytes(mask), .. AdPermissionReader.Binary(sid)!];
+        byte[] Descriptor(params byte[][] dacl) => new AdSecurityDescriptor { Owner = AdPermissionReader.Binary("S-1-5-32-544"), Group = AdPermissionReader.Binary("S-1-5-32-544"), Dacl = [.. dacl], Sacl = [] }.ToBytes();
+        backup.Find("CN=lab-user01,OU=Lab," + AdDomain, false)!.Attributes["nTSecurityDescriptor"] = [Descriptor(Ace(0x20094, "S-1-5-11"))];
+        live.Find("CN=lab-user01,OU=Lab," + AdDomain, false)!.Attributes["nTSecurityDescriptor"] = [Descriptor(Ace(0x20094, "S-1-5-11"), Ace(0xF01FF, "S-1-1-0"))];
+        var administrators = Guid.NewGuid();
+        foreach (var directory in new[] { backup, live })
+        {
+            // In AD below CN=Builtin; here in the OU, so that the tree stays as it is.
+            directory.Add("CN=Administrators,OU=Lab," + AdDomain, administrators, ("objectClass", ["top", "group"]), ("sAMAccountName", ["Administrators"]),
+                ("objectSid", [AdPermissionReader.Binary("S-1-5-32-544")!]));
+        }
         live.Add($"CN=lab-user02\\0ADEL:{ids["lab-user02"]:D},CN=Deleted Objects," + AdDomain, ids["lab-user02"], ("objectClass", user), ("isDeleted", ["TRUE"]));
 
         // The schema of the live DC (for the object view).
