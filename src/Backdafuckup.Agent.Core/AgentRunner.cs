@@ -294,6 +294,12 @@ public sealed class AgentRunner
             }
 
             _ad?.SweepIdle();
+            if (_ad is not null)
+            {
+                // Of an authoritative restore that a restart interrupted, or whose result did not get through.
+                await _ad.Authoritative.DeliverAsync(http, stop).ConfigureAwait(false);
+            }
+
             var pollRequest = new AgentPollRequest { Host = HostInfo(force: false), Busy = Busy, RunId = RunId, LeftoverDatabases = LeftoverDatabases() };
             HttpResponseMessage polled;
             using (var poll = CancellationTokenSource.CreateLinkedTokenSource(stop, _restartRequested.Token))
@@ -767,6 +773,11 @@ public sealed class AgentRunner
             if (_ad is not null && !_hostInfo.Capabilities.Contains(AgentProtocol.CapabilityAdSites))
             {
                 _hostInfo.Capabilities.Add(AgentProtocol.CapabilityAdSites);
+            }
+
+            if (_ad?.Environment.Database is not null && !_hostInfo.Capabilities.Contains(AgentProtocol.CapabilityAdAuthoritative))
+            {
+                _hostInfo.Capabilities.Add(AgentProtocol.CapabilityAdAuthoritative);
             }
 
             if (_sql is not null && !_hostInfo.Capabilities.Contains(AgentProtocol.CapabilitySqlRestore))

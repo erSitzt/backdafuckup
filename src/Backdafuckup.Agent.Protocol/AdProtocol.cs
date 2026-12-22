@@ -50,6 +50,15 @@ public static class AdJobKinds
 
     /// <summary>Sites, subnets, site links, site link bridges and transports of the configuration partition, with their live state.</summary>
     public const string Sites = "sites";
+
+    /// <summary>Whether <see cref="AdJobRequest.Objects"/> can be restored authoritatively, and what that means. Changes nothing.</summary>
+    public const string AuthoritativeCheck = "authoritative-check";
+
+    /// <summary>
+    /// Authoritative restore: AD DS stops, the backup's database (transferred into the work folder
+    /// <see cref="AdJobRequest.StagedId"/>) takes the place of the DC's own, ntdsutil marks the objects as authoritative.
+    /// </summary>
+    public const string Authoritative = "authoritative";
 }
 
 /// <summary>A group policy to restore: its container (GPC) by objectGUID in the backup, its files (GPT) from the backup's SYSVOL.</summary>
@@ -442,6 +451,12 @@ public sealed class AdJobRequest
 
     /// <summary>Where <see cref="ObjectGuid"/> is: null the domain, <see cref="AdRoots.Configuration"/> the configuration partition.</summary>
     public string? Root { get; set; }
+
+    /// <summary>Authoritative: when the restore point was made.</summary>
+    public DateTime? BackupUtc { get; set; }
+
+    /// <summary>Authoritative: the work folder (a prepare job's <see cref="MountId"/>) with the fresh copy of the database.</summary>
+    public Guid StagedId { get; set; }
 }
 
 public static class AdRoots
@@ -499,6 +514,9 @@ public sealed class AdJobResult
     public AdGpoList? GpoList { get; set; }
 
     public List<AdSiteObject> SiteObjects { get; set; } = new List<AdSiteObject>();
+
+    /// <summary>Authoritative-check and authoritative: the conditions, what comes back and what happened.</summary>
+    public AdAuthoritativeReport? Authoritative { get; set; }
 }
 
 /// <summary>Kinds of <see cref="AdSiteObject"/>.</summary>

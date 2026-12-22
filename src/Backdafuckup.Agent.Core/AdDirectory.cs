@@ -202,6 +202,12 @@ public interface IAdEnvironment
     /// <summary>LDAP to this DC (<paramref name="port"/> 389) or to dsamain, as <paramref name="account"/>, signed and sealed.</summary>
     IAdDirectory Connect(int port, AdAccount account);
 
+    /// <summary>LDAP to a DC of the domain by its DNS name, signed and sealed; without an account as this computer (SYSTEM).</summary>
+    IAdDirectory ConnectTo(string host, AdAccount? account);
+
+    /// <summary>This DC's own database and AD DS service; null: an authoritative restore is not possible here.</summary>
+    IAdDatabase? Database { get; }
+
     /// <summary>This DC's SYSVOL share folder (<c>Netlogon\Parameters\SysVol</c>, e.g. <c>C:\Windows\SYSVOL\sysvol</c>); null if unknown.</summary>
     string? SysvolRoot { get; }
 

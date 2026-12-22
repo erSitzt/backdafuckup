@@ -39,9 +39,12 @@ public sealed class AdMounts
         _log = log;
         _journalFile = Path.Combine(journalDirectory, "ad-mounts.json");
         _now = now ?? (() => DateTime.UtcNow);
+        Authoritative = new AdAuthoritative(env, log, journalDirectory, now);
     }
 
     public IAdEnvironment Environment => _env;
+
+    public AdAuthoritative Authoritative { get; }
 
     /// <summary>What is mounted (the agent postpones a self-update while it is), or null.</summary>
     public string? Active
@@ -50,7 +53,8 @@ public sealed class AdMounts
         {
             lock (_lock)
             {
-                return _mounts.Count == 0 ? null : $"{_mounts.Count} Active Directory explore session(s)";
+                return Authoritative.Running ? "authoritative restore of Active Directory objects"
+                    : _mounts.Count == 0 ? null : $"{_mounts.Count} Active Directory explore session(s)";
             }
         }
     }
@@ -61,6 +65,8 @@ public sealed class AdMounts
     /// </summary>
     public void SweepAtStart()
     {
+        // First: AD DS may be stopped.
+        Authoritative.Recover();
         lock (_lock)
         {
             _stale.AddRange(ReadJournal());
@@ -114,6 +120,7 @@ public sealed class AdMounts
     public void SweepIdle()
     {
         SweepStale("left over, tried again");
+        Authoritative.SweepCleanup();
         List<MountState> idle;
         lock (_lock)
         {
@@ -649,12 +656,13 @@ public sealed class AdJobRunner
                 result.Log.Add(line);
             }
 
-            if (request.Kind is not (AdJobKinds.Search or AdJobKinds.Tree or AdJobKinds.Object or AdJobKinds.Plan))
+            if (request.Kind is not (AdJobKinds.Search or AdJobKinds.Tree or AdJobKinds.Object or AdJobKinds.Plan or AdJobKinds.AuthoritativeCheck))
             {
                 _log.Write($"AD job {_id}: {request.Kind} of explore session {request.MountId}{(request.Account is { } account ? $" as {account.UserName}" : string.Empty)}.");
             }
 
-            await Task.Run(() => Run(request, result, Log, stop), stop).ConfigureAwait(false);
+            // Once AD DS stops, an authoritative restore is carried through, also when the agent is told to stop.
+            await Task.Run(() => Run(request, result, Log, stop), Kind == AdJobKinds.Authoritative ? CancellationToken.None : stop).ConfigureAwait(false);
             result.Success = true;
         }
         catch (Exception ex) when (!(ex is OutOfMemoryException) && !stop.IsCancellationRequested)
@@ -662,6 +670,22 @@ public sealed class AdJobRunner
             result.Error = ex.Message;
             result.NotMounted = ex is AdNotMountedException;
             _log.Write($"AD job {_id} failed: {ex.Message}");
+        }
+
+        if (Kind == AdJobKinds.Authoritative)
+        {
+            _mounts.Authoritative.Keep(result);
+            try
+            {
+                await _mounts.Authoritative.DeliverAsync(_http, stop).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is HttpRequestException || ex is OperationCanceledException)
+            {
+                // The polling loop tries again until the server answers.
+                _log.Write($"AD job {_id}: the result is kept until the server answers ({ex.Message}).");
+            }
+
+            return;
         }
 
         if (stop.IsCancellationRequested)
@@ -735,6 +759,12 @@ public sealed class AdJobRunner
                     break;
                 case AdJobKinds.Sites:
                     result.SiteObjects = new AdSites(backup, live, info.LiveDomainDn ?? info.BackupDomainDn ?? string.Empty, info.RecycleBin).List();
+                    break;
+                case AdJobKinds.AuthoritativeCheck:
+                    result.Authoritative = _mounts.Authoritative.Check(request, info, backup, live);
+                    break;
+                case AdJobKinds.Authoritative:
+                    result.Authoritative = _mounts.Authoritative.Run(request, info, backup, live, log);
                     break;
                 case AdJobKinds.GpoPrepare:
                     result.GpoStaging = Gpos().Prepare(request.Gpos, log);

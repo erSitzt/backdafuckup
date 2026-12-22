@@ -151,6 +151,12 @@ public static class AgentProtocol
     public const string CapabilityAdSites = "ad-sites-v1";
 
     /// <summary>
+    /// The agent restores objects authoritatively: it exchanges the DC's database for the backup's while AD DS is stopped
+    /// (jobs <see cref="AdJobKinds.AuthoritativeCheck"/> and <see cref="AdJobKinds.Authoritative"/>).
+    /// </summary>
+    public const string CapabilityAdAuthoritative = "ad-authoritative-v1";
+
+    /// <summary>
     /// Publishing: <c>GET {id}</c> (what to publish), <c>GET {id}/disks/{n}/blocks/{b}</c> (disk content, one block of
     /// <see cref="PublishInfo.BlockSize"/> bytes), <c>POST {id}/status</c> (heartbeat; the answer says whether to stop).
     /// </summary>

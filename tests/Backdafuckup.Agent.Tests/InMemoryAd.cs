@@ -32,8 +32,16 @@ internal sealed class InMemoryDirectory(string endpoint, string domainDn) : IAdD
         root.Attributes["defaultNamingContext"] = [domainDn];
         root.Attributes["configurationNamingContext"] = ["CN=Configuration," + domainDn];
         root.Attributes["schemaNamingContext"] = [SchemaDn];
+        foreach (var (name, value) in RootExtras)
+        {
+            root.Attributes[name] = [value];
+        }
+
         return root;
     }
+
+    /// <summary>More attributes of the rootDSE, e.g. dsServiceName and isSynchronized.</summary>
+    public Dictionary<string, string> RootExtras { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public AdRecord Add(string dn, Guid guid, params (string Name, object[] Values)[] attributes)
     {
@@ -427,6 +435,12 @@ internal sealed class InMemoryDirectory(string endpoint, string domainDn) : IAdD
         var equals = item.IndexOf('=');
         var name = item[..equals];
         var value = item[(equals + 1)..];
+        if (name.EndsWith('>'))
+        {
+            var least = long.Parse(value, System.Globalization.CultureInfo.InvariantCulture);
+            return r => long.TryParse(r.Text(name[..^1]), out var number) && number >= least;
+        }
+
         if (value == "*")
         {
             return r => r.Values(name).Count > 0;
@@ -641,6 +655,21 @@ internal sealed class FakeAdEnvironment : IAdEnvironment
         }
 
         return string.Equals(account.UserName, NotAdmin, StringComparison.OrdinalIgnoreCase) ? new AdminsOnly(Backup) : Backup;
+    }
+
+    /// <summary>The other domain controllers by DNS name; a missing one does not answer.</summary>
+    public Dictionary<string, InMemoryDirectory> Partners { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public IAdDatabase? Database { get; set; }
+
+    public IAdDirectory ConnectTo(string host, AdAccount? account)
+    {
+        if (string.Equals(host, HostName, StringComparison.OrdinalIgnoreCase))
+        {
+            return Database is { Running: false } ? throw new AdDirectoryException($"{host}:389: the LDAP server is unavailable.", 81) : Live;
+        }
+
+        return Partners.TryGetValue(host, out var partner) ? partner : throw new AdDirectoryException($"{host}:389: the LDAP server is unavailable.", 81);
     }
 
     /// <summary>dsamain without /allowNonAdminAccess to an account that is no domain admin.</summary>

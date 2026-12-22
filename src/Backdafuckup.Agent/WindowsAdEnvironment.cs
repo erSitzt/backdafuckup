@@ -28,8 +28,9 @@ internal sealed class WindowsAdEnvironment : IAdEnvironment
     private static readonly System.Text.RegularExpressions.Regex PolicyFolderName =
         new System.Text.RegularExpressions.Regex(@"^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}(\.bdfu-new|\.bdfu-replaced)?$");
 
-    private WindowsAdEnvironment(string hostName, string? sysvolRoot)
+    private WindowsAdEnvironment(string hostName, string? sysvolRoot, IAdDatabase? database)
     {
+        Database = database;
         HostName = hostName;
         SysvolRoot = sysvolRoot;
         WorkRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "backdafuckup", "ad");
@@ -125,7 +126,7 @@ internal sealed class WindowsAdEnvironment : IAdEnvironment
             log.Write($"The SYSVOL folder could not be read from the registry ({ex.Message}); group policies cannot be restored on this DC.");
         }
 
-        return new WindowsAdEnvironment(host, sysvol);
+        return new WindowsAdEnvironment(host, sysvol, WindowsAdDatabase.TryCreate(log));
     }
 
     public void CreateWorkFolder(string folder)
@@ -328,6 +329,10 @@ internal sealed class WindowsAdEnvironment : IAdEnvironment
 
     public IAdDirectory Connect(int port, AdAccount account) => new WindowsAdDirectory(HostName, port, account);
 
+    public IAdDirectory ConnectTo(string host, AdAccount? account) => new WindowsAdDirectory(host, 389, account);
+
+    public IAdDatabase? Database { get; }
+
     /// <summary>
     /// Only folders directly in <c>{SysvolRoot}\{domain}\Policies</c> with a GPO name (<c>{GUID}</c>, optionally
     /// <c>.bdfu-new</c> or <c>.bdfu-replaced</c>); returns the name.
@@ -355,7 +360,7 @@ internal sealed class WindowsAdEnvironment : IAdEnvironment
         return Path.GetFullPath(folder).StartsWith(root, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static void Create(string folder)
+    internal static void Create(string folder)
     {
         var security = new DirectorySecurity();
         security.SetAccessRuleProtection(true, false);
@@ -398,7 +403,7 @@ internal sealed class WindowsAdEnvironment : IAdEnvironment
         }
     }
 
-    private static Process Start(string file, string arguments, string workingDirectory, Action<string> output)
+    internal static Process Start(string file, string arguments, string workingDirectory, Action<string> output)
     {
         var process = new Process
         {
@@ -473,10 +478,10 @@ internal sealed class WindowsAdDirectory : IAdDirectory
 
     private readonly LdapConnection _connection;
 
-    public WindowsAdDirectory(string host, int port, AdAccount account)
+    public WindowsAdDirectory(string host, int port, AdAccount? account)
     {
         Endpoint = $"{host}:{port}";
-        _connection = new LdapConnection(new LdapDirectoryIdentifier(host, port), Credential(account), AuthType.Negotiate);
+        _connection = new LdapConnection(new LdapDirectoryIdentifier(host, port), account is null ? null : Credential(account), AuthType.Negotiate);
         _connection.SessionOptions.ProtocolVersion = 3;
         _connection.SessionOptions.ReferralChasing = ReferralChasingOptions.None;
         _connection.SessionOptions.Signing = true;
@@ -489,7 +494,7 @@ internal sealed class WindowsAdDirectory : IAdDirectory
         catch (LdapException ex)
         {
             _connection.Dispose();
-            throw new AdDirectoryException($"Logging on to {Endpoint} as {account.UserName} failed: LDAP {ex.ErrorCode} {ex.Message} {ex.ServerErrorMessage}".TrimEnd(), ex.ErrorCode, ex);
+            throw new AdDirectoryException($"Logging on to {Endpoint} as {account?.UserName ?? "this computer"} failed: LDAP {ex.ErrorCode} {ex.Message} {ex.ServerErrorMessage}".TrimEnd(), ex.ErrorCode, ex);
         }
     }
 
