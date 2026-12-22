@@ -325,7 +325,7 @@ public sealed class ProxyAgents(
         // repository connection, on while the proxy holds repositories.
         var tape = SendTapeAsync(connection, proxy.TapeEnabled, stop.Token);
         var holds = await HostsRepositoriesAsync(proxy.Id, stop.Token).ConfigureAwait(false);
-        var repositories = SendRepositoriesAsync(connection, holds, stop.Token, listen: holds);
+        var repositories = SendRepositoriesAsync(connection, holds, stop.Token, listen: holds, afterHello: true);
         var disks = WatchDisksAsync(connection, stop.Token);
         var network = WatchNetworkAsync(connection, stop.Token);
         try
@@ -1011,16 +1011,34 @@ public sealed class ProxyAgents(
     }
 
     /// <summary>Tells the agent whether to keep its repository connection; agents without the role are left alone.</summary>
-    private async Task SendRepositoriesAsync(ProxyConnection connection, bool enabled, CancellationToken cancellationToken, bool listen = false)
+    /// <param name="afterHello">
+    /// What the catalog said when the proxy connected. It gives way to a repository that is being created on the proxy
+    /// since: its connection was asked for already, and an "off" after that would close it again.
+    /// </param>
+    private async Task SendRepositoriesAsync(ProxyConnection connection, bool enabled, CancellationToken cancellationToken, bool listen = false, bool afterHello = false)
     {
+        if (!afterHello)
+        {
+            connection.RepositoriesAsked = true;
+        }
+
         await Task.Yield();
         if (connection.Hello.Capabilities?.Contains(ProxyAgentProtocol.CapabilityRepository) != true)
         {
             return;
         }
 
+        var entered = false;
         try
         {
+            // One after the other, so that the agent hears them in this order.
+            await connection.RepositoriesGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            entered = true;
+            if (afterHello && connection.RepositoriesAsked)
+            {
+                return;
+            }
+
             var reply = await connection.CommandAsync(
                 new ProxyAgentMessage { Type = ProxyMessageTypes.Repositories, TapeEnabled = enabled, Listen = enabled && listen }, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
             connection.Data = reply is { DataPort: { } port, DataKey: { Length: > 0 } key } ? (port, key) : null;
@@ -1032,6 +1050,13 @@ public sealed class ProxyAgents(
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             logger.LogWarning("Proxy {Proxy} did not take its repository connection {State}: {Error}", connection.Name, enabled ? "on" : "off", ex.Message);
+        }
+        finally
+        {
+            if (entered)
+            {
+                connection.RepositoriesGate.Release();
+            }
         }
     }
 
@@ -1465,6 +1490,12 @@ internal sealed class ProxyConnection(Guid proxyId, string name, WebSocket socke
     public string Name { get; } = name;
 
     public ProxyAgentMessage Hello { get; } = hello;
+
+    /// <summary>Orders what the agent is told about its repository connection.</summary>
+    public SemaphoreSlim RepositoriesGate { get; } = new(1, 1);
+
+    /// <summary>The repository connection was turned on or off for a reason of its own since the hello.</summary>
+    public volatile bool RepositoriesAsked;
 
     /// <summary>The proxy's repository disks as last reported (the hello, then every disk list or preparation).</summary>
     public IReadOnlyList<ProxyRepositoryDisk>? RepositoryDisks { get; set; } = hello.RepositoryDisks;
