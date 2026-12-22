@@ -52,8 +52,8 @@ internal sealed class InMemoryAdForest
 
     public DateTime Now { get; set; } = new(2026, 12, 22, 10, 0, 0, DateTimeKind.Utc);
 
-    public static object[] MetaData(long version, Guid origin, long usn) =>
-        [string.Create(CultureInfo.InvariantCulture, $"<DS_REPL_ATTR_META_DATA><pszAttributeName>description</pszAttributeName><dwVersion>{version}</dwVersion><uuidLastOriginatingDsaInvocationID>{origin}</uuidLastOriginatingDsaInvocationID><usnOriginatingChange>{usn}</usnOriginatingChange></DS_REPL_ATTR_META_DATA>\0")];
+    public static object[] MetaData(long version, Guid origin, long usn, string attribute = "description") =>
+        [string.Create(CultureInfo.InvariantCulture, $"<DS_REPL_ATTR_META_DATA><pszAttributeName>{attribute}</pszAttributeName><dwVersion>{version}</dwVersion><uuidLastOriginatingDsaInvocationID>{origin}</uuidLastOriginatingDsaInvocationID><usnOriginatingChange>{usn}</usnOriginatingChange></DS_REPL_ATTR_META_DATA>\0")];
 
     /// <summary>An object on every directory; the backup's and the live version differ as given.</summary>
     public Guid Add(string dn, string objectClass, string backupPassword = "1", string? livePassword = "1", params (string Name, object[] Values)[] more)

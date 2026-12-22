@@ -37,6 +37,9 @@ internal static class AdReplication
     /// <summary>The version and origin of an attribute or link value.</summary>
     public sealed class Change
     {
+        /// <summary>The attribute's LDAP name.</summary>
+        public string Attribute { get; set; } = string.Empty;
+
         public long Version { get; set; }
 
         public Guid Origin { get; set; }
@@ -62,6 +65,7 @@ internal static class AdReplication
     public static List<Change> Changes(AdRecord record) =>
         new[] { AttributeMetaData, ValueMetaData }.SelectMany(name => Parse(record, name)).Select(x => new Change
         {
+            Attribute = x.Element("pszAttributeName")?.Value ?? string.Empty,
             Version = Number(x, "dwVersion"),
             Origin = Id(x, "uuidLastOriginatingDsaInvocationID"),
             OriginUsn = Number(x, "usnOriginatingChange"),

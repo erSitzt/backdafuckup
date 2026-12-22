@@ -271,6 +271,18 @@ public sealed class AdAuthoritativeTests : IDisposable
         AssertOwn();
     }
 
+    [Theory]
+    [InlineData("invocationId", AdCheckStates.Ok)]
+    [InlineData("options", AdCheckStates.Note)]
+    public void Only_the_own_invocation_id_may_be_missing_on_the_other_domain_controllers(string attribute, string state)
+    {
+        var settings = _forest.Live.Find(InMemoryAdForest.Dc1Settings, true)!;
+        settings.Attributes["uSNChanged"] = ["150"];
+        settings.Attributes["msDS-ReplAttributeMetaData"] = InMemoryAdForest.MetaData(9, _forest.Invocation, 150, attribute).ToList();
+
+        Assert.Equal(state, Assert.Single(Check(_anna).Checks, c => c.Id == "unreplicated").State);
+    }
+
     [Fact]
     public void The_exchange_runs_in_order_and_leaves_nothing_behind()
     {

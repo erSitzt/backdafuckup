@@ -524,7 +524,7 @@ internal sealed class AdAuthoritativeChecks
 
             var known = holders.Select(p => AdReplication.KnownUsn(p, partition, InvocationId)).Max() ?? 0;
             waiting.AddRange(_live.SearchAll(partition, $"(uSNChanged>={known + 1})", AdScope.Subtree, new[] { AdReplication.AttributeMetaData, AdReplication.ValueMetaData }, showDeleted: true)
-                .Where(r => AdReplication.Changes(r).Any(c => c.Origin == InvocationId && c.OriginUsn > known)).Select(r => r.Dn));
+                .Where(r => AdReplication.Changes(r).Any(c => c.Origin == InvocationId && c.OriginUsn > known && !OwnInvocation(r, c))).Select(r => r.Dn));
         }
 
         if (waiting.Count == 0)
@@ -542,6 +542,14 @@ internal sealed class AdAuthoritativeChecks
                 "The restore waits up to two minutes for them and does nothing if they are still missing then.");
         }
     }
+
+    /// <summary>
+    /// This DC's own invocation ID: partners fetch it up to an hour after a restore that was taken back, and the next
+    /// one replaces it anyway.
+    /// </summary>
+    private bool OwnInvocation(AdRecord record, AdReplication.Change change) =>
+        string.Equals(record.Dn, _settingsDn, StringComparison.OrdinalIgnoreCase)
+        && (string.Equals(change.Attribute, "invocationId", StringComparison.OrdinalIgnoreCase) || string.Equals(change.Attribute, "retiredReplDSASignatures", StringComparison.OrdinalIgnoreCase));
 
     private void Space()
     {
