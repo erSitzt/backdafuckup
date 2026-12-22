@@ -239,8 +239,8 @@ created or changed since the backup would be lost. Use one of these instead:
 - Computers that changed their password since the backup (by default every 30 days) lose their trust with the domain.
   Repair it on the computer with `Test-ComputerSecureChannel -Repair`, or join it to the domain again. The dialog names
   these computers.
-- Objects created in a chosen container since the backup stay. Attributes that were empty in the backup and were filled
-  since keep their value, and members added to groups since stay.
+- Objects created in a chosen container since the backup stay. Attributes that had never been set before the backup and
+  were filled since keep their value, and members added to groups since stay.
 - A change made on the domain controller in the last seconds before Active Directory stops can be lost.
 
 If something fails before Active Directory runs with the backup's database, the agent puts the domain controller's own

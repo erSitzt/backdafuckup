@@ -329,7 +329,33 @@ internal sealed class WindowsAdEnvironment : IAdEnvironment
 
     public IAdDirectory Connect(int port, AdAccount account) => new WindowsAdDirectory(HostName, port, account);
 
-    public IAdDirectory ConnectTo(string host, AdAccount? account) => new WindowsAdDirectory(host, 389, account);
+    public IAdDirectory ConnectTo(string host, AdAccount? account)
+    {
+        Reach(host, 389);
+        return new WindowsAdDirectory(host, 389, account);
+    }
+
+    /// <summary>LDAP itself tries for minutes to log on to a domain controller that is switched off.</summary>
+    private static void Reach(string host, int port)
+    {
+        var limit = TimeSpan.FromSeconds(10);
+        using (var client = new TcpClient())
+        {
+            try
+            {
+                if (client.ConnectAsync(host, port).Wait(limit))
+                {
+                    return;
+                }
+            }
+            catch (AggregateException ex)
+            {
+                throw new AdDirectoryException($"{host}:{port} (LDAP) cannot be reached: {ex.GetBaseException().Message}", 81, ex);
+            }
+        }
+
+        throw new AdDirectoryException($"{host}:{port} (LDAP) does not answer within {limit.TotalSeconds:0} s", 81);
+    }
 
     public IAdDatabase? Database { get; }
 

@@ -19,7 +19,7 @@ internal sealed class AdAuthoritativeChecks
     private const int DomainMachine = 0x800 | 0x2000 | 0x4000000;
 
     private static readonly string[] Attributes =
-        { "objectClass", "objectGUID", "sAMAccountName", "pwdLastSet", "userAccountControl", "isCriticalSystemObject", "memberOf", "member", "parentGUID" };
+        { "objectClass", "objectGUID", "sAMAccountName", "pwdLastSet", "userAccountControl", "isCriticalSystemObject", "memberOf", "member", "parentGUID", "isDeleted" };
 
     private readonly IAdEnvironment _env;
     private readonly IAdDirectory _backup;

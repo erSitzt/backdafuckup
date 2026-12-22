@@ -2,7 +2,7 @@
 audience: [restore-operator]
 group: restore
 order: 60
-translated-from: b93226023caf
+translated-from: fb0882da7277
 ---
 # Active Directory
 
@@ -257,8 +257,8 @@ dieser Wege:
 - Computer, die ihr Passwort seit dem Backup geändert haben (standardmäßig alle 30 Tage), verlieren ihre
   Vertrauensstellung zur Domäne. Reparieren Sie sie am Computer mit `Test-ComputerSecureChannel -Repair`, oder nehmen
   Sie ihn neu in die Domäne auf. Der Dialog nennt diese Computer.
-- Objekte, die seit dem Backup in einem gewählten Container angelegt wurden, bleiben. Attribute, die im Backup leer
-  waren und seither gefüllt wurden, behalten ihren Wert, und seither hinzugefügte Gruppenmitglieder bleiben.
+- Objekte, die seit dem Backup in einem gewählten Container angelegt wurden, bleiben. Attribute, die vor dem Backup nie
+  gesetzt waren und seither gefüllt wurden, behalten ihren Wert, und seither hinzugefügte Gruppenmitglieder bleiben.
 - Eine Änderung auf dem Domain Controller in den letzten Sekunden, bevor Active Directory anhält, kann verloren gehen.
 
 Schlägt etwas fehl, bevor Active Directory mit der Datenbank des Backups läuft, setzt der Agent die eigene Datenbank des

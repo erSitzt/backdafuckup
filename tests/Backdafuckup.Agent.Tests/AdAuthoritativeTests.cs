@@ -26,7 +26,13 @@ public sealed class AdAuthoritativeTests : IDisposable
 
     public void Dispose() => Directory.Delete(_root, true);
 
-    private AdAuthoritative Restore() => new(_forest.Env, new AgentLog(Path.Combine(_root, "agent.log")), _root, () => _forest.Now, wait => _forest.Now += wait);
+    private AdAuthoritative Restore() => new(_forest.Env, new AgentLog(Path.Combine(_root, "agent.log")), _root, () => _forest.Now, wait =>
+    {
+        _forest.Now += wait;
+        _waited?.Invoke();
+    });
+
+    private Action? _waited;
 
     private AdJobRequest Request(params Guid[] objects) => new()
     {
@@ -199,6 +205,50 @@ public sealed class AdAuthoritativeTests : IDisposable
         Assert.Contains("Choose that container", Refused(Check(inside), "selection").Text, StringComparison.Ordinal);
         Assert.Contains("logon name Carl", Refused(Check(taken), "selection").Text, StringComparison.Ordinal);
         Assert.DoesNotContain(Check(gone).Checks, c => c.State == AdCheckStates.Refused);
+    }
+
+    [Fact]
+    public void A_deleted_account_counts_as_gone_and_its_logon_name_may_be_taken()
+    {
+        // In the Recycle Bin an account keeps its logon name and pwdLastSet: only isDeleted tells.
+        var deleted = _forest.Add("CN=Dora," + Ou, "user", livePassword: null);
+        _forest.Live.Add($"CN=Dora\\0ADEL:{deleted:D},CN=Deleted Objects," + InMemoryAdForest.Domain, deleted,
+            ("objectClass", ["top", "user"]), ("sAMAccountName", ["Dora"]), ("pwdLastSet", ["1"]), ("isDeleted", ["TRUE"]));
+
+        var report = Check(deleted);
+        Assert.DoesNotContain(report.Checks, c => c.State == AdCheckStates.Refused);
+        Assert.Equal((1, 1), (report.Users, report.PasswordsBack));
+
+        _forest.Live.Add("CN=Dora 2," + InMemoryAdForest.Domain, Guid.NewGuid(), ("objectClass", ["top", "user"]), ("sAMAccountName", ["Dora"]));
+        Assert.Contains("logon name Dora", Refused(Check(deleted), "selection").Text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void The_agent_waits_for_the_running_replication_before_it_warns(bool ends)
+    {
+        _forest.StillReplicating = true;
+        var waits = 0;
+        _waited = () =>
+        {
+            if (ends && ++waits == 3)
+            {
+                _forest.Replicate(_forest.Partner);
+            }
+        };
+
+        var report = Run(_anna);
+
+        Assert.True(report.Restored);
+        Assert.Equal(ends ? 0 : 1, report.Warnings.Count);
+        Assert.Equal(ends, _forest.Database.Left.SequenceEqual(["edb.log", "ntds.dit"]));
+        if (!ends)
+        {
+            _forest.Replicate(_forest.Partner);
+            Restore().SweepCleanup();
+            Assert.Equal(["edb.log", "ntds.dit"], _forest.Database.Left);
+        }
     }
 
     [Fact]

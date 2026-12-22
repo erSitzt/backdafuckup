@@ -351,7 +351,16 @@ public sealed class AdAuthoritative
 
                 Arrive(account, others, domain, selected, journal, report, log);
                 Save(journal, Phases.Cleaning);
-                if (!Healthy(live, account, others, own?.Guid ?? Guid.Empty, journal.StartedUtc))
+
+                // The objects arrive while the replication still runs; its success is noted only at its end.
+                var until = _now() + ReplicationWait;
+                bool healthy;
+                while (!(healthy = Healthy(live, account, others, own?.Guid ?? Guid.Empty, journal.StartedUtc)) && _now() < until)
+                {
+                    _wait(TimeSpan.FromSeconds(5));
+                }
+
+                if (!healthy)
                 {
                     Warn(report, log, $"Replication with the other domain controllers is not confirmed in both directions yet. The previous database stays in {Previous(_env.Database!)} until it is; the agent checks again by itself.");
                     return;

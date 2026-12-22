@@ -72,6 +72,9 @@ internal sealed class InMemoryAdForest
         return id;
     }
 
+    /// <summary>The partner has the objects, but its replication has not ended with a success yet.</summary>
+    public bool StillReplicating { get; set; }
+
     /// <summary>The replication state of both DCs as it is now.</summary>
     public void Replicate(InMemoryDirectory directory, long inboundResult = 0, long knownUsn = 100)
     {
@@ -112,7 +115,7 @@ internal sealed class InMemoryAdForest
 
         Now = Now.AddSeconds(5);
         Replicate(Live);
-        Replicate(Partner);
+        Replicate(Partner, StillReplicating ? 8461 : 0);
         if (!backup)
         {
             return;
