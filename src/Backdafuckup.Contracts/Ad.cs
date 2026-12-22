@@ -221,3 +221,29 @@ public sealed record AdDnsRestoreDto(Guid Zone, bool Restore = false, List<uint>
 /// <param name="Add">Keys of the backup's records to write (a live record with the same key is replaced).</param>
 /// <param name="Remove">Keys of live-only records to remove.</param>
 public sealed record AdDnsNameRestoreDto(string Name, List<string>? Add = null, List<string>? Remove = null);
+
+/// <summary>An authoritative restore: the objects (containers with everything below them), by the backup's objectGUID.</summary>
+/// <param name="ConfirmHost">Restore only: the domain controller's name, typed by the user, because AD DS stops there.</param>
+public sealed record AdAuthoritativeRequestDto(List<Guid> Objects, string? ConfirmHost = null);
+
+/// <param name="Id">Stable name, e.g. partners, age, replication.</param>
+/// <param name="State">ok, note or refused; a refused one stops the restore, without an override.</param>
+/// <param name="Hint">What the user can do about it.</param>
+public sealed record AdAuthoritativeCheckDto(string Id, string Title, string State, string Text, string? Hint);
+
+/// <param name="Tree">A container with everything below it.</param>
+/// <param name="Count">Objects of the backup it brings.</param>
+public sealed record AdAuthoritativeObjectDto(Guid Guid, string Dn, string ObjectClass, bool Tree, int Count);
+
+/// <summary>Whether objects can be restored authoritatively, what comes back and what it means.</summary>
+/// <param name="OnlyDc">The domain has no other writable domain controller: refused.</param>
+/// <param name="Partners">The other domain controllers that answer.</param>
+/// <param name="Roles">FSMO roles of this domain controller.</param>
+/// <param name="PasswordsBack">Users whose password is another one now, or who are gone.</param>
+/// <param name="ComputersBroken">Computers that changed their password since: they lose their trust with the domain.</param>
+/// <param name="Newer">Objects in the chosen containers that the backup does not have there; they stay.</param>
+/// <param name="Memberships">Group memberships of the backup that are missing now and are added.</param>
+public sealed record AdAuthoritativeCheckResultDto(
+    string Host, bool Possible, bool OnlyDc, List<AdAuthoritativeCheckDto> Checks, List<AdAuthoritativeObjectDto> Objects, List<string> Partners, List<string> Roles,
+    int Users, int Groups, int Computers, int Others, int PasswordsBack, int ComputersBroken, List<string> ComputersBrokenNames,
+    int Newer, List<string> NewerNames, int Memberships, List<string> MembershipNames);

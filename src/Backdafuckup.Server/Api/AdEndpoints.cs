@@ -95,6 +95,13 @@ public static class AdEndpoints
             Handle(async () => Results.Ok(await explores.DnsNamesAsync(explores.Get(id, User(http)), guid, query, ct))));
 
         // The preview writes nothing; the restore needs the live domain typed as confirmation.
+        // Only administrators (EndpointRoles): AD DS stops on the domain controller.
+        group.MapPost("/explores/{id:guid}/authoritative/check", (Guid id, AdAuthoritativeRequestDto request, AdExplores explores, HttpContext http, CancellationToken ct) =>
+            Handle(async () => Results.Ok(await explores.CheckAuthoritativeAsync(explores.Get(id, User(http)), request, ct))));
+
+        group.MapPost("/explores/{id:guid}/authoritative", (Guid id, AdAuthoritativeRequestDto request, AdExplores explores, HttpContext http, CancellationToken ct) =>
+            Handle(async () => Results.Ok(new { sessionId = await explores.RestoreAuthoritativelyAsync(explores.Get(id, User(http)), request, User(http), ct) })));
+
         group.MapPost("/explores/{id:guid}/restore/plan", (Guid id, AdRestoreRequestDto request, AdExplores explores, HttpContext http, CancellationToken ct) =>
             Handle(async () => Results.Ok(await explores.PlanAsync(explores.Get(id, User(http)), request, ct))));
 

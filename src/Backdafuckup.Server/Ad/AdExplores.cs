@@ -94,6 +94,9 @@ public sealed class AdExplore
 
     public AdMountInfo? Mount { get; internal set; }
 
+    /// <summary>The restore point holds the copy ntdsutil (IFM) made: shut down cleanly, without logs. An authoritative restore needs it.</summary>
+    public bool ConsistentCopy { get; internal set; }
+
     /// <summary>The work folder exists on the DC (unmount is needed).</summary>
     internal bool Prepared { get; set; }
 
@@ -117,7 +120,7 @@ public sealed class AdExplore
 /// each file checked with SHA-256), and the agent serves it with dsamain. Queries compare it with the live directory.
 /// Closing, the idle timeout and a server restart remove the copy again: it holds every password hash of the domain.
 /// </summary>
-public sealed class AdExplores(
+public sealed partial class AdExplores(
     IDbContextFactory<AppDbContext> dbFactory,
     RestorePointAccess access,
     ChunkCache cache,
@@ -945,6 +948,7 @@ public sealed class AdExplores(
                 }
 
                 explore.TotalBytes = files.Sum(f => f.Size);
+                explore.ConsistentCopy = stored?.ActiveDirectory is { IfmPath: { Length: > 0 }, IfmError: null } && files.All(f => !f.Name.StartsWith("edb", StringComparison.OrdinalIgnoreCase));
                 explore.Log.Info($"Copying {files.Count} file(s), {VmBackupTask.Format(explore.TotalBytes)}, to {explore.Host}: {string.Join(", ", files.Select(f => f.Name))}.");
 
                 // The work folder: created by the agent, only SYSTEM and Administrators, with the free space checked.

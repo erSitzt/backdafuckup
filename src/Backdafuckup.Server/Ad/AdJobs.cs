@@ -56,11 +56,14 @@ public sealed class AdJobs(AgentRegistry registry, IOptions<AgentOptions> option
         return _jobs.TryGetValue(jobId, out var job) && job.AgentId == agentId && job.Result.TrySetResult(result);
     }
 
-    /// <summary>The agent restarted: the jobs its previous process accepted are gone, and so are its mounts.</summary>
+    /// <summary>
+    /// The agent restarted: the jobs its previous process accepted are gone, and so are its mounts. An authoritative restore
+    /// goes on: the agent finishes it or takes it back at its start (also after a reboot) and then posts the result.
+    /// </summary>
     public void AgentRestarted(Guid agentId)
     {
         var current = registry.RunOf(agentId);
-        foreach (var job in _jobs.Values.Where(j => j.AgentId == agentId && j.RunId != Guid.Empty && j.RunId != current))
+        foreach (var job in _jobs.Values.Where(j => j.AgentId == agentId && j.Request.Kind != AdJobKinds.Authoritative && j.RunId != Guid.Empty && j.RunId != current))
         {
             job.Result.TrySetResult(new AdJobResult
             {
