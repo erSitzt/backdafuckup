@@ -2,7 +2,7 @@
 audience: [restore-operator]
 group: restore
 order: 60
-translated-from: dc890f70d7ec
+translated-from: b93226023caf
 ---
 # Active Directory
 
@@ -179,9 +179,10 @@ sehen.
 - Übergeordnete Objekte werden vor ihren untergeordneten wiederhergestellt, und Verweise können auf Objekte zeigen, die
   im selben Lauf wiederhergestellt werden.
 
-Ein Restore tut nie Folgendes:
+Ein Restore mit **Restore…** tut nie Folgendes:
 - ein Live-Objekt löschen;
-- Passwörter oder SID-History aus dem Backup schreiben;
+- Passwörter oder SID-History aus dem Backup schreiben (Passwörter holt nur ein autoritativer Restore zurück, siehe
+  [Autoritativ wiederherstellen](#restore-authoritatively));
 - Berechtigungen schreiben, die Sie nicht gewählt haben (außer bei Objekten, die zurückkommen, siehe
   [Berechtigungen wiederherstellen](#restore-permissions));
 - Verweise mit Binärdaten schreiben;
@@ -194,6 +195,75 @@ Ein Restore tut nie Folgendes:
 
 Der Restore schreibt als das Konto, mit dem Sie das Verzeichnis geöffnet haben, sodass die eigenen Berechtigungen und
 die Überwachung der Domäne gelten.
+
+## Autoritativ wiederherstellen {#restore-authoritatively}
+
+Ein autoritativer Restore holt Objekte genau so zurück, wie sie im Backup sind, mit ihren Passwörtern, auf jeden Domain
+Controller der Domäne. Nur Administratoren können ihn starten. Nutzen Sie ihn, wenn:
+- Konten mit ihrem damaligen Passwort zurückkommen müssen, zum Beispiel nach einer Massenänderung oder einem Löschen
+  ohne Papierkorb;
+- eine ganze Organisationseinheit mit allem darunter zurückgehen soll.
+
+Für alles andere nehmen Sie **Restore…**: Das arbeitet Objekt für Objekt, und Active Directory läuft weiter.
+
+1. Öffnen Sie einen Restore-Point des Domain Controllers auf genau diesem Domain Controller.
+2. Haken Sie die Objekte im Reiter **Objects** an. Eine Organisationseinheit oder ein Container bringt alles darunter
+   mit.
+3. Wählen Sie **Restore authoritatively…**.
+4. Lesen Sie **Can this be done?**, **What comes back** und **Risks and limits**. Noch wird nichts geändert.
+5. Geben Sie den Namen des Domain Controllers in das Bestätigungsfeld ein.
+6. Wählen Sie **Restore authoritatively**. Die Session zeigt jeden Schritt.
+
+Was passiert: Der Agent hält Active Directory auf dem Domain Controller an, tauscht dessen Datenbank gegen die aus dem
+Backup, kennzeichnet die gewählten Objekte als maßgeblich und startet Active Directory wieder. Die anderen Domain
+Controller übernehmen die gewählten Objekte und bringen alles andere wieder auf den aktuellen Stand. Danach fügt der
+Agent fehlende Gruppenmitgliedschaften hinzu.
+
+Active Directory steht meist weniger als eine Minute, bei einer großen Datenbank länger; DNS auf diesem Domain
+Controller kann eine weitere Minute brauchen. Die Computer nutzen solange die anderen Domain Controller.
+
+### Was erfüllt sein muss {#what-must-be-true}
+
+Eine Prüfung mit **Not possible** lässt sich nicht übergehen: Jede davon schützt die Domäne.
+
+- Andere Domain Controller: Mindestens ein weiterer beschreibbarer Domain Controller der Domäne antwortet.
+- Das Backup ist von diesem Domain Controller, und er ist kein schreibgeschützter.
+- Kopie der Datenbank: Der Restore-Point enthält die konsistente Kopie, die Windows bei der Gastverarbeitung anlegt.
+- Alter des Backups: Es ist jünger als die Zeit, die die Gesamtstruktur gelöschte Objekte aufbewahrt (die
+  Tombstone-Lebensdauer, standardmäßig 60 oder 180 Tage, oder die Lebensdauer gelöschter Objekte, wenn sie kürzer ist).
+- Replikation: Die letzte Replikation jeder Partition hat in beide Richtungen funktioniert.
+- Änderungen auf diesem Domain Controller sind auch auf einem anderen. Der Restore wartet bis zu zwei Minuten darauf.
+- Freier Platz: Auf dem Laufwerk der Datenbank ist Platz für eine zweite.
+- Andere Arbeiten: Auf dem Domain Controller läuft weder ein Backup noch ein anderer Restore.
+- Gewählte Objekte: eigene Benutzer, Gruppen, Computer und Organisationseinheiten. Abgelehnt werden die Domäne selbst,
+  Objekte, die zu Windows gehören, Konten von Domain Controllern und das Konto, mit dem Sie das Verzeichnis geöffnet
+  haben.
+
+### Nur ein Domain Controller {#only-one-domain-controller}
+
+Mit einem einzigen Domain Controller ist ein autoritativer Restore nicht möglich. Die Datenbank des Backups ersetzt das
+ganze Verzeichnis, und kein anderer Domain Controller könnte zurückbringen, was neuer ist: Alle seit dem Backup
+angelegten oder geänderten Benutzer, Passwörter, Gruppen und Computer gingen verloren. Nehmen Sie stattdessen einen
+dieser Wege:
+- [Objekte wiederherstellen](#restore-objects): Alles andere bleibt, wie es ist; ohne Papierkorb gelöschte Konten
+  brauchen ein neues Passwort.
+- [Einen ganzen Domain Controller wiederherstellen](#restore-a-whole-domain-controller): Die gesamte Domäne geht auf den
+  Zeitpunkt des Backups zurück.
+
+### Risiken und Grenzen {#risks-and-limits}
+
+- Es gibt kein Rückgängig. Alle Änderungen an den gewählten Objekten seit dem Backup gehen verloren.
+- Benutzer melden sich mit dem Passwort vom Zeitpunkt des Backups an.
+- Computer, die ihr Passwort seit dem Backup geändert haben (standardmäßig alle 30 Tage), verlieren ihre
+  Vertrauensstellung zur Domäne. Reparieren Sie sie am Computer mit `Test-ComputerSecureChannel -Repair`, oder nehmen
+  Sie ihn neu in die Domäne auf. Der Dialog nennt diese Computer.
+- Objekte, die seit dem Backup in einem gewählten Container angelegt wurden, bleiben. Attribute, die im Backup leer
+  waren und seither gefüllt wurden, behalten ihren Wert, und seither hinzugefügte Gruppenmitglieder bleiben.
+- Eine Änderung auf dem Domain Controller in den letzten Sekunden, bevor Active Directory anhält, kann verloren gehen.
+
+Schlägt etwas fehl, bevor Active Directory mit der Datenbank des Backups läuft, setzt der Agent die eigene Datenbank des
+Domain Controllers wieder ein, auch nach einem Neustart des Computers. Die alte Datenbank bleibt im Ordner
+`bdfu-previous` neben der Datenbank, bis die Replikation wieder funktioniert; dann löscht der Agent sie.
 
 ## Gruppenrichtlinien wiederherstellen {#restore-group-policies}
 
@@ -322,7 +392,7 @@ diese Punkte:
 - Eine neue VM-Generation-ID: Die wiederhergestellte VM bekommt eine neue VM-Generation-ID. Bei ihrem ersten Start
   stellt Windows Active Directory nicht autoritativ wieder her: Es bekommt eine neue Invocation-ID, verwirft seinen
   RID-Pool und übernimmt die neueren Änderungen von den anderen Domain Controllern. Seit dem Backup gelöschte Objekte
-  kommen so nicht zurück; stellen Sie sie als Objekte wieder her.
+  kommen so nicht zurück; stellen Sie sie als Objekte oder [autoritativ](#restore-authoritatively) wieder her.
 - Die Session prüft das: Die Restore-Session protokolliert die alte und die neue ID. Fehlt die ID oder ist sie
   unverändert, warnt sie: Starten Sie die VM ohne Netzwerk und behandeln Sie den Fall von Hand.
 - Eine VM ohne Generation-ID: Eine VM, die aus einer Vorlage ohne eine solche ID angelegt wurde, hat keine, und ihre
@@ -336,8 +406,5 @@ diese Punkte:
   ließe den Domain Controller in der Zeit zurückgehen, ohne dass Active Directory es bemerkt.
 
 Was backdafuckup nicht übernimmt:
-- Einen autoritativen Restore, zum Beispiel einer gelöschten OU mit allem darunter auf allen Domain Controllern. Machen
-  Sie ihn mit `ntdsutil` im Directory Services Restore Mode, auf einem Domain Controller, der in ein isoliertes
-  Netzwerk wiederhergestellt wurde.
 - Die Wiederherstellung einer ganzen Gesamtstruktur. Folgen Sie dem Leitfaden Active Directory Forest Recovery von
   Microsoft.

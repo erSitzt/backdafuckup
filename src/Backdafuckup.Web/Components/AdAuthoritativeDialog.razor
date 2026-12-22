@@ -1,0 +1,245 @@
+@* Authoritative restore of AD objects (spec 2026-12-22-1044): what comes back, whether it can be done, what happens on the
+   domain controller and the risks, before the user types the domain controller's name. No override of a refused check. *@
+@inject ApiClient Api
+@inject ISnackbar Snackbar
+@inject NavigationManager Navigation
+
+<MudDialog Visible="Visible" VisibleChanged="VisibleChanged" Options="@(new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseOnEscapeKey = true })">
+    <TitleContent><MudText Typo="Typo.h6">Restore authoritatively on @HostName</MudText></TitleContent>
+    <DialogContent>
+        <Hint Class="mb-3" Manual="active-directory#restore-authoritatively">
+            Brings objects back exactly as they are in the backup, with their passwords, on every domain controller. For this,
+            @HostName exchanges its directory database for the one in the backup and is not available for a short time.
+        </Hint>
+        @if (_checking)
+        {
+            <MudText Typo="Typo.body2">Checking the domain; nothing is changed…</MudText>
+            <MudProgressLinear Color="Color.Primary" Indeterminate="true" />
+        }
+        else if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true">@_error</MudAlert>
+        }
+        else if (_check is not null)
+        {
+            <MudStack Spacing="3">
+                @if (_check.OnlyDc)
+                {
+                    <MudAlert Severity="Severity.Error" Class="ad-only-dc">
+                        <b>Not possible: @HostName is the only domain controller of this domain.</b>
+                        <div>
+                            The database of the backup replaces the whole directory, not only the chosen objects. Normally the other
+                            domain controllers bring back everything that is newer. Here there is none: every user, password, group and
+                            computer created or changed since the backup would be lost.
+                        </div>
+                        <div class="mt-2"><b>What you can do instead:</b></div>
+                        <ul class="ml-4" style="list-style:disc">
+                            <li><MudLink Typo="Typo.body2" OnClick="OrdinaryAsync">Restore the objects the ordinary way</MudLink>. Everything else stays as it is; accounts deleted without the Recycle Bin need a new password.</li>
+                            <li><MudLink Typo="Typo.body2" Href="@($"restore/{RestorePointId}")">Restore the whole domain controller</MudLink>. The entire domain goes back to the time of the backup.</li>
+                        </ul>
+                    </MudAlert>
+                }
+                <div>
+                    <MudText Typo="Typo.subtitle1" Class="section-title">Can this be done?</MudText>
+                    <MudSimpleTable Dense="true" Elevation="0" Class="ad-checks">
+                        <tbody>
+                            @foreach (var check in _check.Checks.OrderBy(c => c.State switch { "refused" => 0, "note" => 1, _ => 2 }))
+                            {
+                                <tr>
+                                    <td style="width:120px" class="nowrap">
+                                        <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="@StateColor(check.State)" Icon="@StateIcon(check.State)">@StateText(check.State)</MudChip>
+                                    </td>
+                                    <td>
+                                        <b>@check.Title</b>
+                                        <div>@check.Text</div>
+                                        @if (check.Hint is not null && check.State != "ok")
+                                        {
+                                            <div><b>What to do:</b> @check.Hint</div>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </MudSimpleTable>
+                </div>
+                @if (_check.Possible)
+                {
+                    <div>
+                        <MudText Typo="Typo.subtitle1" Class="section-title">What comes back</MudText>
+                        <ul class="ml-4" style="list-style:disc">
+                            @foreach (var item in _check.Objects.Take(Shown))
+                            {
+                                <li><span class="mono">@item.Dn</span>@(item.Tree ? $" with everything below it ({item.Count:N0} objects)" : string.Empty)</li>
+                            }
+                            @if (_check.Objects.Count > Shown)
+                            {
+                                <li>and @(_check.Objects.Count - Shown) more</li>
+                            }
+                        </ul>
+                        <MudText Typo="Typo.body2" Class="mt-1">Together @Contents().</MudText>
+                        @if (_check.Memberships > 0)
+                        {
+                            <MudText Typo="Typo.body2">@_check.Memberships group membership(s) of the backup are missing now and are added: @Names(_check.MembershipNames, _check.Memberships).</MudText>
+                        }
+                    </div>
+                    <div>
+                        <MudText Typo="Typo.subtitle1" Class="section-title">What happens on @HostName</MudText>
+                        <ul class="ml-4" style="list-style:disc">
+                            <li>Active Directory stops there, usually for less than a minute, longer with a large database. DNS on it can take another minute. Nobody can sign in at this domain controller meanwhile.</li>
+                            <li>Computers use the other domain controllers: @string.Join(", ", _check.Partners). A computer or program that knows only @HostName has no sign-in and no DNS during that time.</li>
+                            @if (_check.Roles.Count > 0)
+                            {
+                                <li>These tasks of the domain pause as well: @string.Join(", ", _check.Roles).</li>
+                            }
+                            <li>If something fails before Active Directory runs with the backup's database, the domain controller goes back to its own.</li>
+                        </ul>
+                    </div>
+                    <div>
+                        <MudText Typo="Typo.subtitle1" Class="section-title">Risks and limits</MudText>
+                        <ul class="ml-4" style="list-style:disc">
+                            <li>There is no undo. All changes made to the chosen objects since the backup are lost.</li>
+                            @if (_check.PasswordsBack > 0)
+                            {
+                                <li>@_check.PasswordsBack user(s) sign in with their old password again, the one from the time of the backup.</li>
+                            }
+                            @if (_check.ComputersBroken > 0)
+                            {
+                                <li><b>@_check.ComputersBroken computer(s) lose their trust with the domain</b>, because they changed their own password since the backup: @Names(_check.ComputersBrokenNames, _check.ComputersBroken). Nobody can sign in there with a domain account until their secure channel is repaired or they join the domain again.</li>
+                            }
+                            @if (_check.Newer > 0)
+                            {
+                                <li>@_check.Newer object(s) in the chosen containers are not in the backup there. They stay: @Names(_check.NewerNames, _check.Newer).</li>
+                            }
+                            <li>Attributes that were empty in the backup and were filled since keep their new value. Members added to groups since stay members.</li>
+                            <li>A change made on @HostName in the last seconds before Active Directory stops can be lost.</li>
+                        </ul>
+                    </div>
+                    <MudTextField T="string" @bind-Value="_confirm" Immediate="true" Label="@($"Type {ShortName} to stop Active Directory there and restore")" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                }
+            </MudStack>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="CloseAsync">Cancel</MudButton>
+        <MudButton StartIcon="@Icons.Material.Filled.Refresh" Disabled="@(_checking || _starting)" OnClick="CheckAsync">Check again</MudButton>
+        <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Filled" Color="Color.Error" StartIcon="@AppIcons.Restore" OnClick="StartAsync" Disabled="@(!Ready)">Restore authoritatively</MudButton></RoleGate>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private const int Shown = 8;
+
+    [Parameter] public bool Visible { get; set; }
+
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    [Parameter, EditorRequired] public Guid ExploreId { get; set; }
+
+    [Parameter, EditorRequired] public Guid RestorePointId { get; set; }
+
+    /// <summary>The domain controller, until the check names it.</summary>
+    [Parameter] public string? Host { get; set; }
+
+    [Parameter] public IReadOnlyList<Guid> Objects { get; set; } = [];
+
+    /// <summary>The user chose the ordinary restore instead.</summary>
+    [Parameter] public EventCallback OnOrdinary { get; set; }
+
+    private bool _open;
+    private bool _checking;
+    private bool _starting;
+    private string? _error;
+    private string? _confirm;
+    private AdAuthoritativeCheckResultDto? _check;
+
+    private string HostName => _check?.Host ?? Host ?? "the domain controller";
+
+    private string ShortName => HostName.Split('.')[0];
+
+    private bool Ready => _check?.Possible == true && !_checking && !_starting
+        && (string.Equals(_confirm?.Trim(), ShortName, StringComparison.OrdinalIgnoreCase) || string.Equals(_confirm?.Trim(), HostName, StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var opened = Visible && !_open;
+        _open = Visible;
+        if (opened)
+        {
+            await CheckAsync();
+        }
+    }
+
+    private async Task CheckAsync()
+    {
+        _check = null;
+        _error = null;
+        _confirm = null;
+        _checking = true;
+        try
+        {
+            _check = await Api.PostAsync<AdAuthoritativeCheckResultDto>($"api/ad/explores/{ExploreId}/authoritative/check", new AdAuthoritativeRequestDto([.. Objects]));
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _checking = false;
+        }
+    }
+
+    private async Task StartAsync()
+    {
+        _starting = true;
+        try
+        {
+            var started = await Api.PostAsync<StartedDto>($"api/ad/explores/{ExploreId}/authoritative", new AdAuthoritativeRequestDto([.. Objects], _confirm?.Trim()));
+            await CloseAsync();
+            Snackbar.Add($"The authoritative restore on {HostName} started. Its session shows every step.", Severity.Success, options =>
+            {
+                options.Action = "Show session";
+                options.ActionColor = Color.Primary;
+                options.OnClick = _ =>
+                {
+                    Navigation.NavigateTo($"sessions/{started.SessionId}");
+                    return Task.CompletedTask;
+                };
+            });
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _starting = false;
+        }
+    }
+
+    private Task CloseAsync() => VisibleChanged.InvokeAsync(false);
+
+    private async Task OrdinaryAsync()
+    {
+        await CloseAsync();
+        await OnOrdinary.InvokeAsync();
+    }
+
+    private string Contents() => string.Join(", ", new[]
+    {
+        (_check!.Users, "user(s)"), (_check.Groups, "group(s)"), (_check.Computers, "computer(s)"), (_check.Others, "other object(s), such as organizational units"),
+    }.Where(p => p.Item1 > 0).Select(p => $"{p.Item1:N0} {p.Item2}"));
+
+    private static string Names(List<string> names, int count) => string.Join(", ", names) + (count > names.Count ? $" and {count - names.Count} more" : string.Empty);
+
+    private static string StateText(string state) => state switch { "ok" => "OK", "note" => "Note", _ => "Not possible" };
+
+    private static Color StateColor(string state) => state switch { "ok" => Color.Success, "note" => Color.Warning, _ => Color.Error };
+
+    private static string StateIcon(string state) => state switch
+    {
+        "ok" => Icons.Material.Filled.CheckCircle,
+        "note" => Icons.Material.Filled.Info,
+        _ => Icons.Material.Filled.Block,
+    };
+}

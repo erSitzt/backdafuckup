@@ -24,3 +24,8 @@ attributes, group policies or DNS zones and records.
 - **DNS**: choose a zone, tick changed settings and names; records only in the backup are ticked, live-only ones are
   removed only when ticked. A deleted zone is restored whole.
 - Select **Close** when you are done: the open copy holds every password hash of the domain.
+
+## Administrator
+- **Restore authoritatively…** brings the ticked objects back with their passwords, an organizational unit with
+  everything below it. Active Directory stops on this domain controller for a short time; the dialog shows every
+  condition and risk first.

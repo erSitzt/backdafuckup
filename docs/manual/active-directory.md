@@ -165,9 +165,10 @@ with **Show session** confirms the start. Search again when it has finished to s
   warning.
 - Parents are restored before their children, and links can point to objects restored in the same run.
 
-A restore never:
+A restore with **Restore…** never:
 - deletes a live object;
-- writes passwords or SID history from the backup;
+- writes passwords or SID history from the backup (only an authoritative restore brings passwords back, see
+  [Restore authoritatively](#restore-authoritatively));
 - writes permissions you did not choose (except for objects that come back, see
   [Restore permissions](#restore-permissions));
 - writes links with binary data;
@@ -179,6 +180,72 @@ A restore never:
   [Restore DNS zones and records](#restore-dns)).
 
 The restore writes as the account you opened the directory with, so the domain's own permissions and auditing apply.
+
+## Restore authoritatively {#restore-authoritatively}
+
+An authoritative restore brings objects back exactly as they are in the backup, with their passwords, on every domain
+controller of the domain. Only administrators can start it. Use it when:
+- accounts must come back with the password they had, for example after a mass change or a deletion without the
+  Recycle Bin;
+- a whole organizational unit with everything below it is to go back.
+
+For everything else use **Restore…**: it works object by object and Active Directory keeps running.
+
+1. Open a restore point of the domain controller on that same domain controller.
+2. Tick the objects in the tab **Objects**. An organizational unit or container brings everything below it.
+3. Select **Restore authoritatively…**.
+4. Read **Can this be done?**, **What comes back** and **Risks and limits**. Nothing is changed yet.
+5. Type the name of the domain controller into the confirmation field.
+6. Select **Restore authoritatively**. The session shows every step.
+
+What happens: the agent stops Active Directory on the domain controller, exchanges its database for the one in the
+backup, marks the chosen objects as authoritative and starts Active Directory again. The other domain controllers take
+over the chosen objects and bring everything else back up to date. Then the agent adds group memberships that are
+missing.
+
+Active Directory usually stops for less than a minute, longer with a large database; DNS on that domain controller can
+take another minute. Computers use the other domain controllers meanwhile.
+
+### What must be true
+
+A check that says **Not possible** cannot be skipped: each one protects the domain.
+
+- Other domain controllers: at least one other writable domain controller of the domain answers.
+- The backup is of this domain controller, and it is not a read-only one.
+- Copy of the database: the restore point holds the consistent copy that Windows makes during guest processing.
+- Age of the backup: it is younger than the time the forest keeps deleted objects (the tombstone lifetime, 60 or 180
+  days by default, or the deleted object lifetime if that is shorter).
+- Replication: the last replication of every partition worked in both directions.
+- Changes made on this domain controller are on another one too. The restore waits up to two minutes for them.
+- Free disk space: the volume of the database has room for a second one.
+- Other work: no backup and no other restore runs on the domain controller.
+- Chosen objects: users, groups, computers and organizational units of your own. The domain itself, objects that belong
+  to Windows, accounts of domain controllers and the account you opened the directory with are refused.
+
+### Only one domain controller
+
+With a single domain controller an authoritative restore is not possible. The database of the backup replaces the whole
+directory, and no other domain controller could bring back what is newer: every user, password, group and computer
+created or changed since the backup would be lost. Use one of these instead:
+- [Restore objects](#restore-objects): everything else stays as it is; accounts deleted without the Recycle Bin need a
+  new password.
+- [Restore a whole domain controller](#restore-a-whole-domain-controller): the entire domain goes back to the time of
+  the backup.
+
+### Risks and limits
+
+- There is no undo. All changes made to the chosen objects since the backup are lost.
+- Users sign in with the password from the time of the backup.
+- Computers that changed their password since the backup (by default every 30 days) lose their trust with the domain.
+  Repair it on the computer with `Test-ComputerSecureChannel -Repair`, or join it to the domain again. The dialog names
+  these computers.
+- Objects created in a chosen container since the backup stay. Attributes that were empty in the backup and were filled
+  since keep their value, and members added to groups since stay.
+- A change made on the domain controller in the last seconds before Active Directory stops can be lost.
+
+If something fails before Active Directory runs with the backup's database, the agent puts the domain controller's own
+database back, also after a restart of the computer. The old database stays in the folder `bdfu-previous` next to the
+database until the replication works again; then the agent deletes it.
 
 ## Restore group policies
 
@@ -293,7 +360,8 @@ Restore the VM like any other ([Restore an entire VM](restore-vm.md)). Keep thes
 
 - A new VM generation id: the restored VM gets a new VM generation id. At its first start, Windows restores Active
   Directory non-authoritatively: it gets a new invocation id, drops its RID pool and takes the newer changes from the
-  other domain controllers. Objects deleted since the backup do not come back this way; restore them as objects.
+  other domain controllers. Objects deleted since the backup do not come back this way; restore them as objects or
+  [authoritatively](#restore-authoritatively).
 - The session checks it: the restore session logs the old and the new id. If the id is missing or unchanged, it
   warns: start the VM without network and handle it by hand.
 - A VM without a generation id: a VM created from a template without one has none, and its restored copies get none
@@ -306,6 +374,4 @@ Restore the VM like any other ([Restore an entire VM](restore-vm.md)). Keep thes
   domain controller go back in time without Active Directory noticing.
 
 Not done by backdafuckup:
-- An authoritative restore, for example of a deleted OU with everything below it on all domain controllers. Do it with
-  `ntdsutil` in Directory Services Restore Mode, on a domain controller restored to an isolated network.
 - The recovery of a whole forest. Follow Microsoft's Active Directory Forest Recovery guide.

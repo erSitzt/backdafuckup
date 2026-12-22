@@ -1021,8 +1021,20 @@ Only folders named `{GUID}` or `{GUID}.bdfu-*` directly in `Policies` are ever t
   - **Only a VM with a generation id gets a new one.** A VM created from a template without one has an empty `generation_id` (`xe vm-param-get uuid=<vm> param-name=generation_id`), which XAPI never fills in later, and its restored copies get none either. On such a DC `msDS-GenerationId` of its computer object stays empty. Every backup of such a DC ends with a warning, and the restore wizard and session warn. Create domain controllers from a template with a VM generation id (XCP-ng's Windows templates have one).
 - **A copy beside the original:** a copy at another location has the same name, addresses and computer account as the original. Connect it only to an isolated network; the wizard and the session warn when it is powered on.
 - **Not done by the product:**
-  - Authoritative restores (e.g. a deleted OU with everything below it on all DCs, without object restore) are done with `ntdsutil` in Directory Services Restore Mode on a DC restored to an isolated network.
   - Recovering a whole forest follows Microsoft's *AD Forest Recovery* guide.
+
+### Authoritative restore
+
+Spec: [`2026-12-22-1044-ad-authoritative-restore`](../agent-os/specs/2026-12-22-1044-ad-authoritative-restore/shape.md), with the lab spikes.
+
+LDAP cannot write a password from a backup, so the agent exchanges the DC's own database for the restore point's IFM copy, without a VM restore or a reboot:
+
+- **Checks** (`AdAuthoritativeChecks`): read-only, run for the dialog and again right before the exchange; the server adds the kind of copy and other work on the DC. A refused check has no override. Changes that only this DC has are found by comparing the partners' `msDS-NCReplCursors` with the local objects' `uSNChanged` and replication metadata.
+- **Exchange** (`AdAuthoritative`, Windows calls in `WindowsAdDatabase`): a fresh copy goes to `bdfu-restore` next to the database. NTDS stops, the registry value `Database restored from backup` is set *first* (NTDS then takes a new invocation ID, whichever database it starts with), logs move to `bdfu-previous`, `File.Replace` swaps `ntds.dit`, `ntdsutil` marks the objects by `<GUID=…>`, NTDS starts.
+- **ntdsutil** exits with 0 even when it found nothing, and its output is localized. What counts is the list of objects it writes and, later, the objects on a partner. It adds 100,000 to the backup's version numbers; `verinc` is raised when a live version is higher.
+- **Way back**: every step is in the journal `ad-authoritative.json` before it happens. Until NTDS has run with the backup's database, a failure or a restart of the agent or the computer puts the old one back; after that the agent only finishes. The old database is deleted once replication works.
+- **Result**: DNS on the DC is away for a moment, so the result is kept in `ad-authoritative-result.json` and sent until the server has it. The server does not end this job when the agent restarts.
+- **Memberships** of users that were only removed from a group do not come back with ntdsutil; the agent adds them on a partner DC.
 
 ## VMware vSphere
 

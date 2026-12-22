@@ -147,6 +147,8 @@ else
                             <MudSpacer />
                             <RoleGate Min="@UserRoles.RestoreOperator" On="@_point?.VmNativeId"><MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@AppIcons.Restore"
                                        Disabled="@(_selected.Count == 0)" OnClick="RestoreSelectedAsync">Restore… @(_selected.Count > 0 ? $"({_selected.Count})" : string.Empty)</MudButton></RoleGate>
+                            <RoleGate Min="@UserRoles.Administrator"><MudButton Variant="Variant.Outlined" StartIcon="@AppIcons.Restore" title="With the passwords of the backup, on every domain controller; Active Directory stops on this one for a short time"
+                                       Disabled="@(_selected.Count == 0)" OnClick="@(() => _authoritativeOpen = true)">Restore authoritatively…</MudButton></RoleGate>
                         </MudStack>
                         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Wrap="Wrap.Wrap" Class="mb-1">
                             <MudText Typo="Typo.caption">In</MudText>
@@ -791,6 +793,12 @@ else
     </DialogActions>
 </MudDialog>
 
+@if (_explore is not null)
+{
+    <AdAuthoritativeDialog @bind-Visible="_authoritativeOpen" ExploreId="_explore.Id" RestorePointId="RestorePointId" Host="@(_explore.Mount?.LiveHost ?? _explore.TargetHost)"
+                           Objects="@([.. _selected.Select(e => e.Guid)])" OnOrdinary="RestoreSelectedAsync" />
+}
+
 @code {
     private static readonly string[] Kinds = ["user", "group", "computer", "contact", "organizationalUnit"];
 
@@ -816,6 +824,7 @@ else
     private string _filter = "missing";
     private List<AdEntryDto> _entries = [];
     private HashSet<AdEntryDto> _selected = [];
+    private bool _authoritativeOpen;
     private string? _cookie;
     private int _scanned;
     private bool _searching;

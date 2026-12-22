@@ -1,7 +1,7 @@
 ---
 routes: [/ad/{RestorePointId:guid}]
 manual: active-directory#open-the-directory-of-a-backup
-translated-from: 1fe6cffcb915
+translated-from: 864055fa3753
 ---
 # Active Directory Objects
 
@@ -29,3 +29,8 @@ Objekte, Attribute, Gruppenrichtlinien oder DNS-Zonen und -Einträge wieder her.
 - **DNS**: Wählen Sie eine Zone, haken Sie geänderte Einstellungen und Namen an; Einträge nur im Backup sind angehakt,
   Einträge nur live werden nur entfernt, wenn sie angehakt sind. Eine gelöschte Zone wird als Ganzes wiederhergestellt.
 - Wählen Sie **Close**, wenn Sie fertig sind: Die geöffnete Kopie enthält jeden Passwort-Hash der Domäne.
+
+## Administrator {#administrator}
+- **Restore authoritatively…** holt die angehakten Objekte mit ihren Passwörtern zurück, eine Organisationseinheit mit
+  allem darunter. Active Directory steht auf diesem Domain Controller kurz still; der Dialog zeigt vorher jede Bedingung
+  und jedes Risiko.
