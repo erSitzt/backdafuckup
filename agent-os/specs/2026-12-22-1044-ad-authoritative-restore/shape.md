@@ -47,3 +47,10 @@ one user removed from both groups, the nested OU deleted, a new user created.
 - **Naming the objects to ntdsutil:** a DN with an umlaut on the command line is garbled (ANSI bytes read as OEM), still
   with exit code 0. `restore subtree "<GUID=…>"` works for every name, so only GUIDs are passed. The object list is
   UTF-16 with a line `objectGUID;DN` per object: checked before NTDS starts, while the old database can still go back.
+
+### RID pool
+
+Checked afterwards on the lab DC, because old RIDs from the backup would mean duplicate SIDs: each of the seven exchanges
+(invocation ID changed, event 1109) also discarded the DC's RID pool (event 16654), and about 30 s later the DC had a new
+pool from the RID master (events 16647, 16648). The product has to do nothing. Until the RID master answers, the DC cannot
+create accounts.
