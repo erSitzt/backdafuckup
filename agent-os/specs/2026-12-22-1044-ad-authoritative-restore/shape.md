@@ -54,3 +54,20 @@ Checked afterwards on the lab DC, because old RIDs from the backup would mean du
 (invocation ID changed, event 1109) also discarded the DC's RID pool (event 16654), and about 30 s later the DC had a new
 pool from the RID master (events 16647, 16648). The product has to do nothing. Until the RID master answers, the DC cannot
 create accounts.
+
+## Live test of the product (2026-12-22)
+
+H26 to H30 of the lab runbook passed on dc2 with a test OU (7 objects, a deleted nested OU, a changed password, removed
+memberships, a new user). AD DS was stopped for 6 s; everything outside the OU kept its later state. What it found, all
+fixed:
+
+- `isDeleted` was not read, so deleted accounts counted as present and a logon name taken since was not noticed.
+- Replication was looked at once, while it still ran, so every restore ended with a warning. The agent now waits up to
+  two minutes.
+- LDAP tried for minutes to log on to a domain controller that did not answer. A TCP connection with a limit of 10 s
+  comes first.
+- `ntdsutil` survives the end of the agent and could hold the database open. The restarted agent ends it first.
+- After a restore that was taken back, the partner fetches the DC's new invocation ID only with its next replication of
+  the configuration partition. It no longer counts as an unreplicated change.
+- An attribute that was set and cleared before the backup is cleared again: its metadata is in the backup. Only
+  attributes never set before keep their new value.
