@@ -252,6 +252,26 @@ public sealed class AdAuthoritativeTests : IDisposable
     }
 
     [Fact]
+    public void An_ntdsutil_that_outlives_the_agent_does_not_block_the_way_back()
+    {
+        _forest.Database.Before = step =>
+        {
+            if (step == "ntdsutil")
+            {
+                _forest.Database.NtdsutilOrphan = true;
+                throw new AgentEnds();
+            }
+        };
+        Assert.Throws<AgentEnds>(() => Run(_anna));
+        Assert.Equal("backup", _forest.Database.Content);
+        _forest.Database.Before = null;
+
+        Restore().Recover();
+
+        AssertOwn();
+    }
+
+    [Fact]
     public void The_exchange_runs_in_order_and_leaves_nothing_behind()
     {
         var report = Run(_ou);

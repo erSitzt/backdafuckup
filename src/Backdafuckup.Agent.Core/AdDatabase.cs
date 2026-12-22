@@ -67,5 +67,8 @@ public interface IAdDatabase
     /// <summary>Runs ntdsutil with these menu commands (it writes its lists into <paramref name="folder"/>).</summary>
     AdToolResult Ntdsutil(IReadOnlyList<string> commands, string folder);
 
+    /// <summary>Ends an ntdsutil that outlived the agent that started it: it holds the database open. Only ones started since.</summary>
+    void EndNtdsutil(DateTime sinceUtc);
+
     string ReadText(string file);
 }

@@ -245,6 +245,11 @@ internal sealed class FakeAdDatabase : IAdDatabase
     public void Replace(string replacement, string current, string previous)
     {
         Step("replace");
+        if (NtdsutilOrphan)
+        {
+            throw new IOException("The file is used by another process.");
+        }
+
         System.IO.File.Replace(_env.Map(replacement), _env.Map(current), _env.Map(previous));
     }
 
@@ -266,6 +271,11 @@ internal sealed class FakeAdDatabase : IAdDatabase
         System.IO.File.WriteAllLines(_env.Map(_env.Join(folder, "ar_20261222-100000_objects.txt")), NtdsutilFindsNothing ? [] : ids.Select(i => $"{i:D};CN=x"));
         return new AdToolResult { ExitCode = 0, Output = "Gefundene Einträge: 0" };
     }
+
+    /// <summary>An ntdsutil of the ended agent still holds the database.</summary>
+    public bool NtdsutilOrphan { get; set; }
+
+    public void EndNtdsutil(DateTime sinceUtc) => NtdsutilOrphan = false;
 
     public string ReadText(string file) => System.IO.File.ReadAllText(_env.Map(file));
 

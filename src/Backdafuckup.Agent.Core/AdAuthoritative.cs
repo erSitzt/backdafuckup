@@ -566,6 +566,7 @@ public sealed class AdAuthoritative
         var exchanged = _env.FileExists(Old(database));
         if (!database.Running)
         {
+            database.EndNtdsutil(journal.UpdatedUtc);
             result.Error = $"Nothing was restored: the agent restarted during the authoritative restore. {PutBack(database, journal, Log)}";
         }
         else if (!exchanged)

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.ServiceProcess;
@@ -274,6 +275,28 @@ internal sealed class WindowsAdDatabase : IAdDatabase
             lock (output)
             {
                 return new AdToolResult { ExitCode = process.ExitCode, Output = output.ToString() };
+            }
+        }
+    }
+
+    public void EndNtdsutil(DateTime sinceUtc)
+    {
+        foreach (var process in Process.GetProcessesByName("ntdsutil"))
+        {
+            using (process)
+            {
+                try
+                {
+                    if (process.StartTime.ToUniversalTime() >= sinceUtc.AddSeconds(-1))
+                    {
+                        process.Kill();
+                        process.WaitForExit(30000);
+                    }
+                }
+                catch (Exception ex) when (ex is InvalidOperationException || ex is System.ComponentModel.Win32Exception)
+                {
+                    // Ended by itself meanwhile; if not, putting the database back says what is in the way.
+                }
             }
         }
     }
